@@ -130,7 +130,7 @@
       ["writes", "heat_curve_write_s4", "Värmekurva S4 (47004)", systemsCount >= 4],
       ["writes", "stop_heating_write", "Stopp av värme / Sommargräns (47375)", true],
       ["writes", "stop_additive_write", "Stopp av tillsats (47376)", true],
-      ["writes", "allow_heating_switch", "Tillåt värme / Sommarläge (47372)", true],
+      ["writes", "allow_heating_switch", "Tillåt värme / Sommarläge (47371)", true],
       ["writes", "degree_minutes_write", "Gradminuter Skrivbar (43005)", true],
       ["writes", "fan_speed_mode", "Fläkthastighet Select (47260)", hasVent],
       ["writes", "rmu40_sensor_s1", "Virtuell RMU-40 S1 (10060)", rmuEnabled],

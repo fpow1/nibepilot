@@ -54,7 +54,7 @@ I startguiden väljer du din anläggningsprofil, varpå både flödesschemat på
   * **Inverter (Frekvensstyrd Hz):** t.ex. F1155, F1255, F730, F750, S-serien – visar kompressorfrekvens i `Hz` (`43136`) samt `GP1`/`GP2 (%)`.
 * **Värmesystem i huset:**
   * **Radiatorer / Element**, **Golvvärme** eller **Kombination (båda)** – ritar motsvarande värmeavgivare i flödesschemat och stödjer dynamiskt **1 till 4 klimatsystem (`S1`–`S4`)** samt valfri **Virtuell RMU-40** (`10060–10360` eller NibeGW UDP).
-* **Snabblägen med ett klick:** **Sommarläge** (endast varmvatten via reg. `47372` / GM-spärr) och **Bortaläge / Semester** direkt från Översikt eller *Värmekurva & Läge*.
+* **Snabblägen med ett klick:** **Sommarläge** (endast varmvatten via reg. `47371` / GM-spärr) och **Bortaläge / Semester** direkt från Översikt eller *Värmekurva & Läge*.
 
 ---
 

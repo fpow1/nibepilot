@@ -35,23 +35,23 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "heat_curve_s1": [r"(?<![0-9])47007(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
     "supply_temp_s1": [r"(?<![0-9])40008(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
     "return_temp": [r"(?<![0-9])40012(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
-    "calc_supply_s1": [r"(?<![0-9])43009(?![0-9])", r"calculated.*supply", r"ber.*framledning"],
+    "calc_supply_s1": [r"(?<![0-9])43009(?![0-9])", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
     "supply_temp_s2": [r"(?<![0-9])40007(?![0-9])", r"supply.*temp.*s2", r"framledning.*s2"],
-    "calc_supply_s2": [r"(?<![0-9])43008(?![0-9])", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
+    "calc_supply_s2": [r"(?<![0-9])43008(?![0-9])", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
     "supply_temp_s3": [r"(?<![0-9])40006(?![0-9])", r"supply.*temp.*s3", r"framledning.*s3"],
-    "calc_supply_s3": [r"(?<![0-9])43007(?![0-9])", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
+    "calc_supply_s3": [r"(?<![0-9])43007(?![0-9])", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
     "supply_temp_s4": [r"(?<![0-9])40005(?![0-9])", r"supply.*temp.*s4", r"framledning.*s4"],
-    "calc_supply_s4": [r"(?<![0-9])43006(?![0-9])", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
+    "calc_supply_s4": [r"(?<![0-9])43006(?![0-9])", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
     "brine_in": [r"(?<![0-9])40015(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
     "brine_out": [r"(?<![0-9])40016(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
     "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
-    "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"avluft"],
+    "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
     "evaporator_temp": [r"(?<![0-9])40020(?![0-9])", r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
-    "hotwater_top": [r"(?<![0-9])40013(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"varmvatten.*topp"],
-    "hotwater_charging": [r"(?<![0-9])40014(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"varmvatten.*ladd"],
-    "hw_stop_eco": [r"47049", r"stop.*temp.*eco", r"stopptemp.*ekonomi"],
-    "hw_stop_normal": [r"47048", r"stop.*temp.*norm", r"stopptemp.*normal"],
-    "hw_stop_lux": [r"47047", r"stop.*temp.*lux", r"stopptemp.*lyx"],
+    "hotwater_top": [r"(?<![0-9])40013(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])40014(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "hw_stop_eco": [r"^(number|sensor)\..*(47049|stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
+    "hw_stop_normal": [r"^(number|sensor)\..*(47048|stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(47047|stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
     "degree_minutes": [r"^sensor\..*(43005|40940|degree.*minute|gradminut)"],
     "compressor_freq": [r"(?<![0-9])(43136|41778)(?![0-9])", r"compressor.*freq", r"kompressor.*frekvens"],
     "compressor_state": [r"(?<![0-9])43427(?![0-9])", r"compressor.*state", r"compressor.*status", r"kompressor.*status"],
@@ -80,7 +80,7 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "weather_entity": [r"^weather\..*(smhi|home|hem|forecast|met)"],
     "co2_sensor": [r"^sensor\..*(co2|carbon_dioxide|koldioxid)"],
     "humidity_sensor": [r"^sensor\..*(badrum.*humidity|bathroom.*humidity|shower.*humidity|luftfuktighet)"],
-    "allow_heating_switch": [r"^(switch|select)\..*(47372|47370|allow.*heat|till.t.*v.rme|operational.*mode|driftl.ge)"],
+    "allow_heating_switch": [r"^(switch|select)\..*(47371|allow.*heating|till.t.*v.rme|47137|operational.*mode|driftl.ge)"],
     "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
@@ -569,7 +569,7 @@ class HomeAssistantClient:
                 ):
                     actions.append({"target": ent["fan_speed_mode"], "value": fan.get("target_speed", "normal")})
 
-            # 6. Summer mode allow_heating_switch (47372 / operational mode)
+            # 6. Summer mode allow_heating_switch (47371 / operational mode)
             allow_eid = ent.get("allow_heating_switch")
             if allow_eid:
                 allow_heat = bool(comb.get("allow_heating", True))
@@ -934,7 +934,7 @@ class HomeAssistantClient:
             ("number.nibe_degree_minutes_43005", "Gradminuter Skrivbar (43005)", "-145", "GM"),
             ("select.nibe_hot_water_demand_47041", "Varmvattenbehov (47041)", "normal", ""),
             ("switch.nibe_temporary_lux_48132", "Tillfällig Lyx (48132)", "off", ""),
-            ("switch.nibe_allow_heating_47372", "Tillåt värme / Sommarläge (47372)", "on", ""),
+            ("switch.nibe_allow_heating_47371", "Tillåt värme / Sommarläge (47371)", "on", ""),
             ("number.nibe_rmu40_s1_10060", "RMU-40 Rumsgivare S1 (10060)", "21.2", "°C"),
             ("select.nibe_fan_speed_47260", "Fläkthastighet (47260)", "normal", ""),
             ("sensor.vardagsrum_temperatur", "Vardagsrum Temperatur", "21.2", "°C"),

@@ -1033,7 +1033,7 @@ window.NIBEPILOT_HELP = {
     "quick_modes.summer_mode_enabled": {
       title: "Sommarläge (Endast Varmvatten)",
       what: "Stänger av all rumsuppvärmning så pumpen bara producerar varmvatten tills du slår av läget.",
-      on: "Värmeproduktion stoppas direkt (via reg. 47372 / GM-spärr) medan varmvatten fungerar som vanligt.",
+      on: "Värmeproduktion stoppas direkt (via reg. 47371 / GM-spärr) medan varmvatten fungerar som vanligt.",
       off: "Värmepumpen återgår till normal uppvärmning enligt värmekurva och aktiva moduler.",
       tip: "Tips: Perfekt under vår/höst när solen värmer huset dagtid."
     },
@@ -1260,7 +1260,7 @@ window.NIBEPILOT_HELP = {
     "quick_modes.summer_mode_enabled": {
       title: "Summer Mode (Hot Water Only)",
       what: "Stops all space heating so the pump produces hot water only until you turn it off.",
-      on: "Space heating stops right away (via register 47372 / DM cap) while hot water keeps running normally.",
+      on: "Space heating stops right away (via register 47371 / DM cap) while hot water keeps running normally.",
       off: "Heat pump resumes normal space heating following your curve and enabled modules.",
       tip: "Tip: Great in spring/autumn when daytime sun warms the house."
     },
