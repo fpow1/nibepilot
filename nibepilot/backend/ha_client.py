@@ -20,41 +20,50 @@ from backend.tz_util import set_default_timezone
 logger = logging.getLogger("nibepilot.ha")
 
 
-# Patterns for auto-discovering Nibe entities in Home Assistant (elupus/nibe, Modbus, myUplink)
+# Patterns for auto-discovering Nibe entities in Home Assistant (elupus/nibe, Modbus, NibePi, myUplink)
+# Note: (?<![a-z0-9])...(?![a-z0-9]) is used instead of \b so underscore-separated entity_ids like
+# sensor.nibe_bt1_outdoor still match bt1 without colliding with bt10/bt11/bt12.
 DISCOVERY_RULES: Dict[str, List[str]] = {
-    "outdoor_temp": [r"40004", r"30001", r"bt1\b", r"outdoor.*temp", r"utetemp"],
-    "heat_curve_s1": [r"47007", r"40026", r"heating.*curve", r"heat.*curve\b", r"v.rmekurva"],
-    "supply_temp_s1": [r"40008", r"bt2\b", r"bt25", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
-    "return_temp": [r"40012", r"bt3\b", r"return.*temp", r"returtemp"],
-    "calc_supply_s1": [r"43009", r"calculated.*supply", r"ber.*framledning"],
-    "supply_temp_s2": [r"40007", r"supply.*temp.*s2", r"framledning.*s2"],
-    "calc_supply_s2": [r"43008", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
-    "supply_temp_s3": [r"40006", r"supply.*temp.*s3", r"framledning.*s3"],
-    "calc_supply_s3": [r"43007", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
-    "supply_temp_s4": [r"40005", r"supply.*temp.*s4", r"framledning.*s4"],
-    "calc_supply_s4": [r"43006", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
-    "brine_in": [r"40015", r"bt10\b", r"brine.*in", r"k.ldb.rare.*in"],
-    "brine_out": [r"40016", r"40017", r"bt11\b", r"brine.*out", r"k.ldb.rare.*ut"],
-    "exhaust_temp": [r"40025", r"bt20\b", r"exhaust.*air", r"fr.nluft"],
-    "extract_temp": [r"40026", r"bt21\b", r"extract.*air", r"avluft"],
-    "evaporator_temp": [r"40020", r"bt16\b", r"evaporator", r"f.r.ngare"],
-    "hotwater_top": [r"40013", r"bt7\b", r"hot.*water.*top", r"varmvatten.*topp"],
-    "hotwater_charging": [r"40014", r"bt6\b", r"hot.*water.*charg", r"varmvatten.*ladd"],
+    "outdoor_temp": [
+        r"(?<![0-9])40004(?![0-9])",
+        r"(?<![0-9])30001(?![0-9])",
+        r"(?<![a-z0-9])bt1(?![a-z0-9])",
+        r"outdoor.*temp",
+        r"utetemp",
+        r"utomhus.*temp",
+    ],
+    "heat_curve_s1": [r"(?<![0-9])47007(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
+    "supply_temp_s1": [r"(?<![0-9])40008(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![0-9])40012(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "calc_supply_s1": [r"(?<![0-9])43009(?![0-9])", r"calculated.*supply", r"ber.*framledning"],
+    "supply_temp_s2": [r"(?<![0-9])40007(?![0-9])", r"supply.*temp.*s2", r"framledning.*s2"],
+    "calc_supply_s2": [r"(?<![0-9])43008(?![0-9])", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
+    "supply_temp_s3": [r"(?<![0-9])40006(?![0-9])", r"supply.*temp.*s3", r"framledning.*s3"],
+    "calc_supply_s3": [r"(?<![0-9])43007(?![0-9])", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
+    "supply_temp_s4": [r"(?<![0-9])40005(?![0-9])", r"supply.*temp.*s4", r"framledning.*s4"],
+    "calc_supply_s4": [r"(?<![0-9])43006(?![0-9])", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
+    "brine_in": [r"(?<![0-9])40015(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
+    "brine_out": [r"(?<![0-9])40016(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
+    "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"avluft"],
+    "evaporator_temp": [r"(?<![0-9])40020(?![0-9])", r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
+    "hotwater_top": [r"(?<![0-9])40013(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])40014(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"47049", r"stop.*temp.*eco", r"stopptemp.*ekonomi"],
     "hw_stop_normal": [r"47048", r"stop.*temp.*norm", r"stopptemp.*normal"],
     "hw_stop_lux": [r"47047", r"stop.*temp.*lux", r"stopptemp.*lyx"],
     "degree_minutes": [r"^sensor\..*(43005|40940|degree.*minute|gradminut)"],
-    "compressor_freq": [r"43136", r"41778", r"compressor.*freq", r"kompressor.*frekvens"],
-    "compressor_state": [r"43427", r"compressor.*state", r"compressor.*status", r"kompressor.*status"],
-    "supply_pump_speed": [r"43437", r"gp1\b", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
-    "brine_pump_speed": [r"43439", r"gp2\b", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
-    "heater_power": [r"43084", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
-    "priority_mode": [r"43086", r"prio", r"prioritet"],
+    "compressor_freq": [r"(?<![0-9])(43136|41778)(?![0-9])", r"compressor.*freq", r"kompressor.*frekvens"],
+    "compressor_state": [r"(?<![0-9])43427(?![0-9])", r"compressor.*state", r"compressor.*status", r"kompressor.*status"],
+    "supply_pump_speed": [r"(?<![0-9])43437(?![0-9])", r"(?<![a-z0-9])gp1(?![a-z0-9])", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
+    "brine_pump_speed": [r"(?<![0-9])43439(?![0-9])", r"(?<![a-z0-9])gp2(?![a-z0-9])", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
+    "heater_power": [r"(?<![0-9])43084(?![0-9])", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
+    "priority_mode": [r"(?<![0-9])43086(?![0-9])", r"prio", r"prioritet"],
     "curve_offset_s1": [r"^number\..*(47011|40030|offset.*s1|offset.*1|heat.*curve.*offset|kurv.*justering|f.rskjutning)"],
     "curve_offset_s2": [r"^number\..*(47010|offset.*s2|offset.*2|kurv.*justering.*2)"],
     "curve_offset_s3": [r"^number\..*(47009|offset.*s3|offset.*3|kurv.*justering.*3)"],
     "curve_offset_s4": [r"^number\..*(47008|offset.*s4|offset.*4|kurv.*justering.*4)"],
-    "heat_curve_write_s1": [r"^number\..*(47007|40026|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "heat_curve_write_s1": [r"^number\..*(47007|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
     "heat_curve_write_s2": [r"^number\..*(47006|heat.*curve.*s2|v.rmekurva.*2)"],
     "heat_curve_write_s3": [r"^number\..*(47005|heat.*curve.*s3|v.rmekurva.*3)"],
     "heat_curve_write_s4": [r"^number\..*(47004|heat.*curve.*s4|v.rmekurva.*4)"],
@@ -76,6 +85,40 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
     "rmu40_sensor_s4": [r"^number\..*(10360|rmu.*s4|rmu.*4.*temp)"],
+}
+
+# Read-only sensor keys that must only match Home Assistant `sensor.*` entities
+_SENSOR_ONLY_DISCOVERY_KEYS = {
+    "outdoor_temp",
+    "supply_temp_s1",
+    "return_temp",
+    "calc_supply_s1",
+    "supply_temp_s2",
+    "calc_supply_s2",
+    "supply_temp_s3",
+    "calc_supply_s3",
+    "supply_temp_s4",
+    "calc_supply_s4",
+    "brine_in",
+    "brine_out",
+    "exhaust_temp",
+    "extract_temp",
+    "evaporator_temp",
+    "hotwater_top",
+    "hotwater_charging",
+    "degree_minutes",
+    "compressor_freq",
+    "supply_pump_speed",
+    "brine_pump_speed",
+    "heater_power",
+    "priority_mode",
+}
+
+# Exclusion filters for specific keys to avoid false positives (e.g. average outdoor temp 40067)
+_DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
+    "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor", re.IGNORECASE),
+    "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])", re.IGNORECASE),
+    "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus", re.IGNORECASE),
 }
 
 
@@ -226,20 +269,29 @@ class HomeAssistantClient:
             return 2 if ("nibe" in txt or re.search(r"f1[12]\d\d|f[347]\d\d|s1[12]\d\d|vvm|smo", txt)) else 1
 
         ranked = sorted(entities, key=nibe_score, reverse=True)
+        used_sensor_eids: set[str] = set()
 
         for key, patterns in DISCOVERY_RULES.items():
+            sensor_only = key in _SENSOR_ONLY_DISCOVERY_KEYS
+            excl = _DISCOVERY_EXCLUDE.get(key)
             for pat in patterns:
                 regex = re.compile(pat, re.IGNORECASE)
-                found = next(
-                    (
-                        e["entity_id"]
-                        for e in ranked
-                        if regex.search(e["entity_id"]) or regex.search(str(e.get("friendly_name", "")))
-                    ),
-                    None,
-                )
+                found = None
+                for e in ranked:
+                    eid = e["entity_id"]
+                    if sensor_only:
+                        if not eid.startswith("sensor.") or eid in used_sensor_eids:
+                            continue
+                    fname = str(e.get("friendly_name", ""))
+                    if excl and (excl.search(eid) or excl.search(fname)):
+                        continue
+                    if regex.search(eid) or regex.search(fname):
+                        found = eid
+                        break
                 if found:
                     matched[key] = found
+                    if sensor_only:
+                        used_sensor_eids.add(found)
                     break
 
         if matched.get("exhaust_temp") or matched.get("extract_temp"):

@@ -1,6 +1,6 @@
 name: "NibePilot"
 description: "Smart styrning och visuell översikt för Nibe värmepumpar (Bergvärme, Frånluft & Luft/Vatten) – direkt via Home Assistant utan MQTT eller Node-RED."
-version: "1.0.0"
+version: "1.0.1"
 slug: "nibepilot"
 init: false
 arch:

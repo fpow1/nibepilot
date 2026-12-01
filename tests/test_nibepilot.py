@@ -653,6 +653,33 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run_ha_hardening())
 
+    def test_auto_discover_outdoor_and_brine_no_swap(self) -> None:
+        async def _run_disc() -> None:
+            ha = HomeAssistantClient()
+            fake_entities = [
+                # Tricky entities that previously caused collisions / wrong matches:
+                {"entity_id": "number.nibe_f1245_outdoor_temp_stop", "domain": "number", "friendly_name": "Stopptemperatur utomhus", "state": "17", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_f1245_bt1_average_40067", "domain": "sensor", "friendly_name": "Medelutetemperatur BT1 (40067)", "state": "2.1", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_f1245_bt12_condenser_out_40017", "domain": "sensor", "friendly_name": "Kondensor fram BT12 (40017)", "state": "38.4", "unit": "°C", "attributes": {}},
+                # Real F1245 sensors (Swedish + underscore-separated BT1/BT10/BT11, no register IDs on some):
+                {"entity_id": "sensor.nibe_f1245_utomhustemperatur_bt1", "domain": "sensor", "friendly_name": "Utomhustemperatur BT1", "state": "-3.2", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_f1245_bt10_koldbarare_in", "domain": "sensor", "friendly_name": "Köldbärare in BT10", "state": "3.8", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_f1245_bt11_koldbarare_ut", "domain": "sensor", "friendly_name": "Köldbärare ut BT11", "state": "0.5", "unit": "°C", "attributes": {}},
+            ]
+
+            async def fake_list():
+                return fake_entities
+
+            ha.list_entities = fake_list  # type: ignore[method-assign]
+            res = await ha.auto_discover()
+            m = res["matched_entities"]
+            self.assertEqual(m.get("outdoor_temp"), "sensor.nibe_f1245_utomhustemperatur_bt1")
+            self.assertEqual(m.get("brine_in"), "sensor.nibe_f1245_bt10_koldbarare_in")
+            self.assertEqual(m.get("brine_out"), "sensor.nibe_f1245_bt11_koldbarare_ut")
+            self.assertEqual(len({m["outdoor_temp"], m["brine_in"], m["brine_out"]}), 3)
+
+        asyncio.run(_run_disc())
+
 
 if __name__ == "__main__":
     unittest.main()
