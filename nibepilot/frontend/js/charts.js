@@ -1,0 +1,791 @@
+/* NibePilot Interactive HTML5 Canvas Charts (Heating Curve, 36h Schedule, 168h VV-AI & 24h History) */
+(function () {
+  "use strict";
+
+  const NP = (window.NibePilot = window.NibePilot || {});
+
+  function prepareCanvas(canvas) {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(300, rect.width);
+    const h = Math.max(200, rect.height);
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    return { ctx, w, h };
+  }
+
+  NP.drawCurvePreviewChart = function drawCurvePreviewChart() {
+    const { state, nibeSupplyAtOutdoor } = NP;
+    const canvas = document.getElementById("curvePreviewCanvas");
+    if (!canvas || canvas.offsetParent === null || !state.config) return;
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+
+    const ps = state.config.pump_settings || {};
+    const slope = Number(ps.heat_curve_s1 ?? 7);
+    const baseOff = Number(ps.base_offset_s1 ?? 0);
+    const activeOff = Number(
+      (state.evaluation && state.evaluation.combined && state.evaluation.combined.offset_s1) ?? baseOff
+    );
+    const stopHeatC = Number(ps.stop_heating_outdoor_c ?? 17);
+    const minSup = Number(ps.min_supply_s1_c ?? 20);
+    const maxSup = Number(ps.max_supply_s1_c ?? 55);
+
+    const pad = { l: 44, r: 22, t: 18, b: 30 };
+    const cw = w - pad.l - pad.r;
+    const ch = h - pad.t - pad.b;
+
+    const maxOut = 22;
+    const minOut = -25;
+    const minY = 15;
+    const maxY = 62;
+
+    const xForOut = (outC) => pad.l + ((maxOut - outC) / (maxOut - minOut)) * cw;
+    const yForSup = (supC) => pad.t + ((maxY - supC) / (maxY - minY)) * ch;
+
+    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
+    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+
+    const stopX = Math.max(pad.l, Math.min(w - pad.r, xForOut(stopHeatC)));
+    if (stopX > pad.l) {
+      ctx.fillStyle = "rgba(48, 209, 88, 0.11)";
+      ctx.fillRect(pad.l, pad.t, stopX - pad.l, ch);
+      ctx.strokeStyle = "#30d158";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(stopX, pad.t);
+      ctx.lineTo(stopX, pad.t + ch);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.strokeStyle = gridCol;
+    ctx.lineWidth = 1;
+    [20, 30, 40, 50, 60].forEach((sv) => {
+      const y = yForSup(sv);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      ctx.fillText(`${sv}°`, 8, y + 4);
+    });
+
+    [20, 10, 0, -10, -20].forEach((ov) => {
+      const x = xForOut(ov);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.t);
+      ctx.lineTo(x, pad.t + ch);
+      ctx.stroke();
+      ctx.fillStyle = muted;
+      ctx.fillText(`${ov > 0 ? "+" : ""}${ov}°C`, x - 14, h - 8);
+    });
+
+    if (Math.abs(activeOff - baseOff) >= 0.1) {
+      ctx.strokeStyle = "#ff9f0a";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (let outC = maxOut; outC >= minOut; outC -= 1) {
+        const sup = outC >= stopHeatC ? minSup : nibeSupplyAtOutdoor(outC, slope, activeOff, minSup, maxSup);
+        const x = xForOut(outC);
+        const y = yForSup(sup);
+        if (outC === maxOut) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.strokeStyle = "#0a84ff";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let outC = maxOut; outC >= minOut; outC -= 1) {
+      const sup = outC >= stopHeatC ? minSup : nibeSupplyAtOutdoor(outC, slope, baseOff, minSup, maxSup);
+      const x = xForOut(outC);
+      const y = yForSup(sup);
+      if (outC === maxOut) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    const outNow = state.telemetry && state.telemetry.outdoor_temp;
+    if (outNow !== null && outNow !== undefined) {
+      const supNow =
+        Number(outNow) >= stopHeatC
+          ? minSup
+          : nibeSupplyAtOutdoor(Number(outNow), slope, activeOff, minSup, maxSup);
+      const px = xForOut(Number(outNow));
+      const py = yForSup(supNow);
+      ctx.fillStyle = "rgba(10, 132, 255, 0.25)";
+      ctx.beginPath();
+      ctx.arc(px, py, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#0a84ff";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    const tip = document.getElementById("curvePreviewTooltip");
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > w - pad.r) {
+        tip.style.display = "none";
+        return;
+      }
+      const outC = maxOut - ((mx - pad.l) / cw) * (maxOut - minOut);
+      const stopped = outC >= stopHeatC;
+      const baseSup = stopped ? minSup : nibeSupplyAtOutdoor(outC, slope, baseOff, minSup, maxSup);
+      const actSup = stopped ? minSup : nibeSupplyAtOutdoor(outC, slope, activeOff, minSup, maxSup);
+      const isEn = state.lang === "en";
+      tip.innerHTML =
+        `<strong>${isEn ? "Outdoor" : "Utetemp"}: ${outC >= 0 ? "+" : ""}${outC.toFixed(1)} °C</strong><br/>` +
+        (stopped
+          ? `🌿 <strong>${isEn ? "Heating OFF" : "Värme avstängd"}</strong> (≥ ${stopHeatC}°C)`
+          : `🔵 ${isEn ? "Base supply" : "Grundframledning"}: <strong>${baseSup.toFixed(1)} °C</strong> (${slope}, ${baseOff >= 0 ? "+" : ""}${baseOff})<br/>` +
+            `🟠 ${isEn ? "Active supply" : "Aktiv framledning"}: <strong>${actSup.toFixed(1)} °C</strong>`);
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(w - 235, mx + 12)}px`;
+      tip.style.top = "16px";
+    };
+    canvas.onmouseleave = () => {
+      tip.style.display = "none";
+    };
+  };
+
+  NP.drawScheduleChart = function drawScheduleChart() {
+    const { state, fmt, hwModeName, escapeHtml } = NP;
+    const canvas = document.getElementById("scheduleCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const sched = (state.evaluation && state.evaluation.schedule) || [];
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+    if (!sched.length) return;
+
+    const pad = { l: 48, r: 54, t: 20, b: 30 };
+    const cw = w - pad.l - pad.r;
+    const ch = h - pad.t - pad.b;
+
+    const prices = sched.map((s) => Number(s.price || 0));
+    const maxP = Math.max(1.2, ...prices) * 1.15;
+    const offsets = sched.map((s) => Number(s.planned_offset_s1 || 0));
+    const hwCodes = sched.map((s) => Number(s.hw_mode_code ?? 0));
+    const temps = sched.map((s) =>
+      s.outdoor_forecast !== null && s.outdoor_forecast !== undefined ? Number(s.outdoor_forecast) : 0
+    );
+    const minY2 = Math.min(-4, ...offsets, ...temps) - 1;
+    const maxY2 = Math.max(4, ...offsets, ...hwCodes, ...temps) + 1;
+
+    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
+    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+
+    ctx.strokeStyle = gridCol;
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ch * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+
+      const pVal = maxP * (1 - i / 4);
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      ctx.fillText(`${pVal.toFixed(2)} kr`, 4, y + 4);
+
+      const tVal = maxY2 - ((maxY2 - minY2) * i) / 4;
+      ctx.fillText(`${tVal >= 0 ? "+" : ""}${tVal.toFixed(0)}`, w - pad.r + 6, y + 4);
+    }
+
+    const barW = Math.max(2, cw / sched.length - 1.2);
+    sched.forEach((s, idx) => {
+      const x = pad.l + (idx / sched.length) * cw;
+      const barH = (Number(s.price || 0) / maxP) * ch;
+      const y = pad.t + ch - barH;
+      ctx.fillStyle =
+        s.price_level === "cheap"
+          ? "rgba(48, 209, 88, 0.45)"
+          : s.price_level === "expensive"
+          ? "rgba(255, 69, 58, 0.48)"
+          : "rgba(10, 132, 255, 0.25)";
+      ctx.fillRect(x, y, barW, barH);
+
+      if (idx % Math.max(1, Math.floor(sched.length / 8)) === 0) {
+        const lbl = new Date(s.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        ctx.fillStyle = muted;
+        ctx.fillText(lbl, x, h - 8);
+      }
+    });
+
+    const yFor2 = (v) => pad.t + ((maxY2 - v) / (maxY2 - minY2)) * ch;
+
+    ctx.strokeStyle = "#bf5af2";
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    sched.forEach((s, idx) => {
+      const x = pad.l + ((idx + 0.5) / sched.length) * cw;
+      const y = yFor2(Number(s.outdoor_forecast || 0));
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = "#ffd60a";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    sched.forEach((s, idx) => {
+      const x = pad.l + (idx / sched.length) * cw;
+      const xNext = pad.l + ((idx + 1) / sched.length) * cw;
+      const y = yFor2(Number(s.hw_mode_code ?? 0));
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+      ctx.lineTo(xNext, y);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = "#ff9f0a";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    sched.forEach((s, idx) => {
+      const x = pad.l + (idx / sched.length) * cw;
+      const xNext = pad.l + ((idx + 1) / sched.length) * cw;
+      const y = yFor2(Number(s.planned_offset_s1 || 0));
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+      ctx.lineTo(xNext, y);
+    });
+    ctx.stroke();
+
+    const tip = document.getElementById("scheduleTooltip");
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > w - pad.r) {
+        tip.style.display = "none";
+        return;
+      }
+      const idx = Math.min(sched.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * sched.length)));
+      const item = sched[idx];
+      const tm = new Date(item.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const hwText = `${hwModeName(item.hw_mode_code)}${item.hw_target_temp > 0 ? ` (${fmt(item.hw_target_temp, 0)}°C)` : ""}`;
+      tip.innerHTML =
+        `<strong>${escapeHtml(tm)}</strong> (${escapeHtml(item.heat_price_level || "NORMAL")})<br/>` +
+        `⚡ ${fmt(item.price, 2)} kr/kWh<br/>` +
+        `🔥 Kurva S1: ${item.planned_offset_s1 >= 0 ? "+" : ""}${fmt(item.planned_offset_s1, 1)} K<br/>` +
+        `🚿 VV: <strong>${escapeHtml(hwText)}</strong><br/>` +
+        `🌡 Ute: ${fmt(item.outdoor_forecast, 1)} °C`;
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
+      tip.style.top = "20px";
+    };
+    canvas.onmouseleave = () => {
+      tip.style.display = "none";
+    };
+  };
+
+  NP.drawVvAiChart = function drawVvAiChart() {
+    const { state, fmt, hwModeName, escapeHtml } = NP;
+    const canvas = document.getElementById("vvAiCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const vvai = (state.evaluation && state.evaluation.vv_ai) || {};
+    const wk = vvai.weekly_chart || [];
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+    if (!wk.length) return;
+
+    const vis = state.vvAiSeries || {
+      cheap_selected: true,
+      plan_temp_c: true,
+      profile_drop_c: true,
+      mode: true,
+      rel_price: true,
+    };
+
+    const pad = { l: 46, r: 46, t: 20, b: 30 };
+    const cw = w - pad.l - pad.r;
+    const ch = h - pad.t - pad.b;
+    const maxTemp = 65.0;
+    const maxDrop = Math.max(8.0, ...wk.map((x) => Number(x.profile_drop_c || 0))) * 1.15;
+
+    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
+    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+
+    ctx.strokeStyle = gridCol;
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ch * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+
+      const tv = maxTemp * (1 - i / 4);
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      ctx.fillText(`${tv.toFixed(0)}°C`, 6, y + 4);
+
+      const dv = maxDrop * (1 - i / 4);
+      ctx.fillText(`-${dv.toFixed(1)}°`, w - pad.r + 5, y + 4);
+    }
+
+    const dayNames =
+      state.lang === "en"
+        ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        : ["Mån", "Tis", "Ons", "Tor", "Fre", "Lör", "Sön"];
+
+    const slotW = cw / 168;
+
+    for (let d = 0; d < 7; d++) {
+      const x = pad.l + d * 24 * slotW;
+      ctx.strokeStyle = gridCol;
+      ctx.beginPath();
+      ctx.moveTo(x, pad.t);
+      ctx.lineTo(x, pad.t + ch);
+      ctx.stroke();
+      ctx.fillStyle = muted;
+      ctx.fillText(dayNames[d], x + 8 * slotW, h - 8);
+    }
+
+    // Layers 1 & 2: Planned target bars (amber) + Cheapest selected slots (green)
+    wk.forEach((pt, i) => {
+      const x = pad.l + i * slotW;
+      if (pt.plan_temp_c > 0) {
+        if (pt.cheap_selected && vis.cheap_selected) {
+          const bh = (pt.plan_temp_c / maxTemp) * ch;
+          ctx.fillStyle = "rgba(48, 209, 88, 0.65)";
+          ctx.fillRect(x, pad.t + ch - bh, Math.max(1.5, slotW - 0.5), bh);
+        } else if (!pt.cheap_selected && vis.plan_temp_c) {
+          const bh = (pt.plan_temp_c / maxTemp) * ch;
+          ctx.fillStyle = "rgba(255, 159, 10, 0.30)";
+          ctx.fillRect(x, pad.t + ch - bh, Math.max(1.5, slotW - 0.5), bh);
+        }
+      }
+    });
+
+    // Layer 5: Relative weekly electricity price (dashed cyan curve, 0..1 scaled)
+    if (vis.rel_price) {
+      ctx.strokeStyle = "#64d2ff";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      let startedPrice = false;
+      wk.forEach((pt, i) => {
+        if (pt.rel_price === null || pt.rel_price === undefined) return;
+        const x = pad.l + (i + 0.5) * slotW;
+        const y = pad.t + ch - Math.max(0, Math.min(1, Number(pt.rel_price))) * (ch * 0.85);
+        if (!startedPrice) {
+          ctx.moveTo(x, y);
+          startedPrice = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Layer 4: VV-läge (0-3 stepped purple line)
+    if (vis.mode) {
+      ctx.strokeStyle = "#bf5af2";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      wk.forEach((pt, i) => {
+        const x = pad.l + i * slotW;
+        const xNext = pad.l + (i + 1) * slotW;
+        const mVal = Math.max(0, Math.min(3, Number(pt.mode || 0)));
+        const y = pad.t + ch - (mVal / 3.0) * (ch * 0.68);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+        ctx.lineTo(xNext, y);
+      });
+      ctx.stroke();
+    }
+
+    // Layer 3: Learned BT6 usage profile (smooth blue curve)
+    if (vis.profile_drop_c) {
+      ctx.strokeStyle = "#0a84ff";
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      wk.forEach((pt, i) => {
+        const x = pad.l + (i + 0.5) * slotW;
+        const y = pad.t + ch - (Number(pt.profile_drop_c || 0) / maxDrop) * ch;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    const curHow = Number(vvai.current_hour_of_week ?? 0);
+    const nowX = pad.l + (curHow + 0.5) * slotW;
+    ctx.strokeStyle = "#ff453a";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(nowX, pad.t);
+    ctx.lineTo(nowX, pad.t + ch);
+    ctx.stroke();
+
+    const tip = document.getElementById("vvAiTooltip");
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > w - pad.r) {
+        tip.style.display = "none";
+        return;
+      }
+      const idx = Math.min(167, Math.max(0, Math.floor(((mx - pad.l) / cw) * 168)));
+      const pt = wk[idx];
+      const dName = dayNames[Math.floor(idx / 24)];
+      const hr = String(idx % 24).padStart(2, "0") + ":00";
+      const relStr = pt.rel_price !== null && pt.rel_price !== undefined ? ` (${Math.round(pt.rel_price * 100)}%)` : "";
+      tip.innerHTML =
+        `<strong>${escapeHtml(dName)} ${hr}</strong><br/>` +
+        `🚿 BT6: -${fmt(pt.profile_drop_c, 1)} °C<br/>` +
+        `🎯 VV-AI: <strong>${escapeHtml(hwModeName(pt.mode))}</strong>${pt.plan_temp_c > 0 ? ` (${fmt(pt.plan_temp_c, 0)}°C)` : ""}<br/>` +
+        (pt.cheap_selected ? `✅ <strong>${state.lang === "en" ? "Cheapest charge slot" : "Vald billigaste laddtimme"}</strong><br/>` : "") +
+        (pt.price !== null ? `⚡ ${fmt(pt.price, 2)} kr/kWh${escapeHtml(relStr)}` : "");
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(w - 235, mx + 12)}px`;
+      tip.style.top = "20px";
+    };
+    canvas.onmouseleave = () => {
+      tip.style.display = "none";
+    };
+  };
+
+  NP.drawHistoryChart = function drawHistoryChart() {
+    const { state, fmt, escapeHtml } = NP;
+    const canvas = document.getElementById("historyCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const hist = state.history || [];
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+    if (hist.length < 2) return;
+
+    const vis = state.historySeries || {
+      supply_temp_s1: true,
+      calc_supply_s1: true,
+      return_temp: true,
+      degree_minutes: true,
+      outdoor_temp: false,
+      offset_s1: false,
+    };
+
+    const pad = { l: 46, r: 48, t: 20, b: 30 };
+    const cw = w - pad.l - pad.r;
+    const ch = h - pad.t - pad.b;
+
+    const temps = [];
+    hist.forEach((p) => {
+      if (vis.supply_temp_s1 && p.supply_temp_s1 !== null && p.supply_temp_s1 !== undefined) temps.push(Number(p.supply_temp_s1));
+      if (vis.calc_supply_s1 && p.calc_supply_s1 !== null && p.calc_supply_s1 !== undefined) temps.push(Number(p.calc_supply_s1));
+      if (vis.return_temp && p.return_temp !== null && p.return_temp !== undefined) temps.push(Number(p.return_temp));
+      if (vis.outdoor_temp && p.outdoor_temp !== null && p.outdoor_temp !== undefined) temps.push(Number(p.outdoor_temp));
+    });
+    const minT = temps.length ? Math.floor(Math.min(...temps) - 2) : -5;
+    const maxT = temps.length ? Math.ceil(Math.max(...temps) + 3) : 50;
+
+    const dms = hist.map((p) => Number(p.degree_minutes || 0));
+    const minDm = Math.min(-450, ...dms) - 30;
+    const maxDm = Math.max(50, ...dms) + 20;
+
+    const offs = hist.map((p) => Number(p.offset_s1 || 0));
+    const minOff = Math.min(-4, ...offs) - 0.5;
+    const maxOff = Math.max(4, ...offs) + 0.5;
+
+    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
+    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+
+    ctx.strokeStyle = gridCol;
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ch * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      const tv = maxT - ((maxT - minT) * i) / 4;
+      ctx.fillText(`${tv.toFixed(0)}°`, 8, y + 4);
+
+      if (vis.degree_minutes || !vis.offset_s1) {
+        const dv = maxDm - ((maxDm - minDm) * i) / 4;
+        ctx.fillText(`${dv.toFixed(0)}`, w - pad.r + 6, y + 4);
+      } else {
+        const ov = maxOff - ((maxOff - minOff) * i) / 4;
+        ctx.fillText(`${ov >= 0 ? "+" : ""}${ov.toFixed(1)}K`, w - pad.r + 4, y + 4);
+      }
+    }
+
+    const drawSeries = (key, color, minV, maxV, width = 2, dashed = false) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dashed ? [5, 4] : []);
+      ctx.beginPath();
+      let started = false;
+      hist.forEach((p, idx) => {
+        if (p[key] === null || p[key] === undefined) return;
+        const x = pad.l + (idx / (hist.length - 1)) * cw;
+        const y = pad.t + ((maxV - Number(p[key])) / Math.max(1e-6, maxV - minV)) * ch;
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+
+    if (vis.degree_minutes) drawSeries("degree_minutes", "rgba(191, 90, 242, 0.8)", minDm, maxDm, 1.8, false);
+    if (vis.offset_s1) drawSeries("offset_s1", "#ffd60a", minOff, maxOff, 2.0, false);
+    if (vis.outdoor_temp) drawSeries("outdoor_temp", "#64d2ff", minT, maxT, 1.8, true);
+    if (vis.return_temp) drawSeries("return_temp", "#0a84ff", minT, maxT, 2.0, false);
+    if (vis.calc_supply_s1) drawSeries("calc_supply_s1", "#ff9f0a", minT, maxT, 2.2, false);
+    if (vis.supply_temp_s1) drawSeries("supply_temp_s1", "#30d158", minT, maxT, 2.5, false);
+
+    const multiDay = Number(state.historyHours || 24) > 24;
+    hist.forEach((p, idx) => {
+      if (idx % Math.max(1, Math.floor(hist.length / 7)) === 0) {
+        const x = pad.l + (idx / (hist.length - 1)) * cw;
+        const dObj = new Date(p.ts * 1000);
+        const lbl = multiDay
+          ? dObj.toLocaleDateString(state.lang === "en" ? "en-GB" : "sv-SE", { weekday: "short" }) +
+            " " +
+            dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        ctx.fillStyle = muted;
+        ctx.fillText(lbl, x - (multiDay ? 22 : 14), h - 8);
+      }
+    });
+
+    const tip = document.getElementById("historyTooltip");
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > w - pad.r) {
+        tip.style.display = "none";
+        return;
+      }
+      const idx = Math.min(hist.length - 1, Math.max(0, Math.round(((mx - pad.l) / cw) * (hist.length - 1))));
+      const p = hist[idx];
+      const tm = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined ? `${Number(p.offset_s1) >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K` : "—";
+      tip.innerHTML =
+        `<strong>${escapeHtml(tm)}</strong><br/>` +
+        `🟢 Fram: ${fmt(p.supply_temp_s1, 1)} °C • 🟠 Börv: ${fmt(p.calc_supply_s1, 1)} °C<br/>` +
+        `🔵 Retur: ${fmt(p.return_temp, 1)} °C • ❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C<br/>` +
+        `🟣 GM: ${fmt(p.degree_minutes, 0)} • 🟡 Kurva: ${escapeHtml(offStr)}`;
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
+      tip.style.top = "20px";
+    };
+    canvas.onmouseleave = () => {
+      tip.style.display = "none";
+    };
+  };
+
+  NP.drawIndoorChart = function drawIndoorChart() {
+    const { state, fmt, escapeHtml } = NP;
+    const canvas = document.getElementById("indoorChartCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const hist = state.history || [];
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+    if (hist.length < 2) return;
+
+    const target = Number((state.evaluation && state.evaluation.indoor && state.evaluation.indoor.target_s1) ?? (state.config && state.config.indoor && state.config.indoor.target_s1) ?? 21.0);
+    const pad = { l: 44, r: 44, t: 20, b: 30 };
+    const cw = w - pad.l - pad.r;
+    const ch = h - pad.t - pad.b;
+
+    const temps = hist.flatMap((p) => {
+      const arr = [];
+      if (p.indoor_temp_s1 !== null && p.indoor_temp_s1 !== undefined) arr.push(Number(p.indoor_temp_s1));
+      if (p.outdoor_temp !== null && p.outdoor_temp !== undefined) arr.push(Number(p.outdoor_temp));
+      return arr;
+    });
+    temps.push(target);
+    const minT = Math.floor(Math.min(...temps) - 2);
+    const maxT = Math.ceil(Math.max(...temps) + 2);
+    const offs = hist.map((p) => Number(p.offset_s1 || 0));
+    const minOff = Math.min(-4, ...offs) - 0.5;
+    const maxOff = Math.max(4, ...offs) + 0.5;
+
+    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
+    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+
+    ctx.strokeStyle = gridCol;
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ch * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      const tv = maxT - ((maxT - minT) * i) / 4;
+      ctx.fillText(`${tv.toFixed(0)}°`, 8, y + 4);
+      const ov = maxOff - ((maxOff - minOff) * i) / 4;
+      ctx.fillText(`${ov >= 0 ? "+" : ""}${ov.toFixed(1)}K`, w - pad.r + 4, y + 4);
+    }
+
+    const drawLine = (fn, color, width = 2, dashed = false) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dashed ? [5, 4] : []);
+      ctx.beginPath();
+      let started = false;
+      hist.forEach((p, idx) => {
+        const yVal = fn(p);
+        if (yVal === null || yVal === undefined) return;
+        const x = pad.l + (idx / (hist.length - 1)) * cw;
+        if (!started) { ctx.moveTo(x, yVal); started = true; } else ctx.lineTo(x, yVal);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+
+    const yT = (v) => pad.t + ((maxT - v) / Math.max(1e-6, maxT - minT)) * ch;
+    const yO = (v) => pad.t + ((maxOff - v) / Math.max(1e-6, maxOff - minOff)) * ch;
+
+    drawLine((p) => (p.outdoor_temp !== null && p.outdoor_temp !== undefined ? yT(Number(p.outdoor_temp)) : null), "#64d2ff", 1.7, true);
+    drawLine((p) => yO(Number(p.offset_s1 || 0)), "#bf5af2", 2.0, false);
+    drawLine(() => yT(target), "#ff9f0a", 1.8, true);
+    drawLine((p) => (p.indoor_temp_s1 !== null && p.indoor_temp_s1 !== undefined ? yT(Number(p.indoor_temp_s1)) : null), "#30d158", 2.6, false);
+
+    hist.forEach((p, idx) => {
+      if (idx % Math.max(1, Math.floor(hist.length / 6)) === 0) {
+        const x = pad.l + (idx / (hist.length - 1)) * cw;
+        const lbl = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        ctx.fillStyle = muted;
+        ctx.fillText(lbl, x - 14, h - 8);
+      }
+    });
+
+    const tip = document.getElementById("indoorChartTooltip");
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > w - pad.r) { tip.style.display = "none"; return; }
+      const idx = Math.min(hist.length - 1, Math.max(0, Math.round(((mx - pad.l) / cw) * (hist.length - 1))));
+      const p = hist[idx];
+      const tm = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      tip.innerHTML =
+        `<strong>${escapeHtml(tm)}</strong><br/>` +
+        `🟢 Inne: ${fmt(p.indoor_temp_s1, 1)} °C (Mål ${fmt(target, 1)} °C)<br/>` +
+        `🟣 Kurva: ${p.offset_s1 >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K • ❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C`;
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(w - 220, mx + 12)}px`;
+      tip.style.top = "18px";
+    };
+    canvas.onmouseleave = () => { tip.style.display = "none"; };
+  };
+
+  NP.drawWeatherChart = function drawWeatherChart() {
+    const { state, fmt, escapeHtml } = NP;
+    const canvas = document.getElementById("weatherChartCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const sched = (state.evaluation && state.evaluation.schedule) || [];
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+    if (!sched.length) return;
+
+    const pad = { l: 44, r: 44, t: 20, b: 30 };
+    const cw = w - pad.l - pad.r;
+    const ch = h - pad.t - pad.b;
+
+    const temps = sched.map((s) => Number(s.outdoor_forecast ?? 0));
+    const winds = sched.map((s) => Number(s.wind_ms ?? 0));
+    const offs = sched.map((s) => Number(s.weather_offset ?? 0));
+    const minT = Math.min(-10, ...temps) - 2;
+    const maxT = Math.max(15, ...temps, ...winds) + 2;
+    const minO = Math.min(-3.5, ...offs) - 0.5;
+    const maxO = Math.max(3.5, ...offs) + 0.5;
+
+    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
+    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+
+    ctx.strokeStyle = gridCol;
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ch * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      const tv = maxT - ((maxT - minT) * i) / 4;
+      ctx.fillText(`${tv.toFixed(0)}°`, 8, y + 4);
+      const ov = maxO - ((maxO - minO) * i) / 4;
+      ctx.fillText(`${ov >= 0 ? "+" : ""}${ov.toFixed(1)}K`, w - pad.r + 4, y + 4);
+    }
+
+    const barW = Math.max(2, cw / sched.length - 1.5);
+    sched.forEach((s, idx) => {
+      const x = pad.l + (idx / sched.length) * cw;
+      const windH = (Math.max(0, Number(s.wind_ms || 0)) / Math.max(18, maxT)) * (ch * 0.55);
+      ctx.fillStyle = "rgba(10, 132, 255, 0.25)";
+      ctx.fillRect(x, pad.t + ch - windH, barW, windH);
+      if (idx % Math.max(1, Math.floor(sched.length / 7)) === 0) {
+        const lbl = new Date(s.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        ctx.fillStyle = muted;
+        ctx.fillText(lbl, x, h - 8);
+      }
+    });
+
+    const yT = (v) => pad.t + ((maxT - v) / Math.max(1e-6, maxT - minT)) * ch;
+    const yO = (v) => pad.t + ((maxO - v) / Math.max(1e-6, maxO - minO)) * ch;
+
+    ctx.strokeStyle = "#ff9f0a";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    sched.forEach((s, idx) => {
+      const x = pad.l + (idx / sched.length) * cw;
+      const xNext = pad.l + ((idx + 1) / sched.length) * cw;
+      const y = yO(Number(s.weather_offset ?? 0));
+      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      ctx.lineTo(xNext, y);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = "#64d2ff";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    sched.forEach((s, idx) => {
+      const x = pad.l + ((idx + 0.5) / sched.length) * cw;
+      const y = yT(Number(s.outdoor_forecast ?? 0));
+      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    const tip = document.getElementById("weatherChartTooltip");
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > w - pad.r) { tip.style.display = "none"; return; }
+      const idx = Math.min(sched.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * sched.length)));
+      const it = sched[idx];
+      const tm = new Date(it.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      tip.innerHTML =
+        `<strong>${escapeHtml(tm)}</strong><br/>` +
+        `❄️ Ute: ${fmt(it.outdoor_forecast, 1)} °C • 💨 Vind: ${fmt(it.wind_ms, 1)} m/s<br/>` +
+        `☀️ Sol: ${fmt(it.solar_wm2, 0)} W/m² • 🟠 Väder: ${it.weather_offset >= 0 ? "+" : ""}${fmt(it.weather_offset, 1)} K`;
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
+      tip.style.top = "18px";
+    };
+    canvas.onmouseleave = () => { tip.style.display = "none"; };
+  };
+})();

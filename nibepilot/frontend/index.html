@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="sv" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NibePilot</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+  <div class="app-shell">
+    <!-- Left Apple macOS/iPadOS Frosted Sidebar Navigation -->
+    <aside class="sidebar" id="appSidebar">
+      <div class="sidebar-brand">
+        <div class="brand-logo">NP</div>
+        <div style="min-width: 0;">
+          <div class="brand-title" id="headerModelTitle">NibePilot</div>
+          <div class="brand-sub" id="headerConnSubtitle">...</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="navTabs">
+        <div class="sidebar-group-label" data-i18n="nav_grp_live">Övervakning</div>
+        <button class="nav-tab active" data-tab="overview">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span class="nav-label" data-i18n="tab_overview">Översikt</span>
+        </button>
+
+        <div class="sidebar-group-label" data-i18n="nav_grp_control">Styrning & Reglering</div>
+        <button class="nav-tab" data-tab="curve">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20c4-8 8-12 18-16"/><circle cx="13" cy="10" r="2"/></svg>
+          <span class="nav-label" data-i18n="tab_curve">Värmekurva & Läge</span>
+          <span class="tab-dot" id="tabDotCurve"></span>
+        </button>
+        <button class="nav-tab" data-tab="indoor">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12l9-9 9 9"/><path d="M9 21V9h6v12"/></svg>
+          <span class="nav-label" data-i18n="tab_indoor">Inomhusreglering</span>
+          <span class="tab-dot" id="tabDotIndoor"></span>
+        </button>
+        <button class="nav-tab" data-tab="weather">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+          <span class="nav-label" data-i18n="tab_weather">Väderprognos</span>
+          <span class="tab-dot" id="tabDotWeather"></span>
+        </button>
+        <button class="nav-tab" data-tab="price">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span class="nav-label" data-i18n="tab_price">Elpris</span>
+          <span class="tab-dot" id="tabDotPrice"></span>
+        </button>
+        <button class="nav-tab" data-tab="hotwater">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+          <span class="nav-label" data-i18n="tab_hotwater">Varmvatten</span>
+          <span class="tab-dot" id="tabDotHotwater"></span>
+        </button>
+        <button class="nav-tab" data-tab="fan" id="navTabFan">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+          <span class="nav-label" data-i18n="tab_fan">Ventilation</span>
+          <span class="tab-dot" id="tabDotFan"></span>
+        </button>
+
+        <div class="sidebar-group-label" data-i18n="nav_grp_system">System & Logg</div>
+        <button class="nav-tab" data-tab="entities">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="nav-label" data-i18n="tab_entities">System & Entiteter</span>
+        </button>
+        <button class="nav-tab" data-tab="diagnostics">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span class="nav-label" data-i18n="tab_diagnostics">Diagnostik & Logg</span>
+        </button>
+      </nav>
+    </aside>
+
+    <!-- Right Main Workspace -->
+    <div class="main-shell">
+      <header class="topbar-slim">
+        <div class="topbar-slim-left">
+          <button type="button" class="hamburger-btn" id="btnSidebarToggle" aria-label="Menu">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <h1 class="active-page-title" id="activePageTitle" data-i18n="tab_overview">Översikt</h1>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="mode-pills" id="modePills">
+            <button class="mode-pill" data-mode="simulation" data-i18n="mode_simulation">Simuleringsläge</button>
+            <button class="mode-pill" data-mode="active" data-i18n="mode_active">Skarp drift</button>
+            <button class="mode-pill" data-mode="paused" data-i18n="mode_paused">Pausad</button>
+          </div>
+          <button class="icon-btn" id="btnRefresh" data-i18n="btn_refresh">Uppdatera nu</button>
+          <button class="icon-btn" id="btnLangToggle">SV / EN</button>
+          <button class="icon-btn" id="btnThemeToggle" title="Theme">☀ / ☾</button>
+        </div>
+      </header>
+
+      <main class="container">
+    <!-- Live Status Pill Bar -->
+    <section class="decision-banner">
+      <div class="decision-summary" id="decisionSummaryText">Läser in pumpstatus...</div>
+      <div class="offset-formula" id="offsetFormulaBar"></div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 1: CALM, UNCLUTTERED OVERVIEW (Flow + KPIs + Active Summary + 24h) -->
+    <!-- ================================================================== -->
+    <section class="tab-pane active" id="pane-overview">
+      <!-- Row 1: Flow Schematic + Live Bento KPIs -->
+      <div class="grid-overview">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="card_schematic">Realtidsflöde i värmepumpen</h2>
+              <div class="card-subtitle" id="schematicSubtitle"></div>
+            </div>
+            <span class="chip" id="priorityBadge">--</span>
+          </div>
+          <div class="schematic-wrap" id="schematicContainer"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" data-i18n="card_kpis">Nyckelvärden & 24h drift</h2>
+            <button class="btn btn-warm" id="btnBoostHwQuick" data-i18n="btn_boost_hw_now">Extra Varmvatten nu</button>
+          </div>
+          <div class="kpi-grid" id="kpiGrid"></div>
+        </div>
+      </div>
+
+      <!-- Quick Modes Bar: Sommarläge, Bortaläge & Extra VV -->
+      <div class="quick-modes-bar" id="quickModesBarOverview"></div>
+
+      <!-- Row 2: Clickable Module Overview Strip -->
+      <div class="module-overview-strip" id="overviewModuleCards"></div>
+
+      <!-- Row 3: Interactive Värmeinformation Chart + 24h Runtime Distribution Bar -->
+      <div class="card" id="chartCard24h">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="card_history_chart">Värmeinformation & Drifthistorik</h2>
+            <div class="card-subtitle" id="history24hSummarySub"></div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <div class="segmented" id="historyHoursSegmented">
+              <button type="button" class="seg-btn" data-hours="12">12h</button>
+              <button type="button" class="seg-btn active" data-hours="24">24h</button>
+              <button type="button" class="seg-btn" data-hours="48">48h</button>
+              <button type="button" class="seg-btn" data-hours="168">7d</button>
+            </div>
+            <button class="help-badge" type="button" data-help-key="chart_history" title="?">?</button>
+          </div>
+        </div>
+        <div class="runtime-dist-wrap" id="runtimeDistBar"></div>
+        <div class="chart-caption" data-i18n="cap_history_chart"></div>
+        <div class="chart-legend" id="historySeriesToggles">
+          <button type="button" class="legend-toggle-pill" data-hseries="supply_temp_s1">
+            <span class="legend-line" style="background: #30d158;"></span>
+            <span data-i18n="leg_hist_supply">Framledning °C</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-hseries="calc_supply_s1">
+            <span class="legend-line" style="background: #ff9f0a;"></span>
+            <span data-i18n="leg_hist_calc_supply">Börvärde S1 °C</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-hseries="return_temp">
+            <span class="legend-line" style="background: #0a84ff;"></span>
+            <span data-i18n="leg_hist_return">Returledning °C</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-hseries="degree_minutes">
+            <span class="legend-line" style="background: #bf5af2;"></span>
+            <span data-i18n="leg_hist_dm">Gradminuter (höger)</span>
+          </button>
+          <button type="button" class="legend-toggle-pill is-off" data-hseries="outdoor_temp">
+            <span class="legend-line-dashed" style="border-top-color: #64d2ff;"></span>
+            <span data-i18n="leg_hist_outdoor">Utetemperatur °C</span>
+          </button>
+          <button type="button" class="legend-toggle-pill is-off" data-hseries="offset_s1">
+            <span class="legend-line" style="background: #ffd60a;"></span>
+            <span data-i18n="leg_hist_offset">Kurvjustering K</span>
+          </button>
+        </div>
+        <div class="chart-container">
+          <canvas id="historyCanvas"></canvas>
+          <div class="chart-tooltip" id="historyTooltip"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 2: HEATING CURVE, QUICK MODES (SUMMER/AWAY) & SAFETY GUARD     -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-curve">
+      <div class="page-intro">
+        <h2 class="page-intro-title" data-i18n="intro_curve_title">Värmekurva, Driftläge & Gränser</h2>
+        <p class="page-intro-sub" data-i18n="intro_curve_sub">Ställ in pumpens grundkurva och stoppgränser direkt, aktivera Sommar- eller Bortaläge med ett tryck och konfigurera elpatronvakten.</p>
+      </div>
+
+      <!-- Top Overview Card: Direct Tactile Dials + Live Heating Curve Chart -->
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="card_direct_curve">Grundkurva, Kurvavvikelse & Stopptemperaturer</h2>
+            <div class="card-subtitle" data-i18n="sub_direct_curve">Dessa 4 reglage ändras direkt utan att du behöver klicka Spara – grafen visar framledningstemperaturen vid olika utetemperaturer.</div>
+          </div>
+        </div>
+        <div class="grid-curve-control">
+          <div class="quick-controls-grid" id="directPumpControls"></div>
+          <div>
+            <div class="chart-legend" style="margin-bottom: 8px;">
+              <span class="legend-item"><span class="legend-line" style="background: #0a84ff;"></span><span data-i18n="leg_curve_base">Grundkurva (Framledning °C)</span></span>
+              <span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span><span data-i18n="leg_curve_active">Aktiv kurva inkl. smart styrning</span></span>
+              <span class="legend-item"><span class="legend-swatch" style="background: rgba(48,209,88,0.28);"></span><span data-i18n="leg_curve_stop">Sommarstopp (Värme AV)</span></span>
+            </div>
+            <div class="chart-container-compact">
+              <canvas id="curvePreviewCanvas"></canvas>
+              <div class="chart-tooltip" id="curvePreviewTooltip"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card" id="quickModesCard">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="sec_quick_modes_title">Sommarläge & Bortaläge</h2>
+              <div class="card-subtitle" data-i18n="sub_quick_modes_card">Snabblägen med ett klick för varmvattendrift eller sänkt komfort när du reser bort.</div>
+            </div>
+          </div>
+          <div id="quickModesPanel"></div>
+          <div id="formQuickModes" style="margin-top: 12px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="sec_safety_title">Totala Gränser & Smart Elpatronvakt</h2>
+              <div class="card-subtitle" data-i18n="sub_safety_card">Säkerhetstak för kurvjusteringen och skydd mot dyr elpatronstart.</div>
+            </div>
+            <span class="module-status-pill" id="badgeSafetyLive">--</span>
+          </div>
+          <div class="live-mini-strip" id="safetyLiveStrip"></div>
+          <div id="formSafety"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 3: DEDICATED INDOOR CONTROL + LIVE METRIC STRIP & INDOOR CHART -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-indoor">
+      <div class="page-intro">
+        <h2 class="page-intro-title" data-i18n="intro_indoor_title">Inomhusreglering</h2>
+        <p class="page-intro-sub" data-i18n="intro_indoor_sub">Kompenserar värmekurvan efter verklig inomhustemperatur och återställer gradminuter vid sol- eller kaminvärme.</p>
+      </div>
+
+      <div class="live-mini-strip" id="indoorLiveStrip"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="sec_indoor_title">Inomhusreglering & Gradminuter</h2>
+              <div class="card-subtitle" data-i18n="sub_indoor_card">Håller jämn innetemperatur och bromsar vid kamin- eller solvärme.</div>
+            </div>
+            <span class="module-status-pill" id="badgeIndoorLive">--</span>
+          </div>
+          <div id="formIndoor"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="card_indoor_chart">Inomhusgraf & Kurvpåverkan</h2>
+              <div class="card-subtitle" data-i18n="sub_indoor_chart">Innetemperatur mot måltemp, aktiv kurvjustering och utetemperatur.</div>
+            </div>
+          </div>
+          <div class="chart-legend" style="margin-bottom: 10px;">
+            <span class="legend-item"><span class="legend-line" style="background: #30d158;"></span><span data-i18n="leg_indoor_temp">Innetemp °C</span></span>
+            <span class="legend-item"><span class="legend-line-dashed" style="border-top-color: #ff9f0a;"></span><span data-i18n="leg_indoor_target">Måltemp °C</span></span>
+            <span class="legend-item"><span class="legend-line" style="background: #bf5af2;"></span><span data-i18n="leg_hist_offset">Kurvjustering K</span></span>
+            <span class="legend-item"><span class="legend-line-dashed" style="border-top-color: #64d2ff;"></span><span data-i18n="leg_hist_outdoor">Utetemp °C</span></span>
+          </div>
+          <div class="chart-container">
+            <canvas id="indoorChartCanvas"></canvas>
+            <div class="chart-tooltip" id="indoorChartTooltip"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 4: DEDICATED WEATHER FORECAST + LIVE STRIP & FORECAST CHART    -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-weather">
+      <div class="page-intro">
+        <h2 class="page-intro-title" data-i18n="intro_weather_title">Väderprognosreglering</h2>
+        <p class="page-intro-sub" data-i18n="intro_weather_sub">Förutser väderomslag, blåst och solinstrålning timmar i förväg så att huset hinner reagera innan vädret slår om.</p>
+      </div>
+
+      <div class="live-mini-strip" id="weatherLiveStrip"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="sec_weather_title">Väderprognos (Temperatur, Vind & Sol)</h2>
+              <div class="card-subtitle" data-i18n="sub_weather_card">Reagerar timmar i förväg på väderomslag, blåst och solinstrålning.</div>
+            </div>
+            <span class="module-status-pill" id="badgeWeatherLive">--</span>
+          </div>
+          <div id="formWeather"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="card_weather_chart">Prognostemperatur, Vind & Väderjustering (36h)</h2>
+              <div class="card-subtitle" data-i18n="sub_weather_chart">Kommande uteprognos, vindstyrka och beräknad väderkompensation.</div>
+            </div>
+          </div>
+          <div class="chart-legend" style="margin-bottom: 10px;">
+            <span class="legend-item"><span class="legend-line" style="background: #64d2ff;"></span><span data-i18n="leg_outdoor_fc">Uteprognos °C</span></span>
+            <span class="legend-item"><span class="legend-swatch" style="background: rgba(10,132,255,0.4);"></span><span data-i18n="leg_wind_ms">Vind m/s</span></span>
+            <span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span><span data-i18n="leg_weather_offset">Väderjustering K (höger)</span></span>
+          </div>
+          <div class="chart-container">
+            <canvas id="weatherChartCanvas"></canvas>
+            <div class="chart-tooltip" id="weatherChartTooltip"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 5: DEDICATED ELECTRICITY PRICE + LIVE STRIP & 36H PLAN CHART   -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-price">
+      <div class="page-intro">
+        <h2 class="page-intro-title" data-i18n="intro_price_title">Elprisoptimering</h2>
+        <p class="page-intro-sub" data-i18n="intro_price_sub">Lagrar värme i husets stomme under billiga pristimmar och bromsar kompressorn vid dyra pristoppar – med valfri 15-minuters timaggregering.</p>
+      </div>
+
+      <div class="live-mini-strip" id="priceLiveStrip"></div>
+
+      <!-- Connected 36h Forward Planning Chart right at the top of Elpris! -->
+      <div class="card" id="chartCard36h" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="card_schedule_chart">Framåtplanering (36h): Elpris, Uteprognos & Planerad Kurva</h2>
+          <button class="help-badge" type="button" data-help-key="chart_schedule" title="?">?</button>
+        </div>
+        <div class="chart-caption" data-i18n="cap_schedule_chart"></div>
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background: rgba(48,209,88,0.65);"></span><span data-i18n="leg_price_low">Lågt elpris (förvärmer)</span></span>
+          <span class="legend-item"><span class="legend-swatch" style="background: rgba(10,132,255,0.45);"></span><span data-i18n="leg_price_norm">Normalt elpris</span></span>
+          <span class="legend-item"><span class="legend-swatch" style="background: rgba(255,69,58,0.65);"></span><span data-i18n="leg_price_high">Pristopp (sparar)</span></span>
+          <span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span><span data-i18n="leg_heat_offset">Värmekurva S1 (höger axel)</span></span>
+          <span class="legend-item"><span class="legend-line" style="background: #ffd60a;"></span><span data-i18n="leg_hw_mode">VV-läge 0–3: Vila / Eko / Norm / Lyx</span></span>
+          <span class="legend-item"><span class="legend-line-dashed"></span><span data-i18n="leg_outdoor_fc">Uteprognos °C</span></span>
+        </div>
+        <div class="chart-container">
+          <canvas id="scheduleCanvas"></canvas>
+          <div class="chart-tooltip" id="scheduleTooltip"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_price_title">Elprisoptimering (Värmekurva)</h2>
+            <div class="card-subtitle" data-i18n="sub_price_card">Förvärmer stommen i prisdalar och sparar under dyra pristoppar.</div>
+          </div>
+          <span class="module-status-pill" id="badgePriceLive">--</span>
+        </div>
+        <div id="formPrice"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 4: DEDICATED HOT WATER (UNIFIED VV-AI OVERVIEW, DAY GRID & CHART) -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-hotwater">
+      <div class="page-intro">
+        <h2 class="page-intro-title" data-i18n="intro_hw_title">Smart Varmvatten & VV-AI</h2>
+        <p class="page-intro-sub" data-i18n="intro_hw_sub">Allt för varmvattnet samlat på en egen sida: aktuell temperatur i beredaren, inlärda duschvanor dag för dag (Mån–Sön), laddningsgraf och inställningar.</p>
+      </div>
+
+      <!-- Top Row: Live Tank Status + Strategy Settings -->
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="sec_hw_title">Varmvattenstyrning & Strategi</h2>
+              <div class="card-subtitle" data-i18n="sub_hw_card">Välj mellan självlärande VV-AI (168h) eller 5 fasta elprisnivåer.</div>
+            </div>
+            <span class="module-status-pill" id="badgeHwLive">--</span>
+          </div>
+          <div id="formHotwater"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" data-i18n="sec_hw_status_title">Beredarstatus just nu</h2>
+              <div class="card-subtitle" data-i18n="sub_hw_status_card">Aktuella temperaturer (BT7 topp / BT6 laddning) och aktivt beslut.</div>
+            </div>
+            <button class="btn btn-warm" type="button" id="btnBoostHwTab" data-i18n="btn_boost_hw_now">Extra Varmvatten nu</button>
+          </div>
+          <div id="hwLiveSummaryPanel"></div>
+        </div>
+      </div>
+
+      <!-- Connected VV-AI Section: 7-Day Human-Readable Schedule + 168h Chart TOGETHER! -->
+      <div class="card" id="chartCardVvAi">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="card_vvai_unified">VV-AI Inlärda Duschvanor & Laddningsplan (Måndag–Söndag)</h2>
+            <div class="card-subtitle" data-i18n="sub_vvai_unified">VV-AI mäter när varmvattentemperaturen (BT6) sjunker vid dusch/bad och planerar automatiskt in uppvärmningen på de 2 billigaste timmarna före varje uttagstopp.</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="module-status-pill" id="vvAiPreviewPill" style="display: none;"></span>
+            <button class="help-badge" type="button" data-help-key="chart_vvai" title="?">?</button>
+          </div>
+        </div>
+
+        <!-- Clear 7-Day Mon-Sun Schedule Cards -->
+        <div class="vvai-week-grid" id="vvAiDayCardsGrid"></div>
+
+        <!-- Clickable 5-Series NibePi Legend Controls -->
+        <div class="chart-legend" id="vvAiSeriesToggles" style="margin-top: 16px;">
+          <button type="button" class="legend-toggle-pill" data-vvseries="cheap_selected">
+            <span class="legend-swatch" style="background: rgba(48,209,88,0.75);"></span>
+            <span data-i18n="leg_vv_cheap">VV-pris billigast</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-vvseries="plan_temp_c">
+            <span class="legend-swatch" style="background: rgba(255,159,10,0.52);"></span>
+            <span data-i18n="leg_vv_plan">VV-plan (°C)</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-vvseries="profile_drop_c">
+            <span class="legend-line" style="background: #0a84ff;"></span>
+            <span data-i18n="leg_vv_profile">VV-profil (BT6)</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-vvseries="mode">
+            <span class="legend-line" style="background: #bf5af2;"></span>
+            <span data-i18n="leg_vv_mode">VV-läge (0–3)</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-vvseries="rel_price">
+            <span class="legend-line-dashed" style="border-top-color: #64d2ff;"></span>
+            <span data-i18n="leg_vv_rel_price">Elpris (relativ)</span>
+          </button>
+        </div>
+        <div class="chart-container">
+          <canvas id="vvAiCanvas"></canvas>
+          <div class="chart-tooltip" id="vvAiTooltip"></div>
+        </div>
+        <div class="vvai-glossary" id="vvAiGlossary" data-i18n="vv_glossary_text"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 7: VENTILATION / FAN                                           -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-fan">
+      <div class="page-intro">
+        <h2 class="page-intro-title" data-i18n="sec_fan_title">Ventilation & Fläktstyrning</h2>
+        <p class="page-intro-sub" data-i18n="sub_fan_card">Anpassar frånluftsfläkten automatiskt efter luftkvalitet (CO₂), badrumsfukt och sträng kyla.</p>
+      </div>
+      <div class="live-mini-strip" id="fanLiveStrip"></div>
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="sec_fan_title">Ventilation & Fläktstyrning</h2>
+          <span class="module-status-pill" id="badgeFanLive">--</span>
+        </div>
+        <div id="formFan"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 8: SYSTEM PROFILE, RMU-40 OPTION, ENTITIES & DANGER ZONE       -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-entities">
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_profile_title">Pumpprofil & Plats</h2>
+            <div class="card-subtitle" data-i18n="sub_profile_card">Styr vilka givare, grafer och vyer som visas i NibePilot.</div>
+          </div>
+          <button class="btn" type="button" id="btnWizard" data-i18n="btn_run_wizard">Kör Startguiden</button>
+        </div>
+        <div id="formProfile"></div>
+      </div>
+
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_rmu_title">Virtuell RMU-40 (Tillval)</h2>
+            <div class="card-subtitle" data-i18n="sub_rmu_card">Speglar din inomhusgivare till värmepumpen som en virtuell RMU-40-rumspanel via HA-register eller NibeGW UDP.</div>
+          </div>
+          <span class="module-status-pill" id="badgeRmuLive">--</span>
+        </div>
+        <div class="live-mini-strip" id="rmuLiveStrip"></div>
+        <div id="formRmu40"></div>
+      </div>
+
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_entities_title">Koppling mot Home Assistant-entiteter</h2>
+            <div class="card-subtitle" id="entitiesSummarySubtitle">...</div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <input type="search" class="search-pill-input" id="entityFilterInput" data-i18n-placeholder="ph_search_entities" placeholder="Filtrera entiteter / register..." />
+            <button class="btn btn-primary" type="button" id="btnAutoDiscoverMain" data-i18n="btn_autodiscover">Sök & fyll i automatiskt</button>
+          </div>
+        </div>
+        <datalist id="haEntitiesDatalist"></datalist>
+        <div id="formEntities"></div>
+      </div>
+
+      <div class="card danger-card">
+        <div class="card-header" style="margin-bottom: 6px;">
+          <div>
+            <h2 class="card-title" style="color: var(--red);" data-i18n="sec_danger_title">Återställning till grundläge</h2>
+            <div class="card-subtitle" data-i18n="sub_danger_card">Stänger av samtliga styrmoduler, återställer standardvärden och sätter NibePilot i Simuleringsläge.</div>
+          </div>
+          <button type="button" class="btn btn-danger" id="btnFactoryReset" data-i18n="btn_factory_reset">Återställ allt till grundläge...</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 7: DIAGNOSTICS, SYSTEM HEALTH & FILTERABLE AUDIT LOG           -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-diagnostics">
+      <div class="kpi-grid health-grid-4" id="diagHealthGrid" style="margin-bottom: 18px;"></div>
+
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="sec_diag_alerts">Aktiva ΔT- & Driftnotiser</h2>
+        </div>
+        <div class="alert-list" id="diagAlertsList"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="sec_diag_logs">Beslutslogg i realtid</h2>
+          <div class="segmented" id="logFilterSegmented">
+            <button type="button" class="seg-btn active" data-lfilter="all" data-i18n="log_flt_all">Alla</button>
+            <button type="button" class="seg-btn" data-lfilter="control" data-i18n="log_flt_control">Styrning</button>
+            <button type="button" class="seg-btn" data-lfilter="hotwater" data-i18n="log_flt_hw">Varmvatten</button>
+            <button type="button" class="seg-btn" data-lfilter="system" data-i18n="log_flt_sys">System</button>
+          </div>
+        </div>
+        <table class="log-table">
+          <thead>
+            <tr>
+              <th data-i18n="col_time">Datum & Tid</th>
+              <th data-i18n="col_mode">Läge</th>
+              <th data-i18n="col_message">Beslut & Förklaring</th>
+            </tr>
+          </thead>
+          <tbody id="decisionLogBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Smart Apple Frosted Save / Discard Bar -->
+    <div class="save-bar" id="saveBar" style="display: none;">
+      <div class="save-bar-status">
+        <span class="unsaved-dot"></span>
+        <span id="saveBarHint" data-i18n="unsaved_changes_hint">Du har osparade ändringar</span>
+      </div>
+      <div style="display: flex; gap: 10px; align-items: center;">
+        <button class="btn" type="button" id="btnDiscardConfig" data-i18n="btn_discard">Ångra</button>
+        <button class="btn btn-primary" type="button" id="btnSaveConfig" data-i18n="btn_save">Spara ändringar</button>
+      </div>
+    </div>
+  </main>
+    </div><!-- /.main-shell -->
+  </div><!-- /.app-shell -->
+
+  <!-- Onboarding Setup Wizard Modal -->
+  <div class="modal-backdrop" id="wizardModal">
+    <div class="modal-card">
+      <h2 style="margin-top: 0; letter-spacing: -0.02em;" data-i18n="wiz_title">Välkommen till NibePilot – Startguide</h2>
+      <p style="color: var(--text-muted); margin-top: 4px;" data-i18n="wiz_sub"></p>
+
+      <h3 style="font-size: 15px; margin-top: 18px;" data-i18n="wiz_step1">1. Välj typ av Nibe-värmepump</h3>
+      <div class="pump-choice-grid" id="wizPumpChoices">
+        <div class="pump-choice selected" data-ptype="ground">
+          <h4 data-i18n="opt_ground">Bergvärme / Jordvärme</h4>
+          <p data-i18n="wiz_ground_desc"></p>
+        </div>
+        <div class="pump-choice" data-ptype="exhaust">
+          <h4 data-i18n="opt_exhaust">Frånluftsvärmepump</h4>
+          <p data-i18n="wiz_exhaust_desc"></p>
+        </div>
+        <div class="pump-choice" data-ptype="air_water">
+          <h4 data-i18n="opt_air_water">Luft / Vatten</h4>
+          <p data-i18n="wiz_air_desc"></p>
+        </div>
+      </div>
+
+      <div class="form-grid" style="margin-bottom: 16px;">
+        <div class="field">
+          <label data-i18n="lbl_model_name">Modellnamn</label>
+          <input type="text" id="wizModelName" value="Nibe F1245" />
+        </div>
+        <div class="field">
+          <label data-i18n="lbl_cpr_type">Kompressortyp</label>
+          <select id="wizCompressorType">
+            <option value="on_off" data-i18n="opt_cpr_onoff">On/Off – Fast varvtal + pumphastighet %</option>
+            <option value="inverter" data-i18n="opt_cpr_inv">Inverter – Frekvensstyrd Hz + pumphastighet %</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-i18n="lbl_emitter_type">Värmesystem i huset</label>
+          <select id="wizEmitterType">
+            <option value="radiators" data-i18n="opt_emit_rad">Radiatorer / Element</option>
+            <option value="floor" data-i18n="opt_emit_floor">Golvvärme</option>
+            <option value="combo" data-i18n="opt_emit_combo">Kombination (Golvvärme + Radiatorer)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-i18n="lbl_clim_sys">Antal klimatsystem</label>
+          <select id="wizClimateSystems">
+            <option value="1">1 (S1)</option>
+            <option value="2">2 (S1 + S2)</option>
+            <option value="3">3 (S1–S3)</option>
+            <option value="4">4 (S1–S4)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label data-i18n="lbl_price_area">Elområde</label>
+          <select id="wizPriceArea">
+            <option value="SE1">SE1 (Luleå)</option>
+            <option value="SE2">SE2 (Sundsvall)</option>
+            <option value="SE3" selected>SE3 (Stockholm)</option>
+            <option value="SE4">SE4 (Malmö)</option>
+            <option value="NO1">NO1</option>
+            <option value="DK1">DK1</option>
+            <option value="FI">FI</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="toggle-row" id="wizFlmRow">
+        <span data-i18n="lbl_has_flm">Har separat FLM-frånluftsmodul</span>
+        <label class="switch">
+          <input type="checkbox" id="wizHasFlm" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <h3 style="font-size: 15px; margin-top: 18px;" data-i18n="wiz_step2">2. Automatisk entitetskoppling</h3>
+      <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 14px;">
+        <button class="btn" id="btnWizardDiscover" data-i18n="btn_autodiscover">Sök & fyll i automatiskt</button>
+        <span id="wizDiscoverStatus" style="font-size: 12.5px; color: var(--accent);"></span>
+      </div>
+
+      <div class="form-grid" id="wizQuickEntities"></div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px;">
+        <button class="btn" id="btnWizardClose" data-i18n="wiz_cancel">Stäng</button>
+        <button class="btn btn-primary" id="btnWizardFinish" data-i18n="wiz_finish">Slutför & Öppna NibePilot</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Beginner-Friendly Feature Explanation Popup Modal -->
+  <div class="modal-backdrop" id="helpPopupModal">
+    <div class="info-popup-card">
+      <div id="helpPopupStatePill" class="info-state-pill info-state-on" style="display: none;"></div>
+      <h3 id="helpPopupTitle" style="margin: 0 0 8px; font-size: 18px; letter-spacing: -0.02em;"></h3>
+      <p id="helpPopupDesc" style="margin: 0; color: var(--text-main); font-size: 14px;"></p>
+      <div id="helpPopupEffectBox" class="info-box-section"></div>
+      <div id="helpPopupTipBox" class="info-box-section" style="border-left: 3px solid var(--accent);"></div>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px;">
+        <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-muted); cursor: pointer;">
+          <input type="checkbox" id="chkMuteAutoPopups" />
+          <span data-i18n="lbl_mute_autopopup">Visa bara när jag klickar på ?-knappen</span>
+        </label>
+        <button class="btn btn-primary" id="btnHelpPopupOk" data-i18n="btn_got_it">Jag förstår</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Factory Reset Confirmation Modal -->
+  <div class="modal-backdrop" id="confirmResetModal">
+    <div class="info-popup-card">
+      <h3 style="margin: 0 0 8px; font-size: 18px; color: var(--red);" data-i18n="confirm_reset_title">Återställ alla inställningar?</h3>
+      <p style="margin: 0; color: var(--text-muted); font-size: 14px;" data-i18n="confirm_reset_desc">Detta stänger av alla styrmoduler, nollställer dina entitetskopplingar och sätter NibePilot i Simuleringsläge.</p>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" class="btn" id="btnCancelReset" data-i18n="wiz_cancel">Stäng</button>
+        <button type="button" class="btn btn-danger" id="btnConfirmResetNow" data-i18n="btn_confirm_reset_yes">Ja, återställ allt</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toastMsg"></div>
+
+  <script src="./i18n.js"></script>
+  <script src="./js/utils.js"></script>
+  <script src="./js/schematic.js"></script>
+  <script src="./js/charts.js"></script>
+  <script src="./js/forms.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

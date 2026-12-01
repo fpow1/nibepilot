@@ -1,0 +1,574 @@
+"""NibePilot Async HTTP/Ingress Server & Background Control Loop.
+
+Zero external Python dependencies (pure Python 3.9+ stdlib) for instant
+multi-arch Home Assistant builds and rock-solid reliability.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import mimetypes
+import os
+import signal
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+_APP_ROOT = Path(__file__).resolve().parent.parent
+if str(_APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(_APP_ROOT))
+
+from backend.config_store import ConfigStore
+from backend.engine.controller import ControlEngine
+from backend.ha_client import HomeAssistantClient
+from backend.history_store import HistoryStore
+from backend.providers.price_provider import PriceProvider
+from backend.providers.weather_provider import WeatherProvider
+from backend.tz_util import configure_logging, set_default_timezone
+
+logger = configure_logging()
+
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+MAX_HEADER_BYTES = 16 * 1024
+MAX_BODY_BYTES = 1024 * 1024  # 1 MB safety cap
+
+
+class HttpRequestError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class NibePilotApp:
+    """Coordinates configuration, HA communication, control cycles, and API requests."""
+
+    def __init__(self, data_dir: Optional[str] = None) -> None:
+        self.config_store = ConfigStore(data_dir=data_dir)
+        self.history_store = HistoryStore(data_dir=data_dir)
+        self.ha = HomeAssistantClient()
+        self.weather_provider = WeatherProvider()
+        self.price_provider = PriceProvider()
+        self.engine = ControlEngine(data_dir=data_dir, seed_demo=not self.ha.is_connected_to_ha)
+
+        self.ha_info: Dict[str, Any] = {}
+        self.latest_telemetry: Dict[str, Any] = {}
+        self.latest_evaluation: Dict[str, Any] = {}
+        self._last_write_ts: float = 0.0
+        self._last_cycle_ts: float = 0.0
+        self._eval_lock = asyncio.Lock()
+
+        init_tz = self.config_store.get().get("location", {}).get("time_zone")
+        if init_tz:
+            set_default_timezone(init_tz)
+
+        if not self.ha.is_connected_to_ha:
+            self.history_store.seed_demo_if_empty()
+
+    async def initialize(self) -> None:
+        self.ha_info = await self.ha.fetch_ha_config()
+        cfg = self.config_store.get()
+        if self.ha_info.get("connected"):
+            loc_patch: Dict[str, Any] = {}
+            if self.ha_info.get("time_zone"):
+                loc_patch["time_zone"] = self.ha_info["time_zone"]
+                set_default_timezone(self.ha_info["time_zone"])
+            if not cfg.get("wizard_completed"):
+                loc_patch["latitude"] = self.ha_info.get("latitude", 59.3293)
+                loc_patch["longitude"] = self.ha_info.get("longitude", 18.0686)
+            if loc_patch:
+                self.config_store.update({"location": loc_patch})
+        await self.run_cycle(force_write=False)
+
+    def _sync_pump_readbacks_into_config(self, cfg: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
+        """Two-way sync: reflect physical Nibe dial/menu changes back into pump_settings."""
+        if not self.ha.is_connected_to_ha:
+            return cfg
+
+        ps = cfg.get("pump_settings", {})
+        auto_heat_on = (
+            bool(cfg.get("indoor", {}).get("enabled"))
+            or bool(cfg.get("weather", {}).get("enabled"))
+            or bool(cfg.get("price", {}).get("enabled"))
+        )
+        ps_patch: Dict[str, Any] = {}
+
+        # Always mirror physical curve slope & stop temperatures when readable from HA
+        for tel_key, ps_key in (
+            ("heat_curve_s1", "heat_curve_s1"),
+            ("heat_curve_s2", "heat_curve_s2"),
+            ("heat_curve_s3", "heat_curve_s3"),
+            ("heat_curve_s4", "heat_curve_s4"),
+            ("stop_heating_outdoor_c", "stop_heating_outdoor_c"),
+            ("stop_additive_outdoor_c", "stop_additive_outdoor_c"),
+        ):
+            v = tel.get(tel_key)
+            if v is not None and abs(float(v) - float(ps.get(ps_key, v))) >= 0.1:
+                ps_patch[ps_key] = float(v)
+
+        # When automatic curve modulation is OFF, also mirror physical curve offset changes from the pump!
+        if not auto_heat_on:
+            for tel_key, ps_key in (
+                ("current_offset_s1", "base_offset_s1"),
+                ("current_offset_s2", "base_offset_s2"),
+                ("current_offset_s3", "base_offset_s3"),
+                ("current_offset_s4", "base_offset_s4"),
+            ):
+                v = tel.get(tel_key)
+                if v is not None and abs(float(v) - float(ps.get(ps_key, v))) >= 0.1:
+                    ps_patch[ps_key] = float(v)
+
+        if ps_patch:
+            logger.info("Synced physical pump setting changes from HA: %s", ps_patch)
+            return self.config_store.update({"pump_settings": ps_patch})
+        return cfg
+
+    async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
+        async with self._eval_lock:
+            cfg = self.config_store.get()
+            set_default_timezone(cfg.get("location", {}).get("time_zone"))
+
+            telemetry, extras = await self.ha.read_telemetry(cfg)
+            extras = extras or {}
+            cfg = self._sync_pump_readbacks_into_config(cfg, telemetry)
+
+            weather_fc = await self.weather_provider.get_forecast(
+                cfg,
+                ha_weather_state=extras.get("weather_state"),
+                current_outdoor=telemetry.get("outdoor_temp"),
+            )
+            price_slots = await self.price_provider.get_prices(
+                cfg,
+                ha_price_state=extras.get("price_state"),
+            )
+
+            evaluation = self.engine.evaluate(cfg, telemetry, weather_fc, price_slots)
+            self.latest_telemetry = telemetry
+            self.latest_evaluation = evaluation
+            self._last_cycle_ts = time.time()
+
+            self.history_store.record_sample(telemetry, evaluation)
+            op_mode = cfg.get("operation_mode", "simulation")
+
+            now = time.time()
+            min_int_sec = float(cfg.get("safety", {}).get("min_write_interval_min", 10)) * 60.0
+            comb = evaluation.get("combined", {})
+            hw = evaluation.get("hotwater", {})
+            new_s1 = comb.get("offset_s1")
+
+            urgent_action = (
+                comb.get("dm_override") is not None
+                or bool(comb.get("heater_guard_active"))
+                or bool(hw.get("trigger_temp_lux"))
+            )
+
+            if op_mode == "active":
+                if force_write or urgent_action or (now - self._last_write_ts >= min_int_sec):
+                    # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
+                    actions = await self.ha.apply_controls(cfg, evaluation)
+                    if actions:
+                        self._last_write_ts = now
+                        self.history_store.log_decision(
+                            "active",
+                            "control",
+                            f"Skarp styrning S1={new_s1:+.1f}: {evaluation['summary_sv']}",
+                            f"Active control S1={new_s1:+.1f}: {evaluation['summary_en']}",
+                        )
+            elif op_mode == "simulation":
+                self.history_store.log_decision(
+                    "simulation",
+                    "simulation",
+                    f"[Simulering] S1={new_s1:+.1f}: {evaluation['summary_sv']}",
+                    f"[Simulation] S1={new_s1:+.1f}: {evaluation['summary_en']}",
+                )
+
+            await self.ha.publish_status_sensors(cfg, evaluation)
+            return evaluation
+
+    async def get_bootstrap(self) -> Dict[str, Any]:
+        if not self.latest_evaluation:
+            await self.initialize()
+        return {
+            "config": self.config_store.get(),
+            "ha_info": self.ha_info,
+            "telemetry": self.latest_telemetry,
+            "evaluation": self.latest_evaluation,
+            "stats_24h": self.history_store.get_runtime_stats_24h(),
+            "logs": self.history_store.get_logs(limit=35),
+        }
+
+    async def get_live_state_readonly(self, history_hours: int = 24) -> Dict[str, Any]:
+        """Fast read-only snapshot for browser polling — never triggers extra HA control writes."""
+        if not self.latest_evaluation:
+            await self.initialize()
+        return {
+            "config": self.config_store.get(),
+            "telemetry": self.latest_telemetry,
+            "evaluation": self.latest_evaluation,
+            "stats_24h": self.history_store.get_runtime_stats_24h(),
+            "logs": self.history_store.get_logs(limit=35),
+            "history": self.history_store.get_history(hours=history_hours),
+        }
+
+
+# ----------------------------------------------------------------------
+# Minimal, hardened HTTP/1.1 Server with Home Assistant Ingress support
+# ----------------------------------------------------------------------
+STATUS_TEXT = {
+    200: "OK",
+    204: "No Content",
+    400: "Bad Request",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    413: "Payload Too Large",
+    500: "Internal Server Error",
+}
+
+
+def _build_http_response(
+    status: int,
+    body: bytes,
+    content_type: str = "application/json; charset=utf-8",
+) -> bytes:
+    reason = STATUS_TEXT.get(status, "OK")
+    headers = [
+        f"HTTP/1.1 {status} {reason}",
+        f"Content-Type: {content_type}",
+        f"Content-Length: {len(body)}",
+        "Cache-Control: no-store",
+        "X-Content-Type-Options: nosniff",
+        "Connection: close",
+        "",
+        "",
+    ]
+    return "\r\n".join(headers).encode("utf-8") + body
+
+
+def _json_response(data: Any, status: int = 200) -> bytes:
+    payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+    return _build_http_response(status, payload, "application/json; charset=utf-8")
+
+
+async def _read_http_request(reader: asyncio.StreamReader) -> Optional[Tuple[str, str, Dict[str, str], bytes]]:
+    try:
+        header_bytes = await asyncio.wait_for(
+            reader.readuntil(b"\r\n\r\n"),
+            timeout=10.0,
+        )
+    except asyncio.LimitOverrunError:
+        raise HttpRequestError(413, "Request headers too large")
+    except (asyncio.IncompleteReadError, asyncio.TimeoutError):
+        return None
+    except Exception:
+        return None
+
+    if len(header_bytes) > MAX_HEADER_BYTES:
+        raise HttpRequestError(413, "Request headers exceed limit")
+
+    header_text = header_bytes.decode("utf-8", errors="replace")
+    lines = header_text.split("\r\n")
+    if not lines or not lines[0]:
+        return None
+    parts = lines[0].split(" ")
+    if len(parts) < 2:
+        raise HttpRequestError(400, "Malformed request line")
+    method, raw_target = parts[0].upper(), parts[1]
+
+    headers: Dict[str, str] = {}
+    for line in lines[1:]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            headers[k.strip().lower()] = v.strip()
+
+    raw_cl = headers.get("content-length", "0") or "0"
+    try:
+        content_len = int(raw_cl)
+    except ValueError:
+        raise HttpRequestError(400, "Invalid Content-Length header")
+
+    if content_len < 0:
+        raise HttpRequestError(400, "Negative Content-Length")
+    if content_len > MAX_BODY_BYTES:
+        raise HttpRequestError(413, "Payload exceeds 1 MB limit")
+
+    body = b""
+    if content_len > 0:
+        body = await asyncio.wait_for(reader.readexactly(content_len), timeout=10.0)
+    return method, raw_target, headers, body
+
+
+def _normalize_ingress_path(raw_path: str, headers: Dict[str, str]) -> str:
+    ingress_prefix = headers.get("x-ingress-path", "").rstrip("/")
+    if ingress_prefix and raw_path.startswith(ingress_prefix):
+        raw_path = raw_path[len(ingress_prefix) :] or "/"
+    return raw_path
+
+
+async def handle_http_client(
+    app: NibePilotApp,
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+) -> None:
+    try:
+        req = await _read_http_request(reader)
+        if req is None:
+            return
+        method, raw_target, headers, body = req
+        parsed = urllib.parse.urlsplit(raw_target)
+        path = _normalize_ingress_path(parsed.path, headers)
+        query = urllib.parse.parse_qs(parsed.query)
+
+        response_bytes = await route_request(app, method, path, query, body)
+        writer.write(response_bytes)
+        await writer.drain()
+    except HttpRequestError as hre:
+        err = _json_response({"error": hre.message}, status=hre.status)
+        try:
+            writer.write(err)
+            await writer.drain()
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.exception("Unhandled HTTP request error: %s", exc)
+        err = _json_response({"error": str(exc)}, status=500)
+        try:
+            writer.write(err)
+            await writer.drain()
+        except Exception:
+            pass
+    finally:
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+
+async def route_request(
+    app: NibePilotApp,
+    method: str,
+    path: str,
+    query: Dict[str, List[str]],
+    body: bytes,
+) -> bytes:
+    if path == "/api/health" and method == "GET":
+        return _json_response({"ok": True, "mode": app.ha.mode})
+
+    if path == "/api/bootstrap" and method == "GET":
+        return _json_response(await app.get_bootstrap())
+
+    if path == "/api/state" and method == "GET":
+        hours = int((query.get("hours") or ["24"])[0])
+        return _json_response(await app.get_live_state_readonly(history_hours=hours))
+
+    if path == "/api/config" and method == "GET":
+        return _json_response(app.config_store.get())
+
+    if path == "/api/config" and method == "POST":
+        patch = json.loads(body.decode("utf-8") or "{}")
+        updated = app.config_store.update(patch)
+        if isinstance(patch.get("pump_settings"), dict):
+            await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"])
+        eval_res = await app.run_cycle(force_write=True)
+        app.history_store.log_decision(
+            updated.get("operation_mode", "simulation"),
+            "config",
+            "Inställningar sparade och styrningen uppdaterad.",
+            "Settings saved and control evaluation updated.",
+        )
+        return _json_response({
+            "config": app.config_store.get(),
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    if path == "/api/boost_hotwater" and method == "POST":
+        cfg_now = app.config_store.get()
+        ok = await app.ha.trigger_manual_hotwater_boost(cfg_now)
+        app.history_store.log_decision(
+            cfg_now.get("operation_mode", "simulation"),
+            "hotwater",
+            "Manuell Tillfällig Lyx (Extra varmvatten) aktiverad.",
+            "Manual Temporary Luxury (Extra hot water) triggered.",
+        )
+        eval_res = await app.run_cycle(force_write=False)
+        return _json_response({
+            "ok": ok,
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    if path == "/api/mode" and method == "POST":
+        payload = json.loads(body.decode("utf-8") or "{}")
+        new_mode = str(payload.get("operation_mode", "simulation"))
+        if new_mode not in ("simulation", "active", "paused"):
+            return _json_response({"error": "Invalid operation_mode"}, status=400)
+        updated = app.config_store.update({"operation_mode": new_mode})
+        mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
+        mode_names_en = {"simulation": "Simulation mode", "active": "Active control", "paused": "Paused"}
+        app.history_store.log_decision(
+            new_mode,
+            "mode",
+            f"Driftläge ändrat till: {mode_names_sv[new_mode]}",
+            f"Operation mode changed to: {mode_names_en[new_mode]}",
+        )
+        eval_res = await app.run_cycle(force_write=(new_mode == "active"))
+        return _json_response({"config": updated, "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
+
+    if path == "/api/quick_modes" and method == "POST":
+        payload = json.loads(body.decode("utf-8") or "{}")
+        clean_patch: Dict[str, Any] = {}
+        if "summer_mode_enabled" in payload:
+            clean_patch["summer_mode_enabled"] = bool(payload["summer_mode_enabled"])
+        if "away_mode_enabled" in payload:
+            clean_patch["away_mode_enabled"] = bool(payload["away_mode_enabled"])
+        if "away_curve_drop_k" in payload:
+            clean_patch["away_curve_drop_k"] = float(payload["away_curve_drop_k"])
+        if "away_hw_mode" in payload and str(payload["away_hw_mode"]) in ("economy", "blocked", "unchanged"):
+            clean_patch["away_hw_mode"] = str(payload["away_hw_mode"])
+        updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else app.config_store.get()
+        if clean_patch:
+            await app.ha.sync_quick_modes_to_ha(updated, clean_patch)
+            op_mode = updated.get("operation_mode", "simulation")
+            if "summer_mode_enabled" in clean_patch:
+                on_off_sv = "aktiverat (endast varmvatten)" if clean_patch["summer_mode_enabled"] else "avaktiverat"
+                on_off_en = "enabled (hot water only)" if clean_patch["summer_mode_enabled"] else "disabled"
+                app.history_store.log_decision(op_mode, "control", f"Sommarläge {on_off_sv}.", f"Summer mode {on_off_en}.")
+            if "away_mode_enabled" in clean_patch:
+                on_off_sv = "aktiverat" if clean_patch["away_mode_enabled"] else "avaktiverat"
+                on_off_en = "enabled" if clean_patch["away_mode_enabled"] else "disabled"
+                app.history_store.log_decision(op_mode, "control", f"Bortaläge {on_off_sv}.", f"Away mode {on_off_en}.")
+        eval_res = await app.run_cycle(force_write=(updated.get("operation_mode") == "active"))
+        return _json_response({
+            "config": updated,
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    if path == "/api/entities" and method == "GET":
+        return _json_response({"entities": await app.ha.list_entities()})
+
+    if path == "/api/discover" and method == "POST":
+        return _json_response(await app.ha.auto_discover())
+
+    if path == "/api/history" and method == "GET":
+        hours = int((query.get("hours") or ["24"])[0])
+        return _json_response({
+            "history": app.history_store.get_history(hours=hours),
+            "stats_24h": app.history_store.get_runtime_stats_24h(),
+        })
+
+    if path == "/api/logs" and method == "GET":
+        limit = int((query.get("limit") or ["60"])[0])
+        return _json_response({"logs": app.history_store.get_logs(limit=limit)})
+
+    if path == "/api/evaluate" and method == "POST":
+        eval_res = await app.run_cycle(force_write=False)
+        return _json_response({
+            "config": app.config_store.get(),
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    if path == "/api/vv_ai/reset" and method == "POST":
+        app.engine.vv_ai.reset_profile()
+        eval_res = await app.run_cycle(force_write=False)
+        app.history_store.log_decision(
+            app.config_store.get().get("operation_mode", "simulation"),
+            "hotwater",
+            "VV-AI 168-timmars inlärningsprofil nollställd.",
+            "VV-AI 168-hour learning profile reset.",
+        )
+        return _json_response({"evaluation": eval_res, "logs": app.history_store.get_logs(limit=35)})
+
+    if path == "/api/config/reset" and method == "POST":
+        fresh = app.config_store.reset()
+        eval_res = await app.run_cycle(force_write=False)
+        app.history_store.log_decision(
+            fresh.get("operation_mode", "simulation"),
+            "config",
+            "Alla inställningar återställda till grundläge (alla funktioner avstängda).",
+            "All settings reset to defaults (all control modules disabled).",
+        )
+        return _json_response({
+            "config": fresh,
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    # Static frontend files (including /js/*.js modules)
+    rel = "index.html" if path in ("", "/") else path.lstrip("/")
+    target = (FRONTEND_DIR / rel).resolve()
+    if not str(target).startswith(str(FRONTEND_DIR.resolve())) or not target.is_file():
+        return _json_response({"error": "Not found"}, status=404)
+
+    ctype, _ = mimetypes.guess_type(str(target))
+    if target.suffix == ".js":
+        ctype = "application/javascript; charset=utf-8"
+    elif target.suffix == ".css":
+        ctype = "text/css; charset=utf-8"
+    elif target.suffix == ".html":
+        ctype = "text/html; charset=utf-8"
+    elif target.suffix == ".svg":
+        ctype = "image/svg+xml"
+    return _build_http_response(200, target.read_bytes(), ctype or "application/octet-stream")
+
+
+async def _background_loop(app: NibePilotApp, stop_event: asyncio.Event) -> None:
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=60.0)
+        except asyncio.TimeoutError:
+            try:
+                await app.run_cycle(force_write=False)
+            except Exception as exc:
+                logger.exception("Error during scheduled 60s control cycle: %s", exc)
+
+
+async def serve(host: str = "0.0.0.0", port: int = 8099, data_dir: Optional[str] = None) -> None:
+    app = NibePilotApp(data_dir=data_dir)
+    await app.initialize()
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            pass
+
+    server = await asyncio.start_server(
+        lambda r, w: handle_http_client(app, r, w),
+        host=host,
+        port=port,
+    )
+    bg_task = asyncio.create_task(_background_loop(app, stop_event))
+    logger.info("Listening on http://%s:%d (HA connection mode: %s)", host, port, app.ha.mode)
+
+    async with server:
+        await stop_event.wait()
+
+    bg_task.cancel()
+
+
+def main() -> None:
+    port = int(os.environ.get("NIBEPILOT_PORT", "8099"))
+    host = os.environ.get("NIBEPILOT_HOST", "0.0.0.0")
+    asyncio.run(serve(host=host, port=port))
+
+
+if __name__ == "__main__":
+    main()

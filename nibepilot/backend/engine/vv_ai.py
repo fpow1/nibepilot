@@ -1,0 +1,634 @@
+"""NibePilot VV-AI (Hot Water Learning & Price-Aware Pre-Peak Planner).
+
+Ported directly from `fnordpojk/node-red-contrib-nibepi/lib/vvai.js`:
+- 168-hour weekly consumption profile (Monday 00:00 = 0 .. Sunday 23:00 = 167)
+- Smart BT6 draw detector:
+  * Ignores BT6 plunge during active HW charging (`prio == 20 / hotwater`) + 10 min settle
+  * Closes & evaluates any ongoing draw right before charging begins
+  * Filters out tank standby cooling via drop rate (`>= 1.2 °C/h`), rebases slow drift (`< 0.9 °C/h`)
+  * Credits the hour in the draw where the steepest °C drop actually occurred
+- Exponential learning (`learning_rate` 1-10%) + daily decay on unseen hours per elapsed weekday
+- Daily planner (02:00 -> 02:00) detecting 1 or 2 usage peaks (>= 6h apart), classifying
+  Small (Economy), Medium (Normal), or Heavy (Luxury) days, and selecting the 2 cheapest
+  consecutive electricity hours inside the pre-peak search window (`price_window_hours`, default 7h)
+- Priority 1 minimum comfort floor (`BT7 < min_temp_c` -> heat immediately to `min_temp_c + 4°C`)
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.tz_util import local_dt
+
+
+VV_DRAW_START_DELTA = 1.0          # °C drop below peak to open a draw event
+VV_DRAW_IDLE_CLOSE_SEC = 15 * 60   # 15 min without new low closes event
+VV_DRAW_RECOVER_DELTA = 0.5        # +0.5 °C recovery above trough closes event
+VV_DRAW_MIN_RATE_C_PER_H = 1.2     # Separates real draws from ~0.5 °C/h tank standby loss
+VV_DRAW_REBASE_RATE_C_PER_H = 0.9  # Rebase threshold for slow cooling
+VV_DRAW_REBASE_SEC = 30 * 60       # 30 min slow drift rebases peak
+VV_CHARGE_SETTLE_SEC = 10 * 60     # 10 min settle after HW charging ends
+VV_DRAW_TRAIL_SEC = 60 * 60        # 60 min trailing rate check
+VV_DRAW_MAX_SEC = 360 * 60         # 6h max event safety cap
+
+
+def vv_wrap(idx: int) -> int:
+    return ((idx % 168) + 168) % 168
+
+
+def week_hour_index(ts: float, tz_name: Optional[str] = None) -> int:
+    dt = local_dt(ts, tz_name)
+    # Monday = 0 .. Sunday = 6
+    return dt.weekday() * 24 + dt.hour
+
+
+def local_date_key(ts: float, tz_name: Optional[str] = None) -> str:
+    dt = local_dt(ts, tz_name)
+    return dt.strftime("%Y-%m-%d")
+
+
+class VvAiEngine:
+    """Persistent 168-hour hot water learning & pre-peak price optimizer."""
+
+    def __init__(self, data_dir: Optional[str] = None, seed_demo: bool = False) -> None:
+        default_dir = "/data" if os.path.isdir("/data") and os.access("/data", os.W_OK) else "/tmp/nibepilot_demo"
+        base_dir = Path(data_dir or os.environ.get("NIBEPILOT_DATA_DIR", default_dir))
+        base_dir.mkdir(parents=True, exist_ok=True)
+        self.store_path = base_dir / "vv_ai_profile.json"
+        self._lock = threading.RLock()
+
+        # Runtime BT6 event tracker state
+        self._last_bt6: Optional[float] = None
+        self._in_event: bool = False
+        self._event_start_ts: Optional[float] = None
+        self._event_peak: Optional[float] = None
+        self._event_peak_ts: Optional[float] = None
+        self._event_trough: Optional[float] = None
+        self._event_trough_ts: Optional[float] = None
+        self._event_hour_deg: Dict[int, Dict[str, float]] = {}
+        self._event_history: List[Tuple[float, float]] = []
+        self._charge_active: bool = False
+        self._charge_settle_until: float = 0.0
+
+        self.store = self._load_store(seed_demo=seed_demo)
+
+    def _load_store(self, seed_demo: bool = False) -> Dict[str, Any]:
+        if self.store_path.exists():
+            try:
+                parsed = json.loads(self.store_path.read_text(encoding="utf-8"))
+                if isinstance(parsed.get("profile"), list) and len(parsed["profile"]) == 168:
+                    parsed.setdefault("temp_plan", [0.0] * 168)
+                    parsed.setdefault("mode_plan", [0] * 168)
+                    parsed.setdefault("meta", {})
+                    return parsed
+            except Exception:
+                pass
+
+        profile = [0.0] * 168
+        if seed_demo:
+            # Seed a realistic family pattern (weekday morning showers 07:00 + evening 20:00, weekend 09:00 + 19:00)
+            for day in range(7):
+                base = day * 24
+                if day < 5:
+                    profile[base + 7] = 5.4
+                    profile[base + 20] = 4.2
+                else:
+                    profile[base + 9] = 6.8
+                    profile[base + 19] = 4.6
+
+        fresh = {
+            "profile": profile,
+            "temp_plan": [0.0] * 168,
+            "mode_plan": [0] * 168,
+            "meta": {
+                "seen_today_key": local_date_key(time.time()),
+                "seen_today": [False] * 168,
+                "closed_until_ts": 0.0,
+                "min_active": False,
+                "min_target": None,
+            },
+        }
+        self._save_store_obj(fresh)
+        return fresh
+
+    def _save_store_obj(self, obj: Dict[str, Any]) -> None:
+        tmp = self.store_path.with_suffix(".tmp")
+        persist = {
+            "profile": obj["profile"],
+            "temp_plan": obj.get("temp_plan", [0.0] * 168),
+            "mode_plan": obj.get("mode_plan", [0] * 168),
+            "meta": {
+                k: v
+                for k, v in obj.get("meta", {}).items()
+                if k
+                in (
+                    "seen_today_key",
+                    "seen_today",
+                    "last_learn_ts",
+                    "last_drop_deg",
+                    "last_index",
+                    "last_decay_key",
+                    "closed_until_ts",
+                    "min_active",
+                    "min_target",
+                )
+            },
+        }
+        tmp.write_text(json.dumps(persist, indent=2), encoding="utf-8")
+        tmp.replace(self.store_path)
+
+    def reset_profile(self) -> None:
+        with self._lock:
+            self.store["profile"] = [0.0] * 168
+            self.store["temp_plan"] = [0.0] * 168
+            self.store["mode_plan"] = [0] * 168
+            self.store["meta"]["closed_until_ts"] = 0.0
+            self._save_store_obj(self.store)
+
+    # ------------------------------------------------------------------
+    # Daily decay & exponential learning
+    # ------------------------------------------------------------------
+    def _alpha(self, hw_cfg: Dict[str, Any]) -> float:
+        rate = float(hw_cfg.get("vv_ai_learning_rate", 10.0))
+        return max(0.01, min(0.10, rate / 100.0))
+
+    def _apply_daily_decay_if_needed(self, hw_cfg: Dict[str, Any], now_ts: float) -> None:
+        meta = self.store.setdefault("meta", {})
+        new_key = local_date_key(now_ts)
+        old_key = meta.get("seen_today_key")
+        if not old_key:
+            meta["seen_today_key"] = new_key
+            meta["seen_today"] = [False] * 168
+            return
+        if old_key == new_key:
+            if not isinstance(meta.get("seen_today"), list) or len(meta["seen_today"]) != 168:
+                meta["seen_today"] = [False] * 168
+            return
+
+        decay_factor = 1.0 - self._alpha(hw_cfg)
+        seen_old = meta.get("seen_today") if isinstance(meta.get("seen_today"), list) else [False] * 168
+
+        try:
+            old_dt = datetime.strptime(old_key, "%Y-%m-%d")
+            new_dt = datetime.strptime(new_key, "%Y-%m-%d")
+            # 1) Decay finished day's 24 slots if unseen
+            self._decay_weekday(old_dt.weekday(), seen_old, decay_factor)
+            # 2) Decay any skipped offline days
+            cur = old_dt + timedelta(days=1)
+            guard = 0
+            while cur < new_dt and guard < 32:
+                self._decay_weekday(cur.weekday(), [False] * 168, decay_factor)
+                cur += timedelta(days=1)
+                guard += 1
+        except Exception:
+            for i in range(168):
+                if not seen_old[i]:
+                    self.store["profile"][i] = round(float(self.store["profile"][i]) * decay_factor, 3)
+
+        meta["seen_today_key"] = new_key
+        meta["seen_today"] = [False] * 168
+        meta["last_decay_key"] = new_key
+        self._save_store_obj(self.store)
+
+    def _decay_weekday(self, weekday: int, seen: List[bool], factor: float) -> None:
+        start = weekday * 24
+        for i in range(start, start + 24):
+            if not seen[i]:
+                self.store["profile"][i] = round(float(self.store["profile"][i]) * factor, 3)
+
+    def _register_draw(self, hw_cfg: Dict[str, Any], drop_deg: float, learn_ts: float) -> None:
+        if not math.isfinite(drop_deg) or drop_deg <= 0.1:
+            return
+        idx = week_hour_index(learn_ts)
+        self._apply_daily_decay_if_needed(hw_cfg, learn_ts)
+        meta = self.store["meta"]
+        meta["seen_today"][idx] = True
+        alpha = self._alpha(hw_cfg)
+        old_val = float(self.store["profile"][idx] or 0.0)
+        blended = old_val * (1.0 - alpha) + drop_deg * alpha
+        self.store["profile"][idx] = round(blended, 3)
+        meta["last_learn_ts"] = learn_ts
+        meta["last_drop_deg"] = round(drop_deg, 2)
+        meta["last_index"] = idx
+        self._save_store_obj(self.store)
+
+    # ------------------------------------------------------------------
+    # BT6 Draw Event State Machine
+    # ------------------------------------------------------------------
+    def _steepest_hour_ts(self, fallback_ts: float) -> float:
+        best_ts: Optional[float] = None
+        best_deg = -1.0
+        for slot in self._event_hour_deg.values():
+            if slot["deg"] > best_deg:
+                best_deg = slot["deg"]
+                best_ts = slot["ts"]
+        return best_ts if best_ts is not None else fallback_ts
+
+    def _close_draw_event(self, hw_cfg: Dict[str, Any], current_bt6: float, now_ts: float) -> None:
+        if self._event_peak is None or self._event_trough is None:
+            return
+        span = self._event_peak - self._event_trough
+        ref_ts = self._event_peak_ts or self._event_start_ts or now_ts
+        fall_h = max(1e-6, (now_ts - ref_ts) / 3600.0)
+        rate = span / fall_h if now_ts > ref_ts else 999.0
+        min_drop = max(0.5, float(hw_cfg.get("vv_ai_min_drop_c", 3.0)))
+
+        if rate >= VV_DRAW_MIN_RATE_C_PER_H and span >= min_drop:
+            learn_ts = self._steepest_hour_ts(self._event_trough_ts or now_ts)
+            self._register_draw(hw_cfg, span, learn_ts)
+
+        self._in_event = False
+        self._event_start_ts = None
+        self._event_trough = None
+        self._event_trough_ts = None
+        self._event_hour_deg = {}
+        self._event_history = []
+        self._event_peak = current_bt6
+        self._event_peak_ts = now_ts
+
+    def observe_bt6(
+        self,
+        hw_cfg: Dict[str, Any],
+        bt6: Optional[float],
+        priority_mode: str,
+        now_ts: float,
+    ) -> None:
+        if not hw_cfg.get("vv_ai_learning_enabled", True) or bt6 is None:
+            return
+
+        prio_s = str(priority_mode or "").lower()
+        vv_charging = prio_s == "20" or "hot" in prio_s or "varm" in prio_s
+
+        if vv_charging or self._charge_settle_until > now_ts:
+            if vv_charging and not self._charge_active:
+                self._charge_active = True
+                if self._in_event:
+                    self._close_draw_event(hw_cfg, float(bt6), now_ts)
+            if vv_charging:
+                self._charge_settle_until = now_ts + VV_CHARGE_SETTLE_SEC
+            self._in_event = False
+            self._event_start_ts = None
+            self._event_trough = None
+            self._event_trough_ts = None
+            self._event_hour_deg = {}
+            self._event_peak = None
+            self._event_peak_ts = None
+            self._last_bt6 = None
+            return
+
+        cur = float(bt6)
+        self._charge_active = False
+
+        if self._last_bt6 is None or self._event_peak is None:
+            self._last_bt6 = cur
+            self._event_peak = cur
+            self._event_peak_ts = now_ts
+            self._in_event = False
+            return
+
+        if not self._in_event:
+            if cur >= self._event_peak:
+                self._event_peak = cur
+                self._event_peak_ts = now_ts
+            elif (
+                self._event_peak_ts is not None
+                and (now_ts - self._event_peak_ts) >= VV_DRAW_REBASE_SEC
+                and ((self._event_peak - cur) / ((now_ts - self._event_peak_ts) / 3600.0)) < VV_DRAW_REBASE_RATE_C_PER_H
+            ):
+                self._event_peak = cur
+                self._event_peak_ts = now_ts
+
+            if (self._event_peak - cur) >= VV_DRAW_START_DELTA:
+                self._in_event = True
+                self._event_start_ts = now_ts
+                self._event_trough = cur
+                self._event_trough_ts = now_ts
+                h_idx = week_hour_index(now_ts)
+                self._event_hour_deg = {h_idx: {"deg": self._event_peak - cur, "ts": now_ts}}
+                self._event_history = [(now_ts, cur)]
+            self._last_bt6 = cur
+            return
+
+        # Inside an active draw event
+        if self._event_trough is None or cur < self._event_trough:
+            self._event_trough = cur
+            self._event_trough_ts = now_ts
+
+        if cur < self._last_bt6:
+            h_idx = week_hour_index(now_ts)
+            slot = self._event_hour_deg.get(h_idx, {"deg": 0.0, "ts": now_ts})
+            slot["deg"] += self._last_bt6 - cur
+            self._event_hour_deg[h_idx] = slot
+
+        ref_ts = self._event_peak_ts or self._event_start_ts or now_ts
+        span_now = self._event_peak - (self._event_trough if self._event_trough is not None else cur)
+        rate = span_now / max(1e-6, (now_ts - ref_ts) / 3600.0) if now_ts > ref_ts else 999.0
+
+        since_low = now_ts - (self._event_trough_ts or self._event_start_ts or now_ts)
+        recovered = (cur - (self._event_trough if self._event_trough is not None else cur)) >= VV_DRAW_RECOVER_DELTA
+        too_long = (now_ts - (self._event_start_ts or now_ts)) >= VV_DRAW_MAX_SEC
+
+        self._event_history.append((now_ts, cur))
+        while len(self._event_history) > 1 and self._event_history[1][0] <= now_ts - VV_DRAW_TRAIL_SEC:
+            self._event_history.pop(0)
+
+        draw_over = False
+        oldest_ts, oldest_v = self._event_history[0]
+        if (now_ts - (self._event_start_ts or now_ts)) >= VV_DRAW_TRAIL_SEC and oldest_ts <= now_ts - VV_DRAW_TRAIL_SEC:
+            trail_rate = (oldest_v - cur) / max(1e-6, (now_ts - oldest_ts) / 3600.0)
+            draw_over = trail_rate < VV_DRAW_REBASE_RATE_C_PER_H
+
+        if not recovered and (now_ts - (self._event_start_ts or now_ts)) >= VV_DRAW_REBASE_SEC and rate < VV_DRAW_REBASE_RATE_C_PER_H:
+            self._event_start_ts = now_ts
+            self._event_peak = cur
+            self._event_peak_ts = now_ts
+            self._event_trough = cur
+            self._event_trough_ts = now_ts
+            self._event_hour_deg = {}
+            self._event_history = [(now_ts, cur)]
+        elif recovered or since_low >= VV_DRAW_IDLE_CLOSE_SEC or too_long or draw_over:
+            self._close_draw_event(hw_cfg, cur, now_ts)
+
+        self._last_bt6 = cur
+
+    # ------------------------------------------------------------------
+    # Weekly Plan Builder & Real-time Tick Decision
+    # ------------------------------------------------------------------
+    def _build_hourly_price_map_168(self, price_slots: List[Dict[str, Any]], now_ts: float) -> List[Optional[float]]:
+        """Map upcoming 48h electricity prices onto 0..167 hour-of-week buckets."""
+        buckets: Dict[int, List[float]] = {}
+        for s in price_slots:
+            st = float(s.get("start_ts", 0))
+            if st < now_ts - 12 * 3600 or st > now_ts + 48 * 3600:
+                continue
+            idx = week_hour_index(st)
+            buckets.setdefault(idx, []).append(float(s.get("adj_price", s.get("price", 0.0))))
+        out: List[Optional[float]] = [None] * 168
+        for idx, vals in buckets.items():
+            out[idx] = sum(vals) / len(vals)
+        return out
+
+    @staticmethod
+    def _plan_heat_allowed(blocks: List[Dict[str, Any]], hour_idx: int) -> bool:
+        if not blocks:
+            return True
+        allowed = False
+        for b in blocks:
+            if vv_wrap(hour_idx - b["start"]) >= b["len"]:
+                continue
+            if b["cheap_start"] is None:
+                return True
+            second = vv_wrap(b["cheap_start"] + 1)
+            if hour_idx == b["cheap_start"] or hour_idx == second:
+                allowed = True
+                continue
+            until_peak = vv_wrap(b["peak"] - hour_idx)
+            if until_peak in (1, 2) and until_peak < vv_wrap(b["peak"] - second):
+                allowed = True
+        return allowed
+
+    @staticmethod
+    def _cheap_heat_mask(blocks: List[Dict[str, Any]]) -> List[bool]:
+        mask = [False] * 168
+        for b in blocks:
+            cs = b.get("cheap_start")
+            if cs is not None:
+                mask[cs] = True
+                mask[vv_wrap(cs + 1)] = True
+        return mask
+
+    def build_plan_and_evaluate(
+        self,
+        hw_cfg: Dict[str, Any],
+        telemetry: Dict[str, Any],
+        price_slots: List[Dict[str, Any]],
+        now_ts: float,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            self._apply_daily_decay_if_needed(hw_cfg, now_ts)
+            bt6 = telemetry.get("hotwater_charging")
+            bt7 = telemetry.get("hotwater_top")
+            if bt6 is None:
+                bt6 = bt7
+            self.observe_bt6(hw_cfg, bt6, str(telemetry.get("priority_mode", "heating")), now_ts)
+
+            profile = [max(0.0, float(v)) for v in self.store["profile"]]
+            price_by_idx = self._build_hourly_price_map_168(price_slots, now_ts)
+
+            small_thr = float(hw_cfg.get("vv_ai_day_small_c", 1.0))
+            med_thr = max(small_thr + 0.5, float(hw_cfg.get("vv_ai_day_medium_c", 3.0)))
+            large_thr = max(med_thr + 0.5, float(hw_cfg.get("vv_ai_day_large_c", 6.0)))
+            peak_thr = float(hw_cfg.get("vv_ai_peak_threshold_c", 3.0))
+
+            eco_stop = float(telemetry.get("hw_stop_eco") or hw_cfg.get("stop_temp_eco_c", 48.0))
+            norm_stop = float(telemetry.get("hw_stop_normal") or hw_cfg.get("stop_temp_normal_c", 52.0))
+            lux_stop = float(telemetry.get("hw_stop_lux") or hw_cfg.get("stop_temp_lux_c", 58.0))
+
+            use_price = bool(hw_cfg.get("vv_ai_use_price", True))
+            price_win_h = max(2, min(24, int(hw_cfg.get("vv_ai_price_window_hours", 7))))
+            preheat_h = max(1, min(12, int(hw_cfg.get("vv_ai_preheat_hours", 2))))
+
+            day_sum = [0.0] * 7
+            for i in range(168):
+                v = profile[i]
+                hour = i % 24
+                day_raw = i // 24
+                day = ((day_raw + 6) % 7) if hour < 2 else day_raw
+                day_sum[day] += v
+
+            temp_plan = [0.0] * 168
+            mode_plan = [0] * 168  # 0=Blocked/Idle, 1=Eco, 2=Normal, 3=Luxury
+            heat_blocks: List[Dict[str, Any]] = []
+
+            for day in range(7):
+                total_d = day_sum[day]
+                if total_d < small_thr:
+                    continue
+                day_mode = 1 if total_d < med_thr else (2 if total_d < large_thr else 3)
+                base = day * 24
+
+                max_v = 0.0
+                main_h = -1
+                candidates: List[Tuple[int, float]] = []
+                for h in range(2, 26):
+                    v = profile[vv_wrap(base + h)]
+                    if v > max_v:
+                        max_v = v
+                        main_h = h
+                    if v >= peak_thr:
+                        candidates.append((h, v))
+
+                if main_h < 0:
+                    continue
+
+                second_h = -1
+                second_v = -1.0
+                for ch, cv in candidates:
+                    if ch != main_h and abs(ch - main_h) >= 6 and cv > second_v:
+                        second_v = cv
+                        second_h = ch
+
+                if second_h >= 0 and day_mode == 3:
+                    day_mode = 2  # Two daily charge cycles -> cap at Normal instead of Luxury
+
+                peaks = sorted([main_h, second_h]) if second_h >= 0 else [main_h]
+                for ph_hour in peaks:
+                    peak_slot = base + ph_hour
+                    min_heat_len = max(1, preheat_h)
+                    start_slot = peak_slot - min_heat_len
+
+                    if use_price:
+                        lookback = max(min_heat_len, price_win_h)
+                        best_start: Optional[int] = None
+                        best_sum = float("inf")
+                        for s in range(peak_slot - lookback, peak_slot - min_heat_len + 1):
+                            vals = [price_by_idx[vv_wrap(s + k)] for k in range(min_heat_len)]
+                            if any(v is None for v in vals):
+                                continue
+                            s_sum = sum(float(v) for v in vals if v is not None)
+                            if s_sum < best_sum or (abs(s_sum - best_sum) < 1e-6 and (best_start is None or s > best_start)):
+                                best_sum = s_sum
+                                best_start = s
+                        if best_start is not None:
+                            start_slot = best_start
+
+                    end_slot = start_slot + min_heat_len
+                    stop_t = eco_stop if day_mode == 1 else (norm_stop if day_mode == 2 else lux_stop)
+                    for h in range(start_slot, end_slot):
+                        idx = vv_wrap(h)
+                        mode_plan[idx] = day_mode
+                        temp_plan[idx] = stop_t
+
+                    cheap_start: Optional[int] = None
+                    from_slot = max(start_slot, peak_slot - max(2, price_win_h))
+                    best_pair = float("inf")
+                    for s in range(from_slot, end_slot - 1):
+                        p1 = price_by_idx[vv_wrap(s)]
+                        p2 = price_by_idx[vv_wrap(s + 1)]
+                        if p1 is None or p2 is None:
+                            continue
+                        if (p1 + p2) < best_pair or (abs((p1 + p2) - best_pair) < 1e-6 and (cheap_start is None or s > cheap_start)):
+                            best_pair = p1 + p2
+                            cheap_start = s
+                    if cheap_start is None and min_heat_len == 1 and price_by_idx[vv_wrap(start_slot)] is not None:
+                        cheap_start = start_slot
+
+                    heat_blocks.append({
+                        "start": vv_wrap(start_slot),
+                        "len": min_heat_len,
+                        "peak": vv_wrap(peak_slot),
+                        "cheap_start": vv_wrap(cheap_start) if cheap_start is not None else None,
+                    })
+
+            self.store["temp_plan"] = temp_plan
+            self.store["mode_plan"] = mode_plan
+            cheap_mask = self._cheap_heat_mask(heat_blocks)
+
+            # Evaluate current hour decision
+            cur_idx = week_hour_index(now_ts)
+            cur_plan_mode = mode_plan[cur_idx]
+            cur_plan_temp = temp_plan[cur_idx]
+            min_temp_c = float(hw_cfg.get("min_comfort_temp_c", 42.0))
+            meta = self.store["meta"]
+
+            want_heat = False
+            target_temp: Optional[float] = None
+            active_mode_name = "blocked"  # "blocked", "economy", "normal", "luxury"
+            reason_sv = ""
+            reason_en = ""
+
+            bt7_val = float(bt7) if bt7 is not None else None
+
+            # Priority 1: Minimum comfort floor failsafe (BT7 < min_temp -> heat to min_temp + 4°C)
+            min_active = bool(meta.get("min_active", False))
+            min_target = meta.get("min_target")
+            if bt7_val is not None:
+                if not min_active and bt7_val < min_temp_c:
+                    min_target = min(lux_stop, min_temp_c + 4.0)
+                    min_active = True
+                if min_active and min_target is not None:
+                    if bt7_val < float(min_target):
+                        want_heat = True
+                        target_temp = float(min_target)
+                        active_mode_name = "normal"
+                        reason_sv = f"VV-AI Komfortgolv aktivt (BT7 {bt7_val:.1f}°C → värmer till {target_temp:.0f}°C)"
+                        reason_en = f"VV-AI Comfort floor active (BT7 {bt7_val:.1f}°C → heating to {target_temp:.0f}°C)"
+                    else:
+                        min_active = False
+                        min_target = None
+                meta["min_active"] = min_active
+                meta["min_target"] = min_target
+
+            # Priority 2: Planned VV-AI pre-peak window (price-gated if use_price is enabled)
+            allowed_this_hour = self._plan_heat_allowed(heat_blocks, cur_idx) if use_price else True
+            closed_until = float(meta.get("closed_until_ts") or 0.0)
+
+            if not want_heat and cur_plan_mode > 0 and cur_plan_temp > 0 and allowed_this_hour:
+                mode_map = {1: "economy", 2: "normal", 3: "luxury"}
+                active_mode_name = mode_map.get(cur_plan_mode, "normal")
+                if now_ts >= closed_until:
+                    target_temp = cur_plan_temp
+                    if bt7_val is None or bt7_val < target_temp:
+                        want_heat = True
+                        mode_sv = {"economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}[active_mode_name]
+                        reason_sv = f"VV-AI Planerad laddning före duschtopp ({mode_sv} → {target_temp:.0f}°C)"
+                        reason_en = f"VV-AI Planned pre-peak charge ({active_mode_name.capitalize()} → {target_temp:.0f}°C)"
+                    else:
+                        # Target reached: close remainder of this planned window so it doesn't short-cycle
+                        rest = 0
+                        while rest < 23 and mode_plan[vv_wrap(cur_idx + rest + 1)] > 0:
+                            rest += 1
+                        hour_start = int(now_ts // 3600) * 3600
+                        meta["closed_until_ts"] = float(hour_start + (rest + 1) * 3600)
+                        reason_sv = f"VV-AI Måltemp uppnådd ({bt7_val:.1f}°C ≥ {target_temp:.0f}°C) – vilar till nästa peak"
+                        reason_en = f"VV-AI Target reached ({bt7_val:.1f}°C ≥ {target_temp:.0f}°C) – resting until next peak"
+                else:
+                    reason_sv = "VV-AI Fönster redan färdigladdat – vilar"
+                    reason_en = "VV-AI Window already charged – resting"
+            elif not want_heat:
+                reason_sv = f"VV-AI Vilar (inväntar planerat billigt fönster, golv {min_temp_c:.0f}°C)"
+                reason_en = f"VV-AI Resting (awaiting planned cheap window, floor {min_temp_c:.0f}°C)"
+
+            # Build 168h weekly chart data for frontend
+            valid_prices = [float(p) for p in price_by_idx if p is not None]
+            p_min = min(valid_prices) if valid_prices else 0.0
+            p_max = max(valid_prices) if valid_prices else 0.0
+            weekly_chart = []
+            for i in range(168):
+                m = mode_plan[i]
+                p_val = price_by_idx[i]
+                rel_p = (
+                    round((float(p_val) - p_min) / max(1e-6, p_max - p_min), 3)
+                    if (p_val is not None and p_max > p_min)
+                    else (0.5 if p_val is not None else None)
+                )
+                weekly_chart.append({
+                    "hour_of_week": i,
+                    "profile_drop_c": round(profile[i], 2),
+                    "mode": m,  # 0=Blocked, 1=Eco, 2=Normal, 3=Lux
+                    "plan_temp_c": round(temp_plan[i], 1) if m > 0 else 0.0,
+                    "cheap_selected": bool(cheap_mask[i] and m > 0),
+                    "price": round(p_val, 3) if p_val is not None else None,
+                    "rel_price": rel_p,
+                })
+
+            return {
+                "want_heat": want_heat,
+                "demand_mode": active_mode_name,
+                "target_temp_c": target_temp,
+                "current_hour_of_week": cur_idx,
+                "mode_plan_168": mode_plan,
+                "temp_plan_168": temp_plan,
+                "cheap_mask_168": cheap_mask,
+                "profile_168": profile,
+                "weekly_chart": weekly_chart,
+                "reason_sv": reason_sv,
+                "reason_en": reason_en,
+            }

@@ -1,0 +1,21 @@
+# Python caches & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Local data & SQLite databases
+*.db
+*.db-journal
+*.sqlite
+*.tmp
+data/
+/data/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,1358 @@
+/* NibePilot Main UI Controller – Clean Overview, Dedicated Feature Tabs & Unified 7-Day VV-AI View */
+(function () {
+  "use strict";
+
+  const NP = (window.NibePilot = window.NibePilot || {});
+
+  async function init() {
+    const { state, api, deepClone } = NP;
+    document.documentElement.setAttribute("data-theme", state.theme);
+    bindStaticEvents();
+
+    const boot = await api("bootstrap");
+    applyBootstrapData(boot);
+    state.savedConfigSnapshot = deepClone(state.config);
+
+    const [entResp, histResp] = await Promise.all([
+      api("entities"),
+      api(`history?hours=${state.historyHours}`),
+    ]);
+    state.entitiesCatalog = entResp.entities || [];
+    state.history = histResp.history || [];
+    populateEntitiesDatalist();
+
+    NP.renderFormsFromConfig();
+    NP.renderAll();
+
+    if (!state.config.wizard_completed) {
+      openWizard();
+    }
+
+    setInterval(pollLiveSnapshot, 25000);
+    window.addEventListener("resize", redrawVisibleCharts);
+  }
+
+  function redrawVisibleCharts() {
+    NP.drawCurvePreviewChart();
+    NP.drawScheduleChart();
+    NP.drawVvAiChart();
+    NP.drawHistoryChart();
+    if (NP.drawIndoorChart) NP.drawIndoorChart();
+    if (NP.drawWeatherChart) NP.drawWeatherChart();
+  }
+
+  function closeMobileSidebar() {
+    const sb = document.getElementById("appSidebar");
+    const bd = document.getElementById("sidebarBackdrop");
+    if (sb) sb.classList.remove("open");
+    if (bd) bd.classList.remove("open");
+  }
+
+  function activateTab(tabName) {
+    const { state, t } = NP;
+    state.activeTab = tabName;
+    document.querySelectorAll("#navTabs .nav-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === tabName);
+    });
+    document.querySelectorAll(".tab-pane").forEach((p) => {
+      p.classList.toggle("active", p.id === `pane-${tabName}`);
+    });
+    const titleEl = document.getElementById("activePageTitle");
+    if (titleEl) {
+      titleEl.textContent = t(`tab_${tabName}`);
+    }
+    closeMobileSidebar();
+    NP.updateSaveBarVisibility();
+    redrawVisibleCharts();
+  }
+
+  function applyBootstrapData(boot) {
+    const { state } = NP;
+    state.config = boot.config;
+    state.haInfo = boot.ha_info || {};
+    state.telemetry = boot.telemetry || {};
+    state.evaluation = boot.evaluation || {};
+    state.stats24h = boot.stats_24h || {};
+    state.logs = boot.logs || [];
+
+    const cfgLang = state.config.language || "auto";
+    if (cfgLang === "sv" || cfgLang === "en") {
+      state.lang = cfgLang;
+    } else {
+      state.lang = state.haInfo.language === "en" ? "en" : "sv";
+    }
+  }
+
+  async function pollLiveSnapshot() {
+    const { state, api, deepClone } = NP;
+    try {
+      const snap = await api(`state?hours=${state.historyHours}`, "GET");
+      if (snap.config && snap.config.pump_settings && state.config) {
+        state.config.pump_settings = snap.config.pump_settings;
+        if (!state.hasUnsavedFormEdits) {
+          state.config = snap.config;
+          state.savedConfigSnapshot = deepClone(snap.config);
+        }
+      }
+      state.telemetry = snap.telemetry || state.telemetry;
+      state.evaluation = snap.evaluation || state.evaluation;
+      state.stats24h = snap.stats_24h || state.stats24h;
+      state.logs = snap.logs || state.logs;
+      state.history = snap.history || state.history;
+      NP.renderLiveViews();
+    } catch (e) {
+      console.warn("Snapshot poll warning:", e);
+    }
+  }
+
+  async function forceRefreshNow() {
+    const { state, api, deepClone } = NP;
+    try {
+      const [res, entResp, hist] = await Promise.all([
+        api("evaluate", "POST"),
+        api("entities"),
+        api(`history?hours=${state.historyHours}`),
+      ]);
+      if (res.config && state.config && !state.hasUnsavedFormEdits) {
+        state.config = res.config;
+        state.savedConfigSnapshot = deepClone(res.config);
+      }
+      state.entitiesCatalog = entResp.entities || state.entitiesCatalog;
+      populateEntitiesDatalist();
+      state.telemetry = res.telemetry || state.telemetry;
+      state.evaluation = res.evaluation || state.evaluation;
+      state.stats24h = res.stats_24h || state.stats24h;
+      state.logs = res.logs || state.logs;
+      state.history = hist.history || state.history;
+      if (!state.hasUnsavedFormEdits) {
+        NP.renderEntitiesListOnly();
+      }
+      NP.renderLiveViews();
+    } catch (e) {
+      console.warn("Manual refresh warning:", e);
+    }
+  }
+
+  function populateEntitiesDatalist() {
+    const { state, escapeHtml } = NP;
+    const dl = document.getElementById("haEntitiesDatalist");
+    dl.innerHTML = state.entitiesCatalog
+      .map(
+        (e) =>
+          `<option value="${escapeHtml(e.entity_id)}">${escapeHtml(e.friendly_name)} (${escapeHtml(e.state)}${
+            e.unit ? " " + escapeHtml(e.unit) : ""
+          })</option>`
+      )
+      .join("");
+  }
+
+  function mergeDiscoveredEntities(matched) {
+    const { state } = NP;
+    if (!state.config) return;
+    state.config.entities = state.config.entities || {};
+    Object.entries(matched).forEach(([k, v]) => {
+      if (v && !state.config.entities[k]) {
+        state.config.entities[k] = v;
+      }
+    });
+  }
+
+  async function triggerHotWaterBoostNow() {
+    const { state, t, api, showToast } = NP;
+    const res = await api("boost_hotwater", "POST");
+    state.telemetry = res.telemetry || state.telemetry;
+    state.evaluation = res.evaluation || state.evaluation;
+    state.logs = res.logs || state.logs;
+    NP.renderLiveViews();
+    showToast(t("boost_hw_toast"));
+  }
+
+  function bindStaticEvents() {
+    const { state, t, api, showToast, openFeatureHelp, guessCompressorType, deepClone, markDirty, setDeep } = NP;
+
+    document.querySelectorAll("#navTabs .nav-tab").forEach((btn) => {
+      btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+    });
+
+    const sbBtn = document.getElementById("btnSidebarToggle");
+    const sbBackdrop = document.getElementById("sidebarBackdrop");
+    if (sbBtn) {
+      sbBtn.addEventListener("click", () => {
+        const sb = document.getElementById("appSidebar");
+        const isOpen = sb && sb.classList.toggle("open");
+        if (sbBackdrop) sbBackdrop.classList.toggle("open", Boolean(isOpen));
+      });
+    }
+    if (sbBackdrop) {
+      sbBackdrop.addEventListener("click", closeMobileSidebar);
+    }
+
+    document.querySelectorAll("#historySeriesToggles [data-hseries]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.hseries;
+        state.historySeries[key] = !state.historySeries[key];
+        btn.classList.toggle("is-off", !state.historySeries[key]);
+        NP.drawHistoryChart();
+      });
+    });
+
+    document.querySelectorAll("#historyHoursSegmented .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const hrs = Number(btn.dataset.hours || 24);
+        state.historyHours = hrs;
+        document.querySelectorAll("#historyHoursSegmented .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        try {
+          const hist = await api(`history?hours=${hrs}`);
+          state.history = hist.history || state.history;
+          NP.drawHistoryChart();
+          if (NP.drawIndoorChart) NP.drawIndoorChart();
+        } catch (e) {
+          console.warn("History fetch warning:", e);
+        }
+      });
+    });
+
+    document.querySelectorAll("#vvAiSeriesToggles [data-vvseries]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.vvseries;
+        state.vvAiSeries[key] = !state.vvAiSeries[key];
+        btn.classList.toggle("is-off", !state.vvAiSeries[key]);
+        NP.drawVvAiChart();
+      });
+    });
+
+    document.querySelectorAll("#logFilterSegmented .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.logFilter = btn.dataset.lfilter;
+        document.querySelectorAll("#logFilterSegmented .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        renderDiagnostics();
+      });
+    });
+
+    const entitySearchEl = document.getElementById("entityFilterInput");
+    if (entitySearchEl) {
+      entitySearchEl.addEventListener("input", (ev) => {
+        document.querySelectorAll('[data-cfg-str^="entities."]').forEach((inp) => {
+          setDeep(state.config, inp.dataset.cfgStr, inp.value.trim());
+        });
+        state.entitySearchQuery = ev.target.value || "";
+        NP.renderEntitiesListOnly();
+      });
+    }
+
+    document.getElementById("btnBoostHwQuick").addEventListener("click", triggerHotWaterBoostNow);
+    document.getElementById("btnBoostHwTab").addEventListener("click", triggerHotWaterBoostNow);
+
+    document.querySelectorAll("#modePills .mode-pill").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const res = await api("mode", "POST", { operation_mode: btn.dataset.mode });
+        state.config.operation_mode = res.config.operation_mode;
+        if (state.savedConfigSnapshot) {
+          state.savedConfigSnapshot.operation_mode = res.config.operation_mode;
+        }
+        state.evaluation = res.evaluation;
+        state.logs = res.logs || state.logs;
+        NP.renderLiveViews();
+        if (!state.muteAutoPopups) {
+          openFeatureHelp(`mode.${btn.dataset.mode}`, btn.dataset.mode !== "paused", true);
+        }
+      });
+    });
+
+    document.getElementById("btnHelpPopupOk").addEventListener("click", () => {
+      document.getElementById("helpPopupModal").classList.remove("open");
+    });
+    document.getElementById("helpPopupModal").addEventListener("click", (ev) => {
+      if (ev.target.id === "helpPopupModal") {
+        document.getElementById("helpPopupModal").classList.remove("open");
+      }
+    });
+    document.getElementById("chkMuteAutoPopups").addEventListener("change", (ev) => {
+      state.muteAutoPopups = ev.target.checked;
+      localStorage.setItem("nibepilot_mute_popups", state.muteAutoPopups ? "1" : "0");
+    });
+    document.addEventListener("click", (ev) => {
+      const helpBtn = ev.target.closest("[data-help-key]");
+      if (helpBtn) {
+        ev.preventDefault();
+        openFeatureHelp(helpBtn.dataset.helpKey, null, true);
+      }
+    });
+
+    const MASTER_CASCADES = {
+      "indoor.enabled": ["indoor.dm_brake_enabled", "indoor.dm_reset_enabled"],
+      "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled"],
+      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled", "price.fast_start_dm_enabled"],
+      "hotwater.enabled": [
+        "hotwater.vv_ai_learning_enabled",
+        "hotwater.vv_ai_use_price",
+        "hotwater.auto_luxury_enabled",
+      ],
+      "fan.enabled": ["fan.co2_enabled", "fan.humidity_enabled", "fan.low_cpr_enabled"],
+      "rmu40.enabled": ["rmu40.s1_enabled", "rmu40.s2_enabled", "rmu40.s3_enabled", "rmu40.s4_enabled"],
+    };
+
+    document.addEventListener("input", (ev) => {
+      const el = ev.target;
+      if (!el || !el.dataset) return;
+      if (el.dataset.cfgNum || el.dataset.cfgStr) {
+        markDirty(true);
+      }
+      if (el.type === "range" && el.classList.contains("apple-range")) {
+        const minV = Number(el.min);
+        const maxV = Number(el.max);
+        const val = Number(el.value);
+        const pct = Math.max(0, Math.min(100, ((val - minV) / Math.max(1e-6, maxV - minV)) * 100));
+        el.style.setProperty("--pct", `${pct.toFixed(1)}%`);
+        const wrap = el.closest(".slider-field");
+        const badge = wrap && wrap.querySelector(".slider-val-badge");
+        if (badge) {
+          const digits = Number(el.dataset.digits || 0);
+          const sign = el.dataset.plus === "1" && val > 0 ? "+" : "";
+          const unit = el.dataset.unit || "";
+          badge.textContent = `${sign}${val.toFixed(digits)}${unit}`;
+        }
+      }
+    });
+
+    document.addEventListener("change", (ev) => {
+      const el = ev.target;
+      if (!el || !el.dataset) return;
+
+      if (el.dataset.cfgBool) {
+        const path = el.dataset.cfgBool;
+        NP.syncDraftToStateConfig();
+        if (!el.checked && MASTER_CASCADES[path]) {
+          MASTER_CASCADES[path].forEach((childPath) => {
+            setDeep(state.config, childPath, false);
+          });
+        }
+        NP.renderFormsFromConfig();
+        NP.renderAll();
+        if (!state.muteAutoPopups) {
+          openFeatureHelp(path, el.checked, false);
+        }
+      } else if (el.dataset.cfgStr) {
+        NP.syncDraftToStateConfig();
+        if (
+          [
+            "pump_profile.pump_type",
+            "pump_profile.compressor_type",
+            "pump_profile.emitter_type",
+            "pump_profile.climate_systems",
+            "hotwater.strategy",
+            "price.source",
+            "weather.source",
+            "rmu40.mode",
+          ].includes(el.dataset.cfgStr)
+        ) {
+          NP.renderFormsFromConfig();
+          NP.renderAll();
+        } else if (el.dataset.cfgStr.startsWith("entities.")) {
+          NP.renderEntitiesListOnly();
+        }
+      }
+    });
+
+    document.getElementById("btnLangToggle").addEventListener("click", async () => {
+      state.lang = state.lang === "sv" ? "en" : "sv";
+      if (state.config) {
+        const res = await api("config", "POST", { language: state.lang });
+        state.config.language = res.config.language;
+        if (state.savedConfigSnapshot) {
+          state.savedConfigSnapshot.language = res.config.language;
+        }
+      }
+      NP.renderFormsFromConfig();
+      NP.renderAll();
+    });
+
+    document.getElementById("btnThemeToggle").addEventListener("click", () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      localStorage.setItem("nibepilot_theme", state.theme);
+      document.documentElement.setAttribute("data-theme", state.theme);
+      redrawVisibleCharts();
+    });
+
+    document.getElementById("btnRefresh").addEventListener("click", forceRefreshNow);
+    document.getElementById("btnSaveConfig").addEventListener("click", saveAllForms);
+    document.getElementById("btnDiscardConfig").addEventListener("click", discardUnsavedChanges);
+
+    document.getElementById("btnAutoDiscoverMain").addEventListener("click", async () => {
+      const disc = await api("discover", "POST");
+      mergeDiscoveredEntities(disc.matched_entities || {});
+      markDirty(true);
+      NP.renderFormsFromConfig();
+      showToast(t("discover_done"));
+    });
+
+    // Safe 2-step Factory Reset confirmation modal
+    document.getElementById("btnFactoryReset").addEventListener("click", () => {
+      document.getElementById("confirmResetModal").classList.add("open");
+    });
+    document.getElementById("btnCancelReset").addEventListener("click", () => {
+      document.getElementById("confirmResetModal").classList.remove("open");
+    });
+    document.getElementById("confirmResetModal").addEventListener("click", (ev) => {
+      if (ev.target.id === "confirmResetModal") {
+        document.getElementById("confirmResetModal").classList.remove("open");
+      }
+    });
+    document.getElementById("btnConfirmResetNow").addEventListener("click", async () => {
+      document.getElementById("confirmResetModal").classList.remove("open");
+      const res = await api("config/reset", "POST");
+      state.config = res.config;
+      state.savedConfigSnapshot = deepClone(res.config);
+      markDirty(false);
+      state.telemetry = res.telemetry;
+      state.evaluation = res.evaluation;
+      state.stats24h = res.stats_24h || state.stats24h;
+      state.logs = res.logs || state.logs;
+      NP.renderFormsFromConfig();
+      NP.renderAll();
+      showToast(t("reset_done_toast"));
+    });
+
+    // Wizard events
+    document.getElementById("btnWizard").addEventListener("click", openWizard);
+    document.getElementById("btnWizardClose").addEventListener("click", () => {
+      document.getElementById("wizardModal").classList.remove("open");
+    });
+
+    document.getElementById("wizModelName").addEventListener("input", (ev) => {
+      const guessed = guessCompressorType(ev.target.value);
+      if (guessed) {
+        document.getElementById("wizCompressorType").value = guessed;
+      }
+    });
+
+    document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((card) => {
+      card.addEventListener("click", () => {
+        document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((c) => c.classList.toggle("selected", c === card));
+        const pt = card.dataset.ptype;
+        document.getElementById("wizFlmRow").style.display = pt === "ground" ? "flex" : "none";
+        const modelInput = document.getElementById("wizModelName");
+        if (pt === "ground" && /F7|F21/i.test(modelInput.value)) {
+          modelInput.value = "Nibe F1245";
+          document.getElementById("wizCompressorType").value = "on_off";
+        }
+        if (pt === "exhaust" && /F12|F21/i.test(modelInput.value)) {
+          modelInput.value = "Nibe F750";
+          document.getElementById("wizCompressorType").value = "inverter";
+        }
+        if (pt === "air_water" && /F12|F7/i.test(modelInput.value)) {
+          modelInput.value = "Nibe F2120";
+          document.getElementById("wizCompressorType").value = "inverter";
+        }
+      });
+    });
+
+    document.getElementById("btnWizardDiscover").addEventListener("click", async () => {
+      const disc = await api("discover", "POST");
+      mergeDiscoveredEntities(disc.matched_entities || {});
+      NP.renderWizardQuickEntities();
+      document.getElementById("wizDiscoverStatus").textContent = t("discover_done");
+    });
+
+    document.getElementById("btnWizardFinish").addEventListener("click", async () => {
+      const selectedCard = document.querySelector("#wizPumpChoices .pump-choice.selected");
+      const ptype = selectedCard ? selectedCard.dataset.ptype : "ground";
+      const emitter = document.getElementById("wizEmitterType").value;
+      const quickEnts = {};
+      document.querySelectorAll("[data-wiz-ent]").forEach((inp) => {
+        quickEnts[inp.dataset.wizEnt] = inp.value.trim();
+      });
+      const suggestedLookahead = emitter === "radiators" ? 4 : 6;
+      const patch = {
+        wizard_completed: true,
+        pump_profile: {
+          pump_type: ptype,
+          model_name: document.getElementById("wizModelName").value.trim() || "Nibe",
+          compressor_type: document.getElementById("wizCompressorType").value,
+          emitter_type: emitter,
+          climate_systems: Number(document.getElementById("wizClimateSystems").value),
+          has_flm: ptype === "ground" ? document.getElementById("wizHasFlm").checked : false,
+        },
+        weather: { lookahead_hours: suggestedLookahead },
+        location: { price_area: document.getElementById("wizPriceArea").value },
+        entities: quickEnts,
+      };
+      const res = await api("config", "POST", patch);
+      state.config = res.config;
+      state.savedConfigSnapshot = deepClone(res.config);
+      markDirty(false);
+      state.telemetry = res.telemetry;
+      state.evaluation = res.evaluation;
+      state.logs = res.logs || state.logs;
+      document.getElementById("wizardModal").classList.remove("open");
+      NP.renderFormsFromConfig();
+      NP.renderAll();
+      showToast(t("saved_toast"));
+    });
+  }
+
+  function discardUnsavedChanges() {
+    const { state, t, deepClone, markDirty, showToast } = NP;
+    if (!state.savedConfigSnapshot) return;
+    state.config = deepClone(state.savedConfigSnapshot);
+    markDirty(false);
+    NP.renderFormsFromConfig();
+    NP.renderAll();
+    showToast(t("discarded_toast"));
+  }
+
+  async function saveAllForms() {
+    const { state, t, api, showToast, deepClone, markDirty } = NP;
+    NP.syncDraftToStateConfig();
+    const res = await api("config", "POST", state.config);
+    state.config = res.config;
+    state.savedConfigSnapshot = deepClone(res.config);
+    markDirty(false);
+    state.telemetry = res.telemetry;
+    state.evaluation = res.evaluation;
+    state.stats24h = res.stats_24h || state.stats24h;
+    state.logs = res.logs || state.logs;
+    NP.renderFormsFromConfig();
+    NP.renderAll();
+    showToast(t("saved_toast"));
+  }
+
+  function openWizard() {
+    const { state } = NP;
+    const c = state.config;
+    if (!c) return;
+    const prof = c.pump_profile || {};
+    document.getElementById("wizModelName").value = prof.model_name || "Nibe F1245";
+    document.getElementById("wizCompressorType").value = prof.compressor_type || "on_off";
+    document.getElementById("wizEmitterType").value = prof.emitter_type || "radiators";
+    document.getElementById("wizClimateSystems").value = String(prof.climate_systems || 1);
+    document.getElementById("wizPriceArea").value = c.location.price_area || "SE3";
+    document.getElementById("wizHasFlm").checked = Boolean(prof.has_flm);
+    document.getElementById("wizFlmRow").style.display = (prof.pump_type || "ground") === "ground" ? "flex" : "none";
+    document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((card) => {
+      card.classList.toggle("selected", card.dataset.ptype === prof.pump_type);
+    });
+    NP.renderWizardQuickEntities();
+    document.getElementById("wizardModal").classList.add("open");
+  }
+
+  // ------------------------------------------------------------------
+  // Overview Clickable Module Summary Cards, Quick Modes & Nav Active Dots
+  // ------------------------------------------------------------------
+  async function toggleQuickMode(key, nextVal) {
+    const { state, api, showToast, openFeatureHelp } = NP;
+    try {
+      const res = await api("quick_modes", "POST", { [key]: nextVal });
+      if (res.config && state.config) {
+        state.config.quick_modes = res.config.quick_modes;
+        if (state.savedConfigSnapshot) {
+          state.savedConfigSnapshot.quick_modes = NP.deepClone(res.config.quick_modes);
+        }
+      }
+      state.telemetry = res.telemetry || state.telemetry;
+      state.evaluation = res.evaluation || state.evaluation;
+      state.stats24h = res.stats_24h || state.stats24h;
+      state.logs = res.logs || state.logs;
+      NP.renderLiveViews();
+      if (!state.muteAutoPopups) {
+        openFeatureHelp(`quick_modes.${key}`, nextVal, false);
+      } else {
+        showToast(NP.t("saved_toast"));
+      }
+    } catch (e) {
+      console.warn("Quick mode toggle failed:", e);
+    }
+  }
+
+  function renderQuickModesUI() {
+    const { state, t, escapeHtml } = NP;
+    const qm = (state.config && state.config.quick_modes) || {};
+    const summerOn = Boolean(qm.summer_mode_enabled);
+    const awayOn = Boolean(qm.away_mode_enabled);
+
+    const buildCardHtml = (includeHwBoost) => `
+      <button type="button" class="quick-mode-btn ${summerOn ? "is-summer-on" : ""}" data-qm-toggle="summer_mode_enabled">
+        <div>
+          <div class="quick-mode-title">☀️ ${escapeHtml(t("qm_summer_title"))}</div>
+          <div class="quick-mode-sub">${escapeHtml(summerOn ? t("qm_summer_sub_on") : t("qm_summer_sub_off"))}</div>
+        </div>
+        <span class="quick-mode-pill">${escapeHtml(summerOn ? t("lbl_on_short") : t("lbl_off_short"))}</span>
+      </button>
+      <button type="button" class="quick-mode-btn ${awayOn ? "is-away-on" : ""}" data-qm-toggle="away_mode_enabled">
+        <div>
+          <div class="quick-mode-title">🧳 ${escapeHtml(t("qm_away_title"))}</div>
+          <div class="quick-mode-sub">${escapeHtml(awayOn ? t("qm_away_sub_on") : t("qm_away_sub_off"))}</div>
+        </div>
+        <span class="quick-mode-pill">${escapeHtml(awayOn ? t("lbl_on_short") : t("lbl_off_short"))}</span>
+      </button>
+      ${
+        includeHwBoost
+          ? `<button type="button" class="quick-mode-btn" data-qm-boost-hw="1">
+               <div>
+                 <div class="quick-mode-title">🔥 ${escapeHtml(t("btn_boost_hw_now"))}</div>
+                 <div class="quick-mode-sub">${escapeHtml(t("qm_hw_boost_sub"))}</div>
+               </div>
+               <span class="quick-mode-pill">+</span>
+             </button>`
+          : ""
+      }`;
+
+    const ovBar = document.getElementById("quickModesBarOverview");
+    if (ovBar) {
+      ovBar.innerHTML = buildCardHtml(true);
+    }
+    const panel = document.getElementById("quickModesPanel");
+    if (panel) {
+      panel.innerHTML = `<div class="quick-modes-grid">${buildCardHtml(false)}</div>`;
+    }
+
+    document.querySelectorAll("[data-qm-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.qmToggle;
+        const cur = Boolean(state.config && state.config.quick_modes && state.config.quick_modes[key]);
+        toggleQuickMode(key, !cur);
+      });
+    });
+    document.querySelectorAll("[data-qm-boost-hw]").forEach((btn) => {
+      btn.addEventListener("click", triggerHotWaterBoostNow);
+    });
+  }
+
+  function renderOverviewModuleStripAndDots() {
+    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    const c = state.config || {};
+    const ev = state.evaluation || {};
+    const ps = c.pump_settings || {};
+    const qm = c.quick_modes || {};
+
+    const indoorOn = Boolean(c.indoor && c.indoor.enabled);
+    const guardOn = Boolean(c.safety && c.safety.heater_guard_enabled);
+    const weatherOn = Boolean(c.weather && c.weather.enabled);
+    const priceOn = Boolean(c.price && c.price.enabled);
+    const hwOn = Boolean(c.hotwater && c.hotwater.enabled);
+    const fanOn = Boolean(c.fan && c.fan.enabled);
+    const qmOn = Boolean(qm.summer_mode_enabled || qm.away_mode_enabled);
+
+    document.getElementById("tabDotCurve").classList.toggle("on", guardOn || qmOn);
+    document.getElementById("tabDotIndoor").classList.toggle("on", indoorOn);
+    document.getElementById("tabDotWeather").classList.toggle("on", weatherOn);
+    document.getElementById("tabDotPrice").classList.toggle("on", priceOn);
+    document.getElementById("tabDotHotwater").classList.toggle("on", hwOn);
+    document.getElementById("tabDotFan").classList.toggle("on", fanOn);
+
+    const baseOff = Number(ps.base_offset_s1 ?? 0);
+    const indOff = Number((ev.indoor && ev.indoor.offset_s1) || 0);
+    const weaOff = Number((ev.weather && ev.weather.offset) || 0);
+    const priOff = Number((ev.price && ev.price.offset) || 0);
+    const hw = ev.hotwater || {};
+
+    const pills = [
+      {
+        tab: "curve",
+        title: t("ov_card_curve"),
+        active: true,
+        val: `${fmt(ps.heat_curve_s1 ?? 7, 0)} (${baseOff >= 0 ? "+" : ""}${fmt(baseOff, 0)} K) • ${fmt(ps.stop_heating_outdoor_c ?? 17, 0, "°C")}`,
+      },
+      {
+        tab: "indoor",
+        title: t("ov_card_indoor"),
+        active: indoorOn,
+        val: indoorOn ? `${indOff >= 0 ? "+" : ""}${fmt(indOff, 1)} K` : t("badge_off"),
+      },
+      {
+        tab: "weather",
+        title: t("ov_card_weather"),
+        active: weatherOn,
+        val: weatherOn ? `${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 1)} K` : t("badge_off"),
+      },
+      {
+        tab: "price",
+        title: t("ov_card_price"),
+        active: priceOn,
+        val: priceOn ? `${priOff >= 0 ? "+" : ""}${fmt(priOff, 1)} K` : t("badge_off"),
+      },
+      {
+        tab: "hotwater",
+        title: t("ov_card_hw"),
+        active: hwOn,
+        val: hwOn ? hwModeName(hw.demand_mode || "normal") : t("badge_off"),
+      },
+    ];
+
+    const stripEl = document.getElementById("overviewModuleCards");
+    if (!stripEl) return;
+    stripEl.innerHTML = pills
+      .map(
+        (mc) => `
+        <button type="button" class="ov-mod-pill ${mc.active ? "is-on" : ""}" data-jump-tab="${escapeHtml(mc.tab)}">
+          <span class="ov-mod-pill-left">
+            <span class="tab-dot ${mc.active ? "on" : ""}"></span>
+            <span>${escapeHtml(mc.title)}</span>
+          </span>
+          <span class="ov-mod-pill-val">${escapeHtml(mc.val)}</span>
+        </button>`
+      )
+      .join("");
+
+    stripEl.querySelectorAll("[data-jump-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => activateTab(btn.dataset.jumpTab));
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Direct Curve & Stop Controls (Tab 2: Värmekurva & Inne)
+  // ------------------------------------------------------------------
+  function renderDirectPumpControls() {
+    const { state, t, api, escapeHtml, deepClone } = NP;
+    const ps = (state.config && state.config.pump_settings) || {};
+    const prof = (state.config && state.config.pump_profile) || {};
+    const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
+    const stepSize = Number((state.config.safety && state.config.safety.offset_step) || 1);
+
+    const tiles = [
+      {
+        key: "heat_curve_s1",
+        title: t("dial_curve_s1"),
+        val: ps.heat_curve_s1 ?? 7,
+        step: 1,
+        min: 1,
+        max: 15,
+        digits: 0,
+        unit: "",
+        hint: t("dial_curve_hint"),
+      },
+      {
+        key: "base_offset_s1",
+        title: t("dial_offset_s1"),
+        val: ps.base_offset_s1 ?? 0,
+        step: stepSize,
+        min: -10,
+        max: 10,
+        digits: stepSize < 1 ? 1 : 0,
+        unit: " K",
+        plusSign: true,
+        hint: t("dial_offset_hint"),
+      },
+      {
+        key: "stop_heating_outdoor_c",
+        title: t("dial_stop_heat"),
+        val: ps.stop_heating_outdoor_c ?? 17,
+        step: 1,
+        min: 5,
+        max: 30,
+        digits: 0,
+        unit: " °C",
+        hint: t("dial_stop_heat_hint"),
+      },
+      {
+        key: "stop_additive_outdoor_c",
+        title: t("dial_stop_add"),
+        val: ps.stop_additive_outdoor_c ?? 5,
+        step: 1,
+        min: -25,
+        max: 20,
+        digits: 0,
+        unit: " °C",
+        hint: t("dial_stop_add_hint"),
+      },
+    ];
+
+    for (let z = 2; z <= systemsCount; z++) {
+      tiles.push(
+        {
+          key: `heat_curve_s${z}`,
+          title: t(`dial_curve_s${z}`),
+          val: ps[`heat_curve_s${z}`] ?? 5,
+          step: 1,
+          min: 1,
+          max: 15,
+          digits: 0,
+          unit: "",
+          hint: t(`dial_curve_s${z}_hint`),
+        },
+        {
+          key: `base_offset_s${z}`,
+          title: t(`dial_offset_s${z}`),
+          val: ps[`base_offset_s${z}`] ?? 0,
+          step: 1,
+          min: -10,
+          max: 10,
+          digits: 0,
+          unit: " K",
+          plusSign: true,
+          hint: t(`dial_offset_s${z}_hint`),
+        }
+      );
+    }
+
+    const container = document.getElementById("directPumpControls");
+    container.innerHTML = tiles
+      .map((item) => {
+        const num = Number(item.val);
+        const sign = item.plusSign && num > 0 ? "+" : "";
+        return `
+        <div class="dial-tile">
+          <div class="dial-tile-head">
+            <span class="dial-tile-title">${escapeHtml(item.title)}</span>
+          </div>
+          <div class="dial-tile-body">
+            <span class="dial-big-value">${escapeHtml(sign + num.toFixed(item.digits) + item.unit)}</span>
+            <div class="stepper-capsule">
+              <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${-item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}">−</button>
+              <span class="step-divider"></span>
+              <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}">+</button>
+            </div>
+          </div>
+          <div class="dial-tile-hint">${escapeHtml(item.hint)}</div>
+        </div>`;
+      })
+      .join("");
+
+    container.querySelectorAll("[data-ps-key]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const key = btn.dataset.psKey;
+        const delta = Number(btn.dataset.psDelta);
+        const minV = Number(btn.dataset.psMin);
+        const maxV = Number(btn.dataset.psMax);
+        const cur = Number((state.config.pump_settings && state.config.pump_settings[key]) ?? 0);
+        const next = Math.max(minV, Math.min(maxV, Math.round((cur + delta) * 10) / 10));
+        if (next === cur) return;
+
+        state.config.pump_settings = state.config.pump_settings || {};
+        state.config.pump_settings[key] = next;
+        renderDirectPumpControls();
+        NP.drawCurvePreviewChart();
+
+        const res = await api("config", "POST", { pump_settings: { [key]: next } });
+        state.config.pump_settings = res.config.pump_settings;
+        if (state.savedConfigSnapshot) {
+          state.savedConfigSnapshot.pump_settings = deepClone(res.config.pump_settings);
+        }
+        state.telemetry = res.telemetry || state.telemetry;
+        state.evaluation = res.evaluation || state.evaluation;
+        state.logs = res.logs || state.logs;
+        NP.renderLiveViews();
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Module Live Badges + Unified Hot Water & Clear 7-Day VV-AI View
+  // ------------------------------------------------------------------
+  function renderModuleBadgesAndHwView() {
+    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    const c = state.config || {};
+    const ev = state.evaluation || {};
+    const tel = state.telemetry || {};
+
+    const setBadge = (id, isOn, textWhenOn) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle("is-active", Boolean(isOn));
+      el.textContent = isOn ? textWhenOn : t("badge_off");
+    };
+
+    const indOff = Number((ev.indoor && ev.indoor.offset_s1) || 0);
+    setBadge("badgeIndoorLive", c.indoor && c.indoor.enabled, `${t("badge_active")} • ${indOff >= 0 ? "+" : ""}${fmt(indOff, 1)} K`);
+
+    const weaOff = Number((ev.weather && ev.weather.offset) || 0);
+    setBadge("badgeWeatherLive", c.weather && c.weather.enabled, `${t("badge_active")} • ${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 1)} K`);
+
+    const priOff = Number((ev.price && ev.price.offset) || 0);
+    setBadge("badgePriceLive", c.price && c.price.enabled, `${t("badge_active")} • ${priOff >= 0 ? "+" : ""}${fmt(priOff, 1)} K`);
+
+    const guardOn = Boolean(c.safety && c.safety.heater_guard_enabled);
+    const guardTriggered = Boolean(ev.combined && ev.combined.heater_guard_active);
+    setBadge("badgeSafetyLive", guardOn, guardTriggered ? t("lbl_heater_guard") : `${t("badge_active")}`);
+
+    const hw = ev.hotwater || {};
+    setBadge("badgeHwLive", c.hotwater && c.hotwater.enabled, `${t("badge_active")} • ${hwModeName(hw.demand_mode || "normal")}`);
+
+    const fan = ev.fan || {};
+    setBadge("badgeFanLive", c.fan && c.fan.enabled, `${t("badge_active")} • ${fan.target_speed || "normal"}`);
+
+    const rmu = ev.rmu40 || {};
+    setBadge("badgeRmuLive", rmu.enabled, `${t("badge_active")} • ${rmu.mode === "nibegw_udp" ? "UDP" : "HA"}`);
+
+    const renderStrip = (id, tiles) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.innerHTML = tiles
+        .map(
+          (item) => `
+          <div class="live-mini-box">
+            <div class="live-mini-label">${escapeHtml(item.label)}</div>
+            <div class="live-mini-val ${escapeHtml(item.cls || "")}">${escapeHtml(item.val)}</div>
+            ${item.sub ? `<div class="live-mini-sub">${escapeHtml(item.sub)}</div>` : ""}
+          </div>`
+        )
+        .join("");
+    };
+
+    const indRes = ev.indoor || {};
+    const devPct = indRes.deviation_pct;
+    renderStrip("indoorLiveStrip", [
+      { label: state.lang === "en" ? "Indoor Temp S1" : "Inomhustemperatur", val: fmt(tel.indoor_temp_s1, 2, " °C"), sub: `${t("lbl_target_short")}: ${fmt(indRes.target_s1 ?? (c.indoor && c.indoor.target_s1), 1, " °C")}`, cls: "accent" },
+      { label: state.lang === "en" ? "Deviation" : "Avvikelse", val: devPct !== null && devPct !== undefined ? `${devPct >= 0 ? "+" : ""}${fmt(devPct, 1)} %` : "—", cls: devPct !== null && Math.abs(devPct) > 2 ? "amber" : "" },
+      { label: state.lang === "en" ? "Curve Offset" : "Kurvjustering", val: `${indOff >= 0 ? "+" : ""}${fmt(indOff, 2)} K`, cls: indOff > 0 ? "amber" : indOff < 0 ? "green" : "" },
+      { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
+      { label: t("kpi_degree_min"), val: fmt(tel.degree_minutes, 0, " GM") },
+    ]);
+
+    const combRes = ev.combined || {};
+    renderStrip("safetyLiveStrip", [
+      { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },
+      { label: t("kpi_degree_min"), val: fmt(tel.degree_minutes, 0, " GM") },
+      { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
+    ]);
+
+    const wRes = ev.weather || {};
+    renderStrip("weatherLiveStrip", [
+      { label: state.lang === "en" ? "Outdoor Now" : "Ute just nu", val: fmt(tel.outdoor_temp, 1, " °C") },
+      { label: `${t("lbl_forecast_short")} (+${(c.weather && c.weather.lookahead_hours) || 6}h)`, val: fmt(wRes.forecast_temp, 1, " °C"), cls: "accent" },
+      { label: state.lang === "en" ? "Wind" : "Vindstyrka", val: fmt(wRes.forecast_wind, 1, " m/s") },
+      { label: state.lang === "en" ? "Solar" : "Solinstrålning", val: fmt(wRes.forecast_solar_wm2, 0, " W/m²") },
+      { label: t("lbl_weather_part"), val: `${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 2)} K`, cls: weaOff !== 0 ? "amber" : "" },
+    ]);
+
+    const pRes = ev.price || {};
+    const lvlColor = (lvl) => (String(lvl).includes("CHEAP") ? "green" : String(lvl).includes("EXPENSIVE") ? "red" : "");
+    renderStrip("priceLiveStrip", [
+      { label: t("kpi_price_now"), val: pRes.current_price !== null && pRes.current_price !== undefined ? `${fmt(pRes.current_price, 2)} kr` : "—", cls: "accent" },
+      { label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme", val: pRes.heat_level || "NORMAL", cls: lvlColor(pRes.heat_level) },
+      { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: pRes.hw_level || "NORMAL", cls: lvlColor(pRes.hw_level) },
+      { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
+      { label: t("lbl_price_part"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
+    ]);
+
+    renderStrip("fanLiveStrip", [
+      { label: "CO₂", val: fmt(tel.co2_ppm, 0, " ppm") },
+      { label: state.lang === "en" ? "Humidity" : "Luftfuktighet", val: fmt(tel.humidity_rh, 0, " %") },
+      { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
+      { label: state.lang === "en" ? "Fan Mode" : "Fläktläge", val: fan.target_speed || "normal", cls: "accent" },
+    ]);
+
+    if (rmu.enabled) {
+      const systemsCount = Math.max(1, Math.min(4, Number((c.pump_profile && c.pump_profile.climate_systems) || 1)));
+      const rmuTiles = [];
+      for (let z = 1; z <= systemsCount; z++) {
+        const sEn = Boolean(rmu[`s${z}_enabled`]);
+        const sVal = rmu[`s${z}_temp`];
+        const sStat = rmu[`s${z}_status`];
+        rmuTiles.push({
+          label: `RMU-40 S${z}`,
+          val: sEn ? fmt(sVal, 1, " °C") : t("badge_off"),
+          cls: sStat === "ok" ? "green" : "",
+        });
+      }
+      rmuTiles.push({
+        label: state.lang === "en" ? "Transport" : "Metod",
+        val: rmu.mode === "nibegw_udp" ? "NibeGW UDP" : "HA Register",
+      });
+      renderStrip("rmuLiveStrip", rmuTiles);
+    } else {
+      const rmuEl = document.getElementById("rmuLiveStrip");
+      if (rmuEl) rmuEl.innerHTML = "";
+    }
+
+    // 1. Tank Live Status Card (Top-Right on Hot Water tab)
+    const hwPanel = document.getElementById("hwLiveSummaryPanel");
+    if (hwPanel) {
+      const hwCfg = c.hotwater || {};
+      const reason = state.lang === "en" ? hw.reason_en : hw.reason_sv;
+      hwPanel.innerHTML = `
+        <div class="kpi-grid" style="margin-bottom: 12px;">
+          <div class="kpi-box">
+            <div class="kpi-label">BT7 Topp (Tappvatten)</div>
+            <div class="kpi-value">${escapeHtml(fmt(tel.hotwater_top, 1, " °C"))}</div>
+            <div class="kpi-sub">Komfortgolv: ${escapeHtml(fmt(hwCfg.min_comfort_temp_c ?? 42, 0, " °C"))}</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">BT6 Laddning (Givare för VV-AI)</div>
+            <div class="kpi-value">${escapeHtml(fmt(tel.hotwater_charging, 1, " °C"))}</div>
+            <div class="kpi-sub">Eko ${fmt(hwCfg.stop_temp_eco_c ?? 48, 0)}° • Norm ${fmt(hwCfg.stop_temp_normal_c ?? 52, 0)}° • Lyx ${fmt(hwCfg.stop_temp_lux_c ?? 58, 0)}°</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">${state.lang === "en" ? "Active HW Mode" : "Aktivt varmvattenläge"}</div>
+            <div class="kpi-value">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}</div>
+            <div class="kpi-sub">${hw.target_temp_c ? `Måltemp: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? "Aktiv styrning" : t("badge_off"))}</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-label">${state.lang === "en" ? "24h Hot Water Runtime" : "VV-drifttid senaste 24h"}</div>
+            <div class="kpi-value">${escapeHtml(fmt(state.stats24h && state.stats24h.hotwater_hours_24h, 1, " h"))}</div>
+            <div class="kpi-sub">${hwCfg.strategy === "vv_ai" ? "Strategi: VV-AI 168h" : "Strategi: 5 Elprisnivåer"}</div>
+          </div>
+        </div>
+        ${reason ? `<div class="info-box-section" style="margin-top: 0;">${escapeHtml(reason)}</div>` : ""}
+      `;
+    }
+
+    // 2. Unified VV-AI 7-Day Human-Readable Schedule + 168h Chart (Only shown when strategy == "vv_ai"!)
+    const vvaiCard = document.getElementById("chartCardVvAi");
+    const dayGrid = document.getElementById("vvAiDayCardsGrid");
+    const previewPill = document.getElementById("vvAiPreviewPill");
+    const hwEnabled = Boolean(c.hotwater && c.hotwater.enabled);
+    const isVvAi = !c.hotwater || (c.hotwater.strategy || "vv_ai") === "vv_ai";
+    if (vvaiCard) {
+      vvaiCard.style.display = isVvAi ? "block" : "none";
+      vvaiCard.classList.toggle("vvai-preview-dim", !hwEnabled);
+    }
+    if (previewPill) {
+      previewPill.style.display = !hwEnabled ? "inline-block" : "none";
+      previewPill.textContent = t("vv_preview_off");
+    }
+
+    function formatContiguousHourRanges(hoursArr) {
+      const sorted = Array.from(new Set(hoursArr)).sort((a, b) => a - b);
+      if (!sorted.length) return "";
+      const ranges = [];
+      let start = sorted[0];
+      let prev = sorted[0];
+      for (let i = 1; i < sorted.length; i++) {
+        if (sorted[i] === prev + 1) {
+          prev = sorted[i];
+        } else {
+          ranges.push([start, (prev + 1) % 24]);
+          start = sorted[i];
+          prev = sorted[i];
+        }
+      }
+      ranges.push([start, (prev + 1) % 24]);
+      return ranges
+        .map(([s, e]) => `${String(s).padStart(2, "0")}–${String(e).padStart(2, "0")}`)
+        .join(", ");
+    }
+
+    if (isVvAi && dayGrid) {
+      const vvai = ev.vv_ai || {};
+      const wk = vvai.weekly_chart || [];
+      const curHow = Number(vvai.current_hour_of_week ?? 0);
+      const curDay = Math.floor(curHow / 24);
+      const fullDayNames =
+        state.lang === "en"
+          ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+          : ["Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag", "Söndag"];
+
+      let cardsHtml = "";
+      for (let d = 0; d < 7; d++) {
+        const slice = wk.slice(d * 24, (d + 1) * 24);
+        const totalDrop = slice.reduce((acc, s) => acc + Number(s.profile_drop_c || 0), 0);
+        const pct = Math.min(100, Math.round((totalDrop / 12.0) * 100));
+
+        let levelLbl = t("vv_day_none");
+        if (totalDrop >= 6.0) levelLbl = t("vv_usage_high");
+        else if (totalDrop >= 3.0) levelLbl = t("vv_usage_med");
+        else if (totalDrop >= 1.0) levelLbl = t("vv_usage_low");
+
+        const peakHours = slice
+          .filter((s) => Number(s.profile_drop_c || 0) >= 1.5)
+          .sort((a, b) => Number(b.profile_drop_c) - Number(a.profile_drop_c))
+          .slice(0, 2)
+          .map((s) => s.hour_of_week % 24)
+          .sort((a, b) => a - b)
+          .map((h) => `${String(h).padStart(2, "0")}:00`);
+
+        const cheapHours = slice.filter((s) => s.cheap_selected).map((s) => s.hour_of_week % 24);
+        const planHours = slice.filter((s) => Number(s.mode || 0) > 0).map((s) => s.hour_of_week % 24);
+        const chosenHours = cheapHours.length ? cheapHours : planHours;
+        const maxPlanTemp = slice.reduce((m, s) => Math.max(m, Number(s.plan_temp_c || 0)), 0);
+
+        let chargeText = t("vv_day_rest");
+        let isChargingDay = false;
+        if (chosenHours.length > 0 && maxPlanTemp > 0) {
+          isChargingDay = hwEnabled;
+          const rangeStr = formatContiguousHourRanges(chosenHours);
+          chargeText = `⚡ ${rangeStr} → ${maxPlanTemp.toFixed(0)}°C`;
+        }
+
+        cardsHtml += `
+          <div class="vvai-day-card ${d === curDay ? "is-today" : ""}">
+            <div class="vvai-day-head">
+              <span>${escapeHtml(fullDayNames[d])}</span>
+              ${d === curDay ? `<span style="color: var(--accent); font-size: 11px;">● ${state.lang === "en" ? "Now" : "Nu"}</span>` : ""}
+            </div>
+            <div class="vvai-usage-bar-track">
+              <div class="vvai-usage-bar-fill" style="width: ${pct}%;"></div>
+            </div>
+            <div class="vvai-day-meta">
+              <div>${escapeHtml(levelLbl)}</div>
+              <div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
+                peakHours.length ? escapeHtml(peakHours.join(", ")) : "—"
+              }</strong></div>
+            </div>
+            <div class="vvai-charge-tag ${isChargingDay ? "" : "idle"}">${escapeHtml(chargeText)}</div>
+          </div>`;
+      }
+      dayGrid.innerHTML = cardsHtml;
+    }
+  }
+
+  function renderKpis() {
+    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    const tel = state.telemetry || {};
+    const ev = state.evaluation || {};
+    const st = state.stats24h || {};
+    const pr = ev.price || {};
+    const hw = ev.hotwater || {};
+    const prof = state.config.pump_profile || {};
+
+    const pumpSub = prof.pump_type === "ground" ? "GP1 (VB) / GP2 (KB)" : "GP1";
+    const pumpVal =
+      prof.pump_type === "ground"
+        ? `${fmt(tel.supply_pump_speed, 0, "%")} / ${fmt(tel.brine_pump_speed, 0, "%")}`
+        : fmt(tel.supply_pump_speed, 0, "%");
+
+    // 6 clean, high-signal live KPI tiles (24h runtime summary moved cleanly to the 24h chart card!)
+    const items = [
+      {
+        label: t("kpi_outdoor"),
+        val: fmt(tel.outdoor_temp, 1, " °C"),
+        sub:
+          ev.weather && ev.weather.forecast_temp !== null
+            ? `${t("lbl_forecast_short")}: ${fmt(ev.weather.forecast_temp, 1, " °C")}`
+            : "",
+      },
+      {
+        label: t("kpi_indoor"),
+        val: fmt(tel.indoor_temp_s1, 1, " °C"),
+        sub: `${t("lbl_target_short")}: ${fmt(state.config.indoor.target_s1, 1, " °C")}`,
+      },
+      {
+        label: t("kpi_degree_min"),
+        val: fmt(tel.degree_minutes, 0, " GM"),
+        sub: `${t("lbl_curve_now_short")}: ${fmt(tel.current_offset_s1, 1, " K")}`,
+      },
+      { label: t("kpi_pumps_now"), val: pumpVal, sub: pumpSub },
+      {
+        label: t("kpi_price_now"),
+        val: pr.current_price !== null && pr.current_price !== undefined ? `${fmt(pr.current_price, 2)} kr` : "—",
+        sub: pr.avg_price ? `${pr.heat_level || ""} • Ø ${fmt(pr.avg_price, 2)}` : "",
+      },
+      {
+        label: t("kpi_hotwater"),
+        val: fmt(tel.hotwater_top, 1, " °C"),
+        sub: `${hwModeName(hw.demand_mode || "normal")} (${hw.strategy === "vv_ai" ? "VV-AI" : t("lbl_price_part")})`,
+      },
+    ];
+
+    document.getElementById("kpiGrid").innerHTML = items
+      .map(
+        (it) => `
+        <div class="kpi-box">
+          <div class="kpi-label">${escapeHtml(it.label)}</div>
+          <div class="kpi-value">${escapeHtml(it.val)}</div>
+          <div class="kpi-sub">${escapeHtml(it.sub)}</div>
+        </div>`
+      )
+      .join("");
+
+    const histSub = document.getElementById("history24hSummarySub");
+    if (histSub) {
+      histSub.textContent = `${t("kpi_starts_24h")}: ${st.compressor_starts_24h ?? 0} • ${t("kpi_runtime_24h")}: ${fmt(
+        st.heating_hours_24h,
+        1,
+        "h"
+      )} / ${fmt(st.hotwater_hours_24h, 1, "h")} • ${t("lbl_heater_24h_short")}: ${fmt(st.heater_hours_24h, 1, "h")}`;
+    }
+
+    const distEl = document.getElementById("runtimeDistBar");
+    if (distEl) {
+      const heatH = Math.max(0, Number(st.heating_hours_24h || 0));
+      const hwH = Math.max(0, Number(st.hotwater_hours_24h || 0));
+      const totH = Math.max(24.0, heatH + hwH);
+      const heatPct = Math.round((heatH / totH) * 100);
+      const hwPct = Math.round((hwH / totH) * 100);
+      const idlePct = Math.max(0, 100 - heatPct - hwPct);
+      distEl.innerHTML = `
+        <div class="runtime-dist-track">
+          ${heatPct > 0 ? `<div class="runtime-dist-heat" style="width: ${heatPct}%;"></div>` : ""}
+          ${hwPct > 0 ? `<div class="runtime-dist-hw" style="width: ${hwPct}%;"></div>` : ""}
+        </div>
+        <div class="runtime-dist-labels">
+          <span><i class="legend-swatch" style="background: #ff9f0a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heat"))}: <strong>${heatPct}%</strong> (${fmt(heatH, 1, "h")})</span>
+          <span><i class="legend-swatch" style="background: #30d158; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_hw"))}: <strong>${hwPct}%</strong> (${fmt(hwH, 1, "h")})</span>
+          <span><i class="legend-swatch" style="background: rgba(142,150,168,0.4); width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_idle"))}: <strong>${idlePct}%</strong></span>
+        </div>`;
+    }
+  }
+
+  function renderDiagnostics() {
+    const { state, t, escapeHtml } = NP;
+    const diag = (state.evaluation && state.evaluation.diagnostics) || {};
+    const alerts = diag.alerts || [];
+
+    const healthEl = document.getElementById("diagHealthGrid");
+    if (healthEl && state.config) {
+      const activeDefs = NP.getActiveEntityDefs ? NP.getActiveEntityDefs() : [];
+      const mappedCnt = activeDefs.filter(([, ek]) => Boolean((state.config.entities[ek] || "").trim())).length;
+      const vvaiProf = (state.evaluation && state.evaluation.vv_ai && state.evaluation.vv_ai.profile_168) || [];
+      const learnedSlots = vvaiProf.filter((v) => Number(v) > 0.2).length;
+      const tz = (state.config.location && state.config.location.time_zone) || state.haInfo.time_zone || "Europe/Stockholm";
+
+      const healthTiles = [
+        {
+          label: t("hlth_ha_conn"),
+          val: state.haInfo.connected ? "Online" : "Simulator",
+          sub: state.haInfo.location_name || state.haInfo.connection_mode || "Demo",
+        },
+        {
+          label: t("hlth_tz"),
+          val: tz,
+          sub: state.lang === "en" ? "Synced for VV-AI & spot prices" : "Synkad för VV-AI & elpris",
+        },
+        {
+          label: t("hlth_entities"),
+          val: `${mappedCnt} / ${activeDefs.length}`,
+          sub: t("ent_connected_count"),
+        },
+        {
+          label: t("hlth_vvai"),
+          val: `${learnedSlots} / 168 h`,
+          sub: state.lang === "en" ? "Hours with recorded usage" : "Veckotimmar med registrerat tapp",
+        },
+      ];
+      healthEl.innerHTML = healthTiles
+        .map(
+          (h) => `
+          <div class="kpi-box">
+            <div class="kpi-label">${escapeHtml(h.label)}</div>
+            <div class="kpi-value" style="font-size: 18px;">${escapeHtml(h.val)}</div>
+            <div class="kpi-sub">${escapeHtml(h.sub)}</div>
+          </div>`
+        )
+        .join("");
+    }
+
+    const alertsEl = document.getElementById("diagAlertsList");
+    if (!alerts.length) {
+      alertsEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("no_alerts"))}</div>`;
+    } else {
+      alertsEl.innerHTML = alerts
+        .map((a) => `<div class="alert-item">${escapeHtml(state.lang === "en" ? a.en : a.sv)}</div>`)
+        .join("");
+    }
+
+    const flt = state.logFilter || "all";
+    const filteredLogs = (state.logs || []).filter((row) => {
+      if (flt === "all") return true;
+      const cat = String(row.category || "").toLowerCase();
+      if (flt === "control") return ["control", "simulation", "price", "weather", "indoor"].includes(cat);
+      if (flt === "hotwater") return cat === "hotwater";
+      if (flt === "system") return ["config", "mode"].includes(cat);
+      return true;
+    });
+
+    const tbody = document.getElementById("decisionLogBody");
+    tbody.innerHTML = filteredLogs
+      .map((row) => {
+        const dObj = new Date(row.ts * 1000);
+        const dateStr = dObj.toLocaleDateString(state.lang === "en" ? "en-GB" : "sv-SE", {
+          day: "numeric",
+          month: "short",
+        });
+        const timeStr = dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        const msg = state.lang === "en" ? row.msg_en : row.msg_sv;
+        return `<tr><td style="white-space: nowrap;">${escapeHtml(dateStr + " " + timeStr)}</td><td><span class="chip">${escapeHtml(row.mode)}</span></td><td>${escapeHtml(msg)}</td></tr>`;
+      })
+      .join("");
+  }
+
+  NP.renderAll = function renderAll() {
+    const { state, t } = NP;
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.setAttribute("placeholder", t(el.dataset.i18nPlaceholder));
+    });
+    const prof = (state.config && state.config.pump_profile) || {};
+    const showFan = prof.pump_type === "exhaust" || (prof.pump_type === "ground" && prof.has_flm);
+    document.getElementById("navTabFan").style.display = showFan ? "inline-flex" : "none";
+    if (!showFan && state.activeTab === "fan") {
+      activateTab("overview");
+    }
+    NP.updateSaveBarVisibility();
+    NP.renderLiveViews();
+  };
+
+  NP.renderLiveViews = function renderLiveViews() {
+    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    if (!state.config) return;
+    const prof = state.config.pump_profile || {};
+    document.getElementById("headerModelTitle").textContent = `NibePilot • ${prof.model_name || "Nibe"}`;
+    document.getElementById("headerConnSubtitle").textContent = state.haInfo.connected
+      ? `${t("subtitle_connected")} (${state.haInfo.location_name || ""})`
+      : t("subtitle_demo");
+
+    const curMode = state.config.operation_mode || "simulation";
+    document.querySelectorAll("#modePills .mode-pill").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === curMode);
+    });
+
+    const ev = state.evaluation || {};
+    const summary = state.lang === "en" ? ev.summary_en : ev.summary_sv;
+    document.getElementById("decisionSummaryText").textContent = summary || "";
+
+    const ind = (ev.indoor && ev.indoor.offset_s1) || 0;
+    const wea = (ev.weather && ev.weather.offset) || 0;
+    const pri = (ev.price && ev.price.offset) || 0;
+    const comb = ev.combined || {};
+    const baseOff =
+      comb.base_offset_s1 !== undefined
+        ? comb.base_offset_s1
+        : (state.config.pump_settings && state.config.pump_settings.base_offset_s1) || 0;
+    const hw = ev.hotwater || {};
+    const tot = comb.offset_s1 !== undefined ? comb.offset_s1 : 0;
+
+    let chipsHtml = "";
+    if (Math.abs(baseOff) >= 0.1) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_base_part"))}: ${baseOff >= 0 ? "+" : ""}${fmt(baseOff, 1)}</span>`;
+    }
+    if (state.config.indoor && state.config.indoor.enabled) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_indoor_part"))}: ${ind >= 0 ? "+" : ""}${fmt(ind, 1)}</span>`;
+    }
+    if (state.config.weather && state.config.weather.enabled) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_weather_part"))}: ${wea >= 0 ? "+" : ""}${fmt(wea, 1)}</span>`;
+    }
+    if (state.config.price && state.config.price.enabled) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_price_part"))}: ${pri >= 0 ? "+" : ""}${fmt(pri, 1)}</span>`;
+    }
+    chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_total_offset"))}: ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K</span>`;
+    const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
+    for (let z = 2; z <= systemsCount; z++) {
+      const zOff = comb[`offset_s${z}`];
+      if (zOff !== null && zOff !== undefined) {
+        chipsHtml += `<span class="chip chip-total">S${z}: ${zOff >= 0 ? "+" : ""}${fmt(zOff, 1)} K</span>`;
+      }
+    }
+    chipsHtml += `<span class="chip" style="border-color: #ff9f0a; color: #ff9f0a;">${escapeHtml(t("lbl_hw_chip"))}: ${escapeHtml(
+      hwModeName(hw.demand_mode || "normal")
+    )}</span>`;
+    if (comb.summer_mode_active) {
+      chipsHtml += `<span class="chip" style="border-color: var(--green); color: var(--green);">☀️ ${escapeHtml(t("qm_summer_title"))}</span>`;
+    }
+    if (comb.away_mode_active) {
+      chipsHtml += `<span class="chip" style="border-color: var(--amber); color: var(--amber);">🧳 ${escapeHtml(t("qm_away_title"))}</span>`;
+    }
+    if (comb.heater_guard_active) {
+      chipsHtml += `<span class="chip chip-guard">🛡 ${escapeHtml(t("lbl_heater_guard"))}</span>`;
+    }
+    document.getElementById("offsetFormulaBar").innerHTML = chipsHtml;
+
+    const titleEl = document.getElementById("activePageTitle");
+    if (titleEl) {
+      titleEl.textContent = t(`tab_${state.activeTab}`);
+    }
+
+    NP.renderSchematic();
+    renderKpis();
+    renderQuickModesUI();
+    renderOverviewModuleStripAndDots();
+    renderDirectPumpControls();
+    renderModuleBadgesAndHwView();
+    renderDiagnostics();
+    redrawVisibleCharts();
+  };
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

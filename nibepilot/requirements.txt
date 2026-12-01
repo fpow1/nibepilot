@@ -1,0 +1,2 @@
+# NibePilot runs purely on the Python 3.9+ standard library (asyncio, sqlite3, urllib, json)
+# for instant multi-arch builds (amd64, aarch64, armv7) and zero dependency vulnerabilities.

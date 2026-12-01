@@ -1,0 +1,906 @@
+"""Home Assistant Core / Supervisor REST client, State-Diff Guard, Nibe auto-discovery & simulator."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import os
+import re
+import socket
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.tz_util import set_default_timezone
+
+logger = logging.getLogger("nibepilot.ha")
+
+
+# Patterns for auto-discovering Nibe entities in Home Assistant (elupus/nibe, Modbus, myUplink)
+DISCOVERY_RULES: Dict[str, List[str]] = {
+    "outdoor_temp": [r"40004", r"30001", r"bt1\b", r"outdoor.*temp", r"utetemp"],
+    "heat_curve_s1": [r"47007", r"40026", r"heating.*curve", r"heat.*curve\b", r"v.rmekurva"],
+    "supply_temp_s1": [r"40008", r"bt2\b", r"bt25", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"40012", r"bt3\b", r"return.*temp", r"returtemp"],
+    "calc_supply_s1": [r"43009", r"calculated.*supply", r"ber.*framledning"],
+    "supply_temp_s2": [r"40007", r"supply.*temp.*s2", r"framledning.*s2"],
+    "calc_supply_s2": [r"43008", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
+    "supply_temp_s3": [r"40006", r"supply.*temp.*s3", r"framledning.*s3"],
+    "calc_supply_s3": [r"43007", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
+    "supply_temp_s4": [r"40005", r"supply.*temp.*s4", r"framledning.*s4"],
+    "calc_supply_s4": [r"43006", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
+    "brine_in": [r"40015", r"bt10\b", r"brine.*in", r"k.ldb.rare.*in"],
+    "brine_out": [r"40016", r"40017", r"bt11\b", r"brine.*out", r"k.ldb.rare.*ut"],
+    "exhaust_temp": [r"40025", r"bt20\b", r"exhaust.*air", r"fr.nluft"],
+    "extract_temp": [r"40026", r"bt21\b", r"extract.*air", r"avluft"],
+    "evaporator_temp": [r"40020", r"bt16\b", r"evaporator", r"f.r.ngare"],
+    "hotwater_top": [r"40013", r"bt7\b", r"hot.*water.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"40014", r"bt6\b", r"hot.*water.*charg", r"varmvatten.*ladd"],
+    "hw_stop_eco": [r"47049", r"stop.*temp.*eco", r"stopptemp.*ekonomi"],
+    "hw_stop_normal": [r"47048", r"stop.*temp.*norm", r"stopptemp.*normal"],
+    "hw_stop_lux": [r"47047", r"stop.*temp.*lux", r"stopptemp.*lyx"],
+    "degree_minutes": [r"^sensor\..*(43005|40940|degree.*minute|gradminut)"],
+    "compressor_freq": [r"43136", r"41778", r"compressor.*freq", r"kompressor.*frekvens"],
+    "compressor_state": [r"43427", r"compressor.*state", r"compressor.*status", r"kompressor.*status"],
+    "supply_pump_speed": [r"43437", r"gp1\b", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
+    "brine_pump_speed": [r"43439", r"gp2\b", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
+    "heater_power": [r"43084", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
+    "priority_mode": [r"43086", r"prio", r"prioritet"],
+    "curve_offset_s1": [r"^number\..*(47011|40030|offset.*s1|offset.*1|heat.*curve.*offset|kurv.*justering|f.rskjutning)"],
+    "curve_offset_s2": [r"^number\..*(47010|offset.*s2|offset.*2|kurv.*justering.*2)"],
+    "curve_offset_s3": [r"^number\..*(47009|offset.*s3|offset.*3|kurv.*justering.*3)"],
+    "curve_offset_s4": [r"^number\..*(47008|offset.*s4|offset.*4|kurv.*justering.*4)"],
+    "heat_curve_write_s1": [r"^number\..*(47007|40026|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "heat_curve_write_s2": [r"^number\..*(47006|heat.*curve.*s2|v.rmekurva.*2)"],
+    "heat_curve_write_s3": [r"^number\..*(47005|heat.*curve.*s3|v.rmekurva.*3)"],
+    "heat_curve_write_s4": [r"^number\..*(47004|heat.*curve.*s4|v.rmekurva.*4)"],
+    "stop_heating_write": [r"^number\..*(47375|stop.*temp.*heat|stopp.*v.rme|heating.*stop)"],
+    "stop_additive_write": [r"^number\..*(47376|stop.*temp.*add|stopp.*tillsats)"],
+    "min_supply_s1_write": [r"^number\..*(47015|min.*supply.*1|min.*framledning)"],
+    "max_supply_s1_write": [r"^number\..*(47019|max.*supply.*1|max.*framledning)"],
+    "degree_minutes_write": [r"^number\..*(43005|40940|degree.*minute|gradminut)"],
+    "hotwater_demand_mode": [r"^select\..*(47041|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
+    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(48132|temporary.*lux|tillf.llig.*lyx|more.*hot.*water)"],
+    "hotwater_period": [r"^number\..*(47134|hw_period|periodic.*interval)"],
+    "fan_speed_mode": [r"^(select|number)\..*(47260|fan.*speed|fl.kthastighet|ventilation)"],
+    "price_sensor": [r"^sensor\..*(nordpool|tibber.*price|electricity_price|spotpris|elpris|energi_data_service)"],
+    "weather_entity": [r"^weather\..*(smhi|home|hem|forecast|met)"],
+    "co2_sensor": [r"^sensor\..*(co2|carbon_dioxide|koldioxid)"],
+    "humidity_sensor": [r"^sensor\..*(badrum.*humidity|bathroom.*humidity|shower.*humidity|luftfuktighet)"],
+    "allow_heating_switch": [r"^(switch|select)\..*(47372|47370|allow.*heat|till.t.*v.rme|operational.*mode|driftl.ge)"],
+    "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
+    "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
+    "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
+    "rmu40_sensor_s4": [r"^number\..*(10360|rmu.*s4|rmu.*4.*temp)"],
+}
+
+
+def _parse_float(val: Any) -> Optional[float]:
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().lower()
+    if s in ("", "unknown", "unavailable", "none", "null"):
+        return None
+    if s in ("on", "true", "heating", "active"):
+        return 1.0
+    if s in ("off", "false", "idle", "standby"):
+        return 0.0
+    try:
+        return float(s.replace(",", "."))
+    except ValueError:
+        return None
+
+
+class HomeAssistantClient:
+    """Communicates with Home Assistant Core API (via Supervisor token or URL+Token).
+
+    Includes:
+    - Targeted per-entity fetching (`GET /states/<entity_id>`) instead of full `/states` dumps
+    - State-Diff Guard so identical register values are NEVER re-written over RS485/Modbus
+    - Physics-inspired Nibe simulator when running outside Home Assistant
+    """
+
+    def __init__(self) -> None:
+        sup_token = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+        ha_token = os.environ.get("HA_TOKEN", "").strip()
+        if sup_token:
+            self.base_url = os.environ.get("HA_URL", "http://supervisor/core/api").rstrip("/")
+            self.token = sup_token
+            self.mode = "supervisor"
+        elif ha_token:
+            raw_url = os.environ.get("HA_URL", "http://homeassistant.local:8123").rstrip("/")
+            self.base_url = raw_url if raw_url.endswith("/api") else f"{raw_url}/api"
+            self.token = ha_token
+            self.mode = "external"
+        else:
+            self.base_url = ""
+            self.token = ""
+            self.mode = "demo_simulator"
+
+        self._sim_offset_s1: float = 0.0
+        self._sim_offset_s2: float = 0.0
+        self._sim_offset_s3: float = 0.0
+        self._sim_offset_s4: float = 0.0
+        self._sim_dm: float = -145.0
+        self._sim_hw_mode: str = "normal"
+        self._sim_temp_lux: bool = False
+        self._sim_hw_boost_until: float = 0.0
+        self._sim_fan: str = "normal"
+        self._last_states_cache: Dict[str, Dict[str, Any]] = {}
+        self.last_error: Optional[str] = None
+
+    @property
+    def is_connected_to_ha(self) -> bool:
+        return bool(self.token and self.base_url)
+
+    def _http_sync(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
+        url = f"{self.base_url}/{path.lstrip('/')}"
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+
+    async def _http(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
+        return await asyncio.to_thread(self._http_sync, method, path, payload)
+
+    async def fetch_ha_config(self) -> Dict[str, Any]:
+        if not self.is_connected_to_ha:
+            return {
+                "language": "sv",
+                "latitude": 59.3293,
+                "longitude": 18.0686,
+                "time_zone": "Europe/Stockholm",
+                "location_name": "Demo Villa (F1245)",
+                "connected": False,
+                "connection_mode": self.mode,
+            }
+        try:
+            cfg = await self._http("GET", "/config")
+            tz_name = str(cfg.get("time_zone") or "Europe/Stockholm")
+            set_default_timezone(tz_name)
+            self.last_error = None
+            return {
+                "language": str(cfg.get("language", "sv"))[:2].lower(),
+                "latitude": cfg.get("latitude", 59.3293),
+                "longitude": cfg.get("longitude", 18.0686),
+                "time_zone": tz_name,
+                "location_name": cfg.get("location_name", "Home Assistant"),
+                "connected": True,
+                "connection_mode": self.mode,
+            }
+        except Exception as exc:
+            logger.warning("Failed to fetch Home Assistant /config: %s", exc)
+            self.last_error = str(exc)
+            return {
+                "language": "sv",
+                "latitude": 59.3293,
+                "longitude": 18.0686,
+                "time_zone": "Europe/Stockholm",
+                "location_name": "Home Assistant (Offline)",
+                "connected": False,
+                "connection_mode": self.mode,
+                "error": str(exc),
+            }
+
+    async def list_entities(self) -> List[Dict[str, Any]]:
+        if not self.is_connected_to_ha:
+            return self._demo_entity_catalog()
+        try:
+            states = await self._http("GET", "/states")
+            self._last_states_cache = {s["entity_id"]: s for s in states if "entity_id" in s}
+            out = []
+            for s in states:
+                eid = s.get("entity_id", "")
+                attrs = s.get("attributes", {})
+                out.append({
+                    "entity_id": eid,
+                    "domain": eid.split(".")[0] if "." in eid else "",
+                    "friendly_name": attrs.get("friendly_name", eid),
+                    "state": s.get("state"),
+                    "unit": attrs.get("unit_of_measurement", ""),
+                    "attributes": attrs,
+                })
+            out.sort(key=lambda item: item["entity_id"])
+            return out
+        except Exception as exc:
+            logger.warning("Failed to list Home Assistant entities: %s", exc)
+            self.last_error = str(exc)
+            return []
+
+    async def auto_discover(self) -> Dict[str, Any]:
+        entities = await self.list_entities()
+        matched: Dict[str, str] = {}
+        detected_type = "ground"
+
+        def nibe_score(ent: Dict[str, Any]) -> int:
+            txt = f"{ent['entity_id']} {ent['friendly_name']}".lower()
+            return 2 if ("nibe" in txt or re.search(r"f1[12]\d\d|f[347]\d\d|s1[12]\d\d|vvm|smo", txt)) else 1
+
+        ranked = sorted(entities, key=nibe_score, reverse=True)
+
+        for key, patterns in DISCOVERY_RULES.items():
+            for pat in patterns:
+                regex = re.compile(pat, re.IGNORECASE)
+                found = next(
+                    (
+                        e["entity_id"]
+                        for e in ranked
+                        if regex.search(e["entity_id"]) or regex.search(str(e.get("friendly_name", "")))
+                    ),
+                    None,
+                )
+                if found:
+                    matched[key] = found
+                    break
+
+        if matched.get("exhaust_temp") or matched.get("extract_temp"):
+            detected_type = "exhaust" if not matched.get("brine_in") else "ground"
+        elif matched.get("evaporator_temp") and not matched.get("brine_in"):
+            detected_type = "air_water"
+
+        return {
+            "matched_entities": matched,
+            "suggested_pump_type": detected_type,
+            "total_ha_entities": len(entities),
+        }
+
+    async def _fetch_single_entity(self, eid: str) -> Tuple[str, Optional[Dict[str, Any]], Optional[str]]:
+        safe_eid = urllib.parse.quote(eid, safe="._-")
+        try:
+            state_obj = await self._http("GET", f"/states/{safe_eid}")
+            if isinstance(state_obj, dict) and "entity_id" in state_obj:
+                return eid, state_obj, None
+            return eid, None, "invalid_response"
+        except urllib.error.HTTPError as hexc:
+            if hexc.code == 404:
+                return eid, None, "not_found"
+            return eid, None, f"HTTP {hexc.code}"
+        except Exception as exc:
+            return eid, None, str(exc)
+
+    async def read_telemetry(self, config: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """Read ONLY mapped entities from Home Assistant (avoids downloading thousands of unrelated states)."""
+        if not self.is_connected_to_ha:
+            return self._generate_demo_telemetry(config), None
+
+        ent_map = config.get("entities", {})
+        mapped_eids = sorted({
+            str(eid).strip()
+            for eid in ent_map.values()
+            if isinstance(eid, str) and str(eid).strip()
+        })
+
+        by_id: Dict[str, Dict[str, Any]] = {}
+        missing_entities: List[str] = []
+        conn_errors: List[str] = []
+
+        if mapped_eids:
+            results = await asyncio.gather(*(self._fetch_single_entity(eid) for eid in mapped_eids))
+            for eid, st_obj, err in results:
+                if st_obj is not None:
+                    by_id[eid] = st_obj
+                    self._last_states_cache[eid] = st_obj
+                    st_str = str(st_obj.get("state", "")).strip().lower()
+                    if st_str in ("unavailable", "unknown"):
+                        missing_entities.append(f"{eid} ({st_str})")
+                elif err == "not_found":
+                    missing_entities.append(eid)
+                elif err:
+                    conn_errors.append(f"{eid}: {err}")
+
+        if conn_errors:
+            self.last_error = conn_errors[0]
+            logger.warning("HA telemetry fetch errors: %s", "; ".join(conn_errors[:3]))
+        else:
+            self.last_error = None
+
+        tel: Dict[str, Any] = {}
+        if self.last_error:
+            tel["_ha_error"] = self.last_error
+        if missing_entities:
+            tel["_missing_entities"] = missing_entities
+
+        numeric_keys = [
+            "outdoor_temp",
+            "heat_curve_s1",
+            "heat_curve_write_s1",
+            "heat_curve_write_s2",
+            "heat_curve_write_s3",
+            "heat_curve_write_s4",
+            "stop_heating_write",
+            "stop_additive_write",
+            "supply_temp_s1",
+            "return_temp",
+            "calc_supply_s1",
+            "supply_temp_s2",
+            "calc_supply_s2",
+            "supply_temp_s3",
+            "calc_supply_s3",
+            "supply_temp_s4",
+            "calc_supply_s4",
+            "brine_in",
+            "brine_out",
+            "exhaust_temp",
+            "extract_temp",
+            "evaporator_temp",
+            "hotwater_top",
+            "hotwater_charging",
+            "hw_stop_eco",
+            "hw_stop_normal",
+            "hw_stop_lux",
+            "degree_minutes",
+            "compressor_freq",
+            "supply_pump_speed",
+            "brine_pump_speed",
+            "heater_power",
+            "curve_offset_s1",
+            "curve_offset_s2",
+            "curve_offset_s3",
+            "curve_offset_s4",
+            "indoor_temp_s1",
+            "indoor_temp_s2",
+            "indoor_temp_s3",
+            "indoor_temp_s4",
+            "co2_sensor",
+            "humidity_sensor",
+        ]
+        alias_out = {
+            "co2_sensor": "co2_ppm",
+            "humidity_sensor": "humidity_rh",
+            "curve_offset_s1": "current_offset_s1",
+            "curve_offset_s2": "current_offset_s2",
+            "curve_offset_s3": "current_offset_s3",
+            "curve_offset_s4": "current_offset_s4",
+            "stop_heating_write": "stop_heating_outdoor_c",
+            "stop_additive_write": "stop_additive_outdoor_c",
+            "heat_curve_write_s2": "heat_curve_s2",
+            "heat_curve_write_s3": "heat_curve_s3",
+            "heat_curve_write_s4": "heat_curve_s4",
+        }
+
+        for k in numeric_keys:
+            eid = ent_map.get(k, "")
+            if k == "heat_curve_write_s1":
+                if tel.get("heat_curve_s1") is None and eid and eid in by_id:
+                    tel["heat_curve_s1"] = _parse_float(by_id[eid].get("state"))
+                continue
+            out_key = alias_out.get(k, k)
+            tel[out_key] = _parse_float(by_id[eid].get("state")) if eid and eid in by_id else None
+
+        prio_eid = ent_map.get("priority_mode", "")
+        tel["priority_mode"] = by_id[prio_eid]["state"] if prio_eid and prio_eid in by_id else "heating"
+
+        # Unified compressor running boolean for On/Off (43427: 60=Running) & Inverter (Hz > 5)
+        cpr_st_eid = ent_map.get("compressor_state", "")
+        raw_cpr_st = str(by_id[cpr_st_eid]["state"]).strip().lower() if cpr_st_eid and cpr_st_eid in by_id else ""
+        cpr_hz_val = float(tel.get("compressor_freq") or 0.0)
+        if raw_cpr_st:
+            num_st = _parse_float(raw_cpr_st)
+            is_run = (
+                (num_st is not None and num_st in (1.0, 40.0, 60.0))
+                or any(w in raw_cpr_st for w in ("run", "on", "active", "start", "igång", "till"))
+            )
+            tel["compressor_running"] = is_run
+            tel["compressor_state_text"] = by_id[cpr_st_eid]["state"]
+        elif cpr_hz_val > 5.0:
+            tel["compressor_running"] = True
+            tel["compressor_state_text"] = "running"
+        else:
+            prio_l = str(tel["priority_mode"]).lower()
+            tel["compressor_running"] = prio_l not in ("off", "standby", "10", "från", "idle")
+            tel["compressor_state_text"] = "running" if tel["compressor_running"] else "stopped"
+
+        away_eid = ent_map.get("away_mode_entity", "")
+        tel["away_mode"] = (
+            str(by_id[away_eid]["state"]).lower() in ("on", "true", "away", "not_home")
+            if away_eid and away_eid in by_id
+            else False
+        )
+
+        raw_extras: Dict[str, Any] = {}
+        p_eid = ent_map.get("price_sensor", "")
+        if p_eid and p_eid in by_id:
+            raw_extras["price_state"] = by_id[p_eid]
+        w_eid = ent_map.get("weather_entity", "")
+        if w_eid and w_eid in by_id:
+            raw_extras["weather_state"] = by_id[w_eid]
+
+        return tel, raw_extras
+
+    def _cached_float(self, entity_id: str) -> Optional[float]:
+        st = self._last_states_cache.get(entity_id)
+        if not st:
+            return None
+        return _parse_float(st.get("state"))
+
+    def _cached_state_str(self, entity_id: str) -> Optional[str]:
+        st = self._last_states_cache.get(entity_id)
+        if not st or st.get("state") is None:
+            return None
+        return str(st.get("state")).strip()
+
+    async def apply_controls(self, config: Dict[str, Any], evaluation: Dict[str, Any]) -> List[Dict[str, str]]:
+        """Write calculated control targets to Home Assistant ONLY when values actually change (State-Diff Guard)."""
+        actions: List[Dict[str, str]] = []
+        op_mode = config.get("operation_mode", "simulation")
+        ent = config.get("entities", {})
+        comb = evaluation.get("combined", {})
+        hw = evaluation.get("hotwater", {})
+        fan = evaluation.get("fan", {})
+
+        auto_heat = bool(comb.get("auto_heating_enabled", False))
+        target_s1 = comb.get("offset_s1")
+        target_s2 = comb.get("offset_s2")
+        target_s3 = comb.get("offset_s3")
+        target_s4 = comb.get("offset_s4")
+        dm_override = comb.get("dm_override")
+
+        if op_mode != "active":
+            return actions
+
+        if not self.is_connected_to_ha:
+            if auto_heat and target_s1 is not None and abs(self._sim_offset_s1 - float(target_s1)) >= 0.05:
+                self._sim_offset_s1 = float(target_s1)
+                actions.append({"target": "curve_offset_s1", "value": str(target_s1)})
+            if auto_heat and target_s2 is not None and abs(self._sim_offset_s2 - float(target_s2)) >= 0.05:
+                self._sim_offset_s2 = float(target_s2)
+                actions.append({"target": "curve_offset_s2", "value": str(target_s2)})
+            if auto_heat and target_s3 is not None and abs(self._sim_offset_s3 - float(target_s3)) >= 0.05:
+                self._sim_offset_s3 = float(target_s3)
+                actions.append({"target": "curve_offset_s3", "value": str(target_s3)})
+            if auto_heat and target_s4 is not None and abs(self._sim_offset_s4 - float(target_s4)) >= 0.05:
+                self._sim_offset_s4 = float(target_s4)
+                actions.append({"target": "curve_offset_s4", "value": str(target_s4)})
+            if dm_override is not None and abs(self._sim_dm - float(dm_override)) >= 0.5:
+                self._sim_dm = float(dm_override)
+                actions.append({"target": "degree_minutes", "value": str(dm_override)})
+            if hw.get("enabled"):
+                self._sim_hw_mode = hw.get("demand_mode", "normal")
+                self._sim_temp_lux = bool(hw.get("trigger_temp_lux", False))
+            if fan.get("enabled") and fan.get("applicable"):
+                self._sim_fan = fan.get("target_speed", "normal")
+            return actions
+
+        try:
+            # 1-4. Curve offsets S1..S4 — ONLY written in periodic loop if smart heating modulation is ON!
+            if auto_heat:
+                for sys_idx, t_val in ((1, target_s1), (2, target_s2), (3, target_s3), (4, target_s4)):
+                    e_key = f"curve_offset_s{sys_idx}"
+                    if t_val is not None and ent.get(e_key):
+                        if await self._set_number_if_changed(ent[e_key], float(t_val)):
+                            actions.append({"target": ent[e_key], "value": str(t_val)})
+
+            # 3. Degree minutes brake/reset
+            if dm_override is not None and ent.get("degree_minutes_write"):
+                if await self._set_number_if_changed(ent["degree_minutes_write"], float(dm_override), tol=0.5):
+                    actions.append({"target": ent["degree_minutes_write"], "value": str(dm_override)})
+
+            # 4. Hot water temporary luxury, VV-AI period block (47134) & demand mode (47041)
+            if hw.get("enabled"):
+                if ent.get("hotwater_period") and hw.get("strategy") == "vv_ai":
+                    period_val = 0.0 if hw.get("block_hw") else 20.0
+                    if await self._set_number_if_changed(ent["hotwater_period"], period_val):
+                        actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
+                if ent.get("hotwater_temp_lux"):
+                    want_lux = bool(hw.get("trigger_temp_lux", False))
+                    lux_eid = ent["hotwater_temp_lux"]
+                    changed_lux = False
+                    if lux_eid.startswith("number."):
+                        changed_lux = await self._set_number_if_changed(lux_eid, 4.0 if want_lux else 0.0)
+                    elif lux_eid.startswith("select."):
+                        changed_lux = await self._select_option_fuzzy_if_changed(
+                            lux_eid, "one_time" if want_lux else "off"
+                        )
+                    elif want_lux or lux_eid.startswith("switch.") or lux_eid.startswith("input_boolean."):
+                        changed_lux = await self._trigger_entity_if_changed(lux_eid, want_lux)
+                    if changed_lux and want_lux:
+                        actions.append({"target": lux_eid, "value": "startHW=4"})
+                if ent.get("hotwater_demand_mode") and hw.get("demand_mode") != "blocked":
+                    if await self._select_option_fuzzy_if_changed(
+                        ent["hotwater_demand_mode"], hw.get("demand_mode", "normal")
+                    ):
+                        actions.append({"target": ent["hotwater_demand_mode"], "value": hw.get("demand_mode", "normal")})
+
+            # 5. Ventilation fan speed
+            if fan.get("enabled") and ent.get("fan_speed_mode"):
+                if await self._select_option_fuzzy_if_changed(
+                    ent["fan_speed_mode"], fan.get("target_speed", "normal")
+                ):
+                    actions.append({"target": ent["fan_speed_mode"], "value": fan.get("target_speed", "normal")})
+
+            # 6. Summer mode allow_heating_switch (47372 / operational mode)
+            allow_eid = ent.get("allow_heating_switch")
+            if allow_eid:
+                allow_heat = bool(comb.get("allow_heating", True))
+                if allow_eid.startswith("select."):
+                    if await self._select_option_fuzzy_if_changed(
+                        allow_eid, "auto" if allow_heat else "hot_water_only"
+                    ):
+                        actions.append({"target": allow_eid, "value": "auto" if allow_heat else "hot_water_only"})
+                else:
+                    if await self._trigger_entity_if_changed(allow_eid, allow_heat):
+                        actions.append({"target": allow_eid, "value": "on" if allow_heat else "off"})
+
+            # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional)
+            rmu_res = evaluation.get("rmu40", {})
+            if rmu_res.get("enabled"):
+                rmu_cfg = config.get("rmu40", {})
+                if rmu_res.get("mode") == "nibegw_udp":
+                    host = str(rmu_cfg.get("nibegw_host") or "").strip()
+                    if host:
+                        default_ports = {1: 9999, 2: 10000, 3: 10001, 4: 10002}
+                        for sys_idx in (1, 2, 3, 4):
+                            t_rmu = rmu_res.get(f"s{sys_idx}_temp")
+                            if rmu_res.get(f"s{sys_idx}_enabled") and t_rmu is not None:
+                                port = int(rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx]))
+                                self._send_rmu40_nibegw_udp(host, port, float(t_rmu))
+                else:
+                    for sys_idx in (1, 2, 3, 4):
+                        e_key = f"rmu40_sensor_s{sys_idx}"
+                        t_rmu = rmu_res.get(f"s{sys_idx}_temp")
+                        if rmu_res.get(f"s{sys_idx}_enabled") and ent.get(e_key) and t_rmu is not None:
+                            v_rmu = round(float(t_rmu), 1)
+                            if await self._set_number_if_changed(ent[e_key], v_rmu, tol=0.1):
+                                actions.append({"target": ent[e_key], "value": str(v_rmu)})
+        except Exception as exc:
+            self.last_error = f"Write failed: {exc}"
+            logger.error("Failed writing controls to Home Assistant: %s", exc)
+
+        return actions
+
+    async def apply_direct_pump_settings(self, config: Dict[str, Any], changed_ps: Dict[str, Any]) -> List[str]:
+        """Write user-initiated direct dial adjustments (curve, offset, stop limits) immediately when in active mode."""
+        written: List[str] = []
+        ps = config.get("pump_settings", {})
+        if "base_offset_s1" in changed_ps:
+            self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+        if "base_offset_s2" in changed_ps:
+            self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+        if "base_offset_s3" in changed_ps:
+            self._sim_offset_s3 = float(ps.get("base_offset_s3", 0.0))
+        if "base_offset_s4" in changed_ps:
+            self._sim_offset_s4 = float(ps.get("base_offset_s4", 0.0))
+        if config.get("operation_mode") != "active" or not self.is_connected_to_ha:
+            return written
+
+        ent = config.get("entities", {})
+        direct_map = [
+            ("heat_curve_s1", "heat_curve_write_s1"),
+            ("heat_curve_s2", "heat_curve_write_s2"),
+            ("heat_curve_s3", "heat_curve_write_s3"),
+            ("heat_curve_s4", "heat_curve_write_s4"),
+            ("base_offset_s1", "curve_offset_s1"),
+            ("base_offset_s2", "curve_offset_s2"),
+            ("base_offset_s3", "curve_offset_s3"),
+            ("base_offset_s4", "curve_offset_s4"),
+            ("stop_heating_outdoor_c", "stop_heating_write"),
+            ("stop_additive_outdoor_c", "stop_additive_write"),
+            ("min_supply_s1_c", "min_supply_s1_write"),
+            ("max_supply_s1_c", "max_supply_s1_write"),
+        ]
+        for ps_key, ent_key in direct_map:
+            if ps_key in changed_ps and ent.get(ent_key):
+                try:
+                    if await self._set_number_if_changed(ent[ent_key], float(ps[ps_key])):
+                        written.append(f"{ps_key}={ps[ps_key]}")
+                except Exception as exc:
+                    self.last_error = f"Direct write failed ({ent[ent_key]}): {exc}"
+                    logger.error("Failed direct write %s -> %s: %s", ps_key, ent[ent_key], exc)
+        return written
+
+    def _send_rmu40_nibegw_udp(self, host: str, port: int, temp_c: float) -> None:
+        """Send RMU-40 temperature reading to NibeGW UDP listener (signed 16-bit tenths of °C)."""
+        try:
+            raw_val = int(round(temp_c * 10.0))
+            payload = raw_val.to_bytes(2, byteorder="big", signed=True)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.sendto(payload, (host, int(port)))
+        except Exception as exc:
+            logger.warning("Failed sending RMU-40 UDP frame to %s:%s: %s", host, port, exc)
+
+    async def sync_quick_modes_to_ha(self, config: Dict[str, Any], changed_qm: Dict[str, Any]) -> None:
+        """Immediately mirror Sommarläge / Bortaläge switches to Home Assistant when in active mode."""
+        if config.get("operation_mode") != "active" or not self.is_connected_to_ha:
+            return
+        ent = config.get("entities", {})
+        if "summer_mode_enabled" in changed_qm and ent.get("allow_heating_switch"):
+            allow_eid = ent["allow_heating_switch"]
+            allow_heat = not bool(changed_qm["summer_mode_enabled"])
+            try:
+                if allow_eid.startswith("select."):
+                    await self._select_option_fuzzy_if_changed(
+                        allow_eid, "auto" if allow_heat else "hot_water_only"
+                    )
+                else:
+                    await self._trigger_entity_if_changed(allow_eid, allow_heat)
+            except Exception as exc:
+                logger.warning("Failed syncing allow_heating_switch %s: %s", allow_eid, exc)
+        if "away_mode_enabled" in changed_qm and ent.get("away_mode_entity"):
+            away_eid = ent["away_mode_entity"]
+            if away_eid.startswith(("switch.", "input_boolean.")):
+                try:
+                    await self._trigger_entity_if_changed(away_eid, bool(changed_qm["away_mode_enabled"]))
+                except Exception as exc:
+                    logger.warning("Failed syncing away_mode_entity %s: %s", away_eid, exc)
+
+    async def trigger_manual_hotwater_boost(self, config: Dict[str, Any]) -> bool:
+        self._sim_temp_lux = True
+        self._sim_hw_boost_until = time.time() + 180.0
+        if config.get("operation_mode") == "active" and self.is_connected_to_ha:
+            ent = config.get("entities", {})
+            lux_eid = ent.get("hotwater_temp_lux", "")
+            if lux_eid:
+                try:
+                    if lux_eid.startswith("number."):
+                        await self._set_number_if_changed(lux_eid, 4.0)
+                    elif lux_eid.startswith("select."):
+                        await self._select_option_fuzzy_if_changed(lux_eid, "one_time")
+                    else:
+                        await self._trigger_entity_if_changed(lux_eid, True, force_button=True)
+                except Exception as exc:
+                    self.last_error = f"Boost write failed ({lux_eid}): {exc}"
+                    logger.error("Manual hotwater boost failed on %s: %s", lux_eid, exc)
+                    return False
+        return True
+
+    async def publish_status_sensors(self, config: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
+        """Publish NibePilot status entities back into Home Assistant via Core API ONLY when changed."""
+        if not self.is_connected_to_ha or not config.get("ha_publish", {}).get("enabled", True):
+            return
+        prefix = re.sub(r"[^a-z0-9_]", "_", str(config["ha_publish"].get("entity_prefix", "nibepilot")).lower())
+        comb = evaluation.get("combined", {})
+        price = evaluation.get("price", {})
+        hw = evaluation.get("hotwater", {})
+
+        sensors = [
+            (
+                f"sensor.{prefix}_status",
+                evaluation.get("mode", "simulation"),
+                {
+                    "friendly_name": "NibePilot Status",
+                    "icon": "mdi:heat-pump",
+                    "summary_sv": evaluation.get("summary_sv", ""),
+                    "summary_en": evaluation.get("summary_en", ""),
+                    "heater_guard_active": comb.get("heater_guard_active", False),
+                },
+            ),
+            (
+                f"sensor.{prefix}_offset_s1",
+                comb.get("offset_s1", 0.0),
+                {
+                    "friendly_name": "NibePilot Kurvjustering S1",
+                    "unit_of_measurement": "K",
+                    "icon": "mdi:chart-bell-curve-cumulative",
+                    "indoor_component": evaluation.get("indoor", {}).get("offset_s1", 0.0),
+                    "weather_component": evaluation.get("weather", {}).get("offset", 0.0),
+                    "price_component": price.get("offset", 0.0),
+                },
+            ),
+            (
+                f"sensor.{prefix}_hotwater_mode",
+                hw.get("demand_mode", "normal"),
+                {
+                    "friendly_name": "NibePilot Varmvattenläge",
+                    "icon": "mdi:water-boiler",
+                    "temp_lux": hw.get("trigger_temp_lux", False),
+                },
+            ),
+        ]
+        for eid, state_val, attrs in sensors:
+            try:
+                await self._http("POST", f"/states/{eid}", {"state": str(state_val), "attributes": attrs})
+            except Exception as exc:
+                logger.debug("Status sensor publish failed for %s: %s", eid, exc)
+
+    async def _set_number_if_changed(self, entity_id: str, value: float, tol: float = 0.05) -> bool:
+        cur = self._cached_float(entity_id)
+        if cur is not None and abs(cur - value) < tol:
+            return False
+        domain = entity_id.split(".")[0]
+        service = "set_value" if domain in ("number", "input_number") else "set_temperature"
+        await self._http("POST", f"/services/{domain}/{service}", {"entity_id": entity_id, "value": value})
+        self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = str(value)
+        logger.info("Wrote %s = %s (was %s)", entity_id, value, cur)
+        return True
+
+    async def _trigger_entity_if_changed(
+        self, entity_id: str, turn_on: bool, force_button: bool = False
+    ) -> bool:
+        domain = entity_id.split(".")[0]
+        if domain == "button":
+            if turn_on or force_button:
+                await self._http("POST", "/services/button/press", {"entity_id": entity_id})
+                logger.info("Pressed button %s", entity_id)
+                return True
+            return False
+        if domain in ("switch", "input_boolean"):
+            cur_str = (self._cached_state_str(entity_id) or "").lower()
+            want_str = "on" if turn_on else "off"
+            if cur_str == want_str:
+                return False
+            svc = "turn_on" if turn_on else "turn_off"
+            await self._http("POST", f"/services/{domain}/{svc}", {"entity_id": entity_id})
+            self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = want_str
+            logger.info("Switched %s -> %s (was %s)", entity_id, want_str, cur_str)
+            return True
+        return False
+
+    async def _select_option_fuzzy_if_changed(self, entity_id: str, canonical: str) -> bool:
+        domain = entity_id.split(".")[0]
+        if domain not in ("select", "input_select"):
+            return False
+        st = self._last_states_cache.get(entity_id)
+        if not st or not st.get("attributes", {}).get("options"):
+            _, fetched, _ = await self._fetch_single_entity(entity_id)
+            if fetched:
+                st = fetched
+                self._last_states_cache[entity_id] = fetched
+        options = (st or {}).get("attributes", {}).get("options", [])
+        synonyms = {
+            "off": ["off", "av", "från", "0"],
+            "one_time": ["one time", "engångs", "4", "3h", "on"],
+            "economy": ["economy", "ekonomi", "small", "low", "0"],
+            "normal": ["normal", "medium", "1"],
+            "luxury": ["luxury", "lyx", "large", "high", "2"],
+            "speed_1": ["1", "speed 1", "hastighet 1", "low"],
+            "speed_3": ["3", "speed 3", "hastighet 3", "medium", "high"],
+            "speed_4": ["4", "speed 4", "hastighet 4", "boost", "max"],
+        }
+        candidates = synonyms.get(canonical, [canonical])
+        chosen = None
+        for opt in options:
+            opt_l = str(opt).lower()
+            if any(c in opt_l for c in candidates):
+                chosen = opt
+                break
+        if not chosen:
+            return False
+        cur_str = (self._cached_state_str(entity_id) or "").lower()
+        if cur_str == str(chosen).strip().lower():
+            return False
+        await self._http("POST", f"/services/{domain}/select_option", {"entity_id": entity_id, "option": chosen})
+        self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {"options": options}})[
+            "state"
+        ] = str(chosen)
+        logger.info("Selected %s = '%s' (was '%s')", entity_id, chosen, cur_str)
+        return True
+
+    # ------------------------------------------------------------------
+    # Built-in realistic simulator for Demo / Local Dev
+    # ------------------------------------------------------------------
+    def _generate_demo_telemetry(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        t = time.time()
+        wave = math.sin(t / 180.0)
+        slow_wave = math.cos(t / 600.0)
+        pump_type = config.get("pump_profile", {}).get("pump_type", "ground")
+        ps = config.get("pump_settings", {})
+        curve_slope = float(ps.get("heat_curve_s1", 7.0))
+        stop_heat_c = float(ps.get("stop_heating_outdoor_c", 17.0))
+        min_sup = float(ps.get("min_supply_s1_c", 20.0))
+        max_sup = float(ps.get("max_supply_s1_c", 55.0))
+
+        outdoor = round(-2.4 + 2.8 * slow_wave, 1)
+        offset_s1 = self._sim_offset_s1 if config.get("operation_mode") == "active" else float(ps.get("base_offset_s1", 0.0))
+        raw_calc = 20.0 + (20.0 - outdoor) * (curve_slope * 0.115) + offset_s1 * ((curve_slope / 10.0) + 1.0)
+        calc_sup = round(max(min_sup, min(max_sup, raw_calc)), 1) if outdoor < stop_heat_c else 20.0
+        sup_s1 = round(calc_sup + 0.6 * wave, 1)
+        ret_temp = round(sup_s1 - 5.4 - 0.5 * abs(wave), 1)
+        cpr_type = config.get("pump_profile", {}).get("compressor_type", "on_off")
+        qm = config.get("quick_modes", {})
+        summer_active = bool(qm.get("summer_mode_enabled", False))
+        away_active = bool(qm.get("away_mode_enabled", False))
+        hw_active_demo = (t < self._sim_hw_boost_until) or (slow_wave > 0.82)
+        is_running = ((outdoor < stop_heat_c) and not summer_active) or hw_active_demo
+        cpr_freq = (
+            round((68.0 if hw_active_demo else 48.0 + 14.0 * abs(wave)), 0)
+            if (cpr_type == "inverter" and is_running)
+            else (0.0 if cpr_type == "inverter" else None)
+        )
+        gp1_speed = 88.0 if hw_active_demo else (round(64.0 + 8.0 * abs(wave), 0) if is_running else 15.0)
+        gp2_speed = round(72.0 + 6.0 * abs(slow_wave), 0) if (pump_type == "ground" and is_running) else (0.0 if pump_type == "ground" else None)
+        if hw_active_demo:
+            calc_sup = 54.5
+            sup_s1 = round(54.2 + 0.4 * wave, 1)
+            ret_temp = round(47.8 + 0.3 * wave, 1)
+        elif summer_active:
+            calc_sup = min_sup
+            sup_s1 = round(min_sup + 1.4, 1)
+            ret_temp = round(min_sup + 0.8, 1)
+
+        return {
+            "outdoor_temp": outdoor,
+            "heat_curve_s1": curve_slope,
+            "stop_heating_outdoor_c": stop_heat_c,
+            "stop_additive_outdoor_c": float(ps.get("stop_additive_outdoor_c", 5.0)),
+            "supply_temp_s1": sup_s1,
+            "return_temp": ret_temp,
+            "calc_supply_s1": calc_sup,
+            "supply_temp_s2": round(sup_s1 - 4.5, 1),
+            "calc_supply_s2": round(calc_sup - 4.5, 1),
+            "supply_temp_s3": round(sup_s1 - 5.5, 1),
+            "calc_supply_s3": round(calc_sup - 5.5, 1),
+            "supply_temp_s4": round(sup_s1 - 6.0, 1),
+            "calc_supply_s4": round(calc_sup - 6.0, 1),
+            "brine_in": round(4.2 + 0.4 * slow_wave, 1) if pump_type == "ground" else None,
+            "brine_out": round(0.9 + 0.4 * slow_wave, 1) if pump_type == "ground" else None,
+            "exhaust_temp": round(21.1 + 0.2 * wave, 1) if pump_type == "exhaust" else None,
+            "extract_temp": round(4.8 - 1.2 * abs(wave), 1) if pump_type == "exhaust" else None,
+            "evaporator_temp": round(outdoor - 3.6, 1) if pump_type == "air_water" else None,
+            "hotwater_top": round(50.8 + 2.2 * slow_wave, 1),
+            "hotwater_charging": round(47.4 + 2.0 * slow_wave, 1),
+            "degree_minutes": round(self._sim_dm + 35.0 * wave, 0),
+            "compressor_freq": cpr_freq,
+            "compressor_running": is_running,
+            "compressor_state_text": "running" if is_running else "stopped",
+            "supply_pump_speed": gp1_speed,
+            "brine_pump_speed": gp2_speed,
+            "heater_power": 0.0,
+            "priority_mode": ("hotwater" if hw_active_demo else ("standby" if summer_active else "heating")),
+            "current_offset_s1": offset_s1,
+            "current_offset_s2": self._sim_offset_s2,
+            "current_offset_s3": self._sim_offset_s3,
+            "current_offset_s4": self._sim_offset_s4,
+            "indoor_temp_s1": round(21.1 + 0.35 * slow_wave, 1),
+            "indoor_temp_s2": round(20.6 + 0.25 * slow_wave, 1),
+            "indoor_temp_s3": round(20.1 + 0.20 * slow_wave, 1),
+            "indoor_temp_s4": round(19.8 + 0.20 * slow_wave, 1),
+            "co2_ppm": round(690 + 180 * abs(wave), 0),
+            "humidity_rh": round(46 + 10 * abs(slow_wave), 0),
+            "away_mode": away_active,
+        }
+
+    def _demo_entity_catalog(self) -> List[Dict[str, Any]]:
+        demo_items = [
+            ("sensor.nibe_bt1_outdoor_temperature_40004", "BT1 Utetemperatur (40004)", "-2.4", "°C"),
+            ("sensor.nibe_bt2_supply_temp_s1_40008", "BT2 Framledning S1 (40008)", "36.8", "°C"),
+            ("sensor.nibe_bt3_return_temp_40012", "BT3 Returledning (40012)", "31.2", "°C"),
+            ("sensor.nibe_calculated_supply_43009", "Beräknad framledning S1 (43009)", "36.5", "°C"),
+            ("sensor.nibe_bt10_brine_in_40015", "BT10 Köldbärare in (40015)", "4.2", "°C"),
+            ("sensor.nibe_bt11_brine_out_40016", "BT11 Köldbärare ut (40016)", "0.9", "°C"),
+            ("sensor.nibe_bt7_hot_water_top_40013", "BT7 Varmvatten topp (40013)", "51.2", "°C"),
+            ("sensor.nibe_bt6_hot_water_charging_40014", "BT6 Varmvatten laddning (40014)", "47.8", "°C"),
+            ("sensor.nibe_degree_minutes_43005", "Gradminuter (43005)", "-145", "GM"),
+            ("sensor.nibe_compressor_state_43427", "Kompressorstatus EP14 (43427)", "running", ""),
+            ("sensor.nibe_compressor_frequency_43136", "Kompressorfrekvens (43136)", "54", "Hz"),
+            ("sensor.nibe_gp1_supply_pump_speed_43437", "GP1 Värmebärarpump hastighet (43437)", "68", "%"),
+            ("sensor.nibe_gp2_brine_pump_speed_43439", "GP2 Köldbärarpump hastighet (43439)", "75", "%"),
+            ("sensor.nibe_additional_heat_power_43084", "Tillsatseffekt (43084)", "0.0", "kW"),
+            ("number.nibe_heat_curve_s1_47007", "Värmekurva S1 (47007)", "7", ""),
+            ("number.nibe_offset_s1_47011", "Kurvjustering S1 (47011)", "0", "K"),
+            ("number.nibe_offset_s2_47010", "Kurvjustering S2 (47010)", "0", "K"),
+            ("number.nibe_stop_heating_47375", "Stopptemperatur Värme (47375)", "17", "°C"),
+            ("number.nibe_stop_additive_47376", "Stopptemperatur Tillsats (47376)", "5", "°C"),
+            ("number.nibe_degree_minutes_43005", "Gradminuter Skrivbar (43005)", "-145", "GM"),
+            ("select.nibe_hot_water_demand_47041", "Varmvattenbehov (47041)", "normal", ""),
+            ("switch.nibe_temporary_lux_48132", "Tillfällig Lyx (48132)", "off", ""),
+            ("switch.nibe_allow_heating_47372", "Tillåt värme / Sommarläge (47372)", "on", ""),
+            ("number.nibe_rmu40_s1_10060", "RMU-40 Rumsgivare S1 (10060)", "21.2", "°C"),
+            ("select.nibe_fan_speed_47260", "Fläkthastighet (47260)", "normal", ""),
+            ("sensor.vardagsrum_temperatur", "Vardagsrum Temperatur", "21.2", "°C"),
+            ("sensor.overvaning_temperatur", "Övervåning Temperatur", "20.6", "°C"),
+            ("sensor.nordpool_kwh_se3_sek", "Nord Pool SE3 (SEK/kWh)", "0.84", "SEK/kWh"),
+            ("weather.smhi_hem", "SMHI Hem", "cloudy", ""),
+            ("sensor.vardagsrum_co2", "Vardagsrum CO2", "720", "ppm"),
+            ("sensor.badrum_luftfuktighet", "Badrum Luftfuktighet", "48", "%"),
+            ("input_boolean.bortalage", "Bortaläge / Semester", "off", ""),
+        ]
+        return [
+            {
+                "entity_id": eid,
+                "domain": eid.split(".")[0],
+                "friendly_name": name,
+                "state": val,
+                "unit": unit,
+                "attributes": {"friendly_name": name, "unit_of_measurement": unit},
+            }
+            for eid, name, val, unit in demo_items
+        ]

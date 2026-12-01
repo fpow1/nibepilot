@@ -1,0 +1,177 @@
+"""Electricity price provider supporting HA sensors (Nord Pool, Tibber, EDS) & free Spot API."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from backend.tz_util import get_tzinfo, local_dt
+
+logger = logging.getLogger("nibepilot.price")
+
+
+def _parse_iso_ts(val: Any) -> Optional[float]:
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    try:
+        clean = str(val).strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(clean)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+class PriceProvider:
+    """Provides 15-minute or 60-minute electricity price slots in SEK/EUR/NOK/DKK per kWh."""
+
+    def __init__(self) -> None:
+        self._cache: List[Dict[str, Any]] = []
+        self._cache_until: float = 0.0
+        self._cache_area: str = ""
+
+    async def get_prices(
+        self,
+        config: Dict[str, Any],
+        ha_price_state: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        p_cfg = config.get("price", {})
+        loc = config.get("location", {})
+        source = p_cfg.get("source", "auto")
+        area = str(loc.get("price_area", "SE3")).upper()
+        tz_name = loc.get("time_zone")
+
+        # 1. Parse HA sensor attributes (Nord Pool, Tibber, Energi Data Service)
+        if source in ("auto", "ha_sensor") and ha_price_state:
+            parsed = self._parse_ha_price_sensor(ha_price_state, tz_name=tz_name)
+            if parsed:
+                return parsed
+
+        # 2. Built-in free spot price API (elprisetjustnu.se for SE1-SE4)
+        now = time.time()
+        if source in ("auto", "spot_api") and area in ("SE1", "SE2", "SE3", "SE4"):
+            if self._cache and now < self._cache_until and self._cache_area == area:
+                return self._cache
+            fetched = await asyncio.to_thread(self._fetch_elprisetjustnu_sync, area, tz_name)
+            if fetched:
+                self._cache = fetched
+                self._cache_until = now + 1800
+                self._cache_area = area
+                return fetched
+
+        # 3. Realistic synthetic 15-minute spot price curve for demo / offline testing
+        return self._synthetic_prices(tz_name=tz_name)
+
+    def _parse_ha_price_sensor(
+        self, state_obj: Dict[str, Any], tz_name: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        attrs = state_obj.get("attributes", {})
+        unit = str(attrs.get("unit_of_measurement", "")).lower()
+        scale = 0.01 if ("öre" in unit or "ore" in unit or "cent" in unit or "c/kwh" in unit) else 1.0
+        if "mwh" in unit:
+            scale = 0.001
+
+        raw_entries: List[Any] = []
+        for today_key, tom_key in (("raw_today", "raw_tomorrow"), ("today", "tomorrow"), ("prices", "")):
+            td = attrs.get(today_key)
+            if isinstance(td, list):
+                raw_entries.extend(td)
+            if tom_key:
+                tm = attrs.get(tom_key)
+                if isinstance(tm, list):
+                    raw_entries.extend(tm)
+            if raw_entries:
+                break
+
+        slots: List[Dict[str, Any]] = []
+        tzinfo = get_tzinfo(tz_name)
+        for idx, item in enumerate(raw_entries):
+            if isinstance(item, dict):
+                start_ts = _parse_iso_ts(
+                    item.get("start") or item.get("startsAt") or item.get("hour") or item.get("from")
+                )
+                end_ts = _parse_iso_ts(item.get("end") or item.get("endsAt") or item.get("to"))
+                val = item.get("value")
+                if val is None:
+                    val = item.get("price")
+                if val is None:
+                    val = item.get("total")
+                if start_ts is not None and val is not None:
+                    if end_ts is None:
+                        end_ts = start_ts + 3600
+                    slots.append({
+                        "start_ts": start_ts,
+                        "end_ts": end_ts,
+                        "price": round(float(val) * scale, 4),
+                    })
+            elif isinstance(item, (int, float)):
+                now_dt = datetime.now(tz=tzinfo).replace(hour=0, minute=0, second=0, microsecond=0)
+                step_sec = 900 if len(raw_entries) >= 90 else 3600
+                st = now_dt.timestamp() + idx * step_sec
+                slots.append({
+                    "start_ts": st,
+                    "end_ts": st + step_sec,
+                    "price": round(float(item) * scale, 4),
+                })
+
+        slots.sort(key=lambda s: s["start_ts"])
+        for i in range(len(slots) - 1):
+            gap = slots[i + 1]["start_ts"] - slots[i]["start_ts"]
+            if 600 <= gap <= 3600:
+                slots[i]["end_ts"] = slots[i + 1]["start_ts"]
+        return slots
+
+    def _fetch_elprisetjustnu_sync(self, area: str, tz_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        now_local = datetime.now(tz=get_tzinfo(tz_name))
+        dates = [now_local.date(), (now_local + timedelta(days=1)).date()]
+        slots: List[Dict[str, Any]] = []
+        for d in dates:
+            url = f"https://www.elprisetjustnu.se/api/v1/prices/{d.year}/{d.month:02d}-{d.day:02d}_{area}.json"
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "NibePilot-HA-Addon/1.0"})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    items = json.loads(resp.read().decode("utf-8"))
+                for it in items:
+                    st = _parse_iso_ts(it.get("time_start"))
+                    et = _parse_iso_ts(it.get("time_end"))
+                    sek = it.get("SEK_per_kWh")
+                    if st is not None and sek is not None:
+                        slots.append({
+                            "start_ts": st,
+                            "end_ts": et if et is not None else st + 900,
+                            "price": round(float(sek), 4),
+                        })
+            except Exception as exc:
+                logger.debug("Spot API fetch skipped/failed for %s (%s): %s", d, area, exc)
+                continue
+        slots.sort(key=lambda s: s["start_ts"])
+        return slots
+
+    def _synthetic_prices(self, tz_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Generate realistic Nordic 15-minute spot prices (night trough + 08:00 & 18:00 local peaks)."""
+        base_slot = int(time.time() // 900) * 900 - 6 * 3600
+        slots: List[Dict[str, Any]] = []
+        for i in range(144):  # 36 hours of 15-min intervals
+            st = float(base_slot + i * 900)
+            dt_loc = local_dt(st, tz_name)
+            h_frac = (dt_loc.hour + dt_loc.minute / 60.0) % 24.0
+            morning_peak = 0.65 * math.exp(-((h_frac - 8.0) ** 2) / 3.2)
+            evening_peak = 1.05 * math.exp(-((h_frac - 18.0) ** 2) / 4.0)
+            night_dip = -0.32 * math.exp(-((h_frac - 3.0) ** 2) / 5.5)
+            ripple = 0.05 * math.sin(i * 0.7)
+            price = max(0.12, round(0.68 + morning_peak + evening_peak + night_dip + ripple, 3))
+            slots.append({
+                "start_ts": st,
+                "end_ts": st + 900.0,
+                "price": price,
+            })
+        return slots

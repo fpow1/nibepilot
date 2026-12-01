@@ -1,0 +1,1010 @@
+"""Core NibePilot optimization and safety engine.
+
+Combines:
+- Indoor temperature & Degree Minutes brake/reset
+- Weather forecast proactive control (Temperature + Wind + Solar irradiance)
+- NibePi Trading Electricity Price optimization (separate Heat & HW horizons, 15m/60m)
+- Smart Auxiliary Heater Guard (Elpatronvakt)
+- VV-AI (168h self-learning hot water profile + pre-peak price planner) AND 5-level HW modes
+- Exhaust Air / FLM Ventilation control
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from backend.engine.price_trading import classify_price_levels
+from backend.engine.vv_ai import VvAiEngine, week_hour_index
+
+
+HW_MODE_TO_CODE = {
+    "blocked": 0,
+    "economy": 1,
+    "normal": 2,
+    "luxury": 3,
+}
+
+
+def _round_step(value: float, step: float) -> float:
+    if step <= 0:
+        return round(value, 2)
+    rounded = round(value / step) * step
+    if abs(rounded) < 1e-9:
+        return 0.0
+    return round(rounded, 2)
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+class ControlEngine:
+    """Deterministic + rolling-memory controller for Nibe heat pumps."""
+
+    def __init__(self, data_dir: Optional[str] = None, seed_demo: bool = False) -> None:
+        self._hw_history: List[Tuple[float, float]] = []
+        self._rh_history: List[Tuple[float, float]] = []
+        self._humidity_boost_until: float = 0.0
+        self.vv_ai = VvAiEngine(data_dir=data_dir, seed_demo=seed_demo)
+
+    def evaluate(
+        self,
+        config: Dict[str, Any],
+        telemetry: Dict[str, Any],
+        weather_forecast: List[Dict[str, Any]],
+        price_slots: List[Dict[str, Any]],
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Compute all control decisions, VV-AI plan, diagnostics, and 36h schedule."""
+        now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+
+        prepared_slots = self._prepare_price_slots(config, price_slots)
+        indoor_res = self._eval_indoor(config, telemetry)
+        weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
+        price_res = self._eval_price(config, telemetry, prepared_slots, now)
+        combined = self._combine_and_guard(config, telemetry, indoor_res, weather_res, price_res)
+
+        vv_ai_res = self.vv_ai.build_plan_and_evaluate(
+            config.get("hotwater", {}), telemetry, prepared_slots, now
+        )
+        hotwater_res = self._eval_hotwater(config, telemetry, price_res, vv_ai_res, now)
+        fan_res = self._eval_fan(config, telemetry, now)
+        rmu40_res = self._eval_rmu40(config, telemetry)
+        diagnostics = self._eval_diagnostics(config, telemetry)
+        schedule = self._build_schedule(
+            config, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now
+        )
+
+        reasons_sv: List[str] = []
+        reasons_en: List[str] = []
+        for part in (indoor_res, weather_res, price_res, combined, hotwater_res, fan_res):
+            if part.get("reason_sv"):
+                reasons_sv.append(part["reason_sv"])
+            if part.get("reason_en"):
+                reasons_en.append(part["reason_en"])
+
+        return {
+            "timestamp": now,
+            "mode": config.get("operation_mode", "simulation"),
+            "indoor": indoor_res,
+            "weather": weather_res,
+            "price": price_res,
+            "combined": combined,
+            "hotwater": hotwater_res,
+            "vv_ai": vv_ai_res,
+            "fan": fan_res,
+            "rmu40": rmu40_res,
+            "diagnostics": diagnostics,
+            "schedule": schedule,
+            "summary_sv": " • ".join(reasons_sv) if reasons_sv else "Normal drift utan kurvjustering.",
+            "summary_en": " • ".join(reasons_en) if reasons_en else "Normal operation without curve adjustment.",
+        }
+
+    # ------------------------------------------------------------------
+    # Price slot preparation with NibePi trading levels (Heat & HW horizons)
+    # ------------------------------------------------------------------
+    def _prepare_price_slots(
+        self, config: Dict[str, Any], price_slots: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        if not price_slots:
+            return []
+        cfg = config.get("price", {})
+        extra_fee = float(cfg.get("extra_fee_sek_kwh", 0.0))
+        vat_mult = 1.25 if cfg.get("include_vat", False) else 1.0
+        min_spread = float(cfg.get("min_spread_sek", 0.25))
+        heat_win = float(cfg.get("window_hours", 14))
+        hw_win = float(cfg.get("window_hours_hw", 7))
+
+        enriched: List[Dict[str, Any]] = []
+        for s in price_slots:
+            raw_p = float(s.get("price", 0.0))
+            adj_p = round((raw_p + extra_fee) * vat_mult, 4)
+            enriched.append({**s, "adj_price": adj_p})
+
+        heat_levels = classify_price_levels(enriched, window_hours=heat_win, min_spread_sek=min_spread)
+        hw_levels = (
+            classify_price_levels(enriched, window_hours=hw_win, min_spread_sek=min_spread)
+            if abs(hw_win - heat_win) > 0.2
+            else heat_levels
+        )
+
+        for idx, item in enumerate(enriched):
+            item["heat_level"] = heat_levels[idx] if idx < len(heat_levels) else "NORMAL"
+            item["hw_level"] = hw_levels[idx] if idx < len(hw_levels) else "NORMAL"
+        return enriched
+
+    # ------------------------------------------------------------------
+    # 1. Indoor temperature & Degree Minutes brake/reset
+    # ------------------------------------------------------------------
+    def _eval_indoor(self, config: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
+        cfg = config.get("indoor", {})
+        qm = config.get("quick_modes", {})
+        systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+        away = bool(qm.get("away_mode_enabled", False)) or bool(tel.get("away_mode", False))
+        away_drop = float(cfg.get("away_drop_c", 2.0)) if away else 0.0
+        target_s1 = float(cfg.get("target_s1", 21.0)) - away_drop
+        target_s2 = float(cfg.get("target_s2", 20.5)) - away_drop
+        target_s3 = float(cfg.get("target_s3", 20.0)) - away_drop
+        target_s4 = float(cfg.get("target_s4", 20.0)) - away_drop
+        in_s1 = tel.get("indoor_temp_s1")
+        dev_pct = (
+            round(((float(in_s1) - target_s1) / max(1.0, abs(target_s1))) * 100.0, 1)
+            if in_s1 is not None
+            else None
+        )
+
+        if not cfg.get("enabled", True):
+            return {
+                "enabled": False,
+                "indoor_temp_s1": float(in_s1) if in_s1 is not None else None,
+                "target_s1": round(target_s1, 2),
+                "target_s2": round(target_s2, 2),
+                "target_s3": round(target_s3, 2),
+                "target_s4": round(target_s4, 2),
+                "deviation_pct": dev_pct,
+                "offset_s1": 0.0,
+                "offset_s2": 0.0,
+                "offset_s3": 0.0,
+                "offset_s4": 0.0,
+                "dm_override": None,
+                "dm_action": "none",
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        deadband = float(cfg.get("deadband_c", 0.2))
+        max_off = float(cfg.get("max_indoor_offset", 3.0))
+
+        dm_cur = tel.get("degree_minutes")
+        targets = {1: target_s1, 2: target_s2, 3: target_s3, 4: target_s4}
+        offsets = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0}
+        notes_sv: List[str] = []
+        notes_en: List[str] = []
+
+        if away:
+            notes_sv.append(f"Bortaläge aktivt (-{away_drop:.1f}°C)")
+            notes_en.append(f"Away mode active (-{away_drop:.1f}°C)")
+
+        for idx in range(1, systems + 1):
+            in_val = tel.get(f"indoor_temp_s{idx}")
+            if in_val is not None:
+                t_val = targets[idx]
+                diff = t_val - float(in_val)
+                if abs(diff) > deadband:
+                    off_v = _clamp(diff * float(cfg.get(f"gain_s{idx}", 2.0)), -max_off, max_off)
+                    offsets[idx] = off_v
+                    if idx == 1:
+                        notes_sv.append(f"Inne S1 {float(in_val):.1f}°C (mål {t_val:.1f}°C → {off_v:+.1f})")
+                        notes_en.append(f"Indoor S1 {float(in_val):.1f}°C (target {t_val:.1f}°C → {off_v:+.1f})")
+                    else:
+                        notes_sv.append(f"Inne S{idx} {float(in_val):.1f}°C ({off_v:+.1f})")
+                        notes_en.append(f"Indoor S{idx} {float(in_val):.1f}°C ({off_v:+.1f})")
+
+        offset_s1 = offsets[1]
+        offset_s2 = offsets[2]
+        offset_s3 = offsets[3]
+        offset_s4 = offsets[4]
+
+        dm_override: Optional[float] = None
+        dm_action = "none"
+        if in_s1 is not None and dm_cur is not None:
+            overheat = float(in_s1) - target_s1
+            cur_dm_val = float(dm_cur)
+            dm_start = float(cfg.get("dm_slow_target", -60.0))
+            dm_reset_Span = float(cfg.get("dm_reset_value", -200.0))
+            stop_target = float(cfg.get("dm_stop_target", 100.0))
+            if cfg.get("dm_reset_enabled", False) and overheat >= float(cfg.get("dm_stop_diff_c", 0.8)) and cur_dm_val < 50.0:
+                dm_override = stop_target
+                dm_action = "reset_stop"
+                notes_sv.append(f"GM-stopp till +{stop_target:.0f} (övertemp +{overheat:.1f}°C)")
+                notes_en.append(f"DM stop to +{stop_target:.0f} (overheat +{overheat:.1f}°C)")
+            elif cfg.get("dm_brake_enabled", False) and overheat >= float(cfg.get("dm_slow_diff_c", 0.4)):
+                if cur_dm_val < (dm_start + dm_reset_Span) or cur_dm_val < dm_start - 15.0:
+                    dm_override = dm_start
+                    dm_action = "brake"
+                    notes_sv.append(f"GM-broms till {dm_start:.0f} (övertemp +{overheat:.1f}°C)")
+                    notes_en.append(f"DM brake to {dm_start:.0f} (overheat +{overheat:.1f}°C)")
+
+        return {
+            "enabled": True,
+            "indoor_temp_s1": float(in_s1) if in_s1 is not None else None,
+            "target_s1": round(target_s1, 2),
+            "target_s2": round(target_s2, 2),
+            "target_s3": round(target_s3, 2),
+            "target_s4": round(target_s4, 2),
+            "deviation_pct": dev_pct,
+            "offset_s1": round(offset_s1, 2),
+            "offset_s2": round(offset_s2, 2),
+            "offset_s3": round(offset_s3, 2),
+            "offset_s4": round(offset_s4, 2),
+            "dm_override": dm_override,
+            "dm_action": dm_action,
+            "reason_sv": ", ".join(notes_sv),
+            "reason_en": ", ".join(notes_en),
+        }
+
+    # ------------------------------------------------------------------
+    # 2. Weather forecast proactive control (Exact NibePi curve physics + Wind Chill + Sun)
+    # ------------------------------------------------------------------
+    def _eval_weather(
+        self,
+        config: Dict[str, Any],
+        tel: Dict[str, Any],
+        forecast: List[Dict[str, Any]],
+        now_ts: float,
+    ) -> Dict[str, Any]:
+        cfg = config.get("weather", {})
+        if not cfg.get("enabled", False) or not forecast:
+            return {
+                "enabled": bool(cfg.get("enabled", False)),
+                "offset": 0.0,
+                "temp_component": 0.0,
+                "wind_component": 0.0,
+                "sun_component": 0.0,
+                "forecast_temp": None,
+                "forecast_wind": None,
+                "forecast_solar_wm2": None,
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        lookahead_sec = max(1, int(cfg.get("lookahead_hours", 6))) * 3600
+        target_ts = now_ts + lookahead_sec
+        future_pts = [p for p in forecast if float(p.get("ts", 0)) >= now_ts - 1800] or forecast
+
+        now_fc_pt = min(future_pts, key=lambda p: abs(float(p.get("ts", now_ts)) - now_ts))
+        horizon_pt = min(future_pts, key=lambda p: abs(float(p.get("ts", target_ts)) - target_ts))
+        near_pts = [p for p in future_pts if float(p.get("ts", now_ts)) <= now_ts + 3 * 3600] or [horizon_pt]
+
+        f_temp_raw = horizon_pt.get("temp")
+        fc_now_temp = now_fc_pt.get("temp")
+        out_now = tel.get("outdoor_temp", f_temp_raw)
+
+        # NibePi local sensor bias calibration (`forecast_adjust` from lib/weather.js line 263)
+        f_temp = f_temp_raw
+        if (
+            cfg.get("forecast_adjust", True)
+            and f_temp_raw is not None
+            and fc_now_temp is not None
+            and out_now is not None
+        ):
+            f_temp = float(out_now) - float(fc_now_temp) + float(f_temp_raw)
+
+        # Nibe exact heat-curve slope conversion (`(heatcurve * 1.2 / 10) / ((heatcurve / 10) + 1)`)
+        heatcurve = float(tel.get("heat_curve_s1") or cfg.get("heat_curve_fallback", 7.0))
+        heatcurve = max(1.0, heatcurve)
+        nibe_curve_ratio = ((heatcurve * 1.2 / 10.0) / ((heatcurve / 10.0) + 1.0)) * float(
+            cfg.get("temp_factor", 1.0)
+        )
+
+        avg_wind = sum(float(p.get("wind_ms", 0.0) or 0.0) for p in near_pts) / len(near_pts)
+        horizon_wind = float(horizon_pt.get("wind_ms", avg_wind) or 0.0)
+        avg_solar = sum(float(p.get("solar_wm2", 0.0) or 0.0) for p in near_pts) / len(near_pts)
+
+        temp_comp = 0.0
+        wind_comp = 0.0
+        sun_comp = 0.0
+        notes_sv: List[str] = []
+        notes_en: List[str] = []
+
+        if f_temp is not None and out_now is not None:
+            temp_drop = float(out_now) - float(f_temp)
+            temp_comp = temp_drop * nibe_curve_ratio
+            if abs(temp_comp) >= 0.25:
+                notes_sv.append(f"Prognos {float(f_temp):.1f}°C om {int(cfg.get('lookahead_hours', 6))}h ({temp_comp:+.1f})")
+                notes_en.append(f"Forecast {float(f_temp):.1f}°C in {int(cfg.get('lookahead_hours', 6))}h ({temp_comp:+.1f})")
+
+        # NibePi Wind Chill (`13.12 + 0.6215*T - 13.956*v^0.16 + 0.48669*T*v^0.16` from lib/weather.js line 86)
+        ref_t = float(f_temp) if f_temp is not None else (float(out_now) if out_now is not None else 0.0)
+        if (
+            cfg.get("wind_enabled", False)
+            and horizon_wind >= max(2.0, float(cfg.get("wind_threshold_ms", 5.0)))
+            and ref_t <= float(cfg.get("wind_max_outdoor_c", 10.0))
+        ):
+            v_pow = math.pow(horizon_wind, 0.16)
+            feel_t = 13.12 + (0.6215 * ref_t) - (13.956 * v_pow) + (0.48669 * ref_t * v_pow)
+            chill_deg = max(0.0, ref_t - feel_t) * float(cfg.get("wind_factor", 1.0))
+            wind_comp = chill_deg * nibe_curve_ratio
+            if wind_comp >= 0.2:
+                notes_sv.append(f"Vind {horizon_wind:.1f} m/s köldeffekt {feel_t:.1f}°C ({wind_comp:+.1f})")
+                notes_en.append(f"Wind {horizon_wind:.1f} m/s chill {feel_t:.1f}°C ({wind_comp:+.1f})")
+
+        if cfg.get("sun_enabled", False):
+            s_thresh = float(cfg.get("solar_threshold_wm2", 180.0))
+            if avg_solar >= s_thresh:
+                raw_sun = -((avg_solar - s_thresh) * float(cfg.get("sun_factor", 0.006)) + 0.4)
+                sun_comp = max(-float(cfg.get("max_sun_reduction", 2.5)), raw_sun)
+                notes_sv.append(f"Sol {avg_solar:.0f} W/m² ({sun_comp:+.1f})")
+                notes_en.append(f"Sun {avg_solar:.0f} W/m² ({sun_comp:+.1f})")
+
+        max_w = float(cfg.get("max_weather_offset", 3.0))
+        total_w = _clamp(temp_comp + wind_comp + sun_comp, -max_w, max_w)
+
+        return {
+            "enabled": True,
+            "offset": round(total_w, 2),
+            "temp_component": round(temp_comp, 2),
+            "wind_component": round(wind_comp, 2),
+            "sun_component": round(sun_comp, 2),
+            "forecast_temp": round(float(f_temp), 1) if f_temp is not None else None,
+            "forecast_wind": round(horizon_wind, 1),
+            "forecast_solar_wm2": round(avg_solar, 0),
+            "reason_sv": ", ".join(notes_sv),
+            "reason_en": ", ".join(notes_en),
+        }
+
+    # ------------------------------------------------------------------
+    # 3. Electricity price optimization (5 Trading Levels + 15m/60m)
+    # ------------------------------------------------------------------
+    def _heat_offset_for_level(self, cfg: Dict[str, Any], heat_level: str) -> float:
+        max_boost = float(cfg.get("max_boost_offset", 2.0))
+        max_cut = float(cfg.get("max_cut_offset", 2.5))
+        if heat_level == "VERY_CHEAP":
+            return max_boost
+        if heat_level == "CHEAP":
+            return round(max_boost * 0.55, 2)
+        if heat_level == "EXPENSIVE":
+            return -round(max_cut * 0.6, 2)
+        if heat_level == "VERY_EXPENSIVE":
+            return -max_cut
+        return 0.0
+
+    def _eval_price(
+        self,
+        config: Dict[str, Any],
+        tel: Dict[str, Any],
+        prepared_slots: List[Dict[str, Any]],
+        now_ts: float,
+    ) -> Dict[str, Any]:
+        cfg = config.get("price", {})
+        if not cfg.get("enabled", True) or not prepared_slots:
+            return {
+                "enabled": bool(cfg.get("enabled", True)),
+                "offset": 0.0,
+                "current_price": None,
+                "avg_price": None,
+                "min_price": None,
+                "max_price": None,
+                "spread": 0.0,
+                "level": "normal",
+                "heat_level": "NORMAL",
+                "hw_level": "NORMAL",
+                "is_cheapest_hw_slot": False,
+                "is_peak_slot": False,
+                "indoor_floor_blocked": False,
+                "dm_override": None,
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        active = None
+        for s in prepared_slots:
+            st = float(s.get("start_ts", 0))
+            et = float(s.get("end_ts", st + 3600))
+            if st <= now_ts < et:
+                active = s
+                break
+        if active is None:
+            active = min(prepared_slots, key=lambda s: abs(float(s.get("start_ts", 0)) - now_ts))
+
+        all_p = [float(s["adj_price"]) for s in prepared_slots]
+        cur_p = float(active["adj_price"])
+        min_p = min(all_p)
+        max_p = max(all_p)
+        avg_p = sum(all_p) / len(all_p)
+        spread = max_p - min_p
+        min_spread = float(cfg.get("min_spread_sek", 0.25))
+
+        heat_level = str(active.get("heat_level", "NORMAL"))
+        hw_level = str(active.get("hw_level", "NORMAL"))
+        offset = self._heat_offset_for_level(cfg, heat_level)
+
+        ui_level_map = {
+            "VERY_CHEAP": "cheap",
+            "CHEAP": "cheap",
+            "NORMAL": "normal",
+            "EXPENSIVE": "expensive",
+            "VERY_EXPENSIVE": "expensive",
+        }
+        level_sv_map = {
+            "VERY_CHEAP": "Mycket lågt elpris",
+            "CHEAP": "Lågt elpris",
+            "NORMAL": "Normalt elpris",
+            "EXPENSIVE": "Högt elpris",
+            "VERY_EXPENSIVE": "Pristopp",
+        }
+        level_en_map = {
+            "VERY_CHEAP": "Very cheap electricity",
+            "CHEAP": "Cheap electricity",
+            "NORMAL": "Normal electricity price",
+            "EXPENSIVE": "Expensive electricity",
+            "VERY_EXPENSIVE": "Price peak",
+        }
+
+        indoor_floor_blocked = False
+        dm_override: Optional[float] = None
+        extra_notes_sv: List[str] = []
+        extra_notes_en: List[str] = []
+
+        if spread <= min_spread:
+            reason_sv = f"Elpris {cur_p:.2f} kr/kWh (låg spridning {spread:.2f} kr → neutral)"
+            reason_en = f"Price {cur_p:.2f} SEK/kWh (low spread {spread:.2f} → neutral)"
+            ui_level = "flat"
+        else:
+            # 1. NibePi indoor comfort floor guard during expensive electricity (lib/price.js lines 114 & 225)
+            if cfg.get("min_indoor_guard_enabled", False) and heat_level in ("EXPENSIVE", "VERY_EXPENSIVE") and offset < 0:
+                in_s1 = tel.get("indoor_temp_s1")
+                target_s1 = float(config.get("indoor", {}).get("target_s1", 21.0))
+                floor_c = target_s1 + float(cfg.get("min_indoor_offset_c", -0.5))
+                if in_s1 is not None and float(in_s1) <= floor_c:
+                    offset = 0.0
+                    indoor_floor_blocked = True
+                    extra_notes_sv.append(f"innetemp {float(in_s1):.1f}°C ≤ golv {floor_c:.1f}°C → spärrar prissänkning")
+                    extra_notes_en.append(f"indoor {float(in_s1):.1f}°C ≤ floor {floor_c:.1f}°C → cut blocked")
+
+            # 2. NibePi fast-start degree minutes in cheap hours (lib/price.js lines 192-195 & 210-213)
+            if cfg.get("fast_start_dm_enabled", False) and heat_level in ("VERY_CHEAP", "CHEAP") and offset > 0:
+                dm_cur = tel.get("degree_minutes")
+                dm_start = float(config.get("indoor", {}).get("dm_slow_target", -60.0))
+                if dm_cur is not None and float(dm_cur) > 0.0 and float(dm_cur) > (dm_start + 25.0):
+                    dm_override = dm_start + 25.0
+                    extra_notes_sv.append(f"snabbstart GM → {dm_override:.0f}")
+                    extra_notes_en.append(f"fast-start DM → {dm_override:.0f}")
+
+            ui_level = ui_level_map.get(heat_level, "normal")
+            act_sv = f" → kurva {offset:+.1f}" if offset != 0 else ""
+            act_en = f" → curve {offset:+.1f}" if offset != 0 else ""
+            reason_sv = f"{level_sv_map[heat_level]} {cur_p:.2f} kr/kWh (snitt {avg_p:.2f}{act_sv})"
+            reason_en = f"{level_en_map[heat_level]} {cur_p:.2f} (avg {avg_p:.2f}{act_en})"
+            if extra_notes_sv:
+                reason_sv += " • " + ", ".join(extra_notes_sv)
+                reason_en += " • " + ", ".join(extra_notes_en)
+
+        return {
+            "enabled": True,
+            "offset": round(offset, 2),
+            "current_price": round(cur_p, 3),
+            "avg_price": round(avg_p, 3),
+            "min_price": round(min_p, 3),
+            "max_price": round(max_p, 3),
+            "spread": round(spread, 3),
+            "level": ui_level,
+            "heat_level": heat_level,
+            "hw_level": hw_level,
+            "is_cheapest_hw_slot": hw_level in ("VERY_CHEAP", "CHEAP"),
+            "is_peak_slot": hw_level in ("EXPENSIVE", "VERY_EXPENSIVE"),
+            "indoor_floor_blocked": indoor_floor_blocked,
+            "dm_override": dm_override,
+            "reason_sv": reason_sv,
+            "reason_en": reason_en,
+        }
+
+    # ------------------------------------------------------------------
+    # 4. Combine offsets + Smart Auxiliary Heater Guard (Elpatronvakt)
+    # ------------------------------------------------------------------
+    def _combine_and_guard(
+        self,
+        config: Dict[str, Any],
+        tel: Dict[str, Any],
+        indoor_res: Dict[str, Any],
+        weather_res: Dict[str, Any],
+        price_res: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        saf = config.get("safety", {})
+        ps = config.get("pump_settings", {})
+        qm = config.get("quick_modes", {})
+        systems = int(config.get("pump_profile", {}).get("climate_systems", 1))
+        base_s1 = float(ps.get("base_offset_s1", 0.0))
+        base_s2 = float(ps.get("base_offset_s2", 0.0))
+        min_off = max(-10.0, base_s1 + float(saf.get("min_total_offset", -4.0)))
+        max_off = min(10.0, base_s1 + float(saf.get("max_total_offset", 4.0)))
+        step = float(saf.get("offset_step", 1.0))
+
+        summer_mode = bool(qm.get("summer_mode_enabled", False))
+        away_mode = bool(qm.get("away_mode_enabled", False)) or bool(tel.get("away_mode", False))
+
+        w_off = float(weather_res.get("offset", 0.0))
+        p_off = float(price_res.get("offset", 0.0))
+        guard_active = False
+        guard_sv = ""
+        guard_en = ""
+
+        # Check summer heating stop indicator (outdoor threshold OR manual Sommarläge)
+        outdoor = tel.get("outdoor_temp")
+        stop_heat_c = float(ps.get("stop_heating_outdoor_c", 17.0))
+        heating_stopped_by_outdoor = outdoor is not None and float(outdoor) >= stop_heat_c
+
+        if saf.get("heater_guard_enabled", False):
+            dm = tel.get("degree_minutes")
+            heater_kw = float(tel.get("heater_power") or 0.0)
+            allow_below = float(saf.get("allow_heater_below_outdoor_c", -10.0))
+            dm_floor = float(saf.get("heater_start_dm", -400.0)) + float(saf.get("heater_margin_dm", 90.0))
+
+            not_extreme_cold = outdoor is None or float(outdoor) > allow_below
+            near_heater = (dm is not None and float(dm) <= dm_floor) or heater_kw > 0.1
+
+            if not_extreme_cold and near_heater and (p_off > 0 or w_off > 0):
+                guard_active = True
+                p_off = min(0.0, p_off)
+                w_off = min(0.0, w_off)
+                guard_sv = f"Elpatronvakt aktiv (GM {float(dm) if dm is not None else 0:.0f} nära tillsatsgräns {dm_floor:.0f} → spärrar kurvhöjning)"
+                guard_en = f"Heater guard active (DM {float(dm) if dm is not None else 0:.0f} near backup threshold {dm_floor:.0f} → boost blocked)"
+
+        has_auto_mod = (
+            bool(indoor_res.get("enabled"))
+            or bool(weather_res.get("enabled"))
+            or bool(price_res.get("enabled"))
+        )
+        away_curve_adj = 0.0
+        if away_mode and not summer_mode and not bool(indoor_res.get("enabled")):
+            away_drop_k = float(qm.get("away_curve_drop_k", 2.0))
+            if away_drop_k > 0:
+                away_curve_adj = -away_drop_k
+                has_auto_mod = True
+                if not guard_sv:
+                    guard_sv = f"Bortaläge aktivt (−{away_drop_k:.1f} K)"
+                    guard_en = f"Away mode active (−{away_drop_k:.1f} K)"
+
+        raw_s1 = _clamp(base_s1 + float(indoor_res.get("offset_s1", 0.0)) + w_off + p_off + away_curve_adj, min_off, max_off)
+        cur_s1 = tel.get("current_offset_s1")
+        # Apply 0.75-step hysteresis only when automatic modulation is active (manual base_offset changes immediately!)
+        if has_auto_mod and step >= 1.0 and cur_s1 is not None and abs(raw_s1 - float(cur_s1)) <= 0.75:
+            final_s1 = _round_step(float(cur_s1), step)
+        else:
+            final_s1 = _round_step(raw_s1, step)
+
+        raw_s2 = _clamp(base_s2 + float(indoor_res.get("offset_s2", 0.0)) + w_off + p_off + away_curve_adj, -10.0, 10.0)
+        final_s2 = _round_step(raw_s2, step) if systems >= 2 else None
+        base_s3 = float(ps.get("base_offset_s3", 0.0))
+        raw_s3 = _clamp(base_s3 + float(indoor_res.get("offset_s3", 0.0)) + w_off + p_off + away_curve_adj, -10.0, 10.0)
+        final_s3 = _round_step(raw_s3, step) if systems >= 3 else None
+        base_s4 = float(ps.get("base_offset_s4", 0.0))
+        raw_s4 = _clamp(base_s4 + float(indoor_res.get("offset_s4", 0.0)) + w_off + p_off + away_curve_adj, -10.0, 10.0)
+        final_s4 = _round_step(raw_s4, step) if systems >= 4 else None
+
+        dm_override_final = (
+            indoor_res.get("dm_override")
+            if indoor_res.get("dm_override") is not None
+            else price_res.get("dm_override")
+        )
+        heating_stopped = heating_stopped_by_outdoor
+        if summer_mode:
+            heating_stopped = True
+            dm_override_final = 100.0
+            final_s1 = _round_step(min_off, step) if has_auto_mod else base_s1
+            guard_sv = "Sommarläge aktivt – Endast varmvatten (värme stoppad)"
+            guard_en = "Summer mode active – Hot water only (heating stopped)"
+        elif heating_stopped_by_outdoor and not guard_sv:
+            guard_sv = f"Sommarstopp aktivt (Ute {float(outdoor):.1f}°C ≥ stoppgräns {stop_heat_c:.1f}°C)"
+            guard_en = f"Summer heating stop active (Outdoor {float(outdoor):.1f}°C ≥ stop {stop_heat_c:.1f}°C)"
+
+        return {
+            "auto_heating_enabled": has_auto_mod or summer_mode,
+            "base_offset_s1": base_s1,
+            "base_offset_s2": base_s2,
+            "base_offset_s3": base_s3,
+            "base_offset_s4": base_s4,
+            "raw_s1": round(raw_s1, 2),
+            "offset_s1": final_s1,
+            "offset_s2": final_s2,
+            "offset_s3": final_s3,
+            "offset_s4": final_s4,
+            "heating_stopped": heating_stopped,
+            "summer_mode_active": summer_mode,
+            "away_mode_active": away_mode,
+            "allow_heating": not summer_mode,
+            "heater_guard_active": guard_active,
+            "dm_override": dm_override_final,
+            "reason_sv": guard_sv,
+            "reason_en": guard_en,
+        }
+
+    # ------------------------------------------------------------------
+    # 5. Smart Hot Water (VV-AI 168h OR 5-Level Price Modes + Shower Auto-Lux)
+    # ------------------------------------------------------------------
+    def _hw_mode_from_price_level(self, hw_cfg: Dict[str, Any], hw_level: str) -> str:
+        mapping = {
+            "VERY_CHEAP": str(hw_cfg.get("hw_mode_very_cheap", "luxury")),
+            "CHEAP": str(hw_cfg.get("hw_mode_cheap", "normal")),
+            "NORMAL": str(hw_cfg.get("hw_mode_normal", "normal")),
+            "EXPENSIVE": str(hw_cfg.get("hw_mode_expensive", "economy")),
+            "VERY_EXPENSIVE": str(hw_cfg.get("hw_mode_very_expensive", "blocked")),
+        }
+        return mapping.get(hw_level, "normal")
+
+    def _eval_hotwater(
+        self,
+        config: Dict[str, Any],
+        tel: Dict[str, Any],
+        price_res: Dict[str, Any],
+        vv_ai_res: Dict[str, Any],
+        now_ts: float,
+    ) -> Dict[str, Any]:
+        cfg = config.get("hotwater", {})
+        if not cfg.get("enabled", True):
+            return {
+                "enabled": False,
+                "strategy": cfg.get("strategy", "vv_ai"),
+                "demand_mode": "normal",
+                "mode_code": 2,
+                "trigger_temp_lux": False,
+                "block_hw": False,
+                "target_temp_c": None,
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        hw_top = tel.get("hotwater_top")
+        hw_chg = tel.get("hotwater_charging")
+        hw_temp = hw_top if hw_top is not None else hw_chg
+
+        window_sec = max(2, int(cfg.get("shower_window_min", 10))) * 60
+        if hw_temp is not None:
+            self._hw_history.append((now_ts, float(hw_temp)))
+            self._hw_history = [(t, v) for (t, v) in self._hw_history if now_ts - t <= max(window_sec, 1800)]
+
+        strategy = str(cfg.get("strategy", "vv_ai"))
+        demand_mode = "normal"
+        temp_lux = False
+        block_hw = False
+        target_temp_c: Optional[float] = None
+        reason_sv = ""
+        reason_en = ""
+
+        # 1. Immediate Shower Auto-Luxury / Emergency low-temp trigger (overrides everything)
+        if cfg.get("auto_luxury_enabled", True) and hw_temp is not None:
+            cur_hw = float(hw_temp)
+            recent = [v for (t, v) in self._hw_history if now_ts - t <= window_sec]
+            drop = (max(recent) - cur_hw) if recent else 0.0
+            if drop >= float(cfg.get("shower_drop_c", 6.0)):
+                temp_lux = True
+                demand_mode = "luxury"
+                reason_sv = f"VV Auto-Lyx aktiverad (snabbt tapp -{drop:.1f}°C)"
+                reason_en = f"HW Auto-Luxury triggered (rapid drop -{drop:.1f}°C)"
+            elif cur_hw <= float(cfg.get("emergency_lux_below_c", 38.0)):
+                temp_lux = True
+                demand_mode = "luxury"
+                reason_sv = f"VV Auto-Lyx (låg temp {cur_hw:.1f}°C)"
+                reason_en = f"HW Auto-Luxury (low temp {cur_hw:.1f}°C)"
+
+        # 2. VV-AI 168h Learning + Pre-Peak Price Strategy
+        if not temp_lux and strategy == "vv_ai":
+            demand_mode = vv_ai_res.get("demand_mode", "blocked")
+            temp_lux = bool(vv_ai_res.get("want_heat", False))
+            block_hw = demand_mode == "blocked" and not temp_lux
+            target_temp_c = vv_ai_res.get("target_temp_c")
+            reason_sv = vv_ai_res.get("reason_sv", "")
+            reason_en = vv_ai_res.get("reason_en", "")
+
+        # 3. NibePi 5-Level Electricity Price Mode Strategy (Economy / Normal / Luxury / Blocked)
+        elif not temp_lux:
+            hw_level = str(price_res.get("hw_level", "NORMAL"))
+            chosen = self._hw_mode_from_price_level(cfg, hw_level)
+            min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+
+            if chosen in ("blocked", "economy") and hw_temp is not None and float(hw_temp) < min_comfort:
+                demand_mode = "normal"
+                reason_sv = f"VV Komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                reason_en = f"HW Comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+            else:
+                demand_mode = chosen
+                block_hw = chosen == "blocked"
+                temp_lux = chosen == "luxury"
+                sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                reason_sv = f"VV Prisläge: {sv_names.get(demand_mode, demand_mode)} ({hw_level})"
+                reason_en = f"HW Price mode: {demand_mode.capitalize()} ({hw_level})"
+
+        # Away mode HW cap (respects min_comfort_temp_c guard if tank gets cold)
+        qm = config.get("quick_modes", {})
+        away_active = bool(qm.get("away_mode_enabled", False)) or bool(tel.get("away_mode", False))
+        away_hw = str(qm.get("away_hw_mode", "economy"))
+        min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+        if away_active and not temp_lux and away_hw in ("economy", "blocked"):
+            below_comfort = hw_temp is not None and float(hw_temp) < min_comfort
+            if not below_comfort:
+                if away_hw == "blocked":
+                    demand_mode = "blocked"
+                    block_hw = True
+                    temp_lux = False
+                    reason_sv = "VV Bortaläge: Stopp/Blockerad"
+                    reason_en = "HW Away mode: Blocked"
+                elif away_hw == "economy" and demand_mode in ("normal", "luxury"):
+                    demand_mode = "economy"
+                    block_hw = False
+                    temp_lux = False
+                    reason_sv = "VV Bortaläge: Ekonomi"
+                    reason_en = "HW Away mode: Economy"
+
+        return {
+            "enabled": True,
+            "strategy": strategy,
+            "demand_mode": demand_mode,
+            "mode_code": HW_MODE_TO_CODE.get(demand_mode, 2),
+            "trigger_temp_lux": temp_lux,
+            "block_hw": block_hw,
+            "target_temp_c": target_temp_c,
+            "reason_sv": reason_sv,
+            "reason_en": reason_en,
+        }
+
+    # ------------------------------------------------------------------
+    # 6. Exhaust Air / FLM Fan control
+    # ------------------------------------------------------------------
+    def _eval_fan(self, config: Dict[str, Any], tel: Dict[str, Any], now_ts: float) -> Dict[str, Any]:
+        profile = config.get("pump_profile", {})
+        has_vent = profile.get("pump_type") == "exhaust" or bool(profile.get("has_flm", False))
+        cfg = config.get("fan", {})
+
+        if not has_vent or not cfg.get("enabled", True):
+            return {
+                "applicable": has_vent,
+                "enabled": bool(cfg.get("enabled", True)) and has_vent,
+                "target_speed": cfg.get("normal_speed", "normal"),
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        co2 = tel.get("co2_ppm")
+        rh = tel.get("humidity_rh")
+        cpr = tel.get("compressor_freq")
+        outdoor = tel.get("outdoor_temp")
+
+        if rh is not None:
+            self._rh_history.append((now_ts, float(rh)))
+            self._rh_history = [(t, v) for (t, v) in self._rh_history if now_ts - t <= 900]
+
+        speed = str(cfg.get("normal_speed", "normal"))
+        reason_sv = ""
+        reason_en = ""
+
+        if cfg.get("humidity_enabled", True) and rh is not None:
+            rh_val = float(rh)
+            rh_min_recent = min((v for _, v in self._rh_history), default=rh_val)
+            rh_spike = rh_val - rh_min_recent
+            if rh_val >= float(cfg.get("humidity_high_rh", 68)) or rh_spike >= float(cfg.get("humidity_spike_rh", 8.0)):
+                self._humidity_boost_until = now_ts + float(cfg.get("humidity_hold_min", 20)) * 60
+
+            if now_ts < self._humidity_boost_until:
+                speed = "speed_4"
+                reason_sv = f"Fläkt Boost (fukt {rh_val:.0f}% RH)"
+                reason_en = f"Fan Boost (humidity {rh_val:.0f}% RH)"
+
+        if speed == cfg.get("normal_speed", "normal") and cfg.get("co2_enabled", True) and co2 is not None:
+            co2_val = float(co2)
+            if co2_val >= float(cfg.get("co2_high_ppm", 1100)):
+                speed = "speed_4"
+                reason_sv = f"Fläkt Hög (CO₂ {co2_val:.0f} ppm)"
+                reason_en = f"Fan High (CO₂ {co2_val:.0f} ppm)"
+            elif co2_val >= float(cfg.get("co2_med_ppm", 800)):
+                speed = "speed_3"
+                reason_sv = f"Fläkt Förhöjd (CO₂ {co2_val:.0f} ppm)"
+                reason_en = f"Fan Elevated (CO₂ {co2_val:.0f} ppm)"
+
+        if speed == cfg.get("normal_speed", "normal") and cfg.get("low_cpr_enabled", True):
+            if (
+                cpr is not None
+                and outdoor is not None
+                and float(cpr) < float(cfg.get("low_cpr_freq_hz", 35.0))
+                and float(outdoor) <= float(cfg.get("cold_outdoor_limit_c", -5.0))
+            ):
+                speed = "speed_1"
+                reason_sv = f"Fläkt Låg (utetemp {float(outdoor):.1f}°C & låg kompressorfart)"
+                reason_en = f"Fan Low (outdoor {float(outdoor):.1f}°C & low compressor speed)"
+
+        return {
+            "applicable": True,
+            "enabled": True,
+            "target_speed": speed,
+            "reason_sv": reason_sv,
+            "reason_en": reason_en,
+        }
+
+    # ------------------------------------------------------------------
+    # 6b. Virtual RMU-40 Room Sensor Mirror (Optional)
+    # ------------------------------------------------------------------
+    def _eval_rmu40(self, config: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
+        rmu = config.get("rmu40", {})
+        systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+        enabled = bool(rmu.get("enabled", False))
+        out: Dict[str, Any] = {
+            "enabled": enabled,
+            "mode": str(rmu.get("mode", "ha_register")),
+            "systems": systems,
+        }
+        for idx in (1, 2, 3, 4):
+            s_en = enabled and (idx <= systems) and bool(rmu.get(f"s{idx}_enabled", False))
+            t_val = tel.get(f"indoor_temp_s{idx}")
+            out[f"s{idx}_enabled"] = s_en
+            out[f"s{idx}_temp"] = round(float(t_val), 1) if t_val is not None else None
+            out[f"s{idx}_status"] = ("ok" if t_val is not None else "missing") if s_en else "off"
+        return out
+
+    # ------------------------------------------------------------------
+    # 7. Delta-T & Health diagnostics
+    # ------------------------------------------------------------------
+    def _eval_diagnostics(self, config: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
+        saf = config.get("safety", {})
+        pump_type = config.get("pump_profile", {}).get("pump_type", "ground")
+
+        sup = tel.get("supply_temp_s1")
+        ret = tel.get("return_temp")
+        br_in = tel.get("brine_in")
+        br_out = tel.get("brine_out")
+        exh = tel.get("exhaust_temp")
+        ext = tel.get("extract_temp")
+        cpr_hz = float(tel.get("compressor_freq") or 0.0)
+        is_running = bool(tel.get("compressor_running")) or cpr_hz > 15.0
+
+        vb_dt = round(float(sup) - float(ret), 1) if (sup is not None and ret is not None) else None
+        kb_dt = round(float(br_in) - float(br_out), 1) if (br_in is not None and br_out is not None) else None
+        air_dt = round(float(exh) - float(ext), 1) if (exh is not None and ext is not None) else None
+
+        alerts: List[Dict[str, str]] = []
+        ha_err = tel.get("_ha_error")
+        if ha_err:
+            alerts.append({
+                "level": "warning",
+                "sv": f"Home Assistant API-varning: {ha_err}",
+                "en": f"Home Assistant API warning: {ha_err}",
+            })
+        missing = tel.get("_missing_entities") or []
+        if missing:
+            sample = ", ".join(str(m) for m in missing[:3])
+            alerts.append({
+                "level": "warning",
+                "sv": f"Saknade eller otillgängliga HA-entiteter ({len(missing)} st): {sample}",
+                "en": f"Missing or unavailable HA entities ({len(missing)}): {sample}",
+            })
+
+        if is_running and vb_dt is not None:
+            if vb_dt > float(saf.get("vb_dt_warn_high", 10.0)):
+                alerts.append({
+                    "level": "warning",
+                    "sv": f"Högt ΔT värmebärare ({vb_dt:.1f} K) – kontrollera GP1 cirkulationsflöde/smutsfilter.",
+                    "en": f"High heating medium ΔT ({vb_dt:.1f} K) – check GP1 circulation flow/strainer.",
+                })
+            elif vb_dt < float(saf.get("vb_dt_warn_low", 2.5)):
+                alerts.append({
+                    "level": "info",
+                    "sv": f"Lågt ΔT värmebärare ({vb_dt:.1f} K) under drift.",
+                    "en": f"Low heating medium ΔT ({vb_dt:.1f} K) while running.",
+                })
+
+        if pump_type == "ground" and is_running and kb_dt is not None:
+            if kb_dt > float(saf.get("kb_dt_warn_high", 5.5)):
+                alerts.append({
+                    "level": "warning",
+                    "sv": f"Högt ΔT köldbärare ({kb_dt:.1f} K) – kontrollera GP2 KB-pumphastighet/kollektorflöde.",
+                    "en": f"High brine ΔT ({kb_dt:.1f} K) – check GP2 brine pump speed/collector flow.",
+                })
+
+        return {
+            "vb_delta_t": vb_dt,
+            "kb_delta_t": kb_dt,
+            "air_delta_t": air_dt,
+            "alerts": alerts,
+        }
+
+    # ------------------------------------------------------------------
+    # 8. Forward 36h schedule with BOTH Heat Curve AND Hot Water Modes!
+    # ------------------------------------------------------------------
+    def _build_schedule(
+        self,
+        config: Dict[str, Any],
+        tel: Dict[str, Any],
+        forecast: List[Dict[str, Any]],
+        prepared_slots: List[Dict[str, Any]],
+        indoor_res: Dict[str, Any],
+        vv_ai_res: Dict[str, Any],
+        now_ts: float,
+    ) -> List[Dict[str, Any]]:
+        saf = config.get("safety", {})
+        ps = config.get("pump_settings", {})
+        hw_cfg = config.get("hotwater", {})
+        p_cfg = config.get("price", {})
+        base_s1 = float(ps.get("base_offset_s1", 0.0))
+        min_off = max(-10.0, base_s1 + float(saf.get("min_total_offset", -4.0)))
+        max_off = min(10.0, base_s1 + float(saf.get("max_total_offset", 4.0)))
+        step = float(saf.get("offset_step", 1.0))
+        in_off = float(indoor_res.get("offset_s1", 0.0))
+        strategy = str(hw_cfg.get("strategy", "vv_ai"))
+
+        mode_plan_168 = vv_ai_res.get("mode_plan_168", [0] * 168)
+        temp_plan_168 = vv_ai_res.get("temp_plan_168", [0.0] * 168)
+        cheap_mask_168 = vv_ai_res.get("cheap_mask_168", [False] * 168)
+        profile_168 = vv_ai_res.get("profile_168", [0.0] * 168)
+        use_vv_price = bool(hw_cfg.get("vv_ai_use_price", True))
+
+        future_slots = [s for s in prepared_slots if float(s.get("end_ts", 0)) >= now_ts - 1800][:112]
+        if not future_slots and forecast:
+            future_slots = [
+                {
+                    "start_ts": p["ts"],
+                    "end_ts": float(p["ts"]) + 3600,
+                    "adj_price": 0.85,
+                    "heat_level": "NORMAL",
+                    "hw_level": "NORMAL",
+                }
+                for p in forecast[:30]
+            ]
+
+        code_to_name = {0: "blocked", 1: "economy", 2: "normal", 3: "luxury"}
+        timeline: List[Dict[str, Any]] = []
+
+        for slot in future_slots:
+            ts = float(slot["start_ts"])
+            heat_lvl = str(slot.get("heat_level", "NORMAL"))
+            hw_lvl = str(slot.get("hw_level", "NORMAL"))
+
+            p_off = self._heat_offset_for_level(p_cfg, heat_lvl) if p_cfg.get("enabled", True) else 0.0
+            w_eval = self._eval_weather(config, tel, forecast, ts)
+            planned = _round_step(_clamp(base_s1 + in_off + w_eval["offset"] + p_off, min_off, max_off), step)
+
+            how_idx = week_hour_index(ts)
+            if strategy == "vv_ai":
+                raw_m = int(mode_plan_168[how_idx])
+                if use_vv_price and raw_m > 0 and not cheap_mask_168[how_idx]:
+                    # Window exists, highlight cheapest selected charging hours as active mode
+                    hw_code = raw_m if not any(cheap_mask_168) else 0
+                else:
+                    hw_code = raw_m
+                hw_name = code_to_name.get(hw_code, "blocked")
+                hw_target_t = float(temp_plan_168[how_idx]) if hw_code > 0 else 0.0
+            else:
+                hw_name = self._hw_mode_from_price_level(hw_cfg, hw_lvl)
+                hw_code = HW_MODE_TO_CODE.get(hw_name, 2)
+                stop_lookup = {
+                    1: float(hw_cfg.get("stop_temp_eco_c", 48.0)),
+                    2: float(hw_cfg.get("stop_temp_normal_c", 52.0)),
+                    3: float(hw_cfg.get("stop_temp_lux_c", 58.0)),
+                }
+                hw_target_t = stop_lookup.get(hw_code, 0.0)
+
+            ui_lvl = (
+                "cheap"
+                if heat_lvl in ("VERY_CHEAP", "CHEAP")
+                else ("expensive" if heat_lvl in ("EXPENSIVE", "VERY_EXPENSIVE") else "normal")
+            )
+            w_now = min(forecast, key=lambda f: abs(float(f.get("ts", ts)) - ts)) if forecast else {}
+
+            timeline.append({
+                "ts": ts,
+                "end_ts": float(slot.get("end_ts", ts + 3600)),
+                "price": round(float(slot.get("adj_price", slot.get("price", 0.0))), 3),
+                "price_level": ui_lvl,
+                "heat_price_level": heat_lvl,
+                "hw_price_level": hw_lvl,
+                "outdoor_forecast": w_now.get("temp"),
+                "solar_wm2": w_now.get("solar_wm2"),
+                "wind_ms": w_now.get("wind_ms"),
+                "weather_offset": round(float(w_eval.get("offset", 0.0)), 2),
+                "planned_offset_s1": planned,
+                "hw_mode_code": hw_code,  # 0=Stopp/Blockerad, 1=Ekonomi, 2=Normal, 3=Lyx
+                "hw_mode": hw_name,
+                "hw_target_temp": hw_target_t,
+                "vv_profile_drop_c": round(float(profile_168[how_idx]), 2),
+                "hw_boost": hw_code >= 2,
+            })
+        return timeline

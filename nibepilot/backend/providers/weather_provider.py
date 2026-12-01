@@ -1,0 +1,186 @@
+"""Weather forecast provider supporting Home Assistant weather entities and Open-Meteo/SMHI."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from backend.tz_util import local_dt
+
+logger = logging.getLogger("nibepilot.weather")
+
+
+def _iso_to_ts(iso_str: str) -> Optional[float]:
+    if not iso_str:
+        return None
+    try:
+        clean = iso_str.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(clean)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def _estimate_solar_from_condition(cond: str, ts: float, tz_name: Optional[str] = None) -> float:
+    """Estimate solar irradiance (W/m²) using local solar hour when HA lacks explicit radiation."""
+    hour = local_dt(ts, tz_name).hour
+    if hour < 6 or hour > 18:
+        return 0.0
+    day_curve = math.sin(((hour - 6) / 12.0) * math.pi)
+    c = (cond or "").lower()
+    if "sunny" in c or "clear" in c:
+        peak = 520.0
+    elif "partlycloudy" in c or "partly" in c:
+        peak = 310.0
+    elif "cloudy" in c:
+        peak = 110.0
+    else:
+        peak = 75.0
+    return round(peak * max(0.0, day_curve), 0)
+
+
+class WeatherProvider:
+    """Fetches hourly temperature, wind (m/s), and solar radiation (W/m²) with caching."""
+
+    def __init__(self) -> None:
+        self._cache: List[Dict[str, Any]] = []
+        self._cache_until: float = 0.0
+        self._cache_key: str = ""
+
+    async def get_forecast(
+        self,
+        config: Dict[str, Any],
+        ha_weather_state: Optional[Dict[str, Any]] = None,
+        current_outdoor: Optional[float] = None,
+    ) -> List[Dict[str, Any]]:
+        w_cfg = config.get("weather", {})
+        loc = config.get("location", {})
+        source = w_cfg.get("source", "auto")
+        lat = float(loc.get("latitude", 59.3293))
+        lon = float(loc.get("longitude", 18.0686))
+        tz_name = loc.get("time_zone")
+
+        # 1. Try HA weather entity forecast attribute if explicitly requested
+        if source in ("ha_entity", "auto") and ha_weather_state:
+            parsed = self._parse_ha_weather(ha_weather_state, tz_name=tz_name)
+            if parsed and source == "ha_entity":
+                return parsed
+
+        # 2. Try Open-Meteo (MET Nordic / SMHI models in Scandinavia, includes exact W/m² solar)
+        now = time.time()
+        cache_key = f"{lat:.3f},{lon:.3f}"
+        if self._cache and now < self._cache_until and self._cache_key == cache_key:
+            return self._cache
+
+        if source in ("auto", "coordinates"):
+            fetched = await asyncio.to_thread(self._fetch_open_meteo_sync, lat, lon)
+            if fetched:
+                self._cache = fetched
+                self._cache_until = now + 1800  # 30 min cache
+                self._cache_key = cache_key
+                return fetched
+
+        # 3. Fallback to HA weather state if Open-Meteo was unreachable (e.g. offline LAN)
+        if ha_weather_state:
+            parsed = self._parse_ha_weather(ha_weather_state, tz_name=tz_name)
+            if parsed:
+                return parsed
+
+        # 4. Deterministic local synthetic forecast (offline / demo mode)
+        return self._synthetic_forecast(current_outdoor, tz_name=tz_name)
+
+    def _parse_ha_weather(
+        self, state_obj: Dict[str, Any], tz_name: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        attrs = state_obj.get("attributes", {})
+        raw_fc = attrs.get("forecast")
+        if not isinstance(raw_fc, list) or not raw_fc:
+            return []
+        result: List[Dict[str, Any]] = []
+        wind_unit = str(attrs.get("wind_speed_unit", "m/s")).lower()
+        for item in raw_fc:
+            ts = _iso_to_ts(str(item.get("datetime", "")))
+            if ts is None:
+                continue
+            wind = float(item.get("wind_speed") or 0.0)
+            if "km/h" in wind_unit:
+                wind = wind / 3.6
+            solar = item.get("solar_radiation")
+            if solar is None:
+                solar = _estimate_solar_from_condition(str(item.get("condition", "")), ts, tz_name=tz_name)
+            result.append({
+                "ts": ts,
+                "temp": float(item["temperature"]) if item.get("temperature") is not None else None,
+                "wind_ms": round(wind, 1),
+                "solar_wm2": float(solar),
+            })
+        result.sort(key=lambda x: x["ts"])
+        return result
+
+    def _fetch_open_meteo_sync(self, lat: float, lon: float) -> List[Dict[str, Any]]:
+        params = urllib.parse.urlencode({
+            "latitude": round(lat, 4),
+            "longitude": round(lon, 4),
+            "hourly": "temperature_2m,wind_speed_10m,shortwave_radiation",
+            "wind_speed_unit": "ms",
+            "forecast_days": 2,
+            "timezone": "UTC",
+        })
+        url = f"https://api.open-meteo.com/v1/forecast?{params}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "NibePilot-HA-Addon/1.0"})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            hourly = data.get("hourly", {})
+            times = hourly.get("time", [])
+            temps = hourly.get("temperature_2m", [])
+            winds = hourly.get("wind_speed_10m", [])
+            solars = hourly.get("shortwave_radiation", [])
+            out: List[Dict[str, Any]] = []
+            for idx, t_str in enumerate(times):
+                ts = _iso_to_ts(t_str if t_str.endswith("Z") else f"{t_str}:00+00:00")
+                if ts is None:
+                    continue
+                out.append({
+                    "ts": ts,
+                    "temp": temps[idx] if idx < len(temps) else None,
+                    "wind_ms": winds[idx] if idx < len(winds) else 0.0,
+                    "solar_wm2": solars[idx] if idx < len(solars) else 0.0,
+                })
+            return out
+        except Exception as exc:
+            logger.debug("Open-Meteo fetch skipped/failed (falling back): %s", exc)
+            return []
+
+    def _synthetic_forecast(
+        self, current_outdoor: Optional[float], tz_name: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        base_temp = float(current_outdoor) if current_outdoor is not None else -2.0
+        now_hour = int(time.time() // 3600) * 3600
+        pts: List[Dict[str, Any]] = []
+        for h in range(-2, 34):
+            ts = float(now_hour + h * 3600)
+            local_h = local_dt(ts, tz_name).hour
+            diurnal = -3.2 * math.cos(((local_h - 4) / 24.0) * 2.0 * math.pi)
+            front_trend = -1.6 * math.sin(max(0, h) / 9.0)
+            temp = round(base_temp + diurnal * 0.55 + front_trend, 1)
+            wind = round(4.2 + 3.4 * abs(math.sin((h + 3) / 7.0)), 1)
+            solar = 0.0
+            if 8 <= local_h <= 16:
+                solar = round(340.0 * math.sin(((local_h - 8) / 8.0) * math.pi), 0)
+            pts.append({
+                "ts": ts,
+                "temp": temp,
+                "wind_ms": wind,
+                "solar_wm2": max(0.0, solar),
+            })
+        return pts
