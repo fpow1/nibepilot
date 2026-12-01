@@ -1853,3 +1853,27 @@ input[type="range"].apple-range::-moz-range-thumb {
   color: var(--text-muted);
   line-height: 1.45;
 }
+
+.alarm-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: rgba(255, 69, 58, 0.18);
+  border: 1.5px solid rgba(255, 69, 58, 0.72);
+  color: #ffd6d4;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 6px 24px rgba(255, 69, 58, 0.25);
+}
+
+.alarm-banner.hidden {
+  display: none;
+}
+
+.alarm-banner-icon {
+  font-size: 20px;
+  line-height: 1;
+}

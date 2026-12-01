@@ -11,7 +11,7 @@
 ### Vilka entiteter ska aktiveras i Home Assistants *Nibe Heat Pump* (NibeGW)?
 Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → [din värmepump]** (t.ex. F1245 / F1145 / F1255). Klicka på **"+ X entiteter visas inte"** under **Diagnostik** och **Konfiguration** (eller gå till **Inställningar → Enheter och tjänster → Entiteter**, filtrera på din Nibe-enhet och välj att visa avaktiverade entiteter). Aktivera följande:
 
-#### Under `Diagnostik` (14 sensorer – för avläsning & översikt)
+#### Under `Diagnostik` (15 sensorer – för avläsning, larm & översikt)
 | Namn i Home Assistant | Exakt `entity_id` (NibeGW) | Funktion i NibePilot |
 | :--- | :--- | :--- |
 | `BT1 Outdoor Temperature` | `sensor.bt1_outdoor_temperature_40004` | Utetemperatur *(ej `BT1 Average`)* |
@@ -28,6 +28,7 @@ Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → [din 
 | `EP14-GP2 Brine Pump Status EP14` | `sensor.ep14_gp2_brine_pump_status_ep14_43439` | GP2 Köldbärarpump (%) *(Bergvärme)* |
 | `Int. el.add. Power` | `sensor.int_el_add_power_43084` | Tillsatseffekt / Elpatron (kW) |
 | `Prio` | `sensor.prio_43086` | Prioritet / Växelventil (Värme / VV) |
+| `Alarm` | `sensor.alarm_45001` | Larmstatus på pannan (visar röd varningsbanner vid larm) |
 
 *(För Inverter-pump: aktivera även `Compressor Frequency, Actual` (`43136`). För Frånluft/FLM: `BT20 Exhaust air temp. 1` (`40025`) & `BT21 Vented air temp. 1` (`40026`). För Luft/Vatten: `EB100-BT16 Evaporator temp` (`40020`).)*
 

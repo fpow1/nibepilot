@@ -71,6 +71,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "brine_pump_speed": "",
         "heater_power": "",
         "priority_mode": "",
+        "alarm_number": "",
         "curve_offset_s1": "",
         "curve_offset_s2": "",
         "curve_offset_s3": "",

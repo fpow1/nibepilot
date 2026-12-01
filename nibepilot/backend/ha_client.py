@@ -59,6 +59,7 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "brine_pump_speed": [r"(?<![0-9])43439(?![0-9])", r"(?<![a-z0-9])gp2(?![a-z0-9])", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
     "heater_power": [r"(?<![0-9])43084(?![0-9])", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
     "priority_mode": [r"(?<![0-9])43086(?![0-9])", r"prio", r"prioritet"],
+    "alarm_number": [r"(?<![0-9])45001(?![0-9])", r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])"],
     "curve_offset_s1": [r"^number\..*(47011|40030|offset.*s1|offset.*1|heat.*curve.*offset|kurv.*justering|f.rskjutning)"],
     "curve_offset_s2": [r"^number\..*(47010|offset.*s2|offset.*2|kurv.*justering.*2)"],
     "curve_offset_s3": [r"^number\..*(47009|offset.*s3|offset.*3|kurv.*justering.*3)"],
@@ -112,6 +113,7 @@ _SENSOR_ONLY_DISCOVERY_KEYS = {
     "brine_pump_speed",
     "heater_power",
     "priority_mode",
+    "alarm_number",
 }
 
 # Exclusion filters for specific keys to avoid false positives (e.g. average outdoor temp 40067)
@@ -119,6 +121,7 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor", re.IGNORECASE),
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])", re.IGNORECASE),
     "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus", re.IGNORECASE),
+    "alarm_number": re.compile(r"condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171", re.IGNORECASE),
 }
 
 
@@ -455,6 +458,24 @@ class HomeAssistantClient:
 
         prio_eid = ent_map.get("priority_mode", "")
         tel["priority_mode"] = by_id[prio_eid]["state"] if prio_eid and prio_eid in by_id else "heating"
+
+        # Nibe Alarm status (register 45001: 0 / "none" / "no alarm" = OK, non-zero / text = active alarm)
+        alarm_eid = ent_map.get("alarm_number", "")
+        raw_alarm = str(by_id[alarm_eid]["state"]).strip() if alarm_eid and alarm_eid in by_id else ""
+        alarm_l = raw_alarm.lower()
+        alarm_num = _parse_float(raw_alarm)
+        if not raw_alarm or alarm_l in ("unknown", "unavailable", "none", "null", "0", "0.0", "no alarm", "ok", "off", "inget larm"):
+            tel["alarm_active"] = False
+            tel["alarm_code"] = 0
+            tel["alarm_text"] = ""
+        elif alarm_num is not None:
+            tel["alarm_active"] = abs(alarm_num) > 0.0
+            tel["alarm_code"] = int(round(alarm_num))
+            tel["alarm_text"] = f"Larmkod {int(round(alarm_num))}" if tel["alarm_active"] else ""
+        else:
+            tel["alarm_active"] = True
+            tel["alarm_code"] = raw_alarm
+            tel["alarm_text"] = raw_alarm
 
         # Unified compressor running boolean for On/Off (43427: 60=Running) & Inverter (Hz > 5)
         cpr_st_eid = ent_map.get("compressor_state", "")
@@ -922,6 +943,9 @@ class HomeAssistantClient:
             "brine_pump_speed": gp2_speed,
             "heater_power": 0.0,
             "priority_mode": ("hotwater" if hw_active_demo else ("standby" if summer_active else "heating")),
+            "alarm_active": False,
+            "alarm_code": 0,
+            "alarm_text": "",
             "current_offset_s1": offset_s1,
             "current_offset_s2": self._sim_offset_s2,
             "current_offset_s3": self._sim_offset_s3,
@@ -951,6 +975,7 @@ class HomeAssistantClient:
             ("sensor.nibe_gp1_supply_pump_speed_43437", "GP1 Värmebärarpump hastighet (43437)", "68", "%"),
             ("sensor.nibe_gp2_brine_pump_speed_43439", "GP2 Köldbärarpump hastighet (43439)", "75", "%"),
             ("sensor.nibe_additional_heat_power_43084", "Tillsatseffekt (43084)", "0.0", "kW"),
+            ("sensor.nibe_alarm_45001", "Larmstatus / Alarm (45001)", "0", ""),
             ("number.nibe_heat_curve_s1_47007", "Värmekurva S1 (47007)", "7", ""),
             ("number.nibe_offset_s1_47011", "Kurvjustering S1 (47011)", "0", "K"),
             ("number.nibe_offset_s2_47010", "Kurvjustering S2 (47010)", "0", "K"),

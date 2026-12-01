@@ -862,6 +862,13 @@ class ControlEngine:
         air_dt = round(float(exh) - float(ext), 1) if (exh is not None and ext is not None) else None
 
         alerts: List[Dict[str, str]] = []
+        if tel.get("alarm_active"):
+            atext = str(tel.get("alarm_text") or tel.get("alarm_code") or "Aktivt larm")
+            alerts.append({
+                "level": "danger",
+                "sv": f"🚨 AKTIVT NIBE-LARM (reg. 45001): {atext} — Kontrollera värmepumpen omgående!",
+                "en": f"🚨 ACTIVE NIBE ALARM (reg. 45001): {atext} — Check the heat pump immediately!",
+            })
         ha_err = tel.get("_ha_error")
         if ha_err:
             alerts.append({

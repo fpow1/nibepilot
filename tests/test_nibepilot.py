@@ -665,6 +665,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 {"entity_id": "sensor.nibe_f1245_utomhustemperatur_bt1", "domain": "sensor", "friendly_name": "Utomhustemperatur BT1", "state": "-3.2", "unit": "°C", "attributes": {}},
                 {"entity_id": "sensor.nibe_f1245_bt10_koldbarare_in", "domain": "sensor", "friendly_name": "Köldbärare in BT10", "state": "3.8", "unit": "°C", "attributes": {}},
                 {"entity_id": "sensor.nibe_f1245_bt11_koldbarare_ut", "domain": "sensor", "friendly_name": "Köldbärare ut BT11", "state": "0.5", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.eb101_ep14_alarm_condensor_out_level_41773", "domain": "sensor", "friendly_name": "EB101-EP14 Alarm condensor out level", "state": "65", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.alarm_45001", "domain": "sensor", "friendly_name": "Alarm", "state": "0", "unit": "", "attributes": {}},
             ]
 
             async def fake_list():
@@ -676,7 +678,17 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertEqual(m.get("outdoor_temp"), "sensor.nibe_f1245_utomhustemperatur_bt1")
             self.assertEqual(m.get("brine_in"), "sensor.nibe_f1245_bt10_koldbarare_in")
             self.assertEqual(m.get("brine_out"), "sensor.nibe_f1245_bt11_koldbarare_ut")
-            self.assertEqual(len({m["outdoor_temp"], m["brine_in"], m["brine_out"]}), 3)
+            self.assertEqual(m.get("alarm_number"), "sensor.alarm_45001")
+            self.assertEqual(len({m["outdoor_temp"], m["brine_in"], m["brine_out"], m["alarm_number"]}), 4)
+
+            # Verify diagnostics emits a danger alert when alarm_active is True
+            ev = ControlEngine(seed_demo=False).evaluate(
+                copy.deepcopy(DEFAULT_CONFIG),
+                {"alarm_active": True, "alarm_code": 45, "alarm_text": "Larmkod 45"},
+                [],
+                [],
+            )
+            self.assertTrue(any(a.get("level") == "danger" and "45001" in a.get("sv", "") for a in ev["diagnostics"]["alerts"]))
 
         asyncio.run(_run_disc())
 
