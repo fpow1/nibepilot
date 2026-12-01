@@ -149,22 +149,47 @@ class HomeAssistantClient:
     - Physics-inspired Nibe simulator when running outside Home Assistant
     """
 
+    @staticmethod
+    def _read_supervisor_token() -> str:
+        for env_key in ("SUPERVISOR_TOKEN", "HASSIO_TOKEN"):
+            val = os.environ.get(env_key, "").strip()
+            if val:
+                return val
+        for s6_path in (
+            "/run/s6/container_environment/SUPERVISOR_TOKEN",
+            "/var/run/s6/container_environment/SUPERVISOR_TOKEN",
+            "/run/s6/container_environment/HASSIO_TOKEN",
+            "/var/run/s6/container_environment/HASSIO_TOKEN",
+        ):
+            try:
+                if os.path.isfile(s6_path):
+                    with open(s6_path, "r", encoding="utf-8") as fh:
+                        val = fh.read().strip()
+                    if val:
+                        return val
+            except OSError:
+                continue
+        return ""
+
     def __init__(self) -> None:
-        sup_token = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+        sup_token = self._read_supervisor_token()
         ha_token = os.environ.get("HA_TOKEN", "").strip()
         if sup_token:
             self.base_url = os.environ.get("HA_URL", "http://supervisor/core/api").rstrip("/")
             self.token = sup_token
             self.mode = "supervisor"
+            logger.info("Home Assistant Supervisor API token loaded (base_url=%s)", self.base_url)
         elif ha_token:
             raw_url = os.environ.get("HA_URL", "http://homeassistant.local:8123").rstrip("/")
             self.base_url = raw_url if raw_url.endswith("/api") else f"{raw_url}/api"
             self.token = ha_token
             self.mode = "external"
+            logger.info("Home Assistant External API token loaded (base_url=%s)", self.base_url)
         else:
             self.base_url = ""
             self.token = ""
             self.mode = "demo_simulator"
+            logger.warning("No SUPERVISOR_TOKEN or HA_TOKEN found — running in built-in Demo Simulator mode")
 
         self._sim_offset_s1: float = 0.0
         self._sim_offset_s2: float = 0.0
