@@ -74,7 +74,7 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "degree_minutes_write": [r"^number\..*(43005|40940|degree.*minute|gradminut)"],
     "hotwater_demand_mode": [r"^select\..*(47041|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
     "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(48132|temporary.*lux|tillf.llig.*lyx|more.*hot.*water)"],
-    "hotwater_period": [r"^number\..*(47134|hw_period|periodic.*interval)"],
+    "hotwater_period": [r"^number\..*(47134|period.*hw|hw_period|periodic.*interval)"],
     "fan_speed_mode": [r"^(select|number)\..*(47260|fan.*speed|fl.kthastighet|ventilation)"],
     "price_sensor": [r"^sensor\..*(nordpool|tibber.*price|electricity_price|spotpris|elpris|energi_data_service)"],
     "weather_entity": [r"^weather\..*(smhi|home|hem|forecast|met)"],

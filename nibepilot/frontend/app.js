@@ -150,8 +150,10 @@
     const { state } = NP;
     if (!state.config) return;
     state.config.entities = state.config.entities || {};
+    const validIds = new Set((state.entities || []).map((e) => e.entity_id));
     Object.entries(matched).forEach(([k, v]) => {
-      if (v && !state.config.entities[k]) {
+      const cur = state.config.entities[k];
+      if (v && (!cur || (validIds.size > 0 && !validIds.has(cur)))) {
         state.config.entities[k] = v;
       }
     });
