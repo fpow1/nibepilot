@@ -38,6 +38,9 @@ class PriceProvider:
         self._cache: List[Dict[str, Any]] = []
         self._cache_until: float = 0.0
         self._cache_area: str = ""
+        self._tibber_cache: List[Dict[str, Any]] = []
+        self._tibber_cache_until: float = 0.0
+        self._tibber_token_hash: str = ""
 
     async def get_prices(
         self,
@@ -47,17 +50,30 @@ class PriceProvider:
         p_cfg = config.get("price", {})
         loc = config.get("location", {})
         source = p_cfg.get("source", "auto")
+        tibber_token = str(p_cfg.get("tibber_api_token") or "").strip()
         area = str(loc.get("price_area", "SE3")).upper()
         tz_name = loc.get("time_zone")
 
-        # 1. Parse HA sensor attributes (Nord Pool, Tibber, Energi Data Service)
+        # 1. Direct Tibber GraphQL API (when source is "tibber_api", or in "auto" when token is set & no HA sensor)
+        now = time.time()
+        if tibber_token and (source == "tibber_api" or (source == "auto" and not ha_price_state)):
+            tok_key = tibber_token[-8:]
+            if self._tibber_cache and now < self._tibber_cache_until and self._tibber_token_hash == tok_key:
+                return self._tibber_cache
+            fetched_tb = await asyncio.to_thread(self._fetch_tibber_api_sync, tibber_token)
+            if fetched_tb:
+                self._tibber_cache = fetched_tb
+                self._tibber_cache_until = now + 1800
+                self._tibber_token_hash = tok_key
+                return fetched_tb
+
+        # 2. Parse HA sensor attributes (Nord Pool, Tibber, Energi Data Service)
         if source in ("auto", "ha_sensor") and ha_price_state:
             parsed = self._parse_ha_price_sensor(ha_price_state, tz_name=tz_name)
             if parsed:
                 return parsed
 
-        # 2. Built-in free spot price API (elprisetjustnu.se for SE1-SE4)
-        now = time.time()
+        # 3. Built-in free spot price API (elprisetjustnu.se for SE1-SE4)
         if source in ("auto", "spot_api") and area in ("SE1", "SE2", "SE3", "SE4"):
             if self._cache and now < self._cache_until and self._cache_area == area:
                 return self._cache
@@ -68,8 +84,54 @@ class PriceProvider:
                 self._cache_area = area
                 return fetched
 
-        # 3. Realistic synthetic 15-minute spot price curve for demo / offline testing
+        # 4. Realistic synthetic 15-minute spot price curve for demo / offline testing
         return self._synthetic_prices(tz_name=tz_name)
+
+    def _fetch_tibber_api_sync(self, token: str) -> List[Dict[str, Any]]:
+        """Fetch today & tomorrow total electricity prices directly from Tibber GraphQL API."""
+        query = (
+            "{ viewer { homes { currentSubscription { priceInfo(resolution: HOURLY) "
+            "{ today { total startsAt } tomorrow { total startsAt } } } } } }"
+        )
+        payload = json.dumps({"query": query}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.tibber.com/v1-beta/gql",
+            data=payload,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "User-Agent": "NibePilot/1.1",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            logger.warning("Tibber API fetch failed: %s", exc)
+            return []
+
+        slots: List[Dict[str, Any]] = []
+        homes = (((data or {}).get("data") or {}).get("viewer") or {}).get("homes") or []
+        for home in homes:
+            sub = home.get("currentSubscription") or {}
+            pinfo = sub.get("priceInfo") or {}
+            raw = list(pinfo.get("today") or []) + list(pinfo.get("tomorrow") or [])
+            if not raw:
+                continue
+            for item in raw:
+                st = _parse_iso_ts(item.get("startsAt"))
+                val = item.get("total")
+                if st is not None and val is not None:
+                    slots.append({
+                        "start_ts": st,
+                        "end_ts": st + 3600.0,
+                        "price": round(float(val), 4),
+                    })
+            if slots:
+                break
+        slots.sort(key=lambda s: s["start_ts"])
+        return slots
 
     def _parse_ha_price_sensor(
         self, state_obj: Dict[str, Any], tz_name: Optional[str] = None

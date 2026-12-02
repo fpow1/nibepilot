@@ -164,6 +164,7 @@
       ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.*)", systemsCount >= 3],
       ["home", "indoor_temp_s4", "Inomhusgivare S4 (sensor.*)", systemsCount >= 4],
       ["home", "price_sensor", "Elprissensor (Nord Pool / Tibber)", true],
+      ["home", "house_power_sensor", "Effektmätare hus (Tibber Pulse / P1 / W eller kW)", true],
       ["home", "weather_entity", "Väderentitet (weather.*)", true],
       ["home", "co2_sensor", "CO₂-givare (ppm)", hasVent],
       ["home", "humidity_sensor", "Fuktgivare badrum (% RH)", hasVent],
@@ -367,14 +368,22 @@
     // ----------------------------------------------------------------
     let priceBody = collapsedHint();
     if (c.price.enabled) {
-      const showArea = c.price.source !== "ha_sensor";
+      const showArea = c.price.source !== "ha_sensor" && c.price.source !== "tibber_api";
+      const showTibber = c.price.source === "tibber_api" || c.price.source === "auto";
       priceBody =
         `<div class="slider-stack">` +
         selectField("price.source", "lbl_price_source", c.price.source, [
-          ["auto", "Auto (HA-sensor → Spotpris-API)"],
+          ["auto", "Auto (HA-sensor → Tibber API → Spotpris-API)"],
           ["ha_sensor", "Endast HA-prissensor (Nord Pool / Tibber)"],
+          ["tibber_api", "Direkt Tibber API (Token)"],
           ["spot_api", "Inbyggt Spotpris-API (SE1–SE4)"],
         ]) +
+        (showTibber
+          ? `<div class="field">
+               <label>${escapeHtml(t("lbl_tibber_token"))}</label>
+               <input type="password" autocomplete="off" placeholder="developer.tibber.com token..." data-cfg-str="price.tibber_api_token" value="${escapeHtml(c.price.tibber_api_token || "")}" />
+             </div>`
+          : "") +
         (showArea
           ? selectField("location.price_area", "lbl_price_area", c.location.price_area, [
               ["SE1", "SE1 (Luleå)"],
@@ -390,6 +399,32 @@
         sliderField("price.max_cut_offset", "lbl_max_cut", c.price.max_cut_offset, 0, 5, 0.5, " K", false, "desc_max_cut") +
         sliderField("price.min_spread_sek", "lbl_min_spread", c.price.min_spread_sek, 0.05, 1.5, 0.05, " kr", false, "desc_min_spread") +
         `</div>` +
+        subFeatureBox(
+          "price.grid_tariff_enabled",
+          "lbl_grid_tariff_en",
+          c.price.grid_tariff_enabled,
+          `<div class="slider-stack">` +
+            sliderField("price.grid_high_fee_sek_kwh", "lbl_grid_high_fee", c.price.grid_high_fee_sek_kwh ?? 0.45, 0.05, 2.0, 0.05, " kr") +
+            sliderField("price.grid_high_start_hour", "lbl_grid_high_start", c.price.grid_high_start_hour ?? 6, 0, 23, 1, ":00") +
+            sliderField("price.grid_high_end_hour", "lbl_grid_high_end", c.price.grid_high_end_hour ?? 22, 1, 24, 1, ":00") +
+            toggleField("price.grid_high_weekdays_only", "lbl_weekdays_only", c.price.grid_high_weekdays_only ?? true, false) +
+            `</div>`,
+          "desc_grid_tariff"
+        ) +
+        subFeatureBox(
+          "price.peak_shaving_enabled",
+          "lbl_peak_shaving_en",
+          c.price.peak_shaving_enabled,
+          `<div class="slider-stack">` +
+            sliderField("price.peak_limit_kw", "lbl_peak_limit_kw", c.price.peak_limit_kw ?? 6.0, 2.0, 20.0, 0.5, " kW") +
+            sliderField("price.peak_curve_drop_k", "lbl_peak_drop_k", c.price.peak_curve_drop_k ?? 2.0, 0.5, 5.0, 0.5, " K") +
+            sliderField("price.peak_start_hour", "lbl_peak_start_h", c.price.peak_start_hour ?? 7, 0, 23, 1, ":00") +
+            sliderField("price.peak_end_hour", "lbl_peak_end_h", c.price.peak_end_hour ?? 21, 1, 24, 1, ":00") +
+            toggleField("price.peak_weekdays_only", "lbl_weekdays_only", c.price.peak_weekdays_only ?? false, false) +
+            toggleField("price.peak_pause_hw", "lbl_peak_pause_hw", c.price.peak_pause_hw ?? true, false) +
+            `</div>`,
+          "desc_peak_shaving"
+        ) +
         subFeatureBox(
           "price.min_indoor_guard_enabled",
           "lbl_price_indoor_guard",

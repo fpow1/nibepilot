@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.1.0 (2026-12-02)
+- **Direkt Tibber API-stöd (valfri token under *Elpris*):** Hämtar dagens och morgondagens exakta totalpriser direkt från Tibber GraphQL API (`https://api.tibber.com/v1-beta/gql`) utan krav på separat HA-sensor.
+- **Elnätstariff (Höglast / Låglast):** Lägg in elnätsbolagets extra höglastavgift (`kr/kWh`, t.ex. vardagar `06–22`) så både värmeoptimering och VV-AI räknar på riktiga totalpriset inkl. elnät.
+- **⚡ Effektvakt / Effekttariff-skydd (Tibber Pulse, HomeWizard P1, Shelly 3EM m.fl.):**
+  - Ny valfri entitet *Effektmätare hus* (konverterar automatiskt `W` ↔ `kW`).
+  - När husets förbrukning når ditt inställda effekttak (`kW`) under valda timmar spärras kurvhöjningar, kurvan sänks tillfälligt och varmvattenladdning pausas tills effekttoppen passerat (allt avstängt som standard).
+
 ## 1.0.8 (2026-12-02)
 - **Fysikaliskt exakt flödesvisning i schemat:**
   - **Aktiv värme / varmvatten:** Röd/orange flödeslinje ut och blå retur.

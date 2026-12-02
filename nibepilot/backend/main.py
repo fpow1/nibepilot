@@ -163,6 +163,7 @@ class NibePilotApp:
             urgent_action = (
                 comb.get("dm_override") is not None
                 or bool(comb.get("heater_guard_active"))
+                or bool(comb.get("peak_shaving_active"))
                 or bool(hw.get("trigger_temp_lux"))
             )
 

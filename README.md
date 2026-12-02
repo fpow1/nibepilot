@@ -76,9 +76,11 @@ Hämtar prognos antingen från SMHI/Open-Meteo (via husets koordinater, helt uta
   $$T_{\text{köldeffekt}} = 13.12 + 0.6215 \cdot T - 13.956 \cdot v^{0.16} + 0.48669 \cdot T \cdot v^{0.16}$$
 * **Solkompensation:** Sänker kurvan proaktivt vid stark solinstrålning (`W/m²`) under dagtid.
 
-### C. Elprisoptimering med Trading-algoritm (`price`)
-Läser **både 15-minuters kvartspris och 60-minuters timpris** från Home Assistant (Nord Pool, Tibber, Energi Data Service) eller hämtar gratis spotpris direkt (`elprisetjustnu.se` för `SE1–SE4`).
+### C. Elprisoptimering, Elnätstariff & Effektvakt (`price`)
+Läser **både 15-minuters kvartspris och 60-minuters timpris** från Home Assistant (Nord Pool, Tibber, Energi Data Service), **direkt via Tibber API (valfri token)** eller hämtar gratis spotpris direkt (`elprisetjustnu.se` för `SE1–SE4`).
 * **Trading-algoritm (`price_trading.py`):** Identifierar optimala köp- (prisdalar) och säljpar (pristoppar) där prisskillnaden överstiger `min_spread_sek` och delar in dygnet i 5 nivåer: `VERY_CHEAP`, `CHEAP`, `NORMAL`, `EXPENSIVE` och `VERY_EXPENSIVE`.
+* **Elnätstariff (Höglast / Låglast):** Lägg in ditt elnätsbolags extra höglastavgift (`kr/kWh`, t.ex. vardagar `06–22`) så både värmeoptimering och VV-AI räknar på riktiga totalpriset inkl. elnät.
+* **⚡ Effektvakt / Effekttariff-skydd:** Koppla valfri effektmätare i HA (**Tibber Pulse**, **HomeWizard P1**, **Shelly 3EM** m.fl. – hanterar både `W` och `kW`). När husets totala effekt når ditt effekttak (`kW`) under valda timmar spärras kurvhöjningar, kurvan sänks tillfälligt och varmvattenladdning pausas tills effekttoppen passerat.
 * **Separata tidshorisonter & skydd mot utgångna priser:** Kör egen analyslängd för **Värme** (standard `14 h`) och **Varmvatten** (standard `7 h`) och återgår automatiskt till `0.0` om elprissensorn inte fått aktuella priser.
 
 ### D. Kurvsummering, Failsafe, Larmövervakning & Smart Elpatronvakt (`safety`)

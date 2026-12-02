@@ -79,6 +79,7 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_period": [r"^number\..*(47134|period.*hw|hw_period|periodic.*interval)"],
     "fan_speed_mode": [r"^(select|number)\..*(47260|fan.*speed|fl.kthastighet|ventilation)"],
     "price_sensor": [r"^sensor\..*(nordpool|tibber.*price|electricity_price|spotpris|elpris|energi_data_service)"],
+    "house_power_sensor": [r"^sensor\..*(tibber.*pulse.*power|pulse.*power|homewizard.*active_power|p1.*power|power_consumption|total.*power|hus.*effekt|momentan.*effekt)"],
     "weather_entity": [r"^weather\..*(smhi|home|hem|forecast|met)"],
     "co2_sensor": [r"^sensor\..*(co2|carbon_dioxide|koldioxid)"],
     "humidity_sensor": [r"^sensor\..*(badrum.*humidity|bathroom.*humidity|shower.*humidity|luftfuktighet)"],
@@ -485,6 +486,21 @@ class HomeAssistantClient:
 
         prio_eid = ent_map.get("priority_mode", "")
         tel["priority_mode"] = by_id[prio_eid]["state"] if prio_eid and prio_eid in by_id else "heating"
+
+        # Optional House Power Meter (Tibber Pulse / HomeWizard P1 / Shelly 3EM) — normalized to kW
+        pwr_eid = ent_map.get("house_power_sensor", "")
+        if pwr_eid and pwr_eid in by_id:
+            raw_pwr = _parse_float(by_id[pwr_eid].get("state"))
+            unit_pwr = str((by_id[pwr_eid].get("attributes") or {}).get("unit_of_measurement", "")).strip().lower()
+            if raw_pwr is not None:
+                if unit_pwr == "w" or (unit_pwr != "kw" and abs(raw_pwr) > 60.0):
+                    tel["house_power_kw"] = round(raw_pwr / 1000.0, 2)
+                else:
+                    tel["house_power_kw"] = round(raw_pwr, 2)
+            else:
+                tel["house_power_kw"] = None
+        else:
+            tel["house_power_kw"] = None
 
         # Nibe Alarm status (register 45001: 0 / "none" / "no alarm" = OK, non-zero / text = active alarm)
         alarm_eid = ent_map.get("alarm_number", "")
@@ -1014,6 +1030,7 @@ class HomeAssistantClient:
             "supply_pump_speed": gp1_speed,
             "brine_pump_speed": gp2_speed,
             "heater_power": 0.0,
+            "house_power_kw": round(3.4 + 1.2 * abs(wave), 2),
             "priority_mode": ("hotwater" if hw_active_demo else ("standby" if summer_active else "heating")),
             "alarm_active": False,
             "alarm_code": 0,

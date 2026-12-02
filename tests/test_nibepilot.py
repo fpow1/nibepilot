@@ -780,6 +780,48 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run_failsafe())
 
+    def test_grid_tariff_and_peak_shaving_effektvakt(self) -> None:
+        # Fixed Wednesday 2026-01-14 12:00 UTC (13:00 Europe/Stockholm -> weekday daytime)
+        t_wed_13 = 1_768_392_000.0
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["location"]["time_zone"] = "Europe/Stockholm"
+        cfg["price"]["enabled"] = True
+        cfg["price"]["grid_tariff_enabled"] = True
+        cfg["price"]["grid_high_fee_sek_kwh"] = 0.60
+        cfg["price"]["grid_high_start_hour"] = 6
+        cfg["price"]["grid_high_end_hour"] = 22
+        cfg["price"]["grid_high_weekdays_only"] = True
+
+        # Flat spot price 1.00 across 24h -> grid tariff makes daytime 1.60 and night 1.00!
+        slots = [
+            {"start_ts": t_wed_13 + (h - 13) * 3600.0, "end_ts": t_wed_13 + (h - 12) * 3600.0, "price": 1.00}
+            for h in range(24)
+        ]
+        eng = ControlEngine(seed_demo=False)
+        res_gt = eng.evaluate(cfg, {}, [], slots, now_ts=t_wed_13)
+        self.assertAlmostEqual(res_gt["price"]["current_price"], 1.60, places=2)
+        self.assertGreater(res_gt["price"]["spread"], 0.5)
+
+        # Peak Shaving (Effektvakt): house load 7.4 kW >= cap 6.0 kW during daytime -> cuts curve & pauses HW!
+        cfg["price"]["peak_shaving_enabled"] = True
+        cfg["price"]["peak_limit_kw"] = 6.0
+        cfg["price"]["peak_curve_drop_k"] = 2.0
+        cfg["price"]["peak_start_hour"] = 7
+        cfg["price"]["peak_end_hour"] = 21
+        cfg["price"]["peak_pause_hw"] = True
+        cfg["hotwater"]["enabled"] = True
+        res_pk = eng.evaluate(
+            cfg,
+            {"house_power_kw": 7.4, "hotwater_top": 49.0},
+            [],
+            slots,
+            now_ts=t_wed_13,
+        )
+        self.assertTrue(res_pk["combined"]["peak_shaving_active"])
+        self.assertLessEqual(res_pk["combined"]["offset_s1"], -2.0)
+        self.assertTrue(res_pk["hotwater"]["block_hw"])
+        self.assertEqual(res_pk["hotwater"]["demand_mode"], "blocked")
+
 
 if __name__ == "__main__":
     unittest.main()

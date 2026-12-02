@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.engine.price_trading import classify_price_levels
 from backend.engine.vv_ai import VvAiEngine, week_hour_index
+from backend.tz_util import local_dt
 
 
 HW_MODE_TO_CODE = {
@@ -65,12 +66,12 @@ class ControlEngine:
         indoor_res = self._eval_indoor(config, telemetry, now)
         weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
         price_res = self._eval_price(config, telemetry, prepared_slots, now)
-        combined = self._combine_and_guard(config, telemetry, indoor_res, weather_res, price_res)
+        combined = self._combine_and_guard(config, telemetry, indoor_res, weather_res, price_res, now)
 
         vv_ai_res = self.vv_ai.build_plan_and_evaluate(
             config.get("hotwater", {}), telemetry, prepared_slots, now
         )
-        hotwater_res = self._eval_hotwater(config, telemetry, price_res, vv_ai_res, now)
+        hotwater_res = self._eval_hotwater(config, telemetry, price_res, vv_ai_res, now, combined)
         fan_res = self._eval_fan(config, telemetry, now)
         rmu40_res = self._eval_rmu40(config, telemetry)
         diagnostics = self._eval_diagnostics(config, telemetry)
@@ -117,12 +118,30 @@ class ControlEngine:
         min_spread = float(cfg.get("min_spread_sek", 0.25))
         heat_win = float(cfg.get("window_hours", 14))
         hw_win = float(cfg.get("window_hours_hw", 7))
+        tz_name = config.get("location", {}).get("time_zone")
+
+        grid_on = bool(cfg.get("grid_tariff_enabled", False))
+        grid_high_fee = float(cfg.get("grid_high_fee_sek_kwh", 0.45))
+        grid_start_h = int(cfg.get("grid_high_start_hour", 6))
+        grid_end_h = int(cfg.get("grid_high_end_hour", 22))
+        grid_wk_only = bool(cfg.get("grid_high_weekdays_only", True))
 
         enriched: List[Dict[str, Any]] = []
         for s in price_slots:
             raw_p = float(s.get("price", 0.0))
-            adj_p = round((raw_p + extra_fee) * vat_mult, 4)
-            enriched.append({**s, "adj_price": adj_p})
+            grid_extra = 0.0
+            if grid_on and grid_high_fee > 0:
+                dt_l = local_dt(float(s.get("start_ts", 0)), tz_name)
+                in_days = (not grid_wk_only) or (dt_l.weekday() < 5)
+                in_hours = (
+                    (grid_start_h <= dt_l.hour < grid_end_h)
+                    if grid_start_h < grid_end_h
+                    else (dt_l.hour >= grid_start_h or dt_l.hour < grid_end_h)
+                )
+                if in_days and in_hours:
+                    grid_extra = grid_high_fee
+            adj_p = round((raw_p + extra_fee + grid_extra) * vat_mult, 4)
+            enriched.append({**s, "adj_price": adj_p, "grid_high_tariff": grid_extra > 0})
 
         heat_levels = classify_price_levels(enriched, window_hours=heat_win, min_spread_sek=min_spread)
         hw_levels = (
@@ -549,6 +568,7 @@ class ControlEngine:
         indoor_res: Dict[str, Any],
         weather_res: Dict[str, Any],
         price_res: Dict[str, Any],
+        now_ts: Optional[float] = None,
     ) -> Dict[str, Any]:
         saf = config.get("safety", {})
         ps = config.get("pump_settings", {})
@@ -605,7 +625,30 @@ class ControlEngine:
                     guard_sv = f"Bortaläge aktivt (−{away_drop_k:.1f} K)"
                     guard_en = f"Away mode active (−{away_drop_k:.1f} K)"
 
-        raw_s1 = _clamp(base_s1 + float(indoor_res.get("offset_s1", 0.0)) + w_off + p_off + away_curve_adj, min_off, max_off)
+        # Peak Shaving / Effektvakt (Tibber Pulse, HomeWizard P1, Shelly 3EM)
+        pr_cfg = config.get("price", {})
+        peak_shaving_active = False
+        peak_curve_adj = 0.0
+        house_kw = tel.get("house_power_kw")
+        if pr_cfg.get("peak_shaving_enabled", False) and house_kw is not None and not summer_mode:
+            limit_kw = float(pr_cfg.get("peak_limit_kw", 6.0))
+            p_start = int(pr_cfg.get("peak_start_hour", 7))
+            p_end = int(pr_cfg.get("peak_end_hour", 21))
+            p_wk_only = bool(pr_cfg.get("peak_weekdays_only", False))
+            tz_name = config.get("location", {}).get("time_zone")
+            dt_now = local_dt(now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp(), tz_name)
+            in_p_days = (not p_wk_only) or (dt_now.weekday() < 5)
+            in_p_hours = (p_start <= dt_now.hour < p_end) if p_start < p_end else (dt_now.hour >= p_start or dt_now.hour < p_end)
+            if in_p_days and in_p_hours and float(house_kw) >= limit_kw:
+                peak_shaving_active = True
+                has_auto_mod = True
+                p_off = min(0.0, p_off)
+                w_off = min(0.0, w_off)
+                peak_curve_adj = -abs(float(pr_cfg.get("peak_curve_drop_k", 2.0)))
+                guard_sv = f"⚡ Effektvakt aktiv ({float(house_kw):.1f} kW ≥ tak {limit_kw:.1f} kW → kurva {peak_curve_adj:+.1f} K)"
+                guard_en = f"⚡ Peak shaving active ({float(house_kw):.1f} kW ≥ cap {limit_kw:.1f} kW → curve {peak_curve_adj:+.1f} K)"
+
+        raw_s1 = _clamp(base_s1 + float(indoor_res.get("offset_s1", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
         cur_s1 = tel.get("current_offset_s1")
         # Apply tighter 0.55-step hysteresis only when automatic modulation is active,
         # and ALWAYS release immediately when raw_s1 returns to base_s1 (never get stuck at +/-1!)
@@ -672,6 +715,8 @@ class ControlEngine:
             "away_mode_active": away_mode,
             "allow_heating": not summer_mode,
             "heater_guard_active": guard_active,
+            "peak_shaving_active": peak_shaving_active,
+            "house_power_kw": house_kw,
             "dm_override": dm_override_final,
             "reason_sv": guard_sv,
             "reason_en": guard_en,
@@ -697,6 +742,7 @@ class ControlEngine:
         price_res: Dict[str, Any],
         vv_ai_res: Dict[str, Any],
         now_ts: float,
+        combined_res: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         cfg = config.get("hotwater", {})
         if not cfg.get("enabled", True):
@@ -792,6 +838,19 @@ class ControlEngine:
                     temp_lux = False
                     reason_sv = "VV Bortaläge: Ekonomi"
                     reason_en = "HW Away mode: Economy"
+
+        # Peak Shaving HW pause (unless tank is in emergency low-temp)
+        if (
+            combined_res
+            and combined_res.get("peak_shaving_active")
+            and bool(config.get("price", {}).get("peak_pause_hw", True))
+            and not (hw_temp is not None and float(hw_temp) <= float(cfg.get("emergency_lux_below_c", 38.0)))
+        ):
+            demand_mode = "blocked"
+            block_hw = True
+            temp_lux = False
+            reason_sv = "⚡ VV pausat av Effektvakt"
+            reason_en = "⚡ HW paused by Peak Shaving"
 
         return {
             "enabled": True,
