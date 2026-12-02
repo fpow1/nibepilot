@@ -336,8 +336,8 @@ body {
 /* Layout Grids & Cards */
 .grid-overview {
   display: grid;
-  grid-template-columns: 1.65fr 1fr;
-  gap: 18px;
+  grid-template-columns: 1fr;
+  gap: 16px;
   margin-bottom: 16px;
 }
 
@@ -401,8 +401,14 @@ body {
 /* KPI Bento Tiles */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 11px;
+}
+
+@media (max-width: 1320px) {
+  .kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .kpi-box {
@@ -537,6 +543,8 @@ body {
 
 .schematic-wrap svg {
   width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
   height: auto;
   display: block;
 }
