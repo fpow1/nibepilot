@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.2.1 (2026-12-02)
+- **Fix för On/Off-drifthistorik & Beräknad kostnad/besparing:**
+  - `history_store.py` och `advisor.py` känner nu igen NibeGW:s `HEAT` / `HOT WATER`-prioritet även för On/Off-pumpar utan Hz-givare (t.ex. F1245) och använder rätt fältnamn för 24h-statistiken.
+  - Beräknad driftkostnad och temperaturskala tar nu direkt hänsyn till vald **Energiklass** och **Uppvärmd yta (`m²`)** innan full 24h-historik samlats in.
+
 ## 1.2.0 (2026-12-02)
 - **Ny flik: `✨ Rådgivare & Besparing` (lättviktig Nibe-optimeringsmotor, 0 externa beroenden):**
   - **Oberoende Husprofil:** Ange **Energiklass (`A–G`)**, **Stomme / Värmetröghet** (*Tung / Normal / Lätt*), **Antal våningar (`1–3 plan`)**, **Radiatortyp / Golvvärme**, **Uppvärmd yta (`m²`)** och **Kompressoreffekt (`kW`)** – helt frikopplat från husets byggår (t.ex. renoverat 1956-hus i Energiklass B!).

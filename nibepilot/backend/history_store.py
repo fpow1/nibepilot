@@ -245,8 +245,9 @@ class HistoryStore:
             dt_sec = (float(rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(rows) else 60.0
             dt_sec = min(max(dt_sec, 0.0), 1800.0)
             cpr = float(r["compressor_freq"] or 0.0)
-            prio = str(r["priority_mode"] or "").lower()
-            if cpr > 5.0:
+            prio = str(r["priority_mode"] or "").strip().lower()
+            is_active_prio = any(w in prio for w in ("heat", "värme", "varme", "hot", "varm")) or prio in ("20", "30")
+            if cpr > 5.0 or (r["compressor_freq"] is None and is_active_prio):
                 if "hot" in prio or "varm" in prio or prio == "20":
                     hw_sec += dt_sec
                 else:
@@ -258,7 +259,9 @@ class HistoryStore:
             if float(r["heater_power"] or 0.0) > 0.1:
                 add_sec += dt_sec
 
+        span_hours = round(max(0.0, (float(rows[-1]["ts"]) - float(rows[0]["ts"])) / 3600.0), 2) if len(rows) >= 2 else 0.0
         return {
+            "total_hours_24h": span_hours,
             "compressor_starts_24h": starts,
             "heating_hours_24h": round(heat_sec / 3600.0, 1),
             "hotwater_hours_24h": round(hw_sec / 3600.0, 1),

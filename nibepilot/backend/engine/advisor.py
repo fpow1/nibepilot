@@ -12,16 +12,16 @@ from __future__ import annotations
 from typing import Any, Dict, List, Tuple
 
 
-# Swedish energy class reference range (kWh/m²/year primary/purchased heat pump electricity)
+# Realistic purchased heat-pump electricity (kWh el / m² / year) by Swedish Energy Class (incl. COP ~3.2-3.8)
 _ENERGY_CLASS_KWH_M2: Dict[str, Tuple[int, int]] = {
-    "A": (20, 45),
-    "B": (40, 70),
-    "C": (65, 95),
-    "D": (90, 125),
-    "E": (120, 155),
-    "F": (150, 190),
-    "G": (185, 250),
-    "unknown": (55, 110),
+    "A": (15, 30),
+    "B": (25, 45),
+    "C": (40, 60),
+    "D": (55, 80),
+    "E": (75, 105),
+    "F": (100, 130),
+    "G": (125, 170),
+    "unknown": (35, 70),
 }
 
 # Nibe manual recommended curve range (min, max) by emitter_sizing & energy tier ("high" A-B, "mid" C-D, "low" E-G)
@@ -113,25 +113,29 @@ def evaluate_advisor(
     )
     avg_day_price = float((evaluation.get("price") or {}).get("avg_price") or cur_price)
 
-    total_h = max(0.0, float(stats_24h.get("total_hours", 0.0)))
-    heat_h = float(stats_24h.get("heating_hours", 0.0))
-    hw_h = float(stats_24h.get("hotwater_hours", 0.0))
+    total_h = max(0.0, float(stats_24h.get("total_hours_24h", stats_24h.get("total_hours", 0.0))))
+    heat_h = float(stats_24h.get("heating_hours_24h", stats_24h.get("heating_hours", 0.0)))
+    hw_h = float(stats_24h.get("hotwater_hours_24h", stats_24h.get("hotwater_hours", 0.0)))
     run_h = heat_h + hw_h
-    starts_24h = int(stats_24h.get("compressor_starts", 0))
-    vb_dt_avg = stats_24h.get("avg_vb_delta_t")
-    kb_dt_avg = stats_24h.get("avg_kb_delta_t")
-    aux_kwh_24h = float(stats_24h.get("aux_heater_kwh", 0.0))
+    starts_24h = int(stats_24h.get("compressor_starts_24h", stats_24h.get("compressor_starts", 0)))
+    vb_dt_avg = stats_24h.get("avg_vb_dt", stats_24h.get("avg_vb_delta_t"))
+    kb_dt_avg = stats_24h.get("avg_kb_dt", stats_24h.get("avg_kb_delta_t"))
+    aux_h_24h = float(stats_24h.get("heater_hours_24h", 0.0))
+    aux_kwh_24h = float(stats_24h.get("aux_heater_kwh", aux_h_24h * 3.0))
 
     scale_24 = (24.0 / total_h) if total_h >= 2.0 else 1.0
-    if total_h < 2.0:
-        est_run_24h = 8.5
-        est_aux_24h = 0.0
-    else:
+    pump_aux_kw = 0.06  # GP1 + GP2 + controller standby average
+    if total_h >= 2.0 and run_h >= 0.2:
         est_run_24h = min(24.0, run_h * scale_24)
         est_aux_24h = aux_kwh_24h * scale_24
-
-    pump_aux_kw = 0.06  # GP1 + GP2 + controller standby average
-    kwh_24h = round(est_run_24h * cpr_kw + est_aux_24h + 24.0 * pump_aux_kw, 1)
+        kwh_24h = round(est_run_24h * cpr_kw + est_aux_24h + 24.0 * pump_aux_kw, 1)
+    else:
+        # Before enough runtime history exists, estimate from House Profile (m² × Energy Class midpoint) + compressor kW
+        ref_mid_kwh_m2 = 0.5 * (ref_kwh_m2_min + ref_kwh_m2_max)
+        profile_yr_kwh = heated_m2 * ref_mid_kwh_m2
+        est_run_24h = min(20.0, max(2.0, (profile_yr_kwh / 210.0) / max(0.5, cpr_kw)))
+        est_aux_24h = 0.0
+        kwh_24h = round(est_run_24h * cpr_kw + 24.0 * pump_aux_kw, 1)
 
     # Weighted average electricity price when compressor actually ran vs unweighted average price
     run_prices: List[float] = []
@@ -142,9 +146,10 @@ def evaluate_advisor(
             continue
         p_f = float(p_val)
         all_prices.append(p_f)
-        is_run = (float(r.get("compressor_freq") or 0.0) > 1.0) or str(r.get("priority_mode", "")).lower() in (
-            "heating", "hotwater", "20", "30"
-        )
+        prio_r = str(r.get("priority_mode", "")).strip().lower()
+        is_run = (float(r.get("compressor_freq") or 0.0) > 1.0) or any(
+            w in prio_r for w in ("heat", "värme", "varme", "hot", "varm")
+        ) or prio_r in ("20", "30")
         if is_run:
             run_prices.append(p_f)
 
