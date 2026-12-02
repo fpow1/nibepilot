@@ -1,0 +1,466 @@
+"""Lightweight Nibe Optimization Advisor & Energy Savings Calculator.
+
+Pure Python stdlib (< 5 ms execution, zero external dependencies).
+Decouples house energy class (A–G), thermal mass (heavy/normal/light),
+floors/height (1–3 levels), and emitter sizing (floor/combo/modern_rad/older_rad)
+so renovated older homes (e.g. 1956 house upgraded to Energy Class B) get
+spot-on Nibe tuning recommendations, savings tracking, and a cost-per-°C scale.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Tuple
+
+
+# Swedish energy class reference range (kWh/m²/year primary/purchased heat pump electricity)
+_ENERGY_CLASS_KWH_M2: Dict[str, Tuple[int, int]] = {
+    "A": (20, 45),
+    "B": (40, 70),
+    "C": (65, 95),
+    "D": (90, 125),
+    "E": (120, 155),
+    "F": (150, 190),
+    "G": (185, 250),
+    "unknown": (55, 110),
+}
+
+# Nibe manual recommended curve range (min, max) by emitter_sizing & energy tier ("high" A-B, "mid" C-D, "low" E-G)
+_NIBE_CURVE_TABLE: Dict[Tuple[str, str], Tuple[int, int]] = {
+    ("floor", "high"): (3, 4),
+    ("floor", "mid"): (4, 5),
+    ("floor", "low"): (5, 6),
+    ("combo", "high"): (5, 6),
+    ("combo", "mid"): (6, 8),
+    ("combo", "low"): (8, 9),
+    ("modern_rad", "high"): (6, 7),
+    ("modern_rad", "mid"): (7, 9),
+    ("modern_rad", "low"): (9, 10),
+    ("older_rad", "high"): (7, 8),
+    ("older_rad", "mid"): (8, 10),
+    ("older_rad", "low"): (10, 12),
+}
+
+# Recommended GP1 standby circulation speed (%) by number of floors / height
+_GP1_STANDBY_BY_FLOORS: Dict[str, Tuple[int, int]] = {
+    "1": (15, 20),
+    "1.5": (20, 28),
+    "2": (20, 30),
+    "3": (25, 35),
+}
+
+# Recommended electricity price optimization horizon & max cut by thermal mass
+_THERMAL_MASS_GUIDE: Dict[str, Tuple[int, int, float, str, str]] = {
+    "heavy": (14, 18, 2.5, "Tung stomme (tegel/betong/timmer)", "Heavy thermal mass"),
+    "normal": (12, 14, 2.0, "Normal stomme", "Normal thermal mass"),
+    "light": (8, 10, 1.5, "Lätt stomme (snabb respons)", "Light thermal mass"),
+}
+
+
+def evaluate_advisor(
+    config: Dict[str, Any],
+    telemetry: Dict[str, Any],
+    evaluation: Dict[str, Any],
+    history_rows: List[Dict[str, Any]],
+    stats_24h: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Analyze Nibe telemetry + history + house profile and return health score, advice, and cost savings."""
+    prof = config.get("pump_profile", {})
+    hp = config.get("house_profile", {})
+    ps = config.get("pump_settings", {})
+    pr_cfg = config.get("price", {})
+    hw_cfg = config.get("hotwater", {})
+    in_cfg = config.get("indoor", {})
+
+    ptype = str(prof.get("pump_type", "ground"))
+    cpr_type = str(prof.get("compressor_type", "on_off"))
+    emitter_fallback = str(prof.get("emitter_type", "radiators"))
+
+    energy_class = str(hp.get("energy_class", "B")).upper()
+    if energy_class not in _ENERGY_CLASS_KWH_M2:
+        energy_class = "unknown"
+    energy_tier = "high" if energy_class in ("A", "B") else ("low" if energy_class in ("E", "F", "G") else "mid")
+
+    thermal_mass = str(hp.get("thermal_mass", "normal")).lower()
+    if thermal_mass not in _THERMAL_MASS_GUIDE:
+        thermal_mass = "normal"
+
+    floors_key = str(hp.get("floors", "2")).strip()
+    if floors_key not in _GP1_STANDBY_BY_FLOORS:
+        floors_key = "2"
+
+    emitter_sizing = str(hp.get("emitter_sizing", "")).strip()
+    if emitter_sizing not in ("floor", "combo", "modern_rad", "older_rad"):
+        emitter_sizing = "floor" if emitter_fallback == "floor" else ("combo" if emitter_fallback == "combo" else "modern_rad")
+
+    heated_m2 = max(30.0, min(1000.0, float(hp.get("heated_area_m2", 150.0))))
+    cpr_kw = max(0.5, min(12.0, float(hp.get("compressor_kw", 1.8))))
+
+    rec_curve_min, rec_curve_max = _NIBE_CURVE_TABLE.get((emitter_sizing, energy_tier), (7, 9))
+    rec_gp1_min, rec_gp1_max = _GP1_STANDBY_BY_FLOORS.get(floors_key, (20, 30))
+    ref_kwh_m2_min, ref_kwh_m2_max = _ENERGY_CLASS_KWH_M2.get(energy_class, (55, 110))
+    rec_win_min, rec_win_max, rec_cut_k, mass_sv, mass_en = _THERMAL_MASS_GUIDE[thermal_mass]
+
+    cur_curve = float(telemetry.get("heat_curve_s1") or ps.get("heat_curve_s1", 7.0))
+    target_indoor = float(in_cfg.get("target_s1", 21.0))
+
+    # ------------------------------------------------------------------
+    # 1. Energy consumption & price-shifting savings from history
+    # ------------------------------------------------------------------
+    cur_price = float(
+        (evaluation.get("price") or {}).get("current_price")
+        or (evaluation.get("price") or {}).get("avg_price")
+        or 1.35
+    )
+    avg_day_price = float((evaluation.get("price") or {}).get("avg_price") or cur_price)
+
+    total_h = max(0.0, float(stats_24h.get("total_hours", 0.0)))
+    heat_h = float(stats_24h.get("heating_hours", 0.0))
+    hw_h = float(stats_24h.get("hotwater_hours", 0.0))
+    run_h = heat_h + hw_h
+    starts_24h = int(stats_24h.get("compressor_starts", 0))
+    vb_dt_avg = stats_24h.get("avg_vb_delta_t")
+    kb_dt_avg = stats_24h.get("avg_kb_delta_t")
+    aux_kwh_24h = float(stats_24h.get("aux_heater_kwh", 0.0))
+
+    scale_24 = (24.0 / total_h) if total_h >= 2.0 else 1.0
+    if total_h < 2.0:
+        est_run_24h = 8.5
+        est_aux_24h = 0.0
+    else:
+        est_run_24h = min(24.0, run_h * scale_24)
+        est_aux_24h = aux_kwh_24h * scale_24
+
+    pump_aux_kw = 0.06  # GP1 + GP2 + controller standby average
+    kwh_24h = round(est_run_24h * cpr_kw + est_aux_24h + 24.0 * pump_aux_kw, 1)
+
+    # Weighted average electricity price when compressor actually ran vs unweighted average price
+    run_prices: List[float] = []
+    all_prices: List[float] = []
+    for r in history_rows:
+        p_val = r.get("price")
+        if p_val is None:
+            continue
+        p_f = float(p_val)
+        all_prices.append(p_f)
+        is_run = (float(r.get("compressor_freq") or 0.0) > 1.0) or str(r.get("priority_mode", "")).lower() in (
+            "heating", "hotwater", "20", "30"
+        )
+        if is_run:
+            run_prices.append(p_f)
+
+    if len(all_prices) >= 6 and len(run_prices) >= 3:
+        mean_all_p = sum(all_prices) / len(all_prices)
+        mean_run_p = sum(run_prices) / len(run_prices)
+        eff_price = mean_run_p
+        saved_pct = max(0.0, min(35.0, ((mean_all_p - mean_run_p) / max(0.1, mean_all_p)) * 100.0))
+    else:
+        mean_all_p = avg_day_price
+        mean_run_p = avg_day_price
+        eff_price = avg_day_price
+        saved_pct = 0.0
+
+    # Nordic seasonal projection (~210 equivalent heating days/year)
+    cost_24h_sek = round(kwh_24h * eff_price, 1)
+    kwh_month_est = round(kwh_24h * 30.0, 0)
+    cost_month_sek = round(kwh_month_est * eff_price, 0)
+    kwh_year_est = round(kwh_24h * 210.0, 0)
+    cost_year_sek = round(kwh_year_est * eff_price, 0)
+    kwh_per_m2_yr = round(kwh_year_est / heated_m2, 1)
+
+    saved_sek_month = round((cost_month_sek * (saved_pct / max(1.0, 100.0 - saved_pct))) if saved_pct > 0.5 else 0.0, 0)
+    saved_sek_year = round(saved_sek_month * 7.0, 0)
+
+    # ------------------------------------------------------------------
+    # 2. Temperature Cost Scale ("Vad kostar 1 grad?" — ~5% per °C)
+    # ------------------------------------------------------------------
+    out_vals = [float(r["outdoor_temp"]) for r in history_rows if r.get("outdoor_temp") is not None]
+    avg_out = (sum(out_vals) / len(out_vals)) if out_vals else float(telemetry.get("outdoor_temp") or 2.0)
+    deg_span = max(12.0, min(24.0, target_indoor - avg_out))
+    pct_per_deg = round(max(4.5, min(6.5, (1.0 / deg_span) * 100.0)), 2)
+
+    temp_scale: List[Dict[str, Any]] = []
+    for t_c in (19.0, 20.0, 21.0, 22.0, 23.0):
+        diff_c = t_c - target_indoor
+        delta_pct = round(diff_c * pct_per_deg, 1)
+        m_kwh = round(kwh_month_est * (1.0 + delta_pct / 100.0), 0)
+        m_sek = round(cost_month_sek * (1.0 + delta_pct / 100.0), 0)
+        y_sek = round(cost_year_sek * (1.0 + delta_pct / 100.0), 0)
+        temp_scale.append({
+            "temp_c": t_c,
+            "is_current": abs(t_c - target_indoor) < 0.25,
+            "delta_pct": delta_pct,
+            "month_kwh": m_kwh,
+            "month_sek": m_sek,
+            "diff_month_sek": round(m_sek - cost_month_sek, 0),
+            "diff_year_sek": round(y_sek - cost_year_sek, 0),
+        })
+
+    # ------------------------------------------------------------------
+    # 3. Compressed Nibe Expert Rules (Health Score + Actionable Advice)
+    # ------------------------------------------------------------------
+    score = 100
+    cards: List[Dict[str, Any]] = []
+    extra_potential_yr = 0.0
+
+    # Rule 1: Compressor Starts & Short-Cycling (On/Off pumps)
+    if cpr_type == "on_off" and total_h >= 6.0:
+        est_starts = int(round(starts_24h * scale_24))
+        avg_run_min = round((est_run_24h * 60.0) / max(1, est_starts), 0) if est_starts > 0 else 0
+        if est_starts > 20:
+            score -= 15
+            cards.append({
+                "id": "compressor_starts",
+                "level": "warn",
+                "saving_kr_yr": 0,
+                "title_sv": f"Många kompressorstarter ({est_starts}/dygn)",
+                "title_en": f"High compressor starts ({est_starts}/day)",
+                "body_sv": f"Snittgångtid ca {avg_run_min:.0f} min. För On/Off-pump rekommenderas < 18 starter/dygn. Sänk start-GM (t.ex. -60 → -100) i Nibe meny 4.9.3 och öppna strypta radiatortermostater.",
+                "body_en": f"Average run {avg_run_min:.0f} min. Aim for < 18 starts/day on On/Off pumps. Lower start DM (e.g. -60 → -100) in Nibe menu 4.9.3 and open restricted radiator valves.",
+            })
+        else:
+            cards.append({
+                "id": "compressor_starts",
+                "level": "ok",
+                "saving_kr_yr": 0,
+                "title_sv": f"Fina kompressorcykler ({est_starts} starter/dygn)",
+                "title_en": f"Healthy compressor cycles ({est_starts} starts/day)",
+                "body_sv": "Antalet starter per dygn ligger inom Nibes rekommenderade intervall för låg kompressorslitage.",
+                "body_en": "Daily compressor starts are within Nibe's recommended low-wear range.",
+            })
+
+    # Rule 2: GP1 Standby Speed (Floor-aware!) & Heating Medium ΔT
+    gp1_now = telemetry.get("supply_pump_speed")
+    cpr_running_now = bool(telemetry.get("compressor_running"))
+    if gp1_now is not None and not cpr_running_now and float(gp1_now) > rec_gp1_max + 5:
+        score -= 8
+        save_gp1 = round(140.0 * eff_price, 0)
+        extra_potential_yr += save_gp1
+        cards.append({
+            "id": "gp1_standby",
+            "level": "tip",
+            "saving_kr_yr": save_gp1,
+            "title_sv": f"GP1 går på {float(gp1_now):.0f} % i viloläge",
+            "title_en": f"GP1 running at {float(gp1_now):.0f}% in standby",
+            "body_sv": f"För ett {floors_key}-planshus räcker oftast {rec_gp1_min}–{rec_gp1_max} % i viloläge (Nibe meny 5.1.11). Lägre vilohastighet sparar pumpel och bevarar skiktningen.",
+            "body_en": f"For a {floors_key}-floor house, {rec_gp1_min}–{rec_gp1_max}% standby speed (Nibe menu 5.1.11) is usually plenty, saving pump electricity.",
+        })
+
+    vb_low, vb_high = (3.0, 5.5) if emitter_sizing == "floor" else (5.0, 9.0)
+    if vb_dt_avg is not None:
+        if float(vb_dt_avg) < vb_low:
+            score -= 8
+            extra_potential_yr += 200
+            cards.append({
+                "id": "vb_dt",
+                "level": "tip",
+                "saving_kr_yr": 200,
+                "title_sv": f"Lågt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
+                "title_en": f"Low heating medium ΔT ({float(vb_dt_avg):.1f} K)",
+                "body_sv": f"Målintervall är {vb_low:.0f}–{vb_high:.0f} K. GP1 cirkulerar sannolikt något för fort under drift — prova att sänka GP1-hastigheten ett snäpp.",
+                "body_en": f"Target range is {vb_low:.0f}–{vb_high:.0f} K. GP1 is likely circulating slightly too fast during heating.",
+            })
+        elif float(vb_dt_avg) > vb_high:
+            score -= 10
+            extra_potential_yr += 300
+            cards.append({
+                "id": "vb_dt",
+                "level": "warn",
+                "saving_kr_yr": 300,
+                "title_sv": f"Högt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
+                "title_en": f"High heating medium ΔT ({float(vb_dt_avg):.1f} K)",
+                "body_sv": f"Målintervall är {vb_low:.0f}–{vb_high:.0f} K. Kontrollera smutsfilter på värmesidan, öppna radiatorventiler eller öka GP1-flödet något för högre COP.",
+                "body_en": f"Target range is {vb_low:.0f}–{vb_high:.0f} K. Check heating strainer, open valves, or increase GP1 speed slightly.",
+            })
+        else:
+            cards.append({
+                "id": "vb_dt",
+                "level": "ok",
+                "saving_kr_yr": 0,
+                "title_sv": f"Optimalt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
+                "title_en": f"Optimal heating medium ΔT ({float(vb_dt_avg):.1f} K)",
+                "body_sv": f"Ligger perfekt inom {vb_low:.0f}–{vb_high:.0f} K för hög verkningsgrad (COP).",
+                "body_en": f"Right inside the ideal {vb_low:.0f}–{vb_high:.0f} K band for peak COP.",
+            })
+
+    # Rule 3: Ground-source Brine ΔT (BT10 - BT11)
+    if ptype == "ground" and kb_dt_avg is not None:
+        if float(kb_dt_avg) < 2.0:
+            score -= 6
+            extra_potential_yr += 180
+            cards.append({
+                "id": "kb_dt",
+                "level": "tip",
+                "saving_kr_yr": 180,
+                "title_sv": f"Lågt köldbärar-ΔT ({float(kb_dt_avg):.1f} K)",
+                "title_en": f"Low brine ΔT ({float(kb_dt_avg):.1f} K)",
+                "body_sv": "Optimalt KB ΔT under drift är 2,5–4,0 K. GP2 går onödigt fort — att sänka GP2 något sparar pumpel.",
+                "body_en": "Optimal brine ΔT is 2.5–4.0 K. Reducing GP2 speed slightly saves pump electricity.",
+            })
+        elif float(kb_dt_avg) > 4.8:
+            score -= 10
+            extra_potential_yr += 350
+            cards.append({
+                "id": "kb_dt",
+                "level": "warn",
+                "saving_kr_yr": 350,
+                "title_sv": f"Högt köldbärar-ΔT ({float(kb_dt_avg):.1f} K)",
+                "title_en": f"High brine ΔT ({float(kb_dt_avg):.1f} K)",
+                "body_sv": "Optimalt KB ΔT är 2,5–4,0 K. Rengör smutsfilter på köldbärarsidan eller öka GP2 för bättre COP.",
+                "body_en": "Optimal brine ΔT is 2.5–4.0 K. Clean the brine strainer or increase GP2 speed for better COP.",
+            })
+
+    # Rule 4: Nibe Manual Curve Match (Energy Class + Emitter Sizing)
+    if cur_curve > rec_curve_max + 1:
+        score -= 8
+        save_c = round(cost_year_sek * 0.04, 0)
+        extra_potential_yr += save_c
+        cards.append({
+            "id": "curve_manual",
+            "level": "tip",
+            "saving_kr_yr": save_c,
+            "title_sv": f"Värmekurva {cur_curve:.0f} ligger över Nibes riktvärde ({rec_curve_min}–{rec_curve_max})",
+            "title_en": f"Heat curve {cur_curve:.0f} above Nibe guide ({rec_curve_min}–{rec_curve_max})",
+            "body_sv": f"För Energiklass {energy_class} och ditt värmesystem rekommenderas vanligtvis kurva {rec_curve_min}–{rec_curve_max}. En lägre kurva med öppna termostater ger högre COP.",
+            "body_en": f"For Energy Class {energy_class} and your emitters, curve {rec_curve_min}–{rec_curve_max} is typical. A flatter curve with open valves improves COP.",
+        })
+    elif cur_curve < rec_curve_min - 1:
+        cards.append({
+            "id": "curve_manual",
+            "level": "tip",
+            "saving_kr_yr": 0,
+            "title_sv": f"Värmekurva {cur_curve:.0f} är lägre än typiskt riktvärde ({rec_curve_min}–{rec_curve_max})",
+            "title_en": f"Heat curve {cur_curve:.0f} below typical guide ({rec_curve_min}–{rec_curve_max})",
+            "body_sv": "Håller huset värmen vid minusgrader har du en superfin, energieffektiv kurva! Annars höj lutningen +1 steg.",
+            "body_en": "If the house stays warm in frost, great! Otherwise raise curve slope by +1.",
+        })
+    else:
+        cards.append({
+            "id": "curve_manual",
+            "level": "ok",
+            "saving_kr_yr": 0,
+            "title_sv": f"Värmekurva {cur_curve:.0f} matchar Nibes manual ({rec_curve_min}–{rec_curve_max})",
+            "title_en": f"Heat curve {cur_curve:.0f} matches Nibe guide ({rec_curve_min}–{rec_curve_max})",
+            "body_sv": f"Stämmer bra med Energiklass {energy_class} och din radiatortyp/golvvärme.",
+            "body_en": f"Aligns well with Energy Class {energy_class} and your emitter sizing.",
+        })
+
+    # Rule 5: Thermal Mass vs Electricity Price Horizon Tuning
+    if pr_cfg.get("enabled", False):
+        cur_win = int(pr_cfg.get("window_hours", 14))
+        if cur_win < rec_win_min - 1 or cur_win > rec_win_max + 2:
+            cards.append({
+                "id": "thermal_mass_horizon",
+                "level": "tip",
+                "saving_kr_yr": 150,
+                "title_sv": f"Anpassa elprishorisonten efter husets stomme ({mass_sv})",
+                "title_en": f"Tune price horizon to your {mass_en}",
+                "body_sv": f"Med {mass_sv.lower()} passar elprishorisont {rec_win_min}–{rec_win_max} h och max sänkning {rec_cut_k:.1f} K bäst (du kör {cur_win} h idag).",
+                "body_en": f"With {mass_en.lower()}, a {rec_win_min}–{rec_win_max}h price window and {rec_cut_k:.1f} K max cut work best (currently {cur_win}h).",
+            })
+            extra_potential_yr += 150
+
+    # Rule 6: Multi-floor Room Balance (Main S1 + Extra Floor/Room 1 & 2)
+    room_readings: List[Tuple[str, float]] = []
+    if telemetry.get("indoor_temp_s1") is not None:
+        room_readings.append(("Huvudgivare S1", float(telemetry["indoor_temp_s1"])))
+    if telemetry.get("extra_room_1") is not None:
+        room_readings.append((str(hp.get("extra_room_1_label") or "Övervåning"), float(telemetry["extra_room_1"])))
+    if telemetry.get("extra_room_2") is not None:
+        room_readings.append((str(hp.get("extra_room_2_label") or "Källare / Sovrum"), float(telemetry["extra_room_2"])))
+
+    if len(room_readings) >= 2:
+        warmest = max(room_readings, key=lambda x: x[1])
+        coldest = min(room_readings, key=lambda x: x[1])
+        diff_r = round(warmest[1] - coldest[1], 1)
+        if diff_r >= 2.0:
+            score -= 7
+            save_bal = round(cost_year_sek * 0.03, 0)
+            extra_potential_yr += save_bal
+            cards.append({
+                "id": "room_balance",
+                "level": "tip",
+                "saving_kr_yr": save_bal,
+                "title_sv": f"Obalans mellan våningar ({diff_r:.1f} °C skillnad)",
+                "title_en": f"Floor temperature imbalance ({diff_r:.1f} °C spread)",
+                "body_sv": f"{warmest[0]} ({warmest[1]:.1f} °C) är {diff_r:.1f} °C varmare än {coldest[0]} ({coldest[1]:.1f} °C). Stryp returen något i varmaste rummet istället för att höja värmekurvan.",
+                "body_en": f"{warmest[0]} ({warmest[1]:.1f}°C) is {diff_r:.1f}°C warmer than {coldest[0]} ({coldest[1]:.1f}°C). Slightly throttle flow in the warmest room instead of raising the heat curve.",
+            })
+
+    # Rule 7: Smart Modules Potential & Aux Heater
+    if not pr_cfg.get("enabled", False):
+        pot_pr = round(cost_year_sek * 0.09, 0)
+        extra_potential_yr += pot_pr
+        cards.append({
+            "id": "enable_price",
+            "level": "tip",
+            "saving_kr_yr": pot_pr,
+            "title_sv": "Elprisstyrning är avstängd",
+            "title_en": "Electricity price optimization is OFF",
+            "body_sv": f"Att flytta värmen till dygnets billigaste timmar sparar typiskt 7–12 % (~{pot_pr:.0f} kr/år).",
+            "body_en": f"Shifting heating to the cheapest hours typically saves 7–12% (~{pot_pr:.0f} SEK/yr).",
+        })
+
+    if not hw_cfg.get("enabled", False):
+        pot_hw = round(cost_year_sek * 0.05, 0)
+        extra_potential_yr += pot_hw
+        cards.append({
+            "id": "enable_vvai",
+            "level": "tip",
+            "saving_kr_yr": pot_hw,
+            "title_sv": "VV-AI (smart varmvatten) är avstängd",
+            "title_en": "VV-AI smart hot water is OFF",
+            "body_sv": f"VV-AI lär sig hushållets duschvanor och laddar beredaren under billiga timmar (~{pot_hw:.0f} kr/år).",
+            "body_en": f"VV-AI learns your shower schedule and heats during cheap hours (~{pot_hw:.0f} SEK/yr).",
+        })
+
+    if aux_kwh_24h > 1.0 and avg_out > -6.0:
+        score -= 12
+        pot_aux = round(aux_kwh_24h * 60.0 * eff_price, 0)
+        extra_potential_yr += pot_aux
+        cards.append({
+            "id": "aux_heater",
+            "level": "warn",
+            "saving_kr_yr": pot_aux,
+            "title_sv": f"Elpatronen har gått ({aux_kwh_24h:.1f} kWh senaste 24 h)",
+            "title_en": f"Auxiliary heater ran ({aux_kwh_24h:.1f} kWh in 24h)",
+            "body_sv": "Elpatronen användes trots relativt milt väder. Slå på Smart Elpatronvakt under Värmekurva & Läge och sänk Stopp tillsats (47376).",
+            "body_en": "Backup electric heater ran despite mild weather. Enable Smart Auxiliary Heater Guard and lower Stop Additive (47376).",
+        })
+
+    score = max(35, min(100, score))
+
+    return {
+        "health_score": score,
+        "recommended_curve_min": rec_curve_min,
+        "recommended_curve_max": rec_curve_max,
+        "recommended_gp1_standby_min": rec_gp1_min,
+        "recommended_gp1_standby_max": rec_gp1_max,
+        "energy_class": energy_class,
+        "ref_kwh_m2_min": ref_kwh_m2_min,
+        "ref_kwh_m2_max": ref_kwh_m2_max,
+        "energy": {
+            "kwh_24h": kwh_24h,
+            "cost_24h_sek": cost_24h_sek,
+            "kwh_month_est": kwh_month_est,
+            "cost_month_sek": cost_month_sek,
+            "kwh_year_est": kwh_year_est,
+            "cost_year_sek": cost_year_sek,
+            "kwh_per_m2_yr": kwh_per_m2_yr,
+            "avg_day_price": round(mean_all_p, 2),
+            "avg_run_price": round(mean_run_p, 2),
+            "saved_pct": round(saved_pct, 1),
+            "saved_sek_month": saved_sek_month,
+            "saved_sek_year": saved_sek_year,
+            "extra_potential_kr_yr": round(extra_potential_yr, 0),
+        },
+        "temp_scale": {
+            "current_target_c": target_indoor,
+            "pct_per_degree": pct_per_deg,
+            "base_month_kwh": kwh_month_est,
+            "base_month_sek": cost_month_sek,
+            "base_year_sek": cost_year_sek,
+            "rows": temp_scale,
+        },
+        "room_readings": [{"name": n, "temp_c": round(v, 1)} for n, v in room_readings],
+        "cards": cards,
+    }

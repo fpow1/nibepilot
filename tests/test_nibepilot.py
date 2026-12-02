@@ -822,6 +822,56 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertTrue(res_pk["hotwater"]["block_hw"])
         self.assertEqual(res_pk["hotwater"]["demand_mode"], "blocked")
 
+    def test_advisor_house_profile_savings_and_temp_scale(self) -> None:
+        from backend.engine.advisor import evaluate_advisor
+
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["house_profile"] = {
+            "energy_class": "B",
+            "thermal_mass": "heavy",
+            "floors": "2",
+            "emitter_sizing": "older_rad",
+            "heated_area_m2": 160,
+            "compressor_kw": 1.8,
+            "extra_room_1_label": "Övervåning",
+            "extra_room_2_label": "Källare",
+        }
+        cfg["pump_settings"]["heat_curve_s1"] = 8.0
+        tel = {
+            "heat_curve_s1": 8.0,
+            "outdoor_temp": 2.0,
+            "indoor_temp_s1": 21.5,
+            "extra_room_1": 19.2,  # 2.3 C spread -> triggers room_balance tip
+            "supply_pump_speed": 40.0,  # 40% in standby on 2-floor house -> triggers gp1_standby tip
+            "compressor_running": False,
+        }
+        hist = [
+            {"price": 0.90, "compressor_freq": 50.0, "priority_mode": "heating", "outdoor_temp": 2.0},
+            {"price": 1.00, "compressor_freq": 50.0, "priority_mode": "heating", "outdoor_temp": 2.0},
+            {"price": 1.10, "compressor_freq": 50.0, "priority_mode": "heating", "outdoor_temp": 2.0},
+            {"price": 2.10, "compressor_freq": 0.0, "priority_mode": "off", "outdoor_temp": 2.0},
+            {"price": 2.20, "compressor_freq": 0.0, "priority_mode": "off", "outdoor_temp": 2.0},
+            {"price": 2.30, "compressor_freq": 0.0, "priority_mode": "off", "outdoor_temp": 2.0},
+        ]
+        stats = {
+            "total_hours": 24.0,
+            "heating_hours": 9.0,
+            "hotwater_hours": 1.0,
+            "compressor_starts": 14,
+            "avg_vb_delta_t": 6.5,
+            "avg_kb_delta_t": 3.2,
+            "aux_heater_kwh": 0.0,
+        }
+        adv = evaluate_advisor(cfg, tel, {"price": {"avg_price": 1.60}}, hist, stats)
+        self.assertEqual(adv["recommended_curve_min"], 7)
+        self.assertEqual(adv["recommended_curve_max"], 8)
+        self.assertGreater(adv["energy"]["saved_pct"], 25.0)
+        self.assertEqual(len(adv["temp_scale"]["rows"]), 5)
+        card_ids = {c["id"] for c in adv["cards"]}
+        self.assertIn("gp1_standby", card_ids)
+        self.assertIn("room_balance", card_ids)
+        self.assertIn("curve_manual", card_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

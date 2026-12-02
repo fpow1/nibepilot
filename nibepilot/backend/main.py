@@ -23,6 +23,7 @@ if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
 from backend.config_store import ConfigStore
+from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine
 from backend.ha_client import HomeAssistantClient
 from backend.history_store import HistoryStore
@@ -197,6 +198,12 @@ class NibePilotApp:
             await self.ha.publish_status_sensors(cfg, evaluation)
             return evaluation
 
+    def _compute_advisor(self) -> Dict[str, Any]:
+        cfg = self.config_store.get()
+        hist_7d = self.history_store.get_history(hours=168)
+        stats_24 = self.history_store.get_runtime_stats_24h()
+        return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24)
+
     async def get_bootstrap(self) -> Dict[str, Any]:
         if not self.latest_evaluation:
             await self.initialize()
@@ -205,6 +212,7 @@ class NibePilotApp:
             "ha_info": self.ha_info,
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
+            "advisor": self._compute_advisor(),
             "stats_24h": self.history_store.get_runtime_stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
         }
@@ -217,6 +225,7 @@ class NibePilotApp:
             "config": self.config_store.get(),
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
+            "advisor": self._compute_advisor(),
             "stats_24h": self.history_store.get_runtime_stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
             "history": self.history_store.get_history(hours=history_hours),
@@ -392,6 +401,7 @@ async def route_request(
             "config": app.config_store.get(),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
+            "advisor": app._compute_advisor(),
             "stats_24h": app.history_store.get_runtime_stats_24h(),
             "logs": app.history_store.get_logs(limit=35),
         })
@@ -496,6 +506,7 @@ async def route_request(
             "config": app.config_store.get(),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
+            "advisor": app._compute_advisor(),
             "stats_24h": app.history_store.get_runtime_stats_24h(),
             "logs": app.history_store.get_logs(limit=35),
         })

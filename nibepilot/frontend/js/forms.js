@@ -163,6 +163,8 @@
       ["home", "indoor_temp_s2", "Inomhusgivare S2 (sensor.*)", systemsCount >= 2],
       ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.*)", systemsCount >= 3],
       ["home", "indoor_temp_s4", "Inomhusgivare S4 (sensor.*)", systemsCount >= 4],
+      ["home", "extra_room_1", "Extra rumsgivare / Övervåning (sensor.*)", true],
+      ["home", "extra_room_2", "Extra rumsgivare / Källare (sensor.*)", true],
       ["home", "price_sensor", "Elprissensor (Nord Pool / Tibber)", true],
       ["home", "house_power_sensor", "Effektmätare hus (Tibber Pulse / P1 / W eller kW)", true],
       ["home", "weather_entity", "Väderentitet (weather.*)", true],
@@ -591,6 +593,44 @@
     // ----------------------------------------------------------------
     // 7. SYSTEM PROFILE + OPTIONAL VIRTUAL RMU-40
     // ----------------------------------------------------------------
+    const hp = c.house_profile || {};
+    const hpEl = document.getElementById("formHouseProfile");
+    if (hpEl) {
+      hpEl.innerHTML =
+        `<div class="form-grid">` +
+        selectField("house_profile.energy_class", "lbl_hp_energy_class", hp.energy_class || "B", [
+          ["A", "Energiklass A (< 45 kWh/m²/år)"],
+          ["B", "Energiklass B (40–70 kWh/m²/år)"],
+          ["C", "Energiklass C (65–95 kWh/m²/år)"],
+          ["D", "Energiklass D (90–125 kWh/m²/år)"],
+          ["E", "Energiklass E (120–155 kWh/m²/år)"],
+          ["F", "Energiklass F (150–190 kWh/m²/år)"],
+          ["G", "Energiklass G (> 185 kWh/m²/år)"],
+          ["unknown", "Vet ej / Uppskatta"],
+        ]) +
+        selectField("house_profile.thermal_mass", "lbl_hp_thermal_mass", hp.thermal_mass || "normal", [
+          ["heavy", "Tung stomme (tegel / betong / timmer)"],
+          ["normal", "Normal stomme (standard trähus)"],
+          ["light", "Lätt stomme (snabb temperaturrespons)"],
+        ]) +
+        selectField("house_profile.floors", "lbl_hp_floors", String(hp.floors || "2"), [
+          ["1", "1-plan"],
+          ["1.5", "1,5-plan"],
+          ["2", "2-plan"],
+          ["3", "2-plan + källare (3 nivåer)"],
+        ]) +
+        selectField("house_profile.emitter_sizing", "lbl_hp_emitter_sizing", hp.emitter_sizing || "modern_rad", [
+          ["floor", "Golvvärme (lågtemperatur)"],
+          ["combo", "Kombination (golv + radiatorer)"],
+          ["modern_rad", "Moderna / större radiatorer"],
+          ["older_rad", "Äldre / mindre radiatorer"],
+        ]) +
+        `</div><div class="slider-stack" style="margin-top: 12px;">` +
+        sliderField("house_profile.heated_area_m2", "lbl_hp_area", hp.heated_area_m2 ?? 150, 40, 400, 10, " m²") +
+        sliderField("house_profile.compressor_kw", "lbl_hp_cpr_kw", hp.compressor_kw ?? 1.8, 0.8, 6.0, 0.1, " kW") +
+        `</div>`;
+    }
+
     document.getElementById("formProfile").innerHTML =
       (ptype === "ground" ? toggleField("pump_profile.has_flm", "lbl_has_flm", prof.has_flm) : "") +
       `<div class="form-grid">` +

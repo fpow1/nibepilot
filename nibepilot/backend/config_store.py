@@ -93,6 +93,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "indoor_temp_s2": "",
         "indoor_temp_s3": "",
         "indoor_temp_s4": "",
+        "extra_room_1": "",
+        "extra_room_2": "",
         "price_sensor": "",
         "house_power_sensor": "",
         "weather_entity": "",
@@ -110,6 +112,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "away_mode_enabled": False,
         "away_curve_drop_k": 2.0,
         "away_hw_mode": "economy",  # "economy", "blocked", "unchanged"
+    },
+    "house_profile": {
+        "energy_class": "B",  # "A", "B", "C", "D", "E", "F", "G", "unknown"
+        "thermal_mass": "normal",  # "heavy" (tegel/betong/timmer), "normal", "light"
+        "floors": "2",  # "1", "1.5", "2", "3" (2-plan + källare)
+        "emitter_sizing": "modern_rad",  # "floor", "combo", "modern_rad", "older_rad"
+        "heated_area_m2": 150,
+        "compressor_kw": 1.8,  # Typical electrical power of compressor (e.g. 1.8 kW for F1245-6)
+        "extra_room_1_label": "Övervåning",
+        "extra_room_2_label": "Källare / Sovrum",
     },
     "rmu40": {
         "enabled": False,

@@ -432,6 +432,8 @@ class HomeAssistantClient:
             "indoor_temp_s2",
             "indoor_temp_s3",
             "indoor_temp_s4",
+            "extra_room_1",
+            "extra_room_2",
             "co2_sensor",
             "humidity_sensor",
         ]
@@ -1043,6 +1045,8 @@ class HomeAssistantClient:
             "indoor_temp_s2": round(20.6 + 0.25 * slow_wave, 1),
             "indoor_temp_s3": round(20.1 + 0.20 * slow_wave, 1),
             "indoor_temp_s4": round(19.8 + 0.20 * slow_wave, 1),
+            "extra_room_1": round(20.4 + 0.25 * slow_wave, 1),
+            "extra_room_2": round(19.6 + 0.15 * slow_wave, 1),
             "co2_ppm": round(690 + 180 * abs(wave), 0),
             "humidity_rh": round(46 + 10 * abs(slow_wave), 0),
             "away_mode": away_active,

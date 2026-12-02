@@ -63,6 +63,10 @@
           <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span class="nav-label" data-i18n="tab_entities">System & Entiteter</span>
         </button>
+        <button class="nav-tab" data-tab="advisor">
+          <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
+          <span class="nav-label" data-i18n="tab_advisor">Rådgivare & Besparing</span>
+        </button>
         <button class="nav-tab" data-tab="diagnostics">
           <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span class="nav-label" data-i18n="tab_diagnostics">Diagnostik & Logg</span>
@@ -564,6 +568,63 @@
           </thead>
           <tbody id="decisionLogBody"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- TAB 10: NIBE ADVISOR, SAVINGS & COST-PER-DEGREE SCALE               -->
+    <!-- ================================================================== -->
+    <section class="tab-pane" id="pane-advisor">
+      <div class="module-hero">
+        <div class="module-hero-text">
+          <h2 class="module-hero-title" data-i18n="adv_hero_title">Rådgivare, Besparing & Temperaturkostnad</h2>
+          <p class="module-hero-sub" data-i18n="adv_hero_sub">Personliga Nibe-optimeringstips utifrån ditt hus, uppskattad besparing samt interaktiv skala för vad varje grad inne kostar.</p>
+        </div>
+      </div>
+
+      <!-- Row 1: 4 Summary KPIs -->
+      <div class="advisor-kpi-grid" id="advisorKpiGrid"></div>
+
+      <!-- Row 2: Actionable Nibe Expert Advice Cards -->
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_advisor_cards">Optimeringsråd för din Nibe</h2>
+            <div class="card-subtitle" id="advisorCurveGuideSub"></div>
+          </div>
+          <span class="chip" id="advisorHealthChip">-- / 100</span>
+        </div>
+        <div class="advisor-cards-list" id="advisorCardsList"></div>
+      </div>
+
+      <!-- Row 3: Interactive "Vad kostar 1 grad?" Temperature Cost Scale -->
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_temp_scale">Vad kostar 1 grad? (Temperatur & Kostnad)</h2>
+            <div class="card-subtitle" id="tempScaleSubtitle"></div>
+          </div>
+        </div>
+        <div class="temp-slider-box">
+          <div class="slider-header">
+            <label data-i18n="lbl_test_indoor_temp">Testa önskad innetemperatur</label>
+            <span class="slider-val-badge" id="tempSimValBadge">21.0 °C</span>
+          </div>
+          <input type="range" class="apple-range" id="advisorTempSlider" min="18.0" max="24.0" step="0.5" value="21.0" />
+          <div class="temp-sim-readout" id="tempSimReadout"></div>
+        </div>
+        <div id="tempScaleTableWrap"></div>
+      </div>
+
+      <!-- Row 4: House Profile Settings (Independent Energy Class, Thermal Mass, Floors, Emitters) -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_house_profile">Din Husprofil (för exakta Nibe-råd)</h2>
+            <div class="card-subtitle" data-i18n="sec_house_profile_sub">Ange energiklass, stomme, antal plan och yta oberoende av husets byggår.</div>
+          </div>
+        </div>
+        <div id="formHouseProfile"></div>
       </div>
     </section>
 

@@ -72,6 +72,7 @@
     state.haInfo = boot.ha_info || {};
     state.telemetry = boot.telemetry || {};
     state.evaluation = boot.evaluation || {};
+    state.advisor = boot.advisor || null;
     state.stats24h = boot.stats_24h || {};
     state.logs = boot.logs || [];
 
@@ -96,6 +97,7 @@
       }
       state.telemetry = snap.telemetry || state.telemetry;
       state.evaluation = snap.evaluation || state.evaluation;
+      if (snap.advisor) state.advisor = snap.advisor;
       state.stats24h = snap.stats_24h || state.stats24h;
       state.logs = snap.logs || state.logs;
       state.history = snap.history || state.history;
@@ -514,6 +516,7 @@
     markDirty(false);
     state.telemetry = res.telemetry;
     state.evaluation = res.evaluation;
+    if (res.advisor) state.advisor = res.advisor;
     state.stats24h = res.stats_24h || state.stats24h;
     state.logs = res.logs || state.logs;
     NP.renderFormsFromConfig();
@@ -1368,8 +1371,149 @@
     renderQuickModesUI();
     renderOverviewModuleStripAndDots();
     renderDirectPumpControls();
+  function renderAdvisorTab() {
+    const { state, fmt, escapeHtml } = NP;
+    const adv = state.advisor;
+    const kpiEl = document.getElementById("advisorKpiGrid");
+    if (!adv || !kpiEl) return;
+    const isEn = state.lang === "en";
+    const en = adv.energy || {};
+    const ts = adv.temp_scale || {};
+
+    // 1. 4 Summary KPIs
+    const scoreColor = adv.health_score >= 85 ? "var(--green)" : adv.health_score >= 65 ? "var(--amber)" : "var(--red)";
+    const ecLabel = adv.energy_class && adv.energy_class !== "unknown"
+      ? `${isEn ? "Class" : "Klass"} ${adv.energy_class} (${adv.ref_kwh_m2_min}–${adv.ref_kwh_m2_max} kWh/m²)`
+      : `${adv.ref_kwh_m2_min}–${adv.ref_kwh_m2_max} kWh/m²`;
+
+    kpiEl.innerHTML = [
+      {
+        label: isEn ? "System Health" : "Anläggningshälsa",
+        val: `<span style="color:${scoreColor}">${adv.health_score} / 100</span>`,
+        sub: isEn
+          ? `Curve guide ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 idle ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`
+          : `Riktkurva ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 vila ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`,
+      },
+      {
+        label: isEn ? "Estimated Monthly Cost" : "Beräknad driftkostnad",
+        val: `${fmt(en.cost_month_sek, 0)} kr/mån`,
+        sub: `${fmt(en.kwh_per_m2_yr, 0)} kWh/m²/år • ${ecLabel}`,
+      },
+      {
+        label: isEn ? "Saved by NibePilot" : "Redan sparat med NibePilot",
+        val: `<span style="color:var(--green)">${en.saved_pct > 0 ? `−${fmt(en.saved_pct, 0)}%` : "0%"}</span>`,
+        sub:
+          en.saved_sek_month > 0
+            ? `~${fmt(en.saved_sek_month, 0)} kr/mån (${fmt(en.avg_run_price, 2)} vs ${fmt(en.avg_day_price, 2)} kr/kWh)`
+            : isEn
+            ? "Collecting price-shift history..."
+            : "Samlar in pris- & drifthistorik...",
+      },
+      {
+        label: isEn ? "Further Saving Potential" : "Ytterligare sparpotential",
+        val: en.extra_potential_kr_yr > 0 ? `~${fmt(en.extra_potential_kr_yr, 0)} kr/år` : (isEn ? "Optimized!" : "Optimerad!"),
+        sub: isEn ? "Based on active advice below" : "Utifrån aktiva rådkort nedan",
+      },
+    ]
+      .map(
+        (k) => `<div class="kpi-box"><div class="kpi-label">${escapeHtml(k.label)}</div><div class="kpi-value">${k.val}</div><div class="kpi-sub">${escapeHtml(k.sub)}</div></div>`
+      )
+      .join("");
+
+    // 2. Advisor Cards
+    const chip = document.getElementById("advisorHealthChip");
+    if (chip) chip.textContent = `${adv.health_score} / 100`;
+    const sub = document.getElementById("advisorCurveGuideSub");
+    if (sub) {
+      sub.textContent = isEn
+        ? `Nibe guide: curve ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 standby ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`
+        : `Nibe riktvärde: kurva ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 viloläge ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`;
+    }
+    const listEl = document.getElementById("advisorCardsList");
+    if (listEl) {
+      listEl.innerHTML = (adv.cards || [])
+        .map((c) => {
+          const cls = c.level === "ok" ? "is-ok" : c.level === "warn" ? "is-warn" : "";
+          const icon = c.level === "ok" ? "✅" : c.level === "warn" ? "⚠️" : "💡";
+          const title = isEn ? c.title_en : c.title_sv;
+          const body = isEn ? c.body_en : c.body_sv;
+          const pill = c.saving_kr_yr > 0 ? `<span class="advisor-saving-pill">~${fmt(c.saving_kr_yr, 0)} kr/år</span>` : "";
+          return `<div class="advisor-card ${cls}"><div><div class="advisor-card-title">${icon} ${escapeHtml(title)}</div><div class="advisor-card-body">${escapeHtml(body)}</div></div>${pill}</div>`;
+        })
+        .join("");
+    }
+
+    // 3. Interactive Temperature Cost Scale
+    const scaleSub = document.getElementById("tempScaleSubtitle");
+    if (scaleSub) {
+      scaleSub.textContent = isEn
+        ? `Every +1 °C indoor changes heating cost by ~${fmt(ts.pct_per_degree, 1)}% (baseline ${fmt(ts.current_target_c, 1)} °C = ${fmt(ts.base_month_sek, 0)} SEK/mo)`
+        : `Varje 1 °C ändring inne motsvarar ca ${fmt(ts.pct_per_degree, 1)} % i uppvärmningskostnad (baslinje ${fmt(ts.current_target_c, 1)} °C = ${fmt(ts.base_month_sek, 0)} kr/mån)`;
+    }
+
+    const slider = document.getElementById("advisorTempSlider");
+    const updateTempSim = () => {
+      if (!slider) return;
+      const val = Number(slider.value);
+      const badge = document.getElementById("tempSimValBadge");
+      const out = document.getElementById("tempSimReadout");
+      const pctBar = Math.max(0, Math.min(100, ((val - 18) / 6) * 100));
+      slider.style.setProperty("--pct", `${pctBar.toFixed(1)}%`);
+      if (badge) badge.textContent = `${val.toFixed(1)} °C`;
+      const diffC = val - Number(ts.current_target_c || 21);
+      const dPct = diffC * Number(ts.pct_per_degree || 5);
+      const mKwh = Math.round(Number(ts.base_month_kwh || 0) * (1 + dPct / 100));
+      const mSek = Math.round(Number(ts.base_month_sek || 0) * (1 + dPct / 100));
+      const dMonth = mSek - Math.round(Number(ts.base_month_sek || 0));
+      const dYear = Math.round(Number(ts.base_year_sek || 0) * (dPct / 100));
+      const sign = dMonth > 0 ? "+" : "";
+      const col = dMonth < 0 ? "var(--green)" : dMonth > 0 ? "var(--amber)" : "var(--text-main)";
+      if (out) {
+        out.innerHTML = isEn
+          ? `At <strong>${val.toFixed(1)} °C</strong>: ~${mKwh} kWh/mo (${mSek} SEK/mo) → <span style="color:${col}">${sign}${dMonth} SEK/mo (${sign}${dYear} SEK/yr)</span>`
+          : `Vid <strong>${val.toFixed(1)} °C</strong>: ca ${mKwh} kWh/mån (${mSek} kr/mån) → <span style="color:${col}">${sign}${dMonth} kr/mån (${sign}${dYear} kr/år)</span>`;
+      }
+    };
+    if (slider) {
+      if (!slider.dataset.bound) {
+        slider.value = String(Number(ts.current_target_c || 21).toFixed(1));
+        slider.addEventListener("input", updateTempSim);
+        slider.dataset.bound = "1";
+      }
+      updateTempSim();
+    }
+
+    const tblWrap = document.getElementById("tempScaleTableWrap");
+    if (tblWrap) {
+      const rowsHtml = (ts.rows || [])
+        .map((r) => {
+          const sign = r.diff_month_sek > 0 ? "+" : "";
+          const col = r.diff_month_sek < 0 ? "var(--green)" : r.diff_month_sek > 0 ? "var(--amber)" : "var(--text-muted)";
+          return `<tr class="${r.is_current ? "is-current-row" : ""}">
+            <td>${r.temp_c.toFixed(1)} °C ${r.is_current ? (isEn ? "(Current)" : "(Ditt mål)") : ""}</td>
+            <td>${r.delta_pct > 0 ? "+" : ""}${r.delta_pct.toFixed(1)}%</td>
+            <td>${fmt(r.month_kwh, 0)} kWh</td>
+            <td>${fmt(r.month_sek, 0)} kr</td>
+            <td style="color:${col};font-weight:700;">${r.is_current ? "—" : `${sign}${fmt(r.diff_month_sek, 0)} kr/mån (${sign}${fmt(r.diff_year_sek, 0)} kr/år)`}</td>
+          </tr>`;
+        })
+        .join("");
+      tblWrap.innerHTML = `<table class="temp-scale-table">
+        <thead><tr>
+          <th>${isEn ? "Indoor Temp" : "Innetemp"}</th>
+          <th>${isEn ? "Change" : "Förändring"}</th>
+          <th>${isEn ? "Est. kWh/mo" : "Ca kWh/mån"}</th>
+          <th>${isEn ? "Est. Cost/mo" : "Ca kostnad/mån"}</th>
+          <th>${isEn ? "Difference vs Current" : "Skillnad mot idag"}</th>
+        </tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>`;
+    }
+  }
+
     renderModuleBadgesAndHwView();
     renderDiagnostics();
+    renderAdvisorTab();
     redrawVisibleCharts();
   };
 

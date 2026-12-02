@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.2.0 (2026-12-02)
+- **Ny flik: `✨ Rådgivare & Besparing` (lättviktig Nibe-optimeringsmotor, 0 externa beroenden):**
+  - **Oberoende Husprofil:** Ange **Energiklass (`A–G`)**, **Stomme / Värmetröghet** (*Tung / Normal / Lätt*), **Antal våningar (`1–3 plan`)**, **Radiatortyp / Golvvärme**, **Uppvärmd yta (`m²`)** och **Kompressoreffekt (`kW`)** – helt frikopplat från husets byggår (t.ex. renoverat 1956-hus i Energiklass B!).
+  - **Anläggningshälsa (`0–100`) & 7 komprimerade Nibe-råd:** Analyserar kompressorstarter/dygn, GP1 viloläge anpassat efter antal plan (meny 5.1.11), VB ΔT, KB ΔT/GP2, värmekurva mot Nibes manual, stomme vs elprishorisont, våningsbalans (med 2 valfria extra rumsgivare) och elpatron.
+  - **Förbrukning, Redan Sparat & Sparpotential:** Visar beräknad `kWh/m²/år` mot din energiklass, hur många % och `kr/mån` NibePilot redan sparat via elprisstyrning samt uppskattad sparpotential i `kr/år`.
+  - **Interaktiv "Vad kostar 1 grad?"-skala (`18,0–24,0 °C`):** Tabell + live-slider som visar exakt effekt i `%`, `kWh/mån`, `kr/mån` och `kr/år` för ditt eget hus.
+
 ## 1.1.0 (2026-12-02)
 - **Direkt Tibber API-stöd (valfri token under *Elpris*):** Hämtar dagens och morgondagens exakta totalpriser direkt från Tibber GraphQL API (`https://api.tibber.com/v1-beta/gql`) utan krav på separat HA-sensor.
 - **Elnätstariff (Höglast / Låglast):** Lägg in elnätsbolagets extra höglastavgift (`kr/kWh`, t.ex. vardagar `06–22`) så både värmeoptimering och VV-AI räknar på riktiga totalpriset inkl. elnät.
