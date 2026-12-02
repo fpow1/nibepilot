@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.0.8 (2026-12-02)
+- **Fysikaliskt exakt flödesvisning i schemat:**
+  - **Aktiv värme / varmvatten:** Röd/orange flödeslinje ut och blå retur.
+  - **Viloläge med cirkulation (t.ex. `GP1 = 40 %`, kompressor AV):** Blå animerad cirkulationslinje genom den aktiva slingan och blå GP1-ikon så man ser att vattnet cirkulerar utan värmeproduktion.
+  - **Helt stilla (`GP1 = 0 %` / `GP2 = 0 %`):** Inga animerade linjer alls – helt nedtonade rör.
+
 ## 1.0.7 (2026-12-02)
 - **Failsafe vid Paus / Simulering / Omstart (`SIGTERM`):** Återställer automatiskt pannan till din grundkurva (`Heat Offset`), normalt varmvatten (`47041` → `Normal`), oblockerad VV-period (`47134` → `20 min`) och värme PÅ (`47371` → `ON`) när du lämnar *Skarp drift* eller när tillägget/HA stängs ner kontrollerat.
 - **Watchdog för frysta givare (`last_updated`):** Upptäcker givare som slutat uppdatera (> 2,5 h, t.ex. tomt Zigbee-batteri), nollställer inomhuskompenseringen säkert till `0.0` och varnar i *Diagnostik & Logg*.

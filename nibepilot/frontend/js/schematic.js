@@ -207,8 +207,31 @@
         ? `<text x="618" y="294" fill="#93a4bf" font-size="12.5">S2: <tspan fill="#f8fafc" font-weight="700">${escapeHtml(fmt(tel.supply_temp_s2, 1, " °C"))}</tspan></text>`
         : "";
 
-    const gp2Spin = isRunning && (gp2Speed === null || gp2Speed === undefined || Number(gp2Speed) > 2);
-    const gp1Spin = isRunning || (gp1Speed !== null && gp1Speed !== undefined && Number(gp1Speed) > 2);
+    const gp2Spin =
+      gp2Speed !== null && gp2Speed !== undefined ? Number(gp2Speed) > 2 : isRunning;
+    const gp1Spin =
+      gp1Speed !== null && gp1Speed !== undefined ? Number(gp1Speed) > 2 : isRunning;
+
+    // Hydraulic flow states:
+    // 1. Active heating (compressor ON + heating): RED/ORANGE supply, BLUE return
+    // 2. Active hot water (compressor ON + HW): AMBER supply, BLUE HW return
+    // 3. Standby circulation (compressor OFF + GP1 running, e.g. 40%): BLUE animated supply & return
+    // 4. Completely still (compressor OFF + GP1 = 0%): NO animated lines at all
+    const isIdleCirc = !isRunning && gp1Spin;
+    const mainSupplyColor = isHwFlow
+      ? "#f59e0b"
+      : isHeatingFlow
+      ? "url(#gradHot)"
+      : isIdleCirc
+      ? "#38bdf8"
+      : "#334155";
+    const gp1IconColor = isHwFlow ? "#f59e0b" : isHeatingFlow ? "#fb923c" : isIdleCirc ? "#38bdf8" : "#64748b";
+    const hwBranchActive = isHwFlow || (isIdleCirc && isHw);
+    const hwBranchColor = isHwFlow ? "#f59e0b" : isIdleCirc && isHw ? "#38bdf8" : "#334155";
+    const heatBranchActive = isHeatingFlow || (isIdleCirc && !isHw);
+    const heatBranchColor = isHeatingFlow ? "#ef4444" : isIdleCirc && !isHw ? "#38bdf8" : "#334155";
+    const brineInColor = gp2Spin ? "#38bdf8" : "#253449";
+    const brineOutColor = gp2Spin ? "#0284c7" : "#1f2e42";
 
     const svg = `
       <svg viewBox="0 0 920 370" xmlns="http://www.w3.org/2000/svg">
@@ -261,26 +284,26 @@
 
         <!-- Brine / Air Pipes (Left <-> Nibe Cabinet) -->
         <path d="M 214 134 L 306 134" stroke="#0c243c" stroke-width="9" fill="none" stroke-linecap="round" />
-        <path d="M 214 134 L 306 134" stroke="#38bdf8" stroke-width="4.5" fill="none" class="${isRunning ? "pipe-active" : ""}" />
+        <path d="M 214 134 L 306 134" stroke="${brineInColor}" stroke-width="4.5" fill="none" class="${gp2Spin ? "pipe-active" : ""}" />
 
         <path d="M 306 232 L 214 232" stroke="#081b2e" stroke-width="9" fill="none" stroke-linecap="round" />
-        <path d="M 306 232 L 214 232" stroke="#0284c7" stroke-width="4.5" fill="none" class="${isRunning ? "pipe-active" : ""}" />
+        <path d="M 306 232 L 214 232" stroke="${brineOutColor}" stroke-width="4.5" fill="none" class="${gp2Spin ? "pipe-active" : ""}" />
 
-        ${ptype === "ground" ? buildPumpImpellerSvg(260, 134, "#38bdf8", "GP2", gp2Speed, gp2Spin, true) : ""}
+        ${ptype === "ground" ? buildPumpImpellerSvg(260, 134, gp2Spin ? "#38bdf8" : "#64748b", "GP2", gp2Speed, gp2Spin, true) : ""}
 
         <!-- Supply Pipe (Nibe -> GP1 -> 3-Way Valve) -->
         <path d="M 482 164 L 564 164" stroke="#2d1518" stroke-width="10" fill="none" stroke-linecap="round" />
-        <path d="M 482 164 L 564 164" stroke="url(#gradHot)" stroke-width="5" fill="none" class="${gp1Spin ? "pipe-active" : ""}" />
+        <path d="M 482 164 L 564 164" stroke="${mainSupplyColor}" stroke-width="5" fill="none" class="${gp1Spin ? "pipe-active" : ""}" />
 
-        ${buildPumpImpellerSvg(520, 164, "#fb923c", "GP1", gp1Speed, gp1Spin, true)}
+        ${buildPumpImpellerSvg(520, 164, gp1IconColor, "GP1", gp1Speed, gp1Spin, true)}
 
         <!-- 3-Way Valve -> Hot Water Tank -->
         <path d="M 564 147 L 564 82 L 602 82" stroke="#292012" stroke-width="9" fill="none" stroke-linejoin="round" />
-        <path d="M 564 147 L 564 82 L 602 82" stroke="${isHwFlow ? "#f59e0b" : "#334155"}" stroke-width="4.5" fill="none" class="${isHwFlow ? "pipe-active" : ""}" />
+        <path d="M 564 147 L 564 82 L 602 82" stroke="${hwBranchColor}" stroke-width="4.5" fill="none" class="${hwBranchActive ? "pipe-active" : ""}" />
 
         <!-- 3-Way Valve -> House Emitters -->
         <path d="M 564 181 L 564 234 L 602 234" stroke="#2a1419" stroke-width="9" fill="none" stroke-linejoin="round" />
-        <path d="M 564 181 L 564 234 L 602 234" stroke="${isHeatingFlow ? "#ef4444" : "#334155"}" stroke-width="4.5" fill="none" class="${isHeatingFlow ? "pipe-active" : ""}" />
+        <path d="M 564 181 L 564 234 L 602 234" stroke="${heatBranchColor}" stroke-width="4.5" fill="none" class="${heatBranchActive ? "pipe-active" : ""}" />
 
         <!-- Return Pipes: inactive branch dimmed underneath, active branch (HW tank OR House) highlighted on top -->
         ${
@@ -289,12 +312,12 @@
           <path d="M 602 320 L 452 320 L 452 304" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
           <path d="M 602 320 L 452 320 L 452 304" stroke="#1f2e42" stroke-width="4" fill="none" />
           <path d="M 602 122 L 588 122 L 588 320 L 452 320 L 452 304" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
-          <path d="M 602 122 L 588 122 L 588 320 L 452 320 L 452 304" stroke="${isHwFlow && gp1Spin ? "#38bdf8" : "#253449"}" stroke-width="4" fill="none" class="${isHwFlow && gp1Spin ? "pipe-active" : ""}" />`
+          <path d="M 602 122 L 588 122 L 588 320 L 452 320 L 452 304" stroke="${hwBranchActive ? "#38bdf8" : "#253449"}" stroke-width="4" fill="none" class="${hwBranchActive ? "pipe-active" : ""}" />`
             : `
           <path d="M 602 122 L 588 122 L 588 320" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
           <path d="M 602 122 L 588 122 L 588 320" stroke="#1f2e42" stroke-width="4" fill="none" />
           <path d="M 602 320 L 452 320 L 452 304" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
-          <path d="M 602 320 L 452 320 L 452 304" stroke="${isHeatingFlow && gp1Spin ? "#60a5fa" : "#253449"}" stroke-width="4" fill="none" class="${isHeatingFlow && gp1Spin ? "pipe-active" : ""}" />`
+          <path d="M 602 320 L 452 320 L 452 304" stroke="${heatBranchActive ? "#60a5fa" : "#253449"}" stroke-width="4" fill="none" class="${heatBranchActive ? "pipe-active" : ""}" />`
         }
 
         <!-- 3-Way Valve Badge -->
