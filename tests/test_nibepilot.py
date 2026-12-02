@@ -99,8 +99,8 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertEqual(res_hot["indoor"]["dm_action"], "reset_stop")
         self.assertLess(res_hot["indoor"]["offset_s1"], -1.5)
 
-        # Verify NibePi 0.75-step hysteresis holds current_offset_s1 when change <= 0.75
-        tel_hyst = {"indoor_temp_s1": 20.7, "current_offset_s1": 0.0}  # diff=+0.3 * 2.0 = +0.60 <= 0.75
+        # Verify 0.55-step hysteresis holds current_offset_s1 when change <= 0.55
+        tel_hyst = {"indoor_temp_s1": 20.75, "current_offset_s1": 0.0}  # diff=+0.25 * 2.0 = +0.50 <= 0.55
         res_hyst = self.engine.evaluate(cfg, tel_hyst, [], [], now_ts=self.now)
         self.assertEqual(res_hyst["combined"]["offset_s1"], 0.0)
 
@@ -689,8 +689,96 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 [],
             )
             self.assertTrue(any(a.get("level") == "danger" and "45001" in a.get("sv", "") for a in ev["diagnostics"]["alerts"]))
+            self.assertTrue(ev["combined"]["alarm_paused"])
 
         asyncio.run(_run_disc())
+
+    def test_failsafe_watchdog_hysteresis_smoothing_and_expired_prices(self) -> None:
+        eng = ControlEngine(seed_demo=False)
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["pump_settings"]["base_offset_s1"] = 0.0
+        cfg["indoor"]["enabled"] = True
+        cfg["indoor"]["target_s1"] = 21.0
+        cfg["indoor"]["gain_s1"] = 2.0
+
+        # 1. 15-minute indoor smoothing dampens a brief single-sample draft
+        t0 = 1_760_000_000.0
+        for i in range(4):
+            eng.evaluate(cfg, {"indoor_temp_s1": 21.0}, [], [], now_ts=t0 + i * 60.0)
+        # Brief 1-min door-open drop to 20.0 -> rolling mean is (4*21 + 20)/5 = 20.8 (within 0.2 deadband -> 0.0!)
+        res_draft = eng.evaluate(cfg, {"indoor_temp_s1": 20.0}, [], [], now_ts=t0 + 240.0)
+        self.assertEqual(res_draft["indoor"]["offset_s1"], 0.0)
+
+        # 2. Improved hysteresis: when smart target returns to base_s1 (0.0), release immediately from +1.0!
+        cfg_hyst = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_hyst["pump_settings"]["base_offset_s1"] = 0.0
+        cfg_hyst["indoor"]["enabled"] = True
+        cfg_hyst["indoor"]["target_s1"] = 21.0
+        res_ret = ControlEngine(seed_demo=False).evaluate(
+            cfg_hyst,
+            {"indoor_temp_s1": 21.0, "current_offset_s1": 1.0},
+            [],
+            [],
+            now_ts=t0,
+        )
+        self.assertEqual(res_ret["combined"]["offset_s1"], 0.0)
+
+        # 3. Expired electricity price slots (>1h old) safely revert to 0.0
+        cfg_pr = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_pr["price"]["enabled"] = True
+        old_slots = [
+            {"start_ts": t0 - 20000.0, "end_ts": t0 - 16400.0, "price": 0.20},
+            {"start_ts": t0 - 16400.0, "end_ts": t0 - 12800.0, "price": 2.50},
+        ]
+        res_exp = ControlEngine(seed_demo=False).evaluate(cfg_pr, {}, [], old_slots, now_ts=t0)
+        self.assertEqual(res_exp["price"]["offset"], 0.0)
+        self.assertIn("Utgångna", res_exp["price"]["reason_sv"])
+
+        # 4. Stale sensor watchdog + restore_safe_defaults via fake HA
+        async def _run_failsafe() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://fake-ha/api"
+            ha.token = "tok"
+            ha.mode = "supervisor"
+            writes: list[tuple[str, dict]] = []
+            old_iso = "2020-01-01T00:00:00+00:00"
+            fake_db = {
+                "sensor.room_stale": {"entity_id": "sensor.room_stale", "state": "18.0", "last_updated": old_iso, "attributes": {}},
+                "number.offset_s1": {"entity_id": "number.offset_s1", "state": "-3.0", "attributes": {}},
+                "number.period_hw": {"entity_id": "number.period_hw", "state": "0.0", "attributes": {}},
+                "select.hw_mode": {"entity_id": "select.hw_mode", "state": "economy", "attributes": {"options": ["economy", "normal", "luxury"]}},
+                "switch.allow_heat": {"entity_id": "switch.allow_heat", "state": "off", "attributes": {}},
+            }
+
+            async def fake_http(method: str, path: str, payload=None):
+                if method == "GET" and path.startswith("/states/"):
+                    return fake_db[path[len("/states/"):]]
+                writes.append((path, payload or {}))
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            cfg_fs = copy.deepcopy(DEFAULT_CONFIG)
+            cfg_fs["pump_settings"]["base_offset_s1"] = 1.0
+            cfg_fs["entities"].update({
+                "indoor_temp_s1": "sensor.room_stale",
+                "curve_offset_s1": "number.offset_s1",
+                "hotwater_period": "number.period_hw",
+                "hotwater_demand_mode": "select.hw_mode",
+                "allow_heating_switch": "switch.allow_heat",
+            })
+
+            tel, _ = await ha.read_telemetry(cfg_fs)
+            self.assertIsNone(tel["indoor_temp_s1"])
+            self.assertTrue(len(tel.get("_stale_entities", [])) == 1)
+
+            restored = await ha.restore_safe_defaults(cfg_fs)
+            targets = {a["target"]: a["value"] for a in restored}
+            self.assertEqual(targets.get("number.offset_s1"), "1.0")
+            self.assertEqual(targets.get("number.period_hw"), "20.0")
+            self.assertEqual(targets.get("select.hw_mode"), "normal")
+            self.assertEqual(targets.get("switch.allow_heat"), "on")
+
+        asyncio.run(_run_failsafe())
 
 
 if __name__ == "__main__":

@@ -167,7 +167,14 @@ class NibePilotApp:
             )
 
             if op_mode == "active":
-                if force_write or urgent_action or (now - self._last_write_ts >= min_int_sec):
+                if comb.get("alarm_paused"):
+                    self.history_store.log_decision(
+                        "active",
+                        "safety",
+                        f"[Larmpaus] Skrivning pausad: {comb.get('reason_sv', 'Nibe-larm aktivt')}",
+                        f"[Alarm pause] Writes paused: {comb.get('reason_en', 'Nibe alarm active')}",
+                    )
+                elif force_write or urgent_action or (now - self._last_write_ts >= min_int_sec):
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     actions = await self.ha.apply_controls(cfg, evaluation)
                     if actions:
@@ -410,6 +417,7 @@ async def route_request(
         new_mode = str(payload.get("operation_mode", "simulation"))
         if new_mode not in ("simulation", "active", "paused"):
             return _json_response({"error": "Invalid operation_mode"}, status=400)
+        prev_mode = app.config_store.get().get("operation_mode", "simulation")
         updated = app.config_store.update({"operation_mode": new_mode})
         mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
         mode_names_en = {"simulation": "Simulation mode", "active": "Active control", "paused": "Paused"}
@@ -419,6 +427,16 @@ async def route_request(
             f"Driftläge ändrat till: {mode_names_sv[new_mode]}",
             f"Operation mode changed to: {mode_names_en[new_mode]}",
         )
+        # Failsafe: when leaving Active Control for Paused/Simulation, restore pump to safe base settings!
+        if prev_mode == "active" and new_mode in ("paused", "simulation"):
+            restored = await app.ha.restore_safe_defaults(updated)
+            if restored:
+                app.history_store.log_decision(
+                    new_mode,
+                    "safety",
+                    "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ.",
+                    "Failsafe: restored pump to base curve, normal hot water & heating ON.",
+                )
         eval_res = await app.run_cycle(force_write=(new_mode == "active"))
         return _json_response({"config": updated, "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
 
@@ -562,6 +580,14 @@ async def serve(host: str = "0.0.0.0", port: int = 8099, data_dir: Optional[str]
         await stop_event.wait()
 
     bg_task.cancel()
+    # Failsafe on graceful shutdown (add-on stop / update / HA restart): restore pump to safe base defaults
+    cfg_exit = app.config_store.get()
+    if cfg_exit.get("operation_mode") == "active":
+        logger.info("Graceful shutdown in Active mode — restoring safe pump defaults...")
+        try:
+            await asyncio.wait_for(app.ha.restore_safe_defaults(cfg_exit), timeout=5.0)
+        except Exception as exc:
+            logger.warning("Shutdown failsafe restore skipped/timed out: %s", exc)
 
 
 def main() -> None:

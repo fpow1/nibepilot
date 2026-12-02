@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 import math
@@ -456,6 +457,32 @@ class HomeAssistantClient:
             out_key = alias_out.get(k, k)
             tel[out_key] = _parse_float(by_id[eid].get("state")) if eid and eid in by_id else None
 
+        # Stale Sensor Watchdog: detect frozen/dead battery sensors via HA `last_updated`
+        stale_max_min = float(config.get("safety", {}).get("stale_sensor_max_min", 150.0))
+        stale_max_sec = max(15.0, stale_max_min) * 60.0
+        now_utc = datetime.now(timezone.utc)
+        stale_entities: List[str] = []
+        for skey in ("indoor_temp_s1", "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4", "outdoor_temp"):
+            eid = ent_map.get(skey, "")
+            if eid and eid in by_id and tel.get(skey) is not None:
+                lu_raw = str(by_id[eid].get("last_updated") or by_id[eid].get("last_changed") or "").strip()
+                if lu_raw:
+                    try:
+                        ts_dt = datetime.fromisoformat(lu_raw.replace("Z", "+00:00"))
+                        if ts_dt.tzinfo is None:
+                            ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+                        age_sec = (now_utc - ts_dt).total_seconds()
+                        if age_sec > stale_max_sec:
+                            stale_mins = int(age_sec // 60)
+                            stale_entities.append(f"{eid} ({stale_mins} min)")
+                            # Reset frozen indoor sensor to None so indoor module falls back to 0.0
+                            if skey.startswith("indoor_temp_"):
+                                tel[skey] = None
+                    except ValueError:
+                        pass
+        if stale_entities:
+            tel["_stale_entities"] = stale_entities
+
         prio_eid = ent_map.get("priority_mode", "")
         tel["priority_mode"] = by_id[prio_eid]["state"] if prio_eid and prio_eid in by_id else "heating"
 
@@ -653,6 +680,51 @@ class HomeAssistantClient:
             self.last_error = f"Write failed: {exc}"
             logger.error("Failed writing controls to Home Assistant: %s", exc)
 
+        return actions
+
+    async def restore_safe_defaults(self, config: Dict[str, Any]) -> List[Dict[str, str]]:
+        """Failsafe restore: return pump to base curve, Normal HW, unblocked period & heating ON."""
+        actions: List[Dict[str, str]] = []
+        ent = config.get("entities", {})
+        ps = config.get("pump_settings", {})
+        systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+
+        if not self.is_connected_to_ha:
+            self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+            self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+            self._sim_hw_mode = "normal"
+            self._sim_temp_lux = False
+            return [{"target": "simulator", "value": f"failsafe_base={self._sim_offset_s1}"}]
+
+        try:
+            for sys_idx in range(1, systems + 1):
+                e_key = f"curve_offset_s{sys_idx}"
+                base_val = float(ps.get(f"base_offset_s{sys_idx}", 0.0))
+                if ent.get(e_key):
+                    if await self._set_number_if_changed(ent[e_key], base_val):
+                        actions.append({"target": ent[e_key], "value": str(base_val)})
+
+            if ent.get("hotwater_period"):
+                if await self._set_number_if_changed(ent["hotwater_period"], 20.0):
+                    actions.append({"target": ent["hotwater_period"], "value": "20.0"})
+
+            if ent.get("hotwater_demand_mode"):
+                if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], "normal"):
+                    actions.append({"target": ent["hotwater_demand_mode"], "value": "normal"})
+
+            allow_eid = ent.get("allow_heating_switch")
+            if allow_eid:
+                if allow_eid.startswith("select."):
+                    if await self._select_option_fuzzy_if_changed(allow_eid, "auto"):
+                        actions.append({"target": allow_eid, "value": "auto"})
+                else:
+                    if await self._trigger_entity_if_changed(allow_eid, True):
+                        actions.append({"target": allow_eid, "value": "on"})
+        except Exception as exc:
+            logger.warning("Failsafe restore_safe_defaults encountered an error: %s", exc)
+
+        if actions:
+            logger.info("Failsafe restored safe pump defaults: %s", actions)
         return actions
 
     async def apply_direct_pump_settings(self, config: Dict[str, Any], changed_ps: Dict[str, Any]) -> List[str]:

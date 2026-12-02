@@ -46,6 +46,7 @@ class ControlEngine:
     def __init__(self, data_dir: Optional[str] = None, seed_demo: bool = False) -> None:
         self._hw_history: List[Tuple[float, float]] = []
         self._rh_history: List[Tuple[float, float]] = []
+        self._indoor_history: Dict[int, List[Tuple[float, float]]] = {}
         self._humidity_boost_until: float = 0.0
         self.vv_ai = VvAiEngine(data_dir=data_dir, seed_demo=seed_demo)
 
@@ -61,7 +62,7 @@ class ControlEngine:
         now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
 
         prepared_slots = self._prepare_price_slots(config, price_slots)
-        indoor_res = self._eval_indoor(config, telemetry)
+        indoor_res = self._eval_indoor(config, telemetry, now)
         weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
         price_res = self._eval_price(config, telemetry, prepared_slots, now)
         combined = self._combine_and_guard(config, telemetry, indoor_res, weather_res, price_res)
@@ -138,7 +139,20 @@ class ControlEngine:
     # ------------------------------------------------------------------
     # 1. Indoor temperature & Degree Minutes brake/reset
     # ------------------------------------------------------------------
-    def _eval_indoor(self, config: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
+    def _smooth_indoor(self, sys_idx: int, raw_val: Optional[float], now_ts: float, window_sec: float = 900.0) -> Optional[float]:
+        """15-minute rolling average to prevent door-open drafts from causing On/Off short-cycling."""
+        if raw_val is None:
+            return None
+        hist = self._indoor_history.setdefault(sys_idx, [])
+        # If time jumped backwards or repeated at the exact same timestamp, reset/replace cleanly
+        if hist and now_ts <= hist[-1][0]:
+            hist = []
+        hist = [(t, v) for (t, v) in hist if now_ts - t <= window_sec]
+        hist.append((now_ts, float(raw_val)))
+        self._indoor_history[sys_idx] = hist
+        return round(sum(v for _, v in hist) / len(hist), 2)
+
+    def _eval_indoor(self, config: Dict[str, Any], tel: Dict[str, Any], now_ts: Optional[float] = None) -> Dict[str, Any]:
         cfg = config.get("indoor", {})
         qm = config.get("quick_modes", {})
         systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
@@ -187,8 +201,10 @@ class ControlEngine:
             notes_sv.append(f"Bortaläge aktivt (-{away_drop:.1f}°C)")
             notes_en.append(f"Away mode active (-{away_drop:.1f}°C)")
 
+        now_val = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
         for idx in range(1, systems + 1):
-            in_val = tel.get(f"indoor_temp_s{idx}")
+            raw_in = tel.get(f"indoor_temp_s{idx}")
+            in_val = self._smooth_indoor(idx, raw_in, now_val)
             if in_val is not None:
                 t_val = targets[idx]
                 diff = t_val - float(in_val)
@@ -407,6 +423,28 @@ class ControlEngine:
                 active = s
                 break
         if active is None:
+            latest_end = max(float(s.get("end_ts", float(s.get("start_ts", 0)) + 3600)) for s in prepared_slots)
+            earliest_start = min(float(s.get("start_ts", 0)) for s in prepared_slots)
+            # If electricity prices are expired (>1h past last slot) or >24h in future, fall back to neutral 0.0
+            if now_ts > latest_end + 3600.0 or now_ts < earliest_start - 86400.0:
+                return {
+                    "enabled": True,
+                    "offset": 0.0,
+                    "current_price": None,
+                    "avg_price": None,
+                    "min_price": None,
+                    "max_price": None,
+                    "spread": 0.0,
+                    "level": "normal",
+                    "heat_level": "NORMAL",
+                    "hw_level": "NORMAL",
+                    "is_cheapest_hw_slot": False,
+                    "is_peak_slot": False,
+                    "indoor_floor_blocked": False,
+                    "dm_override": None,
+                    "reason_sv": "Utgångna elpriser — återgår säkert till grundkurva (0.0)",
+                    "reason_en": "Expired electricity prices — safely returning to base curve (0.0)",
+                }
             active = min(prepared_slots, key=lambda s: abs(float(s.get("start_ts", 0)) - now_ts))
 
         all_p = [float(s["adj_price"]) for s in prepared_slots]
@@ -569,8 +607,10 @@ class ControlEngine:
 
         raw_s1 = _clamp(base_s1 + float(indoor_res.get("offset_s1", 0.0)) + w_off + p_off + away_curve_adj, min_off, max_off)
         cur_s1 = tel.get("current_offset_s1")
-        # Apply 0.75-step hysteresis only when automatic modulation is active (manual base_offset changes immediately!)
-        if has_auto_mod and step >= 1.0 and cur_s1 is not None and abs(raw_s1 - float(cur_s1)) <= 0.75:
+        # Apply tighter 0.55-step hysteresis only when automatic modulation is active,
+        # and ALWAYS release immediately when raw_s1 returns to base_s1 (never get stuck at +/-1!)
+        returning_to_base = abs(raw_s1 - base_s1) < 0.05
+        if has_auto_mod and not returning_to_base and step >= 1.0 and cur_s1 is not None and abs(raw_s1 - float(cur_s1)) <= 0.55:
             final_s1 = _round_step(float(cur_s1), step)
         else:
             final_s1 = _round_step(raw_s1, step)
@@ -600,8 +640,24 @@ class ControlEngine:
             guard_sv = f"Sommarstopp aktivt (Ute {float(outdoor):.1f}°C ≥ stoppgräns {stop_heat_c:.1f}°C)"
             guard_en = f"Summer heating stop active (Outdoor {float(outdoor):.1f}°C ≥ stop {stop_heat_c:.1f}°C)"
 
+        alarm_paused = False
+        if tel.get("alarm_active"):
+            alarm_paused = True
+            final_s1 = base_s1
+            if systems >= 2:
+                final_s2 = base_s2
+            if systems >= 3:
+                final_s3 = base_s3
+            if systems >= 4:
+                final_s4 = base_s4
+            dm_override_final = None
+            atext = str(tel.get("alarm_text") or tel.get("alarm_code") or "Larm")
+            guard_sv = f"Säkerhetspaus p.g.a. Nibe-larm ({atext}) — automatisk styrning pausad"
+            guard_en = f"Safety pause due to Nibe alarm ({atext}) — automatic writes paused"
+
         return {
             "auto_heating_enabled": has_auto_mod or summer_mode,
+            "alarm_paused": alarm_paused,
             "base_offset_s1": base_s1,
             "base_offset_s2": base_s2,
             "base_offset_s3": base_s3,
@@ -883,6 +939,14 @@ class ControlEngine:
                 "level": "warning",
                 "sv": f"Saknade eller otillgängliga HA-entiteter ({len(missing)} st): {sample}",
                 "en": f"Missing or unavailable HA entities ({len(missing)}): {sample}",
+            })
+        stale = tel.get("_stale_entities") or []
+        if stale:
+            sample_st = ", ".join(str(s) for s in stale[:3])
+            alerts.append({
+                "level": "warning",
+                "sv": f"Fryst/gammal givare upptäckt ({len(stale)} st): {sample_st} — modulen återgår säkert till 0.0.",
+                "en": f"Stale/frozen sensor detected ({len(stale)}): {sample_st} — module safely reverted to 0.0.",
             })
 
         if is_running and vb_dt is not None:
