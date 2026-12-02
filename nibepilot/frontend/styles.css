@@ -1877,3 +1877,65 @@ input[type="range"].apple-range::-moz-range-thumb {
   font-size: 20px;
   line-height: 1;
 }
+
+/* Tactile Hot Water Boost Action Button */
+.quick-mode-btn.is-hw-action {
+  border-color: rgba(255, 159, 10, 0.45);
+  background: linear-gradient(135deg, rgba(255, 159, 10, 0.14), rgba(255, 69, 58, 0.08));
+}
+
+.quick-mode-btn.is-hw-action:hover {
+  border-color: rgba(255, 159, 10, 0.8);
+  background: linear-gradient(135deg, rgba(255, 159, 10, 0.24), rgba(255, 69, 58, 0.14));
+}
+
+.quick-mode-pill-action {
+  background: linear-gradient(135deg, #ff9f0a, #f97316) !important;
+  color: #111827 !important;
+  font-weight: 800;
+  padding: 5px 12px;
+  box-shadow: 0 3px 10px rgba(255, 159, 10, 0.35);
+}
+
+/* Mobile Schematic Readability & Touch Swipe */
+.schematic-mobile-hint {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+@media (max-width: 780px) {
+  .schematic-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px 6px;
+  }
+
+  .schematic-wrap svg {
+    min-width: 680px;
+    width: 680px;
+    height: auto;
+  }
+
+  .schematic-mobile-hint {
+    display: flex;
+  }
+
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpi-card {
+    padding: 13px 14px;
+  }
+
+  .kpi-value {
+    font-size: 22px;
+  }
+}

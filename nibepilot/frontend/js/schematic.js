@@ -16,8 +16,8 @@
           <circle cx="0" cy="0" r="3" fill="${color}" />
           <path d="M 0 -3 C 4 -7 8 -4 7 0 C 7 4 3 4 0 3 C -4 7 -8 4 -7 0 C -7 -4 -3 -4 0 -3 Z" fill="${color}" opacity="0.92" />
         </g>
-        <rect x="-38" y="${by}" width="76" height="20" rx="7" fill="rgba(12, 18, 30, 0.95)" stroke="${color}" stroke-width="1.2" />
-        <text x="0" y="${by + 14}" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">${escapeHtml(txt)}</text>
+        <rect x="-43" y="${by - 2}" width="86" height="23" rx="8" fill="rgba(12, 18, 30, 0.96)" stroke="${color}" stroke-width="1.3" />
+        <text x="0" y="${by + 14}" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="800">${escapeHtml(txt)}</text>
       </g>`;
   }
 
@@ -74,11 +74,11 @@
         <text x="18" y="28" fill="#38bdf8" font-size="13.5" font-weight="700">${escapeHtml(t("sch_ground_loop"))}</text>
         <rect x="142" y="44" width="42" height="214" rx="21" fill="#09111e" stroke="#1e3a5f" stroke-width="1.5" />
         <path d="M 155 52 V 232 A 8 8 0 0 0 171 232 V 52" fill="none" stroke="url(#brineLoopGrad)" stroke-width="4" stroke-linecap="round" />
-        <text x="18" y="76" fill="#93a4bf" font-size="12">${escapeHtml(t("sch_brine_in"))}</text>
-        <text x="18" y="102" fill="#38bdf8" font-size="21" font-weight="800">${escapeHtml(fmt(tel.brine_in, 1, " °C"))}</text>
-        <text x="18" y="164" fill="#93a4bf" font-size="12">${escapeHtml(t("sch_brine_out"))}</text>
-        <text x="18" y="190" fill="#60a5fa" font-size="21" font-weight="800">${escapeHtml(fmt(tel.brine_out, 1, " °C"))}</text>
-        ${dt ? `<rect x="18" y="232" width="110" height="26" rx="7" fill="#0f2942" stroke="#1e3a5f" /><text x="73" y="249" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">${escapeHtml(dt)}</text>` : ""}
+        <text x="18" y="74" fill="#93a4bf" font-size="13.5" font-weight="600">${escapeHtml(t("sch_brine_in"))}</text>
+        <text x="18" y="104" fill="#38bdf8" font-size="24" font-weight="800">${escapeHtml(fmt(tel.brine_in, 1, " °C"))}</text>
+        <text x="18" y="162" fill="#93a4bf" font-size="13.5" font-weight="600">${escapeHtml(t("sch_brine_out"))}</text>
+        <text x="18" y="192" fill="#60a5fa" font-size="24" font-weight="800">${escapeHtml(fmt(tel.brine_out, 1, " °C"))}</text>
+        ${dt ? `<rect x="18" y="230" width="114" height="28" rx="8" fill="#0f2942" stroke="#1e3a5f" /><text x="75" y="249" text-anchor="middle" fill="#7dd3fc" font-size="13" font-weight="800">${escapeHtml(dt)}</text>` : ""}
       </g>`;
   }
 
@@ -324,47 +324,47 @@
           <!-- Large, Crisp Nibe Display + Dial -->
           <rect x="18" y="34" width="140" height="66" rx="9" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
           <rect x="24" y="40" width="96" height="54" rx="5" fill="#091322" stroke="#0ea5e9" stroke-width="1" />
-          <text x="72" y="64" text-anchor="middle" fill="#38bdf8" font-size="17" font-weight="800">${escapeHtml(fmt(tel.indoor_temp_s1 ?? tel.supply_temp_s1, 1, "°C"))}</text>
-          <text x="72" y="84" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="700">${escapeHtml(fmt(tel.degree_minutes, 0, " GM"))}</text>
+          <text x="72" y="64" text-anchor="middle" fill="#38bdf8" font-size="19" font-weight="800">${escapeHtml(fmt(tel.indoor_temp_s1 ?? tel.supply_temp_s1, 1, "°C"))}</text>
+          <text x="72" y="85" text-anchor="middle" fill="#cbd5e1" font-size="13.5" font-weight="700">${escapeHtml(fmt(tel.degree_minutes, 0, " GM"))}</text>
           <!-- Rotary Dial -->
           <circle cx="139" cy="67" r="11.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1.3" />
           <circle cx="139" cy="67" r="5" fill="#f8fafc" />
 
           <!-- Status LED + Model Name -->
           <rect x="76" y="106" width="24" height="5" rx="2.5" fill="${ledColor}" class="nibe-led-active" />
-          <text x="88" y="127" text-anchor="middle" fill="#1e293b" font-size="11" font-weight="800">${modelLabel}</text>
+          <text x="88" y="128" text-anchor="middle" fill="#1e293b" font-size="12" font-weight="800">${modelLabel}</text>
 
           <!-- Cutaway Window (Compressor & Immersion Heater) -->
           <rect x="14" y="146" width="148" height="146" rx="10" fill="url(#nibeXrayGrad)" stroke="#334155" stroke-width="1.5" />
-          <text x="88" y="164" text-anchor="middle" fill="#93a4bf" font-size="11" font-weight="600">${escapeHtml(t("sch_compressor"))}</text>
-          <rect x="46" y="171" width="84" height="48" rx="14" fill="#0b1220" stroke="${cprColor}" stroke-width="2.5" />
-          <text x="88" y="202" text-anchor="middle" fill="${cprColor}" font-size="18" font-weight="800">${escapeHtml(cprText)}</text>
+          <text x="88" y="164" text-anchor="middle" fill="#93a4bf" font-size="12" font-weight="600">${escapeHtml(t("sch_compressor"))}</text>
+          <rect x="42" y="171" width="92" height="48" rx="14" fill="#0b1220" stroke="${cprColor}" stroke-width="2.5" />
+          <text x="88" y="203" text-anchor="middle" fill="${cprColor}" font-size="20" font-weight="800">${escapeHtml(cprText)}</text>
 
-          <rect x="24" y="230" width="128" height="50" rx="9" fill="#0b1220" stroke="${heaterKw > 0.1 ? "#ef4444" : "#283750"}" stroke-width="1.3" />
-          <text x="88" y="248" text-anchor="middle" fill="#93a4bf" font-size="10.5">${escapeHtml(t("sch_aux_heater"))}</text>
-          <text x="88" y="270" text-anchor="middle" fill="${heaterKw > 0.1 ? "#ef4444" : "#f8fafc"}" font-size="15.5" font-weight="800">${escapeHtml(fmt(heaterKw, 1, " kW"))}</text>
+          <rect x="22" y="229" width="132" height="52" rx="9" fill="#0b1220" stroke="${heaterKw > 0.1 ? "#ef4444" : "#283750"}" stroke-width="1.3" />
+          <text x="88" y="247" text-anchor="middle" fill="#93a4bf" font-size="11.5" font-weight="600">${escapeHtml(t("sch_aux_heater"))}</text>
+          <text x="88" y="271" text-anchor="middle" fill="${heaterKw > 0.1 ? "#ef4444" : "#f8fafc"}" font-size="17" font-weight="800">${escapeHtml(fmt(heaterKw, 1, " kW"))}</text>
         </g>
 
         <!-- TOP RIGHT: Hot Water Tank -->
         <rect x="602" y="18" width="304" height="126" rx="16" fill="rgba(23, 35, 54, 0.92)" stroke="${isHwFlow ? "#f59e0b" : "#283750"}" stroke-width="1.8" filter="url(#softShadow)" />
-        <text x="618" y="44" fill="#f59e0b" font-size="13.5" font-weight="700">${escapeHtml(t("sch_hotwater_tank"))}</text>
-        <text x="618" y="77" fill="#f8fafc" font-size="24" font-weight="800">${escapeHtml(fmt(tel.hotwater_top, 1, " °C"))}</text>
-        <text x="618" y="101" fill="#93a4bf" font-size="13">BT6: <tspan fill="#e2e8f0" font-weight="700">${escapeHtml(fmt(tel.hotwater_charging, 1, " °C"))}</tspan></text>
-        <text x="618" y="125" fill="#fbbf24" font-size="13" font-weight="700">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}${hw.target_temp_c ? ` → ${escapeHtml(fmt(hw.target_temp_c, 0, "°C"))}` : ""}</text>
+        <text x="618" y="43" fill="#f59e0b" font-size="14.5" font-weight="700">${escapeHtml(t("sch_hotwater_tank"))}</text>
+        <text x="618" y="77" fill="#f8fafc" font-size="26" font-weight="800">${escapeHtml(fmt(tel.hotwater_top, 1, " °C"))}</text>
+        <text x="618" y="102" fill="#93a4bf" font-size="14">BT6: <tspan fill="#e2e8f0" font-weight="700">${escapeHtml(fmt(tel.hotwater_charging, 1, " °C"))}</tspan></text>
+        <text x="618" y="126" fill="#fbbf24" font-size="14" font-weight="700">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}${hw.target_temp_c ? ` → ${escapeHtml(fmt(hw.target_temp_c, 0, "°C"))}` : ""}</text>
         <rect x="838" y="34" width="46" height="94" rx="15" fill="url(#hwTankGrad)" opacity="0.92" stroke="#cbd5e1" stroke-width="1.5" />
         <path d="M 847 68 Q 861 61 875 68 T 847 81 T 875 94" fill="none" stroke="rgba(255,255,255,0.68)" stroke-width="2" />
 
         <!-- BOTTOM RIGHT: House Heating Emitters (Strict 2-Column Layout — ZERO Overlap!) -->
         <rect x="602" y="160" width="304" height="190" rx="16" fill="rgba(23, 35, 54, 0.92)" stroke="${isHeatingFlow ? "#fb923c" : "#283750"}" stroke-width="1.8" filter="url(#softShadow)" />
-        <text x="618" y="186" fill="#fb923c" font-size="13.5" font-weight="700">${escapeHtml(emitterTitle)}</text>
+        <text x="618" y="186" fill="#fb923c" font-size="14.5" font-weight="700">${escapeHtml(emitterTitle)}</text>
 
         <!-- Left Text Column (x = 618..770) -->
-        <text x="618" y="216" fill="#93a4bf" font-size="12.5">${escapeHtml(t("sch_supply"))}: <tspan fill="#f8fafc" font-weight="800" font-size="16">${escapeHtml(fmt(tel.supply_temp_s1, 1, " °C"))}</tspan></text>
-        <text x="618" y="242" fill="#93a4bf" font-size="12.5">${escapeHtml(t("lbl_setpoint_short"))}: <tspan fill="#e2e8f0" font-weight="700" font-size="14">${escapeHtml(fmt(tel.calc_supply_s1, 1, " °C"))}</tspan></text>
-        <text x="618" y="268" fill="#93a4bf" font-size="12.5">${escapeHtml(t("sch_return"))}: <tspan fill="#60a5fa" font-weight="800" font-size="16">${escapeHtml(fmt(tel.return_temp, 1, " °C"))}</tspan></text>
+        <text x="618" y="216" fill="#93a4bf" font-size="13.5">${escapeHtml(t("sch_supply"))}: <tspan fill="#f8fafc" font-weight="800" font-size="18">${escapeHtml(fmt(tel.supply_temp_s1, 1, " °C"))}</tspan></text>
+        <text x="618" y="244" fill="#93a4bf" font-size="13.5">${escapeHtml(t("lbl_setpoint_short"))}: <tspan fill="#e2e8f0" font-weight="700" font-size="15.5">${escapeHtml(fmt(tel.calc_supply_s1, 1, " °C"))}</tspan></text>
+        <text x="618" y="272" fill="#93a4bf" font-size="13.5">${escapeHtml(t("sch_return"))}: <tspan fill="#60a5fa" font-weight="800" font-size="18">${escapeHtml(fmt(tel.return_temp, 1, " °C"))}</tspan></text>
         ${s2LineSvg}
-        <rect x="618" y="308" width="122" height="26" rx="7" fill="#2a1a1f" stroke="#7c2d12" />
-        <text x="679" y="325" text-anchor="middle" fill="#fdba74" font-size="12" font-weight="700">VB ΔT ${escapeHtml(fmt(diag.vb_delta_t, 1, " K"))}</text>
+        <rect x="618" y="308" width="128" height="28" rx="8" fill="#2a1a1f" stroke="#7c2d12" />
+        <text x="682" y="327" text-anchor="middle" fill="#fdba74" font-size="13" font-weight="800">VB ΔT ${escapeHtml(fmt(diag.vb_delta_t, 1, " K"))}</text>
 
         <!-- Dedicated Right Artwork Column (x = 796..894) -->
         ${buildEmitterArtworkSvg(emitterType, !isHw && isRunning)}

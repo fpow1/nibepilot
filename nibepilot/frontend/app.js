@@ -242,8 +242,10 @@
       });
     }
 
-    document.getElementById("btnBoostHwQuick").addEventListener("click", triggerHotWaterBoostNow);
-    document.getElementById("btnBoostHwTab").addEventListener("click", triggerHotWaterBoostNow);
+    const btnBoostQuick = document.getElementById("btnBoostHwQuick");
+    if (btnBoostQuick) btnBoostQuick.addEventListener("click", triggerHotWaterBoostNow);
+    const btnBoostTab = document.getElementById("btnBoostHwTab");
+    if (btnBoostTab) btnBoostTab.addEventListener("click", triggerHotWaterBoostNow);
 
     document.querySelectorAll("#modePills .mode-pill").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -589,12 +591,12 @@
       </button>
       ${
         includeHwBoost
-          ? `<button type="button" class="quick-mode-btn" data-qm-boost-hw="1">
+          ? `<button type="button" class="quick-mode-btn is-hw-action" data-qm-boost-hw="1">
                <div>
-                 <div class="quick-mode-title">🔥 ${escapeHtml(t("btn_boost_hw_now"))}</div>
+                 <div class="quick-mode-title">🚿 ${escapeHtml(t("qm_hw_boost_title"))}</div>
                  <div class="quick-mode-sub">${escapeHtml(t("qm_hw_boost_sub"))}</div>
                </div>
-               <span class="quick-mode-pill">+</span>
+               <span class="quick-mode-pill quick-mode-pill-action">${escapeHtml(t("qm_hw_boost_action"))}</span>
              </button>`
           : ""
       }`;
