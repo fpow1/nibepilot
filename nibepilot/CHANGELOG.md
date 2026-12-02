@@ -1,0 +1,32 @@
+# Changelog – NibePilot
+
+## 1.0.7 (2026-12-02)
+- **Failsafe vid Paus / Simulering / Omstart (`SIGTERM`):** Återställer automatiskt pannan till din grundkurva (`Heat Offset`), normalt varmvatten (`47041` → `Normal`), oblockerad VV-period (`47134` → `20 min`) och värme PÅ (`47371` → `ON`) när du lämnar *Skarp drift* eller när tillägget/HA stängs ner kontrollerat.
+- **Watchdog för frysta givare (`last_updated`):** Upptäcker givare som slutat uppdatera (> 2,5 h, t.ex. tomt Zigbee-batteri), nollställer inomhuskompenseringen säkert till `0.0` och varnar i *Diagnostik & Logg*.
+- **Säkerhetspaus vid Nibe-larm (`45001`):** Pausar automatiskt kurv- och GM-skrivningar så länge pannan rapporterar aktivt larm.
+- **15-minuters glidande medelvärde på innegivare:** Filtrerar bort korta kallras (t.ex. öppen ytterdörr) och minskar onödiga kompressorstarter på On/Off-värmepumpar.
+- **Skarpare hysteres (`0.55` + direkt återgång till grundkurva):** Förhindrar att kurvan hänger kvar på `±1` när smart styrning återgår till `0.0`.
+- **Skydd mot utgångna elpriser:** Återgår automatiskt till neutral `0.0` om elprissensorn inte fått aktuella priser.
+
+## 1.0.6 (2026-12-02)
+- **Fullbredds-flödesschema på Översikt:** Realtidsflödet får nu 100 % bredd som huvudkort (nästan dubbelt så stort i Home Assistant Ingress) med en horisontell Bento-rad för *Nyckelvärden & 24h drift* direkt under.
+
+## 1.0.5 (2026-12-02)
+- **Förbättrad mobilläslighet:** Större typsnitt i flödesschemat samt fullstor horisontell svepning (`680 px`) på mobilskärmar.
+- **Tydligare Varmvatten-knapp:** Tog bort dubbletten i nyckelvärdeskortet och gjorde snabbknappen *Starta Extra Varmvatten (3h Tillfällig Lyx)* till en tydlig tryckknapp med `▶ Starta`.
+
+## 1.0.4 (2026-12-01)
+- **Nibe Larm-övervakning (`45001`):** Auto-discovery för `sensor.alarm_45001`, röd varningsbanner högst upp över alla flikar vid aktivt larm samt kritisk larmlogg i *Diagnostik & Logg*.
+
+## 1.0.3 (2026-12-01)
+- **NibeGW-manual i Dokumentation:** Komplett tabell med exakta visningsnamn och `entity_id` för *Nibe Heat Pump*-integrationen i Home Assistant.
+- **Smartare auto-discovery:** Ersätter automatiskt saknade/ogiltiga entitetsfält och matchar `number.period_hw_47134`.
+
+## 1.0.2 (2026-12-01)
+- **s6-overlay Supervisor-fix:** Laddar `SUPERVISOR_TOKEN` och `TZ` från `/run/s6/container_environment/` så tillägget alltid ansluter direkt till Home Assistant Supervisor API.
+
+## 1.0.1 (2026-12-01)
+- **NibeGW / F1245-registergranskning:** Fixade auto-discovery för `BT1` Utetemperatur (`40004`, exkl. medel `40067`), `BT10`/`BT11` Köldbärare (`40015`/`40016`, tog bort felaktig `40017`) samt rättade *Allow Heating* till register `47371`.
+
+## 1.0.0 (2026-12-01)
+- Första publika utgåvan av **NibePilot** för Home Assistant (Bergvärme, Frånluft & Luft/Vatten, 1–4 klimatsystem, Elprisstyrning, VV-AI 168h, Väderprognos, Inomhusreglering, Sommar-/Bortaläge, Virtuell RMU-40 & Simuleringsläge).

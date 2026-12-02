@@ -61,7 +61,7 @@ I startguiden väljer du din anläggningsprofil, varpå både flödesschemat på
 ## 3. Alla Moduler & Exakta Beräkningskalkyler
 
 ### A. Inomhusreglering & Gradminuter (`indoor`)
-* **Kurvjustering:** Beräknar kurvbidrag utifrån vald rumsgivare i Home Assistant:
+* **Kurvjustering med 15-minuters utjämning:** Beräknar kurvbidrag utifrån ett 15-minuters glidande medelvärde på vald rumsgivare i Home Assistant (så korta kallras från t.ex. en öppen ytterdörr inte triggar onödiga kompressorstarter):
   $$\Delta_{\text{inne}} = (T_{\text{mål}} - T_{\text{inne}}) \cdot \text{förstärkning}$$
   med inställbar dödzon (t.ex. `±0.2 °C`) och automatisk sänkning vid *Bortaläge*.
 * **Gradminuts-broms (`dm_brake`):** Om innetemperaturen överstiger målet med `dm_slow_diff_c` (standard `+0.4 °C`) och gradminuterna sjunkit djupt, lyfts gradminuterna tillbaka till kompressorns startnivå (standard `-60 GM`) så den inte gasar på i onödan.
@@ -79,12 +79,17 @@ Hämtar prognos antingen från SMHI/Open-Meteo (via husets koordinater, helt uta
 ### C. Elprisoptimering med Trading-algoritm (`price`)
 Läser **både 15-minuters kvartspris och 60-minuters timpris** från Home Assistant (Nord Pool, Tibber, Energi Data Service) eller hämtar gratis spotpris direkt (`elprisetjustnu.se` för `SE1–SE4`).
 * **Trading-algoritm (`price_trading.py`):** Identifierar optimala köp- (prisdalar) och säljpar (pristoppar) där prisskillnaden överstiger `min_spread_sek` och delar in dygnet i 5 nivåer: `VERY_CHEAP`, `CHEAP`, `NORMAL`, `EXPENSIVE` och `VERY_EXPENSIVE`.
-* **Separata tidshorisonter:** Kör egen analyslängd för **Värme** (standard `14 h` för husets tröga stomme) och **Varmvatten** (standard `7 h` för beredaren).
+* **Separata tidshorisonter & skydd mot utgångna priser:** Kör egen analyslängd för **Värme** (standard `14 h`) och **Varmvatten** (standard `7 h`) och återgår automatiskt till `0.0` om elprissensorn inte fått aktuella priser.
 
-### D. Kurvsummering, 0.75-hysteres & Smart Elpatronvakt (`safety`)
+### D. Kurvsummering, Failsafe, Larmövervakning & Smart Elpatronvakt (`safety`)
 * Summerar `Inomhus + Väder + Elpris` inom dina satta `Min`/`Max`-gränser.
-* **0.75-hysteres (från NibePi `lib/shared.js`):** Vid heltalssteg (`1.0 K`) skrivs en ny kurvförskjutning först när beräknat värde avviker mer än `0.75` från pumpens nuvarande värde – vilket förhindrar pendling fram och tillbaka mellan två steg.
+* **Skarp 0.55-hysteres med direkt återgång till grundkurva:** Förhindrar onödig pendling men släpper direkt tillbaka till din grundkurva när styrmodulerna återgår till `0.0`.
+* **Failsafe vid Paus / Simulering / Omstart (`SIGTERM`):** Återställer automatiskt pannan till grundkurva, normalt varmvatten (`47041`), oblockerad VV-period (`47134` = `20 min`) och värme PÅ (`47371`).
+* **Watchdog för frysta givare & Nibe-larm (`45001`):** Nollställer modulen om en givare inte uppdaterats på > 2,5 h, visar röd larmbanner över alla flikar vid aktivt Nibe-larm och pausar automatiska skrivningar tills larmet är åtgärdat.
 * **Smart Elpatronvakt:** Om gradminuterna närmar sig tillsatsstart (t.ex. `-400 + 90 = -310 GM`) och det inte är extremkyla ute spärras alla *positiva* kurvhöjningar från elpris/prognos så dyra elpatronen aldrig triggas av misstag.
+
+> 📖 **Setup-manual för Nibe Heat Pump / NibeGW:** Se [nibepilot/DOCS.md](nibepilot/DOCS.md)  
+> 📋 **Fullständig versionshistorik:** Se [nibepilot/CHANGELOG.md](nibepilot/CHANGELOG.md)
 
 ### E. Smart Varmvatten & 168-timmars VV-AI (`hotwater` / `vv_ai.py`)
 Du kan välja mellan två strategier (båda med **Duschvakt Auto-Lyx** och **lägsta komfortgolv på BT7**):

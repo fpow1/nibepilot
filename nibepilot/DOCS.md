@@ -42,10 +42,19 @@ Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → [din 
 | `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Stopp av tillsats / Elpatron |
 | `Allow Heating` | `switch.allow_heating_47371` | Sommarläge – stäng av värme helt |
 | `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge (Ekonomi / Normal / Lyx) |
-| `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Extra Varmvatten nu** |
+| `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta Extra Varmvatten** |
 | `Period HW` | `number.period_hw_47134` | VV-blockering vid högt elpris *(VV-AI)* |
+| `Stop temperature HW Economy` *(valfri)* | `number.stop_temperature_hw_economy_47049` | VV stopptemp Ekonomi *(VV-AI)* |
+| `Stop temperature HW Normal` *(valfri)* | `number.stop_temperature_hw_normal_47048` | VV stopptemp Normal *(VV-AI)* |
+| `Stop temperature HW Luxury` *(valfri)* | `number.stop_temperature_hw_luxury_47047` | VV stopptemp Lyx *(VV-AI)* |
 
 > **Tips:** Efter att du aktiverat entiteterna tar det ca 30 sekunder för Home Assistant att ladda om Nibe-integrationen och läsa in värdena. Gå sedan till **NibePilot → System & Entiteter** och klicka **Sök & fyll i Nibe-entiteter automatiskt** + **Spara ändringar**.
+
+### Inbyggda säkerhetsskydd & Failsafe
+- **Failsafe vid Paus / Simulering / Omstart:** När du lämnar *Skarp drift* eller när NibePilot/HA stängs ner kontrollerat återställs pannan automatiskt till din grundkurva (`Heat Offset`), normalt varmvatten (`47041`), oblockerad VV-period (`47134` = `20 min`) och värme PÅ (`47371`).
+- **Watchdog för frysta givare:** Har en innegivare inte uppdaterats på över 2,5 timmar nollställs inomhuskompenseringen säkert till `0.0` och en varning visas i *Diagnostik & Logg*.
+- **Larmövervakning (`45001`):** Vid aktivt Nibe-larm visas en röd larmbanner högst upp över alla flikar och automatiska kurv-/GM-skrivningar pausas automatiskt.
+- **Skydd mot utgångna elpriser & 15-minuters inomhusfilter:** Utgångna elpriser återgår till `0.0`, och korta kallras (t.ex. öppen ytterdörr) filtreras bort via 15-minuters medelvärde.
 
 ### Simuleringsläge vs Skarp drift
 - **Simuleringsläge (standard):** Läser alla riktiga givare, elpriser och väderprognoser men skriver **inget** till värmepumpen. Perfekt för att verifiera beräkningar och beslutslogg första dygnet.
