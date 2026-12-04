@@ -1,5 +1,8 @@
 # Changelog – NibePilot
 
+## 1.4.1 (2026-12-04) — 36h-grafen visar kurvan i rätt skala
+- **Höger axel är bara kurvjustering (K):** Uteprognos och varmvattenläge påverkar inte längre skalan, så den orange kurvan syns som steg i stället för en platt linje. Förklaringen under grafen matchar det, och elpriset på Elpris-fliken står som `kr/kWh`.
+
 ## 1.4.0 (2026-12-04) — UX-lyft & renare gränssnitt
 - **Kort statusrad enbart på Översikt:** Övriga flikar startar nu direkt med sitt innehåll utan dubblerad statusrad, och Översikt visar en ren sammanfattning (*Kurva · Elpris · VV*).
 - **24h-grafen direkt under Nyckelvärden:** Tog bort den dubblerade modulremsan på Översikt (sidomenyns gröna prickar visar redan aktiva moduler) så drifthistoriken syns direkt utan lång scroll, med snabblägena rent nedanför.
