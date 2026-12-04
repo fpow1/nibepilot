@@ -872,6 +872,124 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertIn("room_balance", card_ids)
         self.assertIn("curve_manual", card_ids)
 
+    def test_p0_safety_validator_single_writer_sentinel_and_intelligent_compressor_advisor(self) -> None:
+        from backend.engine.advisor import evaluate_advisor
+        from backend.engine.safety_validator import SafetyValidator
+        from backend.ha_client import validate_temperature
+
+        # 1. Data quality filter rejects -3276.8 sentinel & out-of-range temperatures
+        self.assertIsNone(validate_temperature(-3276.8))
+        self.assertIsNone(validate_temperature("-3276.8"))
+        self.assertIsNone(validate_temperature("unavailable"))
+        self.assertIsNone(validate_temperature(-99.0))
+        self.assertIsNone(validate_temperature(150.0))
+        self.assertEqual(validate_temperature("21.4"), 21.4)
+
+        # 2. Central SafetyValidator: simulation never writes, single-writer blocks, alarm blocks, step clamp works
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["operation_mode"] = "simulation"
+        ok_sim, _, _, _ = SafetyValidator.validate_cycle_writes(cfg, {}, {"combined": {"offset_s1": 2.0}}, 1000.0, 0.0)
+        self.assertFalse(ok_sim)
+
+        cfg["operation_mode"] = "active"
+        cfg["safety"]["external_controller_active"] = True
+        ok_sw, r_sw, _, _ = SafetyValidator.validate_cycle_writes(cfg, {}, {"combined": {"offset_s1": 2.0}}, 1000.0, 0.0)
+        self.assertFalse(ok_sw)
+        self.assertIn("Single-writer", r_sw)
+
+        cfg["safety"]["external_controller_active"] = False
+        ok_al, _, _, _ = SafetyValidator.validate_cycle_writes(
+            cfg, {"alarm_active": True, "alarm_code": 45}, {"combined": {"offset_s1": 2.0}}, 1000.0, 0.0
+        )
+        self.assertFalse(ok_al)
+
+        cfg["safety"]["max_offset_change_per_write"] = 1.0
+        ok_cl, _, _, ov = SafetyValidator.validate_cycle_writes(
+            cfg, {"current_offset_s1": 0.0}, {"combined": {"offset_s1": 3.0}}, 1000.0, 0.0, force_write=True
+        )
+        self.assertTrue(ok_cl)
+        self.assertEqual(ov.get("offset_s1"), 1.0)
+
+        # 3. GM reset (+100) must NOT fire during hot water priority
+        cfg_dm = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_dm["indoor"]["enabled"] = True
+        cfg_dm["indoor"]["dm_reset_enabled"] = True
+        cfg_dm["indoor"]["target_s1"] = 21.0
+        res_hw_dm = ControlEngine(seed_demo=False).evaluate(
+            cfg_dm, {"indoor_temp_s1": 23.0, "degree_minutes": -120.0, "priority_mode": "HOT WATER"}, [], []
+        )
+        self.assertIsNone(res_hw_dm["indoor"]["dm_override"])
+
+        # 4. Intelligent compressor advisor: 20 starts with 28 min median & 0 short cycles -> GOOD (NOT warning!)
+        adv_good = evaluate_advisor(
+            copy.deepcopy(DEFAULT_CONFIG),
+            {"dm_start_heating": -90.0},
+            {"price": {"avg_price": 1.40}},
+            [],
+            {
+                "total_hours_24h": 24.0,
+                "heating_starts_24h": 20,
+                "hotwater_starts_24h": 3,
+                "heating_hours_24h": 9.3,
+                "hotwater_hours_24h": 1.0,
+                "median_heating_cycle_min": 28.0,
+                "short_cycles_24h": 0,
+            },
+        )
+        cpr_card = next(c for c in adv_good["cards"] if c["id"] == "compressor_starts")
+        self.assertEqual(cpr_card["level"], "ok")
+        self.assertIn("-90 GM", cpr_card["body_sv"])
+
+        # 5. Missing Start-GM (47206) blocks GM-change recommendation even on short cycles
+        adv_short = evaluate_advisor(
+            copy.deepcopy(DEFAULT_CONFIG),
+            {"dm_start_heating": None},
+            {"price": {"avg_price": 1.40}},
+            [],
+            {
+                "total_hours_24h": 24.0,
+                "heating_starts_24h": 35,
+                "hotwater_starts_24h": 2,
+                "heating_hours_24h": 4.5,
+                "hotwater_hours_24h": 0.5,
+                "median_heating_cycle_min": 8.0,
+                "short_cycles_24h": 12,
+            },
+        )
+        cpr_warn = next(c for c in adv_short["cards"] if c["id"] == "compressor_starts")
+        self.assertEqual(cpr_warn["level"], "warn")
+        self.assertIn("inte kopplad", cpr_warn["body_sv"])
+
+        # 6. HistoryStore separates heating vs HW cycles and excludes HW from heating-only ΔT
+        import time as _t
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hs = HistoryStore(data_dir=tmpdir)
+            base_t = _t.time() - 3600
+            with hs._connect() as conn:
+                # 15-min heating cycle (ΔT = 6.0 K)
+                for m in range(15):
+                    conn.execute(
+                        "INSERT INTO telemetry (ts, supply_temp_s1, return_temp, compressor_freq, priority_mode, cpr_start) VALUES (?,?,?,?,?,?)",
+                        (base_t + m * 60, 38.0, 32.0, 50.0, "HEAT", 1 if m == 0 else 0),
+                    )
+                # 5-min idle
+                for m in range(15, 20):
+                    conn.execute(
+                        "INSERT INTO telemetry (ts, supply_temp_s1, return_temp, compressor_freq, priority_mode, cpr_start) VALUES (?,?,?,?,?,?)",
+                        (base_t + m * 60, 32.0, 31.0, 0.0, "OFF", 0),
+                    )
+                # 10-min hot water cycle (ΔT = 14.0 K -> MUST be excluded from heating ΔT!)
+                for m in range(20, 30):
+                    conn.execute(
+                        "INSERT INTO telemetry (ts, supply_temp_s1, return_temp, compressor_freq, priority_mode, cpr_start) VALUES (?,?,?,?,?,?)",
+                        (base_t + m * 60, 55.0, 41.0, 50.0, "HOT WATER", 1 if m == 20 else 0),
+                    )
+            st = hs.get_runtime_stats_24h()
+            self.assertEqual(st["heating_starts_24h"], 1)
+            self.assertEqual(st["hotwater_starts_24h"], 1)
+            self.assertEqual(st["median_vb_dt"], 6.0)
+            self.assertEqual(st["short_cycles_24h"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

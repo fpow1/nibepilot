@@ -244,7 +244,9 @@ class ControlEngine:
 
         dm_override: Optional[float] = None
         dm_action = "none"
-        if in_s1 is not None and dm_cur is not None:
+        prio_l = str(tel.get("priority_mode", "")).strip().lower()
+        is_hw_prio = "hot" in prio_l or "varm" in prio_l or prio_l == "20"
+        if in_s1 is not None and dm_cur is not None and not is_hw_prio:
             overheat = float(in_s1) - target_s1
             cur_dm_val = float(dm_cur)
             dm_start = float(cfg.get("dm_slow_target", -60.0))

@@ -54,6 +54,7 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "hw_stop_normal": [r"^(number|sensor)\..*(47048|stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
     "hw_stop_lux": [r"^(number|sensor)\..*(47047|stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
     "degree_minutes": [r"^sensor\..*(43005|40940|degree.*minute|gradminut)"],
+    "dm_start_heating": [r"^(number|sensor)\..*(47206|dm.*start.*heat|start.*compressor|start.*kompressor)"],
     "compressor_freq": [r"(?<![0-9])(43136|41778)(?![0-9])", r"compressor.*freq", r"kompressor.*frekvens"],
     "compressor_state": [r"(?<![0-9])43427(?![0-9])", r"compressor.*state", r"compressor.*status", r"kompressor.*status"],
     "supply_pump_speed": [r"(?<![0-9])43437(?![0-9])", r"(?<![a-z0-9])gp1(?![a-z0-9])", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
@@ -131,18 +132,59 @@ def _parse_float(val: Any) -> Optional[float]:
     if val is None:
         return None
     if isinstance(val, (int, float)):
-        return float(val)
+        f = float(val)
+        return None if (math.isnan(f) or math.isinf(f) or abs(f - (-3276.8)) < 0.05) else f
     s = str(val).strip().lower()
-    if s in ("", "unknown", "unavailable", "none", "null"):
+    if s in ("", "unknown", "unavailable", "none", "null", "nan"):
         return None
     if s in ("on", "true", "heating", "active"):
         return 1.0
     if s in ("off", "false", "idle", "standby"):
         return 0.0
     try:
-        return float(s.replace(",", "."))
+        f = float(s.replace(",", "."))
+        if math.isnan(f) or math.isinf(f) or abs(f - (-3276.8)) < 0.05:
+            return None
+        return f
     except ValueError:
         return None
+
+
+_TEMPERATURE_TELEMETRY_KEYS = frozenset({
+    "outdoor_temp",
+    "supply_temp_s1",
+    "return_temp",
+    "calc_supply_s1",
+    "supply_temp_s2",
+    "calc_supply_s2",
+    "supply_temp_s3",
+    "calc_supply_s3",
+    "supply_temp_s4",
+    "calc_supply_s4",
+    "brine_in",
+    "brine_out",
+    "exhaust_temp",
+    "extract_temp",
+    "evaporator_temp",
+    "hotwater_top",
+    "hotwater_charging",
+    "indoor_temp_s1",
+    "indoor_temp_s2",
+    "indoor_temp_s3",
+    "indoor_temp_s4",
+    "extra_room_1",
+    "extra_room_2",
+})
+
+
+def validate_temperature(value: Any, minimum: float = -50.0, maximum: float = 110.0) -> Optional[float]:
+    """Reject unknown/unavailable/-3276.8 sentinel and physically impossible temperatures."""
+    num = _parse_float(value)
+    if num is None:
+        return None
+    if not (minimum <= num <= maximum):
+        return None
+    return num
 
 
 class HomeAssistantClient:
@@ -420,6 +462,7 @@ class HomeAssistantClient:
             "hw_stop_normal",
             "hw_stop_lux",
             "degree_minutes",
+            "dm_start_heating",
             "compressor_freq",
             "supply_pump_speed",
             "brine_pump_speed",
@@ -458,7 +501,11 @@ class HomeAssistantClient:
                     tel["heat_curve_s1"] = _parse_float(by_id[eid].get("state"))
                 continue
             out_key = alias_out.get(k, k)
-            tel[out_key] = _parse_float(by_id[eid].get("state")) if eid and eid in by_id else None
+            raw_val = by_id[eid].get("state") if eid and eid in by_id else None
+            if out_key in _TEMPERATURE_TELEMETRY_KEYS:
+                tel[out_key] = validate_temperature(raw_val)
+            else:
+                tel[out_key] = _parse_float(raw_val)
 
         # Stale Sensor Watchdog: detect frozen/dead battery sensors via HA `last_updated`
         stale_max_min = float(config.get("safety", {}).get("stale_sensor_max_min", 150.0))
@@ -575,6 +622,9 @@ class HomeAssistantClient:
         """Write calculated control targets to Home Assistant ONLY when values actually change (State-Diff Guard)."""
         actions: List[Dict[str, str]] = []
         op_mode = config.get("operation_mode", "simulation")
+        # Hard server-side lock: NEVER write to Home Assistant outside Active Control or when external controller is active
+        if op_mode != "active" or bool(config.get("safety", {}).get("external_controller_active", False)):
+            return actions
         ent = config.get("entities", {})
         comb = evaluation.get("combined", {})
         hw = evaluation.get("hotwater", {})
@@ -757,7 +807,11 @@ class HomeAssistantClient:
             self._sim_offset_s3 = float(ps.get("base_offset_s3", 0.0))
         if "base_offset_s4" in changed_ps:
             self._sim_offset_s4 = float(ps.get("base_offset_s4", 0.0))
-        if config.get("operation_mode") != "active" or not self.is_connected_to_ha:
+        if (
+            config.get("operation_mode") != "active"
+            or bool(config.get("safety", {}).get("external_controller_active", False))
+            or not self.is_connected_to_ha
+        ):
             return written
 
         ent = config.get("entities", {})
@@ -797,7 +851,11 @@ class HomeAssistantClient:
 
     async def sync_quick_modes_to_ha(self, config: Dict[str, Any], changed_qm: Dict[str, Any]) -> None:
         """Immediately mirror Sommarläge / Bortaläge switches to Home Assistant when in active mode."""
-        if config.get("operation_mode") != "active" or not self.is_connected_to_ha:
+        if (
+            config.get("operation_mode") != "active"
+            or bool(config.get("safety", {}).get("external_controller_active", False))
+            or not self.is_connected_to_ha
+        ):
             return
         ent = config.get("entities", {})
         if "summer_mode_enabled" in changed_qm and ent.get("allow_heating_switch"):
@@ -1026,6 +1084,7 @@ class HomeAssistantClient:
             "hotwater_top": round(50.8 + 2.2 * slow_wave, 1),
             "hotwater_charging": round(47.4 + 2.0 * slow_wave, 1),
             "degree_minutes": round(self._sim_dm + 35.0 * wave, 0),
+            "dm_start_heating": -90.0,
             "compressor_freq": cpr_freq,
             "compressor_running": is_running,
             "compressor_state_text": "running" if is_running else "stopped",
@@ -1063,6 +1122,7 @@ class HomeAssistantClient:
             ("sensor.nibe_bt7_hot_water_top_40013", "BT7 Varmvatten topp (40013)", "51.2", "°C"),
             ("sensor.nibe_bt6_hot_water_charging_40014", "BT6 Varmvatten laddning (40014)", "47.8", "°C"),
             ("sensor.nibe_degree_minutes_43005", "Gradminuter (43005)", "-145", "GM"),
+            ("number.nibe_dm_start_heating_47206", "Start kompressor GM (47206)", "-90", "GM"),
             ("sensor.nibe_compressor_state_43427", "Kompressorstatus EP14 (43427)", "running", ""),
             ("sensor.nibe_compressor_frequency_43136", "Kompressorfrekvens (43136)", "54", "Hz"),
             ("sensor.nibe_gp1_supply_pump_speed_43437", "GP1 Värmebärarpump hastighet (43437)", "68", "%"),

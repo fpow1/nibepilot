@@ -1,0 +1,182 @@
+"""Central Safety Validator & Write Gate for NibePilot.
+
+Every write operation from NibePilot to Home Assistant / NibeGW passes through
+this single validator so simulation mode, single-writer protection, register
+whitelisting, alarm blocking, stale-sensor blocking, and per-write offset step
+limits are enforced server-side independently of the UI.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Tuple
+
+
+# Whitelist of NibePilot entity keys permitted to be written to Home Assistant
+WRITABLE_ENTITY_KEYS = frozenset({
+    "curve_offset_s1",
+    "curve_offset_s2",
+    "curve_offset_s3",
+    "curve_offset_s4",
+    "heat_curve_write_s1",
+    "heat_curve_write_s2",
+    "heat_curve_write_s3",
+    "heat_curve_write_s4",
+    "stop_heating_write",
+    "stop_additive_write",
+    "min_supply_s1_write",
+    "max_supply_s1_write",
+    "degree_minutes_write",
+    "hotwater_demand_mode",
+    "hotwater_temp_lux",
+    "hotwater_period",
+    "fan_speed_mode",
+    "allow_heating_switch",
+    "rmu40_sensor_s1",
+    "rmu40_sensor_s2",
+    "rmu40_sensor_s3",
+    "rmu40_sensor_s4",
+})
+
+
+class SafetyValidator:
+    """Central server-side safety validator for all Nibe register writes."""
+
+    @staticmethod
+    def is_register_whitelisted(entity_key: str) -> bool:
+        return entity_key in WRITABLE_ENTITY_KEYS
+
+    @staticmethod
+    def validate_cycle_writes(
+        config: Dict[str, Any],
+        telemetry: Dict[str, Any],
+        evaluation: Dict[str, Any],
+        now_ts: float,
+        last_write_ts: float,
+        force_write: bool = False,
+    ) -> Tuple[bool, str, str, Dict[str, Any]]:
+        """Validate whether automatic control writes are permitted this cycle.
+
+        Returns:
+            (approved, reason_sv, reason_en, sanitized_overrides)
+        """
+        op_mode = str(config.get("operation_mode", "simulation"))
+        saf = config.get("safety", {})
+        comb = evaluation.get("combined", {})
+
+        # 1. Hard server-side simulation / paused lock
+        if op_mode != "active":
+            return (
+                False,
+                f"Skrivning blockerad: driftläge är '{op_mode}' (endast aktivt i Skarp drift).",
+                f"Writes blocked: operation mode is '{op_mode}' (Active Control required).",
+                {},
+            )
+
+        # 2. Single-Writer Protection (e.g., NibePi is still active master)
+        if bool(saf.get("external_controller_active", False)):
+            return (
+                False,
+                "Single-writer-skydd: Annan styrning (t.ex. NibePi) är markerad som aktiv master.",
+                "Single-writer protection: External controller (e.g. NibePi) is marked active.",
+                {},
+            )
+
+        # 3. Active Nibe Alarm (register 45001)
+        if bool(telemetry.get("alarm_active")) or bool(comb.get("alarm_paused")):
+            atext = str(telemetry.get("alarm_text") or telemetry.get("alarm_code") or "45001")
+            return (
+                False,
+                f"Blockerad p.g.a. aktivt Nibe-larm ({atext}).",
+                f"Blocked due to active Nibe alarm ({atext}).",
+                {},
+            )
+
+        # 4. Block on stale/invalid critical sensors if configured
+        stale_list = telemetry.get("_stale_entities") or []
+        if bool(saf.get("block_writes_on_stale_data", True)) and stale_list:
+            # Only block if outdoor_temp itself is stale (stale indoor sensor is already safely zeroed)
+            ent = config.get("entities", {})
+            out_eid = str(ent.get("outdoor_temp") or "")
+            if out_eid and any(out_eid in s for s in stale_list):
+                return (
+                    False,
+                    f"Blockerad: kritisk utegivare är föråldrad ({out_eid}).",
+                    f"Blocked: critical outdoor sensor is stale ({out_eid}).",
+                    {},
+                )
+
+        # 5. Minimum write interval guard (unless urgent action or explicit force_write)
+        hw = evaluation.get("hotwater", {})
+        urgent = (
+            comb.get("dm_override") is not None
+            or bool(comb.get("heater_guard_active"))
+            or bool(comb.get("peak_shaving_active"))
+            or bool(hw.get("trigger_temp_lux"))
+        )
+        min_int_sec = max(1.0, float(saf.get("min_write_interval_min", 10.0))) * 60.0
+        if not force_write and not urgent and last_write_ts > 0 and (now_ts - last_write_ts) < min_int_sec:
+            rem_min = max(1, int(round((min_int_sec - (now_ts - last_write_ts)) / 60.0)))
+            return (
+                False,
+                f"Skrivintervallskydd: väntar {rem_min} min till nästa skrivning.",
+                f"Write rate limit: waiting {rem_min} min until next write.",
+                {},
+            )
+
+        # 6. Per-write max offset step clamping (optional, e.g. max ±1 K per write)
+        overrides: Dict[str, Any] = {}
+        max_step = float(saf.get("max_offset_change_per_write", 0.0))
+        if max_step > 0.0:
+            cur_s1 = telemetry.get("current_offset_s1")
+            prop_s1 = comb.get("offset_s1")
+            if cur_s1 is not None and prop_s1 is not None:
+                delta = float(prop_s1) - float(cur_s1)
+                if abs(delta) > max_step:
+                    clamped = round(float(cur_s1) + (max_step if delta > 0 else -max_step), 2)
+                    overrides["offset_s1"] = clamped
+
+        return (True, "Godkänd av säkerhetsmotorn.", "Approved by safety validator.", overrides)
+
+    @staticmethod
+    def build_simulation_comparison(
+        config: Dict[str, Any],
+        telemetry: Dict[str, Any],
+        evaluation: Dict[str, Any],
+        safety_approved: bool,
+        safety_reason_sv: str,
+        safety_reason_en: str,
+        physical_write_performed: bool,
+    ) -> Dict[str, Any]:
+        """Structured comparison between current pump/NibePi offset and NibePilot's proposal."""
+        comb = evaluation.get("combined", {})
+        ind = evaluation.get("indoor", {})
+        wea = evaluation.get("weather", {})
+        pri = evaluation.get("price", {})
+        actual_off = telemetry.get("current_offset_s1")
+        proposed_off = comb.get("offset_s1")
+        diff = (
+            round(float(proposed_off) - float(actual_off), 2)
+            if (actual_off is not None and proposed_off is not None)
+            else None
+        )
+        ext_active = bool(config.get("safety", {}).get("external_controller_active", False))
+        return {
+            "mode": config.get("operation_mode", "simulation"),
+            "active_controller": "Extern (t.ex. NibePi)" if ext_active else (
+                "NibePilot" if config.get("operation_mode") == "active" else "Ingen / Extern (Simulering)"
+            ),
+            "write_access": "Aktiv" if (config.get("operation_mode") == "active" and not ext_active) else "Inaktiv",
+            "actual_offset_s1": actual_off,
+            "proposed_offset_s1": proposed_off,
+            "offset_diff_s1": diff,
+            "components": {
+                "base": comb.get("base_offset_s1", 0.0),
+                "indoor": ind.get("offset_s1", 0.0),
+                "weather": wea.get("offset", 0.0),
+                "price": pri.get("offset", 0.0),
+            },
+            "safety_approved": safety_approved,
+            "safety_reason_sv": safety_reason_sv,
+            "safety_reason_en": safety_reason_en,
+            "physical_write_performed": physical_write_performed,
+        }

@@ -25,6 +25,7 @@ if str(_APP_ROOT) not in sys.path:
 from backend.config_store import ConfigStore
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine
+from backend.engine.safety_validator import SafetyValidator
 from backend.ha_client import HomeAssistantClient
 from backend.history_store import HistoryStore
 from backend.providers.price_provider import PriceProvider
@@ -156,30 +157,23 @@ class NibePilotApp:
             op_mode = cfg.get("operation_mode", "simulation")
 
             now = time.time()
-            min_int_sec = float(cfg.get("safety", {}).get("min_write_interval_min", 10)) * 60.0
             comb = evaluation.get("combined", {})
-            hw = evaluation.get("hotwater", {})
             new_s1 = comb.get("offset_s1")
 
-            urgent_action = (
-                comb.get("dm_override") is not None
-                or bool(comb.get("heater_guard_active"))
-                or bool(comb.get("peak_shaving_active"))
-                or bool(hw.get("trigger_temp_lux"))
+            approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
+                cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=force_write
             )
+            if overrides and "offset_s1" in overrides:
+                comb["offset_s1"] = overrides["offset_s1"]
+                new_s1 = comb["offset_s1"]
 
+            wrote_physically = False
             if op_mode == "active":
-                if comb.get("alarm_paused"):
-                    self.history_store.log_decision(
-                        "active",
-                        "safety",
-                        f"[Larmpaus] Skrivning pausad: {comb.get('reason_sv', 'Nibe-larm aktivt')}",
-                        f"[Alarm pause] Writes paused: {comb.get('reason_en', 'Nibe alarm active')}",
-                    )
-                elif force_write or urgent_action or (now - self._last_write_ts >= min_int_sec):
+                if approved:
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     actions = await self.ha.apply_controls(cfg, evaluation)
                     if actions:
+                        wrote_physically = True
                         self._last_write_ts = now
                         self.history_store.log_decision(
                             "active",
@@ -187,13 +181,27 @@ class NibePilotApp:
                             f"Skarp styrning S1={new_s1:+.1f}: {evaluation['summary_sv']}",
                             f"Active control S1={new_s1:+.1f}: {evaluation['summary_en']}",
                         )
+                elif comb.get("alarm_paused") or bool(cfg.get("safety", {}).get("external_controller_active", False)):
+                    self.history_store.log_decision(
+                        "active",
+                        "safety",
+                        f"[Säkerhetsmotor] {saf_sv}",
+                        f"[Safety Validator] {saf_en}",
+                    )
             elif op_mode == "simulation":
+                act_off = telemetry.get("current_offset_s1")
+                cmp_txt = f" (Pump nu={act_off:+.1f})" if act_off is not None else ""
                 self.history_store.log_decision(
                     "simulation",
                     "simulation",
-                    f"[Simulering] S1={new_s1:+.1f}: {evaluation['summary_sv']}",
-                    f"[Simulation] S1={new_s1:+.1f}: {evaluation['summary_en']}",
+                    f"[Simulering] Förslag S1={new_s1:+.1f}{cmp_txt}: {evaluation['summary_sv']}",
+                    f"[Simulation] Proposed S1={new_s1:+.1f}{cmp_txt}: {evaluation['summary_en']}",
                 )
+
+            evaluation["simulation_comparison"] = SafetyValidator.build_simulation_comparison(
+                cfg, telemetry, evaluation, approved, saf_sv, saf_en, wrote_physically
+            )
+            self.latest_evaluation = evaluation
 
             await self.ha.publish_status_sensors(cfg, evaluation)
             return evaluation

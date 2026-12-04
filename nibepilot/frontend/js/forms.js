@@ -140,6 +140,7 @@
 
       // Category 3: Pumps, Compressor & Runtime
       ["pumps", "degree_minutes", "Gradminuter Sensor (43005)", true],
+      ["pumps", "dm_start_heating", "Start kompressor GM (47206)", true],
       ["pumps", "supply_pump_speed", "GP1 Värmebärarpump % (43437)", true],
       ["pumps", "brine_pump_speed", "GP2 Köldbärarpump % (43439)", ptype === "ground"],
       ["pumps", "compressor_state", "Kompressorstatus PÅ/AV EP14 (43427)", cprType === "on_off"],
@@ -460,7 +461,9 @@
         ["0.5", "0.5 K (S-serien / finsteg)"],
       ]) +
       sliderField("safety.min_write_interval_min", "lbl_write_int", c.safety.min_write_interval_min, 1, 30, 1, " min") +
+      sliderField("safety.max_offset_change_per_write", "lbl_max_step_write", c.safety.max_offset_change_per_write ?? 0, 0, 4, 0.5, " K") +
       `</div>` +
+      toggleField("safety.external_controller_active", "lbl_ext_ctrl_active", Boolean(c.safety.external_controller_active), false, "desc_ext_ctrl_active") +
       subFeatureBox(
         "safety.heater_guard_enabled",
         "lbl_heater_guard_en",

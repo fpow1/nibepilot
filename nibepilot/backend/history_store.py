@@ -226,11 +226,18 @@ class HistoryStore:
 
         if not rows:
             return {
+                "total_hours_24h": 0.0,
                 "compressor_starts_24h": 0,
+                "heating_starts_24h": 0,
+                "hotwater_starts_24h": 0,
                 "heating_hours_24h": 0.0,
                 "hotwater_hours_24h": 0.0,
                 "heater_hours_24h": 0.0,
+                "avg_heating_cycle_min": None,
+                "median_heating_cycle_min": None,
+                "short_cycles_24h": 0,
                 "avg_vb_dt": None,
+                "median_vb_dt": None,
                 "avg_kb_dt": None,
             }
 
@@ -241,31 +248,89 @@ class HistoryStore:
         vb_dts: List[float] = []
         kb_dts: List[float] = []
 
+        # Reconstruct individual compressor ON->OFF cycles and separate heating vs hot water
+        heat_cycle_mins: List[float] = []
+        hw_starts = 0
+        heat_starts = 0
+        in_cycle = False
+        cycle_is_hw = False
+        cycle_dur_sec = 0.0
+
         for idx, r in enumerate(rows):
             dt_sec = (float(rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(rows) else 60.0
             dt_sec = min(max(dt_sec, 0.0), 1800.0)
             cpr = float(r["compressor_freq"] or 0.0)
             prio = str(r["priority_mode"] or "").strip().lower()
+            is_hw_prio = "hot" in prio or "varm" in prio or prio == "20"
             is_active_prio = any(w in prio for w in ("heat", "värme", "varme", "hot", "varm")) or prio in ("20", "30")
-            if cpr > 5.0 or (r["compressor_freq"] is None and is_active_prio):
-                if "hot" in prio or "varm" in prio or prio == "20":
+            is_running = cpr > 5.0 or (r["compressor_freq"] is None and is_active_prio)
+
+            if is_running:
+                if not in_cycle:
+                    in_cycle = True
+                    cycle_is_hw = is_hw_prio
+                    cycle_dur_sec = dt_sec
+                    if is_hw_prio:
+                        hw_starts += 1
+                    else:
+                        heat_starts += 1
+                else:
+                    cycle_dur_sec += dt_sec
+                    if is_hw_prio:
+                        cycle_is_hw = True
+
+                if is_hw_prio:
                     hw_sec += dt_sec
                 else:
                     heat_sec += dt_sec
-                if r["supply_temp_s1"] is not None and r["return_temp"] is not None:
-                    vb_dts.append(float(r["supply_temp_s1"]) - float(r["return_temp"]))
+                    # Heating-only ΔT (exclude hot water production!)
+                    if r["supply_temp_s1"] is not None and r["return_temp"] is not None:
+                        dt_vb = float(r["supply_temp_s1"]) - float(r["return_temp"])
+                        if -5.0 < dt_vb < 30.0:
+                            vb_dts.append(dt_vb)
                 if r["brine_in"] is not None and r["brine_out"] is not None:
-                    kb_dts.append(float(r["brine_in"]) - float(r["brine_out"]))
+                    dt_kb = float(r["brine_in"]) - float(r["brine_out"])
+                    if -5.0 < dt_kb < 20.0:
+                        kb_dts.append(dt_kb)
+            else:
+                if in_cycle:
+                    if not cycle_is_hw and cycle_dur_sec >= 60.0:
+                        heat_cycle_mins.append(cycle_dur_sec / 60.0)
+                    in_cycle = False
+                    cycle_dur_sec = 0.0
+
             if float(r["heater_power"] or 0.0) > 0.1:
                 add_sec += dt_sec
 
+        if in_cycle and not cycle_is_hw and cycle_dur_sec >= 60.0:
+            heat_cycle_mins.append(cycle_dur_sec / 60.0)
+
+        short_cycles = sum(1 for m in heat_cycle_mins if m < 10.0)
+        sorted_c = sorted(heat_cycle_mins)
+        med_cycle = (
+            round(sorted_c[len(sorted_c) // 2], 1)
+            if sorted_c
+            else None
+        )
+        avg_cycle = round(sum(heat_cycle_mins) / len(heat_cycle_mins), 1) if heat_cycle_mins else None
+
+        sorted_vb = sorted(vb_dts)
+        med_vb = round(sorted_vb[len(sorted_vb) // 2], 1) if sorted_vb else None
+
         span_hours = round(max(0.0, (float(rows[-1]["ts"]) - float(rows[0]["ts"])) / 3600.0), 2) if len(rows) >= 2 else 0.0
+        total_starts = max(starts, heat_starts + hw_starts)
         return {
             "total_hours_24h": span_hours,
-            "compressor_starts_24h": starts,
+            "compressor_starts_24h": total_starts,
+            "heating_starts_24h": heat_starts,
+            "hotwater_starts_24h": hw_starts,
             "heating_hours_24h": round(heat_sec / 3600.0, 1),
             "hotwater_hours_24h": round(hw_sec / 3600.0, 1),
             "heater_hours_24h": round(add_sec / 3600.0, 1),
+            "avg_heating_cycle_min": avg_cycle,
+            "median_heating_cycle_min": med_cycle,
+            "short_cycles_24h": short_cycles,
             "avg_vb_dt": round(sum(vb_dts) / len(vb_dts), 1) if vb_dts else None,
+            "median_vb_dt": med_vb,
             "avg_kb_dt": round(sum(kb_dts) / len(kb_dts), 1) if kb_dts else None,
         }

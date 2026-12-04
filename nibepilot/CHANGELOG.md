@@ -1,5 +1,16 @@
 # Changelog – NibePilot
 
+## 1.3.0 (2026-12-04) — Etapp 1 (P0: Säkerhetsmotor, Verklig Start-GM & Intelligent Kompressorrådgivare)
+- **Central säkerhetsmotor (`safety_validator.py`) & Single-writer-skydd:**
+  - Alla skrivningar mot Home Assistant passerar nu central server-side validering (driftläge, register-whitelist, **Single-writer-skydd** mot t.ex. NibePi, max kurvförändring per skrivning, larmblockering `45001`, föråldrad utegivare och skrivintervall).
+  - Ny strukturerad **Simuleringsjämförelse** (`simulation_comparison`) som loggar pumpens/NibePi:s faktiska kurvförskjutning bredvid NibePilots förslag i *Simuleringsläge*.
+- **Intelligent kompressorrådgivare & verklig Start-GM (`47206`):**
+  - `history_store.py` rekonstruerar nu verkliga kompressorcykler (ON→OFF), separerar **värmestarter** från **varmvattenstarter**, beräknar **median-/snittgångtid**, räknar verkliga korta körningar (`< 10 min`) samt beräknar **värmedrift-exklusivt median-ΔT** (exkluderar varmvattenproduktion).
+  - Ny entitet **`Start kompressor GM (47206)`** (`dm_start_heating`) — rådgivaren använder nu pumpens verkliga start-GM (t.ex. `-90 GM`) och föreslår aldrig generiska ändringar om registret saknas.
+- **Säkrare gradminutshantering & datakvalitetsfilter:**
+  - `dm_brake` och `dm_reset` (`+100 GM`) blockeras nu alltid under varmvattenprioritet.
+  - Automatisk filtrering av Nibes felvärde **`-3276.8`** och orimliga temperaturer (`< -50 °C` / `> 110 °C`).
+
 ## 1.2.1 (2026-12-02)
 - **Fix för On/Off-drifthistorik & Beräknad kostnad/besparing:**
   - `history_store.py` och `advisor.py` känner nu igen NibeGW:s `HEAT` / `HOT WATER`-prioritet även för On/Off-pumpar utan Hz-givare (t.ex. F1245) och använder rätt fältnamn för 24h-statistiken.

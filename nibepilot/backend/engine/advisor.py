@@ -207,33 +207,88 @@ def evaluate_advisor(
     cards: List[Dict[str, Any]] = []
     extra_potential_yr = 0.0
 
-    # Rule 1: Compressor Starts & Short-Cycling (On/Off pumps)
+    # Rule 1: Intelligent Compressor Cycling Advisor (Heating vs HW separated, cycle duration, short cycles & real Start-GM 47206)
     if cpr_type == "on_off" and total_h >= 6.0:
-        est_starts = int(round(starts_24h * scale_24))
-        avg_run_min = round((est_run_24h * 60.0) / max(1, est_starts), 0) if est_starts > 0 else 0
-        if est_starts > 20:
+        heat_starts_raw = int(stats_24h.get("heating_starts_24h", 0))
+        hw_starts_raw = int(stats_24h.get("hotwater_starts_24h", 0))
+        eff_heat_starts = heat_starts_raw if heat_starts_raw > 0 else max(0, starts_24h - hw_starts_raw)
+        est_heat_starts = int(round(eff_heat_starts * scale_24))
+        est_hw_starts = int(round(hw_starts_raw * scale_24))
+        short_cycles = int(stats_24h.get("short_cycles_24h", 0))
+        med_cycle = stats_24h.get("median_heating_cycle_min")
+        avg_cycle = stats_24h.get("avg_heating_cycle_min")
+        if avg_cycle is None and est_heat_starts > 0:
+            avg_cycle = round((min(24.0, heat_h * scale_24) * 60.0) / max(1, est_heat_starts), 1)
+        cycle_ref_min = float(med_cycle if med_cycle is not None else (avg_cycle or 0.0))
+        real_start_gm = telemetry.get("dm_start_heating")
+
+        if est_heat_starts <= 0:
+            cpr_status = "insufficient_data"
+        elif short_cycles >= 5 and cycle_ref_min < 10.0:
+            cpr_status = "warning"
+        elif cycle_ref_min < 15.0 and est_heat_starts > 30:
+            cpr_status = "attention"
+        elif cycle_ref_min >= 20.0:
+            cpr_status = "good"
+        else:
+            cpr_status = "monitor"
+
+        gm_info_sv = f"Aktuell start-GM (47206): {float(real_start_gm):.0f} GM." if real_start_gm is not None else "Start-GM (47206) är inte kopplad — ingen GM-ändring föreslås."
+        gm_info_en = f"Current start DM (47206): {float(real_start_gm):.0f} DM." if real_start_gm is not None else "Start DM (47206) is not mapped — no DM change recommended."
+        obs_sv = f"{est_heat_starts} värmestarter/dygn (+ {est_hw_starts} VV-starter), median/snitt gångtid {cycle_ref_min:.0f} min, korta körningar (<10 min): {short_cycles}."
+        obs_en = f"{est_heat_starts} heating starts/day (+ {est_hw_starts} HW starts), median/avg run {cycle_ref_min:.0f} min, short cycles (<10 min): {short_cycles}."
+
+        if cpr_status == "warning":
             score -= 15
+            rec_sv = (
+                f"Verklig kortcykling upptäckt. {gm_info_sv} Kontrollera öppna radiatorventiler/flöde"
+                + (f" och överväg att sänka start-GM från {float(real_start_gm):.0f} GM." if real_start_gm is not None else ".")
+            )
+            rec_en = (
+                f"Short cycling detected. {gm_info_en} Check open radiator valves/flow"
+                + (f" and consider lowering start DM below {float(real_start_gm):.0f} DM." if real_start_gm is not None else ".")
+            )
             cards.append({
                 "id": "compressor_starts",
                 "level": "warn",
+                "status": cpr_status,
+                "confidence": "high" if total_h >= 18.0 else "medium",
                 "saving_kr_yr": 0,
-                "title_sv": f"Många kompressorstarter ({est_starts}/dygn)",
-                "title_en": f"High compressor starts ({est_starts}/day)",
-                "body_sv": f"Snittgångtid ca {avg_run_min:.0f} min. För On/Off-pump rekommenderas < 18 starter/dygn. Sänk start-GM (t.ex. -60 → -100) i Nibe meny 4.9.3 och öppna strypta radiatortermostater.",
-                "body_en": f"Average run {avg_run_min:.0f} min. Aim for < 18 starts/day on On/Off pumps. Lower start DM (e.g. -60 → -100) in Nibe menu 4.9.3 and open restricted radiator valves.",
+                "title_sv": f"Kortcykling upptäckt ({short_cycles} korta körningar < 10 min)",
+                "title_en": f"Short cycling detected ({short_cycles} runs < 10 min)",
+                "body_sv": f"Observation: {obs_sv} Bedömning: {rec_sv}",
+                "body_en": f"Observation: {obs_en} Assessment: {rec_en}",
             })
-        else:
+        elif cpr_status == "attention":
+            score -= 8
+            cards.append({
+                "id": "compressor_starts",
+                "level": "tip",
+                "status": cpr_status,
+                "confidence": "high" if total_h >= 18.0 else "medium",
+                "saving_kr_yr": 0,
+                "title_sv": f"Kompressordrift: Bevaka ({est_heat_starts} värmestarter/dygn, {cycle_ref_min:.0f} min)",
+                "title_en": f"Compressor cycling: Monitor ({est_heat_starts} heat starts/day, {cycle_ref_min:.0f} min)",
+                "body_sv": f"Observation: {obs_sv} Bedömning: Något korta gångtider vid många starter. {gm_info_sv} Följ utvecklingen i 2–3 dygn innan eventuell justering.",
+                "body_en": f"Observation: {obs_en} Assessment: Moderately short runs. {gm_info_en} Monitor for 2–3 days before adjusting.",
+            })
+        elif cpr_status in ("good", "monitor"):
             cards.append({
                 "id": "compressor_starts",
                 "level": "ok",
+                "status": cpr_status,
+                "confidence": "high" if total_h >= 18.0 else "medium",
                 "saving_kr_yr": 0,
-                "title_sv": f"Fina kompressorcykler ({est_starts} starter/dygn)",
-                "title_en": f"Healthy compressor cycles ({est_starts} starts/day)",
-                "body_sv": "Antalet starter per dygn ligger inom Nibes rekommenderade intervall för låg kompressorslitage.",
-                "body_en": "Daily compressor starts are within Nibe's recommended low-wear range.",
+                "title_sv": f"Kompressordrift: {'Bra' if cpr_status == 'good' else 'Normal'} ({est_heat_starts} värmestarter/dygn, {cycle_ref_min:.0f} min)",
+                "title_en": f"Compressor operation: {'Good' if cpr_status == 'good' else 'Normal'} ({est_heat_starts} heat starts/day, {cycle_ref_min:.0f} min)",
+                "body_sv": f"Observation: {obs_sv} Bedömning: Inga tydliga tecken på skadlig kortcykling. {gm_info_sv} Rekommendation: Behåll nuvarande inställning.",
+                "body_en": f"Observation: {obs_en} Assessment: No evidence of harmful short cycling. {gm_info_en} Recommendation: Keep current start setting.",
             })
 
-    # Rule 2: GP1 Standby Speed (Floor-aware!) & Heating Medium ΔT
+    # Rule 2: GP1 Standby Speed (Floor-aware!) & Heating-Only Medium ΔT
+    vb_dt_med = stats_24h.get("median_vb_dt")
+    if vb_dt_med is not None:
+        vb_dt_avg = vb_dt_med
     gp1_now = telemetry.get("supply_pump_speed")
     cpr_running_now = bool(telemetry.get("compressor_running"))
     if gp1_now is not None and not cpr_running_now and float(gp1_now) > rec_gp1_max + 5:

@@ -65,6 +65,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "hw_stop_normal": "",
         "hw_stop_lux": "",
         "degree_minutes": "",
+        "dm_start_heating": "",
         "compressor_freq": "",
         "compressor_state": "",
         "supply_pump_speed": "",
@@ -209,6 +210,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_total_offset": 4.0,
         "offset_step": 1.0,
         "min_write_interval_min": 10,
+        "max_offset_change_per_write": 0.0,  # 0 = unlimited; set e.g. 1.0 to clamp max ±1 K per write
+        "external_controller_active": False,  # Single-writer protection (e.g. True while NibePi is active)
+        "block_writes_on_stale_data": True,
         "heater_guard_enabled": False,
         "heater_start_dm": -400.0,
         "heater_margin_dm": 90.0,
