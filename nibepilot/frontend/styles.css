@@ -2049,3 +2049,19 @@ input[type="range"].apple-range::-moz-range-thumb {
   background: rgba(10, 132, 255, 0.14);
   font-weight: 700;
 }
+
+/* Sidebar Utility Footer (Language + Theme moved out of topbar so topbar never clips in HA Ingress) */
+.sidebar-footer {
+  margin-top: auto;
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 8px;
+}
+
+.sidebar-util-btn {
+  flex: 1;
+  justify-content: center;
+  font-size: 12px;
+  padding: 7px 8px;
+}

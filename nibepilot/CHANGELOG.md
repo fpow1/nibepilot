@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.4.0 (2026-12-04) — UX-lyft & renare gränssnitt
+- **Kort statusrad enbart på Översikt:** Övriga flikar startar nu direkt med sitt innehåll utan dubblerad statusrad, och Översikt visar en ren sammanfattning (*Kurva · Elpris · VV*).
+- **24h-grafen direkt under Nyckelvärden:** Tog bort den dubblerade modulremsan på Översikt (sidomenyns gröna prickar visar redan aktiva moduler) så drifthistoriken syns direkt utan lång scroll, med snabblägena rent nedanför.
+- **Ren 2-axlad 36-timmarsgraf:** Vänster axel = elpris (`kr/kWh`), höger axel = enbart kurvjustering (`K`). Utetemperatur och VV-läge visas rent i tooltipen vid hovring.
+- **Topprad som aldrig klipps i Home Assistant Ingress:** Språk (`SV / EN`) och tema (`☀ / ☾`) har flyttats ner i sidomenyns fot.
+- **Bekräftelsedialog före *Skarp drift*:** Ett råkat klick på *Skarp drift* byter inte längre läge direkt — kräver nu uttrycklig bekräftelse först.
+- **Tydligare `kr/kWh` under Elpris nu** samt **hopfällbar VV-AI 168h veckograf** så de 7 dagkorten (Måndag–Söndag) står rent i fokus.
+
 ## 1.3.2 (2026-12-04) — Säkerhets- & kodgranskningsfixar
 - **Trading upptäcker nu även tidiga pristoppar:** En morgontopp före en billigare eftermiddagstimme klassas nu korrekt som `EXPENSIVE` / `VERY_EXPENSIVE` även när ingen billigare timme kom före den.
 - **Utjämnad innetemp & skrivintervall för GM-broms/stopp:** `dm_brake` och `dm_reset` använder nu samma 15-minuters glidande medelvärde som inomhusregleringen och respekterar `min_write_interval_min`.

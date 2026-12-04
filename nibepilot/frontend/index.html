@@ -72,6 +72,10 @@
           <span class="nav-label" data-i18n="tab_diagnostics">Diagnostik & Logg</span>
         </button>
       </nav>
+      <div class="sidebar-footer">
+        <button class="icon-btn sidebar-util-btn" id="btnLangToggle">SV / EN</button>
+        <button class="icon-btn sidebar-util-btn" id="btnThemeToggle" title="Theme">☀ / ☾</button>
+      </div>
     </aside>
 
     <!-- Right Main Workspace -->
@@ -90,9 +94,7 @@
             <button class="mode-pill" data-mode="active" data-i18n="mode_active">Skarp drift</button>
             <button class="mode-pill" data-mode="paused" data-i18n="mode_paused">Pausad</button>
           </div>
-          <button class="icon-btn" id="btnRefresh" data-i18n="btn_refresh">Uppdatera nu</button>
-          <button class="icon-btn" id="btnLangToggle">SV / EN</button>
-          <button class="icon-btn" id="btnThemeToggle" title="Theme">☀ / ☾</button>
+          <button class="icon-btn" id="btnRefresh" data-i18n="btn_refresh" title="Uppdatera nu">↻</button>
         </div>
       </header>
 
@@ -103,17 +105,17 @@
       <div class="alarm-banner-text" id="nibeAlarmBannerText"></div>
     </section>
 
-    <!-- Live Status Pill Bar -->
-    <section class="decision-banner">
+    <!-- Compact Live Status Bar (shown ONLY on Overview) -->
+    <section class="decision-banner" id="decisionBanner">
       <div class="decision-summary" id="decisionSummaryText">Läser in pumpstatus...</div>
       <div class="offset-formula" id="offsetFormulaBar"></div>
     </section>
 
     <!-- ================================================================== -->
-    <!-- TAB 1: CALM, UNCLUTTERED OVERVIEW (Flow + KPIs + Active Summary + 24h) -->
+    <!-- TAB 1: CALM, UNCLUTTERED OVERVIEW (Flow + KPIs + 24h Chart + Quick Modes) -->
     <!-- ================================================================== -->
     <section class="tab-pane active" id="pane-overview">
-      <!-- Row 1: Flow Schematic + Live Bento KPIs -->
+      <!-- Row 1: Full-Width Hero Flow Schematic + Bento KPIs -->
       <div class="grid-overview">
         <div class="card">
           <div class="card-header">
@@ -135,13 +137,7 @@
         </div>
       </div>
 
-      <!-- Quick Modes Bar: Sommarläge, Bortaläge & Extra VV -->
-      <div class="quick-modes-bar" id="quickModesBarOverview"></div>
-
-      <!-- Row 2: Clickable Module Overview Strip -->
-      <div class="module-overview-strip" id="overviewModuleCards"></div>
-
-      <!-- Row 3: Interactive Värmeinformation Chart + 24h Runtime Distribution Bar -->
+      <!-- Row 2: Interactive Värmeinformation Chart + 24h Runtime Distribution Bar (immediately visible!) -->
       <div class="card" id="chartCard24h">
         <div class="card-header">
           <div>
@@ -191,6 +187,9 @@
           <div class="chart-tooltip" id="historyTooltip"></div>
         </div>
       </div>
+
+      <!-- Quick Modes Bar: Sommarläge, Bortaläge & Extra VV -->
+      <div class="quick-modes-bar" id="quickModesBarOverview" style="margin-top: 16px;"></div>
     </section>
 
     <!-- ================================================================== -->
@@ -433,8 +432,11 @@
         <!-- Clear 7-Day Mon-Sun Schedule Cards -->
         <div class="vvai-week-grid" id="vvAiDayCardsGrid"></div>
 
-        <!-- Clickable 5-Series NibePi Legend Controls -->
-        <div class="chart-legend" id="vvAiSeriesToggles" style="margin-top: 16px;">
+        <!-- Collapsible Detailed 168h Chart -->
+        <details class="adv-details" id="vvAiChartDetails" style="margin-top: 14px;">
+          <summary data-i18n="btn_show_vvai_chart">Visa detaljerad 168h veckograf (5 serier)</summary>
+          <!-- Clickable 5-Series NibePi Legend Controls -->
+          <div class="chart-legend" id="vvAiSeriesToggles" style="margin-top: 12px;">
           <button type="button" class="legend-toggle-pill" data-vvseries="cheap_selected">
             <span class="legend-swatch" style="background: rgba(48,209,88,0.75);"></span>
             <span data-i18n="leg_vv_cheap">VV-pris billigast</span>
@@ -461,6 +463,7 @@
           <div class="chart-tooltip" id="vvAiTooltip"></div>
         </div>
         <div class="vvai-glossary" id="vvAiGlossary" data-i18n="vv_glossary_text"></div>
+        </details>
       </div>
     </section>
 
@@ -757,6 +760,18 @@
       <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
         <button type="button" class="btn" id="btnCancelReset" data-i18n="wiz_cancel">Stäng</button>
         <button type="button" class="btn btn-danger" id="btnConfirmResetNow" data-i18n="btn_confirm_reset_yes">Ja, återställ allt</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Active Control Confirmation Modal -->
+  <div class="modal-backdrop" id="confirmActiveModeModal">
+    <div class="info-popup-card">
+      <h3 style="margin: 0 0 8px; font-size: 18px; color: var(--amber);" data-i18n="confirm_active_title">Aktivera Skarp drift?</h3>
+      <p style="margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.5;" data-i18n="confirm_active_desc">NibePilot kommer nu att skicka styrkommandon direkt till din värmepump via Home Assistant. Kontrollera att eventuell annan styrning (t.ex. NibePi) är pausad så två system inte styr samtidigt.</p>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" class="btn" id="btnCancelActiveMode" data-i18n="btn_discard">Avbryt</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmActiveModeNow" data-i18n="btn_confirm_active_yes">Ja, aktivera Skarp drift</button>
       </div>
     </div>
   </div>

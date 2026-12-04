@@ -61,6 +61,10 @@
     if (titleEl) {
       titleEl.textContent = t(`tab_${tabName}`);
     }
+    const decBanner = document.getElementById("decisionBanner");
+    if (decBanner) {
+      decBanner.style.display = tabName === "overview" ? "" : "none";
+    }
     closeMobileSidebar();
     NP.updateSaveBarVisibility();
     redrawVisibleCharts();
@@ -249,21 +253,58 @@
     const btnBoostTab = document.getElementById("btnBoostHwTab");
     if (btnBoostTab) btnBoostTab.addEventListener("click", triggerHotWaterBoostNow);
 
+    async function applyOperationMode(targetMode) {
+      const res = await api("mode", "POST", { operation_mode: targetMode });
+      state.config.operation_mode = res.config.operation_mode;
+      if (state.savedConfigSnapshot) {
+        state.savedConfigSnapshot.operation_mode = res.config.operation_mode;
+      }
+      state.evaluation = res.evaluation;
+      state.logs = res.logs || state.logs;
+      NP.renderLiveViews();
+      if (!state.muteAutoPopups) {
+        openFeatureHelp(`mode.${targetMode}`, targetMode !== "paused", true);
+      }
+    }
+
     document.querySelectorAll("#modePills .mode-pill").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const res = await api("mode", "POST", { operation_mode: btn.dataset.mode });
-        state.config.operation_mode = res.config.operation_mode;
-        if (state.savedConfigSnapshot) {
-          state.savedConfigSnapshot.operation_mode = res.config.operation_mode;
+        const targetMode = btn.dataset.mode;
+        if (targetMode === "active" && state.config && state.config.operation_mode !== "active") {
+          const modal = document.getElementById("confirmActiveModeModal");
+          if (modal) {
+            modal.classList.add("open");
+            return;
+          }
         }
-        state.evaluation = res.evaluation;
-        state.logs = res.logs || state.logs;
-        NP.renderLiveViews();
-        if (!state.muteAutoPopups) {
-          openFeatureHelp(`mode.${btn.dataset.mode}`, btn.dataset.mode !== "paused", true);
-        }
+        await applyOperationMode(targetMode);
       });
     });
+
+    const btnCancelAct = document.getElementById("btnCancelActiveMode");
+    const btnConfirmAct = document.getElementById("btnConfirmActiveModeNow");
+    const actModal = document.getElementById("confirmActiveModeModal");
+    if (btnCancelAct && actModal) {
+      btnCancelAct.addEventListener("click", () => actModal.classList.remove("open"));
+    }
+    if (actModal) {
+      actModal.addEventListener("click", (ev) => {
+        if (ev.target.id === "confirmActiveModeModal") actModal.classList.remove("open");
+      });
+    }
+    if (btnConfirmAct && actModal) {
+      btnConfirmAct.addEventListener("click", async () => {
+        actModal.classList.remove("open");
+        await applyOperationMode("active");
+      });
+    }
+
+    const vvDet = document.getElementById("vvAiChartDetails");
+    if (vvDet) {
+      vvDet.addEventListener("toggle", () => {
+        if (vvDet.open) requestAnimationFrame(() => NP.drawVvAiChart());
+      });
+    }
 
     document.getElementById("btnHelpPopupOk").addEventListener("click", () => {
       document.getElementById("helpPopupModal").classList.remove("open");
@@ -1132,8 +1173,8 @@
       { label: t("kpi_pumps_now"), val: pumpVal, sub: pumpSub },
       {
         label: t("kpi_price_now"),
-        val: pr.current_price !== null && pr.current_price !== undefined ? `${fmt(pr.current_price, 2)} kr` : "—",
-        sub: pr.avg_price ? `${pr.heat_level || ""} • Ø ${fmt(pr.avg_price, 2)}` : "",
+        val: pr.current_price !== null && pr.current_price !== undefined ? `${fmt(pr.current_price, 2)} kr/kWh` : "—",
+        sub: pr.avg_price ? `${pr.heat_level || ""} • Ø ${fmt(pr.avg_price, 2)} kr/kWh` : "",
       },
       {
         label: t("kpi_hotwater"),
@@ -1312,19 +1353,29 @@
         alarmBanner.classList.add("hidden");
       }
     }
-    const summary = state.lang === "en" ? ev.summary_en : ev.summary_sv;
-    document.getElementById("decisionSummaryText").textContent = summary || "";
+    const comb = ev.combined || {};
+    const hw = ev.hotwater || {};
+    const pr = ev.price || {};
+    const tot = comb.offset_s1 !== undefined ? comb.offset_s1 : 0;
+    const isEn = state.lang === "en";
+    const priceBit =
+      pr.current_price !== null && pr.current_price !== undefined
+        ? `${isEn ? "Price" : "Elpris"} ${fmt(pr.current_price, 2)} kr/kWh`
+        : "";
+    const shortParts = [
+      `${isEn ? "Curve" : "Kurva"} ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K`,
+      priceBit,
+      `${t("lbl_hw_chip")} ${hwModeName(hw.demand_mode || "normal")}`,
+    ].filter(Boolean);
+    document.getElementById("decisionSummaryText").textContent = shortParts.join(" · ");
 
     const ind = (ev.indoor && ev.indoor.offset_s1) || 0;
     const wea = (ev.weather && ev.weather.offset) || 0;
     const pri = (ev.price && ev.price.offset) || 0;
-    const comb = ev.combined || {};
     const baseOff =
       comb.base_offset_s1 !== undefined
         ? comb.base_offset_s1
         : (state.config.pump_settings && state.config.pump_settings.base_offset_s1) || 0;
-    const hw = ev.hotwater || {};
-    const tot = comb.offset_s1 !== undefined ? comb.offset_s1 : 0;
 
     let chipsHtml = "";
     if (Math.abs(baseOff) >= 0.1) {

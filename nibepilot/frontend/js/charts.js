@@ -228,34 +228,9 @@
 
     const yFor2 = (v) => pad.t + ((maxY2 - v) / (maxY2 - minY2)) * ch;
 
-    ctx.strokeStyle = "#bf5af2";
-    ctx.lineWidth = 1.8;
-    ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    sched.forEach((s, idx) => {
-      const x = pad.l + ((idx + 0.5) / sched.length) * cw;
-      const y = yFor2(Number(s.outdoor_forecast || 0));
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.strokeStyle = "#ffd60a";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    sched.forEach((s, idx) => {
-      const x = pad.l + (idx / sched.length) * cw;
-      const xNext = pad.l + ((idx + 1) / sched.length) * cw;
-      const y = yFor2(Number(s.hw_mode_code ?? 0));
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-      ctx.lineTo(xNext, y);
-    });
-    ctx.stroke();
-
+    // Right axis is dedicated exclusively to Curve Offset S1 (K) — outdoor temp & HW mode shown cleanly in tooltip
     ctx.strokeStyle = "#ff9f0a";
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     sched.forEach((s, idx) => {
       const x = pad.l + (idx / sched.length) * cw;
