@@ -233,7 +233,7 @@ window.NIBEPILOT_I18N = {
     leg_curve_base: "Grundkurva (Framledning °C)",
     leg_curve_active: "Aktiv kurva inkl. smart styrning",
     leg_curve_stop: "Sommarstopp (Värme AV)",
-    card_schedule_chart: "Framåtplanering (36h): Elpris, Värmekurva & Varmvattenläge",
+    card_schedule_chart: "Framåtplanering (36h): Elpris och värmekurva",
     card_vvai_chart: "VV-AI Veckoplan (168h Mån–Sön): Inlärd förbrukning, Stopptemp & Billigaste laddfönster",
     card_history_chart: "Drifthistorik (24h): Framledning, Retur, Ute & Gradminuter",
 
@@ -241,7 +241,7 @@ window.NIBEPILOT_I18N = {
     leg_price_low: "Grön stapel = Lågt elpris (förvärmer)",
     leg_price_norm: "Blå stapel = Normalt elpris",
     leg_price_high: "Röd stapel = Pristopp (sparar)",
-    leg_heat_offset: "Värmekurva S1 (höger axel)",
+    leg_heat_offset: "Värmekurva S1 (höger axel, K)",
     leg_hw_mode: "VV-läge 0–3: Vila / Eko / Norm / Lyx",
     leg_outdoor_fc: "Uteprognos °C",
     leg_vv_profile: "Inlärd VV-förbrukning (höger axel)",
@@ -704,7 +704,7 @@ window.NIBEPILOT_I18N = {
     leg_curve_base: "Base Curve (Supply °C)",
     leg_curve_active: "Active Curve incl. Smart Control",
     leg_curve_stop: "Summer Stop (Heating OFF)",
-    card_schedule_chart: "Forward Plan (36h): Electricity Price, Heat Curve & Hot Water Mode",
+    card_schedule_chart: "Forward plan (36h): Price and heat curve",
     card_vvai_chart: "VV-AI Weekly Plan (168h Mon–Sun): Learned Usage, Stop Temp & Cheapest Charge Slots",
     card_history_chart: "Runtime History (24h): Supply, Return, Outdoor & Degree Minutes",
 
@@ -712,7 +712,7 @@ window.NIBEPILOT_I18N = {
     leg_price_low: "Green bar = Low price (pre-heats)",
     leg_price_norm: "Blue bar = Normal price",
     leg_price_high: "Red bar = Price peak (saves)",
-    leg_heat_offset: "Heat Curve S1 (right axis)",
+    leg_heat_offset: "Heat curve S1 (right axis, K)",
     leg_hw_mode: "HW Mode 0–3: Rest / Eco / Norm / Lux",
     leg_outdoor_fc: "Outdoor Forecast °C",
     leg_vv_profile: "Learned HW Usage (right axis)",
@@ -968,8 +968,8 @@ window.NIBEPILOT_HELP = {
     },
     "chart_schedule": {
       title: "Så läser du 36h-planeringsgrafen",
-      what: "Grafen kombinerar elpris (staplar, vänster axel i kr/kWh) med hur NibePilot planerar att justera värme och varmvatten (linjer, höger axel).",
-      on: "Orange linje visar planerad kurvjustering (t.ex. +2 = varmare, -2 = sparar). Gul steglinje visar varmvattenläge: 0 = Vila/Spärr, 1 = Ekonomi, 2 = Normal, 3 = Lyx.",
+      what: "Staplarna är elpriset (vänster axel, kr/kWh). Den orange linjen är planerad kurvjustering (höger axel, K).",
+      on: "Plus höjer kurvan under billiga timmar, minus sänker den under pristoppar. Uteprognos och varmvattenläge syns när du håller muspekaren över en timme.",
       tip: "Tips: För muspekaren över valfri timme för att se alla siffror i klartext!"
     },
     "chart_vvai": {
@@ -1195,8 +1195,8 @@ window.NIBEPILOT_HELP = {
     },
     "chart_schedule": {
       title: "How to read the 36h Plan Chart",
-      what: "Combines electricity prices (bars, left axis) with NibePilot's planned heating and hot water actions (lines, right axis).",
-      on: "Orange line = planned heat curve offset. Yellow step line = Hot Water mode (0 = Rest, 1 = Economy, 2 = Normal, 3 = Luxury).",
+      what: "Bars are the electricity price (left axis, kr/kWh). The orange line is the planned curve offset (right axis, K).",
+      on: "Positive values raise the curve in cheap hours, negative values lower it during peaks. Outdoor forecast and hot-water mode appear when you hover a slot.",
       tip: "Tip: Hover your mouse over any time slot to inspect exact values!"
     },
     "chart_vvai": {

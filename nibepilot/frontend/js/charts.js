@@ -171,19 +171,15 @@
     ctx.clearRect(0, 0, w, h);
     if (!sched.length) return;
 
-    const pad = { l: 48, r: 54, t: 20, b: 30 };
+    const pad = { l: 52, r: 58, t: 20, b: 30 };
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
 
     const prices = sched.map((s) => Number(s.price || 0));
     const maxP = Math.max(1.2, ...prices) * 1.15;
     const offsets = sched.map((s) => Number(s.planned_offset_s1 || 0));
-    const hwCodes = sched.map((s) => Number(s.hw_mode_code ?? 0));
-    const temps = sched.map((s) =>
-      s.outdoor_forecast !== null && s.outdoor_forecast !== undefined ? Number(s.outdoor_forecast) : 0
-    );
-    const minY2 = Math.min(-4, ...offsets, ...temps) - 1;
-    const maxY2 = Math.max(4, ...offsets, ...hwCodes, ...temps) + 1;
+    const minY2 = Math.min(-2, ...offsets) - 0.5;
+    const maxY2 = Math.max(2, ...offsets) + 0.5;
 
     const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
     const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
@@ -203,7 +199,7 @@
       ctx.fillText(`${pVal.toFixed(2)} kr`, 4, y + 4);
 
       const tVal = maxY2 - ((maxY2 - minY2) * i) / 4;
-      ctx.fillText(`${tVal >= 0 ? "+" : ""}${tVal.toFixed(0)}`, w - pad.r + 6, y + 4);
+      ctx.fillText(`${tVal >= 0 ? "+" : ""}${tVal.toFixed(1)}`, w - pad.r + 6, y + 4);
     }
 
     const barW = Math.max(2, cw / sched.length - 1.2);

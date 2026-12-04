@@ -966,7 +966,7 @@
     const pRes = ev.price || {};
     const lvlColor = (lvl) => (String(lvl).includes("CHEAP") ? "green" : String(lvl).includes("EXPENSIVE") ? "red" : "");
     renderStrip("priceLiveStrip", [
-      { label: t("kpi_price_now"), val: pRes.current_price !== null && pRes.current_price !== undefined ? `${fmt(pRes.current_price, 2)} kr` : "—", cls: "accent" },
+      { label: t("kpi_price_now"), val: pRes.current_price !== null && pRes.current_price !== undefined ? `${fmt(pRes.current_price, 2)} kr/kWh` : "—", cls: "accent" },
       { label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme", val: pRes.heat_level || "NORMAL", cls: lvlColor(pRes.heat_level) },
       { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: pRes.hw_level || "NORMAL", cls: lvlColor(pRes.hw_level) },
       { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
