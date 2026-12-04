@@ -71,8 +71,11 @@ def optimize_electricity_trading(
     opportunities: List[Tuple[int, int, float]] = []
 
     for buy_idx, buy_val in indexed_sorted:
+        start_idx = max(0, buy_idx - slots_in_window + 1)
         end_idx = min(len(prices), buy_idx + slots_in_window)
-        for sell_idx in range(buy_idx + 1, end_idx):
+        for sell_idx in range(start_idx, end_idx):
+            if sell_idx == buy_idx:
+                continue
             spread = prices[sell_idx] - buy_val
             if spread > min_spread_sek:
                 opportunities.append((buy_idx, sell_idx, spread))

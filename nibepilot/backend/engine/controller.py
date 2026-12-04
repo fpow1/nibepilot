@@ -248,9 +248,11 @@ class ControlEngine:
             notes_en.append(f"Away mode active (-{away_drop:.1f}°C)")
 
         now_val = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+        smoothed_in: Dict[int, Optional[float]] = {}
         for idx in range(1, systems + 1):
             raw_in = tel.get(f"indoor_temp_s{idx}")
             in_val = self._smooth_indoor(idx, raw_in, now_val)
+            smoothed_in[idx] = in_val
             if in_val is not None:
                 t_val = targets[idx]
                 diff = t_val - float(in_val)
@@ -273,8 +275,9 @@ class ControlEngine:
         dm_action = "none"
         prio_l = str(tel.get("priority_mode", "")).strip().lower()
         is_hw_prio = "hot" in prio_l or "varm" in prio_l or prio_l == "20"
-        if in_s1 is not None and dm_cur is not None and not is_hw_prio:
-            overheat = float(in_s1) - target_s1
+        smooth_s1 = smoothed_in.get(1)
+        if smooth_s1 is not None and dm_cur is not None and not is_hw_prio:
+            overheat = float(smooth_s1) - target_s1
             cur_dm_val = float(dm_cur)
             dm_start = float(cfg.get("dm_slow_target", -60.0))
             dm_reset_Span = float(cfg.get("dm_reset_value", -200.0))
@@ -689,13 +692,15 @@ class ControlEngine:
         else:
             final_s1 = _round_step(raw_s1, step)
 
-        raw_s2 = _clamp(base_s2 + float(indoor_res.get("offset_s2", 0.0)) + w_off + p_off + away_curve_adj, -10.0, 10.0)
+        min_rel = float(saf.get("min_total_offset", -4.0))
+        max_rel = float(saf.get("max_total_offset", 4.0))
+        raw_s2 = _clamp(base_s2 + float(indoor_res.get("offset_s2", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel))
         final_s2 = _round_step(raw_s2, step) if systems >= 2 else None
         base_s3 = float(ps.get("base_offset_s3", 0.0))
-        raw_s3 = _clamp(base_s3 + float(indoor_res.get("offset_s3", 0.0)) + w_off + p_off + away_curve_adj, -10.0, 10.0)
+        raw_s3 = _clamp(base_s3 + float(indoor_res.get("offset_s3", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s3 + min_rel), min(10.0, base_s3 + max_rel))
         final_s3 = _round_step(raw_s3, step) if systems >= 3 else None
         base_s4 = float(ps.get("base_offset_s4", 0.0))
-        raw_s4 = _clamp(base_s4 + float(indoor_res.get("offset_s4", 0.0)) + w_off + p_off + away_curve_adj, -10.0, 10.0)
+        raw_s4 = _clamp(base_s4 + float(indoor_res.get("offset_s4", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s4 + min_rel), min(10.0, base_s4 + max_rel))
         final_s4 = _round_step(raw_s4, step) if systems >= 4 else None
 
         dm_override_final = (

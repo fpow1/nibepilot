@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.engine.safety_validator import SafetyValidator
 from backend.tz_util import set_default_timezone
 
 logger = logging.getLogger("nibepilot.ha")
@@ -664,26 +665,26 @@ class HomeAssistantClient:
             return actions
 
         try:
-            # 1-4. Curve offsets S1..S4 — ONLY written in periodic loop if smart heating modulation is ON!
+            # 1-4. Curve offsets S1..S4 — ONLY written if whitelisted & smart heating modulation is ON!
             if auto_heat:
                 for sys_idx, t_val in ((1, target_s1), (2, target_s2), (3, target_s3), (4, target_s4)):
                     e_key = f"curve_offset_s{sys_idx}"
-                    if t_val is not None and ent.get(e_key):
+                    if t_val is not None and ent.get(e_key) and SafetyValidator.is_register_whitelisted(e_key):
                         if await self._set_number_if_changed(ent[e_key], float(t_val)):
                             actions.append({"target": ent[e_key], "value": str(t_val)})
 
             # 3. Degree minutes brake/reset
-            if dm_override is not None and ent.get("degree_minutes_write"):
+            if dm_override is not None and ent.get("degree_minutes_write") and SafetyValidator.is_register_whitelisted("degree_minutes_write"):
                 if await self._set_number_if_changed(ent["degree_minutes_write"], float(dm_override), tol=0.5):
                     actions.append({"target": ent["degree_minutes_write"], "value": str(dm_override)})
 
             # 4. Hot water temporary luxury, VV-AI period block (47134) & demand mode (47041)
             if hw.get("enabled"):
-                if ent.get("hotwater_period") and hw.get("strategy") == "vv_ai":
+                if ent.get("hotwater_period") and hw.get("strategy") == "vv_ai" and SafetyValidator.is_register_whitelisted("hotwater_period"):
                     period_val = 0.0 if hw.get("block_hw") else 20.0
                     if await self._set_number_if_changed(ent["hotwater_period"], period_val):
                         actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
-                if ent.get("hotwater_temp_lux"):
+                if ent.get("hotwater_temp_lux") and SafetyValidator.is_register_whitelisted("hotwater_temp_lux"):
                     want_lux = bool(hw.get("trigger_temp_lux", False))
                     lux_eid = ent["hotwater_temp_lux"]
                     changed_lux = False
@@ -830,7 +831,7 @@ class HomeAssistantClient:
             ("max_supply_s1_c", "max_supply_s1_write"),
         ]
         for ps_key, ent_key in direct_map:
-            if ps_key in changed_ps and ent.get(ent_key):
+            if ps_key in changed_ps and ent.get(ent_key) and SafetyValidator.is_register_whitelisted(ent_key):
                 try:
                     if await self._set_number_if_changed(ent[ent_key], float(ps[ps_key])):
                         written.append(f"{ps_key}={ps[ps_key]}")

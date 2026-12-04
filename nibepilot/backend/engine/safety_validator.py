@@ -105,11 +105,10 @@ class SafetyValidator:
                     {},
                 )
 
-        # 5. Minimum write interval guard (unless urgent action or explicit force_write)
+        # 5. Minimum write interval guard (DM brake/reset respects min_write_interval_min too!)
         hw = evaluation.get("hotwater", {})
         urgent = (
-            comb.get("dm_override") is not None
-            or bool(comb.get("heater_guard_active"))
+            bool(comb.get("heater_guard_active"))
             or bool(comb.get("peak_shaving_active"))
             or bool(hw.get("trigger_temp_lux"))
         )
@@ -123,17 +122,19 @@ class SafetyValidator:
                 {},
             )
 
-        # 6. Per-write max offset step clamping (optional, e.g. max ±1 K per write)
+        # 6. Per-write max offset step clamping across ALL climate systems S1..S4
         overrides: Dict[str, Any] = {}
         max_step = float(saf.get("max_offset_change_per_write", 0.0))
         if max_step > 0.0:
-            cur_s1 = telemetry.get("current_offset_s1")
-            prop_s1 = comb.get("offset_s1")
-            if cur_s1 is not None and prop_s1 is not None:
-                delta = float(prop_s1) - float(cur_s1)
-                if abs(delta) > max_step:
-                    clamped = round(float(cur_s1) + (max_step if delta > 0 else -max_step), 2)
-                    overrides["offset_s1"] = clamped
+            for sys_idx in (1, 2, 3, 4):
+                cur_v = telemetry.get(f"current_offset_s{sys_idx}")
+                prop_v = comb.get(f"offset_s{sys_idx}")
+                if cur_v is not None and prop_v is not None:
+                    delta = float(prop_v) - float(cur_v)
+                    if abs(delta) > max_step:
+                        overrides[f"offset_s{sys_idx}"] = round(
+                            float(cur_v) + (max_step if delta > 0 else -max_step), 2
+                        )
 
         return (True, "Godkänd av säkerhetsmotorn.", "Approved by safety validator.", overrides)
 

@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.3.2 (2026-12-04) — Säkerhets- & kodgranskningsfixar
+- **Trading upptäcker nu även tidiga pristoppar:** En morgontopp före en billigare eftermiddagstimme klassas nu korrekt som `EXPENSIVE` / `VERY_EXPENSIVE` även när ingen billigare timme kom före den.
+- **Utjämnad innetemp & skrivintervall för GM-broms/stopp:** `dm_brake` och `dm_reset` använder nu samma 15-minuters glidande medelvärde som inomhusregleringen och respekterar `min_write_interval_min`.
+- **S2–S4 skyddas likadant som S1:** `min/max_total_offset`, `max_offset_change_per_write` och Effektvaktens kurvsänkning gäller nu konsekvent för samtliga klimatsystem `S1–S4`.
+- **Register-whitelist & Failsafe vid fabriksåterställning:** `SafetyValidator.is_register_whitelisted()` kontrolleras vid varje skrivning i `ha_client.py`, och `POST /api/config/reset` återställer nu pannan via failsafe om *Skarp drift* var aktivt.
+- **Maskerad Tibber-token & Ingress-skydd:** `tibber_api_token` maskeras (`••••••••`) i alla API-svar (bevaras säkert vid sparning), och i Home Assistant Supervisor-läge tillåts endast anrop via Home Assistant Ingress (`403 Forbidden` för direkt extern åtkomst).
+
 ## 1.3.1 (2026-12-04)
 - **Valbara prismodeller under *Elpris*:**
   - **Smart Trading-algoritm** (relativt dygnspris – standard)

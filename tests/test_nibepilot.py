@@ -1009,6 +1009,72 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertEqual(res_lo["price"]["heat_level"], "VERY_CHEAP")
         self.assertGreater(res_lo["price"]["offset"], 1.5)
 
+    def test_code_review_fixes_early_peak_smoothed_dm_s2_bounds_token_mask_and_reset_failsafe(self) -> None:
+        from backend.engine.safety_validator import SafetyValidator
+        from backend.main import TOKEN_MASK, _sanitize_config_for_client
+
+        t0 = 1_768_392_000.0
+        # 1. Early peak BEFORE a cheaper valley MUST be classified as EXPENSIVE / VERY_EXPENSIVE
+        early_peak_slots = [
+            {"start_ts": t0, "end_ts": t0 + 3600, "price": 2.60},
+            {"start_ts": t0 + 3600, "end_ts": t0 + 7200, "price": 2.40},
+            {"start_ts": t0 + 7200, "end_ts": t0 + 10800, "price": 0.40},
+            {"start_ts": t0 + 10800, "end_ts": t0 + 14400, "price": 0.35},
+        ]
+        lvls = classify_price_levels(early_peak_slots, window_hours=6.0, min_spread_sek=0.25)
+        self.assertIn(lvls[0], ("EXPENSIVE", "VERY_EXPENSIVE"))
+        self.assertIn(lvls[3], ("CHEAP", "VERY_CHEAP"))
+
+        # 2. GM brake/reset uses 15-min smoothed indoor temp AND respects min_write_interval_min
+        eng = ControlEngine(seed_demo=False)
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["indoor"]["enabled"] = True
+        cfg["indoor"]["dm_reset_enabled"] = True
+        cfg["indoor"]["target_s1"] = 21.0
+        for i in range(4):
+            eng.evaluate(cfg, {"indoor_temp_s1": 21.0, "degree_minutes": -150.0}, [], [], now_ts=t0 + i * 60.0)
+        # Single brief spike to 22.0 -> smoothed mean = 21.2 (< 21.8 stop threshold -> NO dm_reset!)
+        res_sp = eng.evaluate(cfg, {"indoor_temp_s1": 22.0, "degree_minutes": -150.0}, [], [], now_ts=t0 + 240.0)
+        self.assertIsNone(res_sp["indoor"]["dm_override"])
+
+        cfg_act = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_act["operation_mode"] = "active"
+        cfg_act["safety"]["min_write_interval_min"] = 10
+        ok_dm_rate, _, _, _ = SafetyValidator.validate_cycle_writes(
+            cfg_act, {}, {"combined": {"dm_override": 100.0}}, now_ts=t0 + 120.0, last_write_ts=t0, force_write=False
+        )
+        self.assertFalse(ok_dm_rate)
+
+        # 3. S2-S4 respect min/max_total_offset, peak shaving & max_offset_change_per_write
+        cfg_s2 = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_s2["pump_profile"]["climate_systems"] = 2
+        cfg_s2["safety"]["min_total_offset"] = -3.0
+        cfg_s2["safety"]["max_total_offset"] = 3.0
+        cfg_s2["safety"]["max_offset_change_per_write"] = 1.0
+        cfg_s2["price"]["enabled"] = True
+        cfg_s2["price"]["peak_shaving_enabled"] = True
+        cfg_s2["price"]["peak_limit_kw"] = 6.0
+        cfg_s2["price"]["peak_curve_drop_k"] = 2.0
+        cfg_s2["price"]["peak_start_hour"] = 0
+        cfg_s2["price"]["peak_end_hour"] = 24
+        res_s2 = ControlEngine(seed_demo=False).evaluate(
+            cfg_s2, {"house_power_kw": 8.0, "current_offset_s2": 0.0}, [], [], now_ts=t0
+        )
+        self.assertLessEqual(res_s2["combined"]["offset_s2"], -2.0)
+        cfg_s2["operation_mode"] = "active"
+        ok_s2, _, _, ov_s2 = SafetyValidator.validate_cycle_writes(
+            cfg_s2, {"current_offset_s1": 0.0, "current_offset_s2": 0.0}, res_s2, now_ts=t0, last_write_ts=0.0, force_write=True
+        )
+        self.assertTrue(ok_s2)
+        self.assertEqual(ov_s2.get("offset_s2"), -1.0)
+
+        # 4. Tibber token is masked in API config responses
+        cfg_tok = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_tok["price"]["tibber_api_token"] = "secret-tibber-token-123"
+        sanitized = _sanitize_config_for_client(cfg_tok)
+        self.assertEqual(sanitized["price"]["tibber_api_token"], TOKEN_MASK)
+        self.assertEqual(cfg_tok["price"]["tibber_api_token"], "secret-tibber-token-123")
+
 
 if __name__ == "__main__":
     unittest.main()

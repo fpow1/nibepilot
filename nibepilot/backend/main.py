@@ -163,9 +163,10 @@ class NibePilotApp:
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
                 cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=force_write
             )
-            if overrides and "offset_s1" in overrides:
-                comb["offset_s1"] = overrides["offset_s1"]
-                new_s1 = comb["offset_s1"]
+            if overrides:
+                for ok_k, ok_v in overrides.items():
+                    comb[ok_k] = ok_v
+                new_s1 = comb.get("offset_s1")
 
             wrote_physically = False
             if op_mode == "active":
@@ -216,7 +217,7 @@ class NibePilotApp:
         if not self.latest_evaluation:
             await self.initialize()
         return {
-            "config": self.config_store.get(),
+            "config": _sanitize_config_for_client(self.config_store.get()),
             "ha_info": self.ha_info,
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
@@ -230,7 +231,7 @@ class NibePilotApp:
         if not self.latest_evaluation:
             await self.initialize()
         return {
-            "config": self.config_store.get(),
+            "config": _sanitize_config_for_client(self.config_store.get()),
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
             "advisor": self._compute_advisor(),
@@ -240,6 +241,21 @@ class NibePilotApp:
         }
 
 
+TOKEN_MASK = "••••••••"
+
+
+def _sanitize_config_for_client(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Never leak raw secret tokens (e.g. Tibber API token) in API responses."""
+    out = json.loads(json.dumps(cfg))
+    pr = out.get("price")
+    if isinstance(pr, dict) and str(pr.get("tibber_api_token") or "").strip():
+        pr["tibber_api_token"] = TOKEN_MASK
+    return out
+
+
+_INGRESS_ALLOWED_HOSTS = frozenset({"172.30.32.2", "127.0.0.1", "::1", "::ffff:127.0.0.1", "::ffff:172.30.32.2"})
+
+
 # ----------------------------------------------------------------------
 # Minimal, hardened HTTP/1.1 Server with Home Assistant Ingress support
 # ----------------------------------------------------------------------
@@ -247,6 +263,7 @@ STATUS_TEXT = {
     200: "OK",
     204: "No Content",
     400: "Bad Request",
+    403: "Forbidden",
     404: "Not Found",
     405: "Method Not Allowed",
     413: "Payload Too Large",
@@ -347,6 +364,13 @@ async def handle_http_client(
         path = _normalize_ingress_path(parsed.path, headers)
         query = urllib.parse.parse_qs(parsed.query)
 
+        # Ingress access guard when running as a Home Assistant Supervisor add-on
+        if app.ha.mode == "supervisor" and path != "/api/health":
+            peer = writer.get_extra_info("peername")
+            peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
+            if peer_ip and peer_ip not in _INGRESS_ALLOWED_HOSTS and not headers.get("x-ingress-path"):
+                raise HttpRequestError(403, "Forbidden: Home Assistant Ingress required")
+
         response_bytes = await route_request(app, method, path, query, body)
         writer.write(response_bytes)
         await writer.drain()
@@ -391,10 +415,13 @@ async def route_request(
         return _json_response(await app.get_live_state_readonly(history_hours=hours))
 
     if path == "/api/config" and method == "GET":
-        return _json_response(app.config_store.get())
+        return _json_response(_sanitize_config_for_client(app.config_store.get()))
 
     if path == "/api/config" and method == "POST":
         patch = json.loads(body.decode("utf-8") or "{}")
+        # Preserve stored Tibber API token when the client submits the masked placeholder
+        if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
+            patch["price"].pop("tibber_api_token", None)
         updated = app.config_store.update(patch)
         if isinstance(patch.get("pump_settings"), dict):
             await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"])
@@ -406,7 +433,7 @@ async def route_request(
             "Settings saved and control evaluation updated.",
         )
         return _json_response({
-            "config": app.config_store.get(),
+            "config": _sanitize_config_for_client(app.config_store.get()),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "advisor": app._compute_advisor(),
@@ -457,7 +484,7 @@ async def route_request(
                     "Failsafe: restored pump to base curve, normal hot water & heating ON.",
                 )
         eval_res = await app.run_cycle(force_write=(new_mode == "active"))
-        return _json_response({"config": updated, "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
+        return _json_response({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
 
     if path == "/api/quick_modes" and method == "POST":
         payload = json.loads(body.decode("utf-8") or "{}")
@@ -484,7 +511,7 @@ async def route_request(
                 app.history_store.log_decision(op_mode, "control", f"Bortaläge {on_off_sv}.", f"Away mode {on_off_en}.")
         eval_res = await app.run_cycle(force_write=(updated.get("operation_mode") == "active"))
         return _json_response({
-            "config": updated,
+            "config": _sanitize_config_for_client(updated),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "stats_24h": app.history_store.get_runtime_stats_24h(),
@@ -511,7 +538,7 @@ async def route_request(
     if path == "/api/evaluate" and method == "POST":
         eval_res = await app.run_cycle(force_write=False)
         return _json_response({
-            "config": app.config_store.get(),
+            "config": _sanitize_config_for_client(app.config_store.get()),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "advisor": app._compute_advisor(),
@@ -531,18 +558,22 @@ async def route_request(
         return _json_response({"evaluation": eval_res, "logs": app.history_store.get_logs(limit=35)})
 
     if path == "/api/config/reset" and method == "POST":
+        prev_cfg = app.config_store.get()
+        if prev_cfg.get("operation_mode") == "active" and not bool(prev_cfg.get("safety", {}).get("external_controller_active", False)):
+            await app.ha.restore_safe_defaults(prev_cfg)
         fresh = app.config_store.reset()
         eval_res = await app.run_cycle(force_write=False)
         app.history_store.log_decision(
             fresh.get("operation_mode", "simulation"),
             "config",
-            "Alla inställningar återställda till grundläge (alla funktioner avstängda).",
-            "All settings reset to defaults (all control modules disabled).",
+            "Alla inställningar återställda till grundläge (failsafe körd om aktiv).",
+            "All settings reset to defaults (failsafe restored if active).",
         )
         return _json_response({
-            "config": fresh,
+            "config": _sanitize_config_for_client(fresh),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
+            "advisor": app._compute_advisor(),
             "stats_24h": app.history_store.get_runtime_stats_24h(),
             "logs": app.history_store.get_logs(limit=35),
         })
