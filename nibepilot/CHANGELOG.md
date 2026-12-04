@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.3.1 (2026-12-04)
+- **Valbara prismodeller under *Elpris*:**
+  - **Smart Trading-algoritm** (relativt dygnspris – standard)
+  - **Egna fasta prisgränser (`kr/kWh`):** Ställ själv in vad du tycker är *Mycket billigt*, *Billigt*, *Dyrt* och *Mycket dyrt*!
+  - **Kombinerad (Hybrid):** Kör Trading-algoritmen men låter dina egna fasta `kr/kWh`-gränser alltid slå igenom vid extremt låga eller höga priser.
+
 ## 1.3.0 (2026-12-04) — Etapp 1 (P0: Säkerhetsmotor, Verklig Start-GM & Intelligent Kompressorrådgivare)
 - **Central säkerhetsmotor (`safety_validator.py`) & Single-writer-skydd:**
   - Alla skrivningar mot Home Assistant passerar nu central server-side validering (driftläge, register-whitelist, **Single-writer-skydd** mot t.ex. NibePi, max kurvförändring per skrivning, larmblockering `45001`, föråldrad utegivare och skrivintervall).

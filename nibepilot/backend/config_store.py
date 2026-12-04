@@ -179,6 +179,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "price": {
         "enabled": False,
         "source": "auto",  # "auto" (HA sensor -> Tibber API -> spot API), "ha_sensor", "tibber_api", "spot_api"
+        "pricing_mode": "trading",  # "trading" (relative), "fixed" (user SEK/kWh thresholds), "hybrid" (trading + fixed overrides)
+        "fixed_very_cheap_sek": 0.30,
+        "fixed_cheap_sek": 0.70,
+        "fixed_expensive_sek": 1.80,
+        "fixed_very_expensive_sek": 2.80,
         "tibber_api_token": "",
         "window_hours": 14,
         "window_hours_hw": 7,

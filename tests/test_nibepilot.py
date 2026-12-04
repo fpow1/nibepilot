@@ -990,6 +990,25 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertEqual(st["median_vb_dt"], 6.0)
             self.assertEqual(st["short_cycles_24h"], 0)
 
+    def test_custom_fixed_and_hybrid_price_thresholds(self) -> None:
+        t0 = 1_768_392_000.0
+        # Flat 3.10 SEK/kWh all day -> Trading sees 0 spread, but Fixed mode MUST classify VERY_EXPENSIVE!
+        flat_high = [{"start_ts": t0 + h * 3600.0, "end_ts": t0 + (h + 1) * 3600.0, "price": 3.10} for h in range(12)]
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["price"]["enabled"] = True
+        cfg["price"]["pricing_mode"] = "fixed"
+        cfg["price"]["fixed_very_expensive_sek"] = 2.80
+        res_hi = ControlEngine(seed_demo=False).evaluate(cfg, {}, [], flat_high, now_ts=t0 + 600.0)
+        self.assertEqual(res_hi["price"]["heat_level"], "VERY_EXPENSIVE")
+        self.assertLess(res_hi["price"]["offset"], -1.5)
+
+        # Flat 0.20 SEK/kWh -> Fixed mode classifies VERY_CHEAP!
+        flat_low = [{"start_ts": t0 + h * 3600.0, "end_ts": t0 + (h + 1) * 3600.0, "price": 0.20} for h in range(12)]
+        cfg["price"]["fixed_very_cheap_sek"] = 0.30
+        res_lo = ControlEngine(seed_demo=False).evaluate(cfg, {}, [], flat_low, now_ts=t0 + 600.0)
+        self.assertEqual(res_lo["price"]["heat_level"], "VERY_CHEAP")
+        self.assertGreater(res_lo["price"]["offset"], 1.5)
+
 
 if __name__ == "__main__":
     unittest.main()

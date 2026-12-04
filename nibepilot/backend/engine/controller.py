@@ -150,9 +150,36 @@ class ControlEngine:
             else heat_levels
         )
 
+        pricing_mode = str(cfg.get("pricing_mode", "trading")).lower()
+        f_vcheap = float(cfg.get("fixed_very_cheap_sek", 0.30))
+        f_cheap = float(cfg.get("fixed_cheap_sek", 0.70))
+        f_exp = float(cfg.get("fixed_expensive_sek", 1.80))
+        f_vexp = float(cfg.get("fixed_very_expensive_sek", 2.80))
+
+        def _fixed_lvl(p_val: float) -> str:
+            if p_val <= f_vcheap:
+                return "VERY_CHEAP"
+            if p_val <= f_cheap:
+                return "CHEAP"
+            if p_val >= f_vexp:
+                return "VERY_EXPENSIVE"
+            if p_val >= f_exp:
+                return "EXPENSIVE"
+            return "NORMAL"
+
         for idx, item in enumerate(enriched):
-            item["heat_level"] = heat_levels[idx] if idx < len(heat_levels) else "NORMAL"
-            item["hw_level"] = hw_levels[idx] if idx < len(hw_levels) else "NORMAL"
+            hl = heat_levels[idx] if idx < len(heat_levels) else "NORMAL"
+            wl = hw_levels[idx] if idx < len(hw_levels) else "NORMAL"
+            ap = float(item["adj_price"])
+            if pricing_mode == "fixed":
+                fl = _fixed_lvl(ap)
+                hl, wl = fl, fl
+            elif pricing_mode == "hybrid":
+                fl = _fixed_lvl(ap)
+                if fl != "NORMAL":
+                    hl, wl = fl, fl
+            item["heat_level"] = hl
+            item["hw_level"] = wl
         return enriched
 
     # ------------------------------------------------------------------
@@ -507,7 +534,9 @@ class ControlEngine:
         extra_notes_sv: List[str] = []
         extra_notes_en: List[str] = []
 
-        if spread <= min_spread:
+        pricing_mode = str(cfg.get("pricing_mode", "trading")).lower()
+        if pricing_mode == "trading" and spread <= min_spread:
+            offset = 0.0
             reason_sv = f"Elpris {cur_p:.2f} kr/kWh (låg spridning {spread:.2f} kr → neutral)"
             reason_en = f"Price {cur_p:.2f} SEK/kWh (low spread {spread:.2f} → neutral)"
             ui_level = "flat"

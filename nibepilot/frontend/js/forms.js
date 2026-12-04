@@ -373,6 +373,8 @@
     if (c.price.enabled) {
       const showArea = c.price.source !== "ha_sensor" && c.price.source !== "tibber_api";
       const showTibber = c.price.source === "tibber_api" || c.price.source === "auto";
+      const pMode = c.price.pricing_mode || "trading";
+      const showFixedThresholds = pMode === "fixed" || pMode === "hybrid";
       priceBody =
         `<div class="slider-stack">` +
         selectField("price.source", "lbl_price_source", c.price.source, [
@@ -381,6 +383,19 @@
           ["tibber_api", "Direkt Tibber API (Token)"],
           ["spot_api", "Inbyggt Spotpris-API (SE1–SE4)"],
         ]) +
+        selectField("price.pricing_mode", "lbl_pricing_mode", pMode, [
+          ["trading", t("opt_pmode_trading")],
+          ["fixed", t("opt_pmode_fixed")],
+          ["hybrid", t("opt_pmode_hybrid")],
+        ]) +
+        (showFixedThresholds
+          ? `<div class="info-box-section" style="margin-top:0;">` +
+            sliderField("price.fixed_very_cheap_sek", "lbl_fix_vcheap", c.price.fixed_very_cheap_sek ?? 0.30, 0.0, 2.5, 0.05, " kr") +
+            sliderField("price.fixed_cheap_sek", "lbl_fix_cheap", c.price.fixed_cheap_sek ?? 0.70, 0.0, 3.5, 0.05, " kr") +
+            sliderField("price.fixed_expensive_sek", "lbl_fix_exp", c.price.fixed_expensive_sek ?? 1.80, 0.5, 6.0, 0.05, " kr") +
+            sliderField("price.fixed_very_expensive_sek", "lbl_fix_vexp", c.price.fixed_very_expensive_sek ?? 2.80, 1.0, 8.0, 0.1, " kr") +
+            `</div>`
+          : "") +
         (showTibber
           ? `<div class="field">
                <label>${escapeHtml(t("lbl_tibber_token"))}</label>
