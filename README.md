@@ -76,18 +76,21 @@ Hämtar prognos antingen från SMHI/Open-Meteo (via husets koordinater, helt uta
   $$T_{\text{köldeffekt}} = 13.12 + 0.6215 \cdot T - 13.956 \cdot v^{0.16} + 0.48669 \cdot T \cdot v^{0.16}$$
 * **Solkompensation:** Sänker kurvan proaktivt vid stark solinstrålning (`W/m²`) under dagtid.
 
-### C. Elprisoptimering, Elnätstariff & Effektvakt (`price`)
+### C. Elprisoptimering, Egna Prisgränser, Elnätstariff & Effektvakt (`price`)
 Läser **både 15-minuters kvartspris och 60-minuters timpris** från Home Assistant (Nord Pool, Tibber, Energi Data Service), **direkt via Tibber API (valfri token)** eller hämtar gratis spotpris direkt (`elprisetjustnu.se` för `SE1–SE4`).
-* **Trading-algoritm (`price_trading.py`):** Identifierar optimala köp- (prisdalar) och säljpar (pristoppar) där prisskillnaden överstiger `min_spread_sek` och delar in dygnet i 5 nivåer: `VERY_CHEAP`, `CHEAP`, `NORMAL`, `EXPENSIVE` och `VERY_EXPENSIVE`.
+* **Tre valbara prismodeller:**
+  * **Smart Trading-algoritm (`price_trading.py`):** Identifierar automatiskt dygnets billigaste prisdalar och dyraste pristoppar i 5 nivåer (`VERY_CHEAP` → `VERY_EXPENSIVE`).
+  * **Egna fasta prisgränser (`kr/kWh`):** Ställ själv in exakt vad du tycker är *Mycket billigt*, *Billigt*, *Dyrt* och *Mycket dyrt*.
+  * **Kombinerad (Hybrid):** Kör Trading-algoritmen men låter dina egna fasta `kr/kWh`-gränser alltid slå igenom vid extrempriser.
 * **Elnätstariff (Höglast / Låglast):** Lägg in ditt elnätsbolags extra höglastavgift (`kr/kWh`, t.ex. vardagar `06–22`) så både värmeoptimering och VV-AI räknar på riktiga totalpriset inkl. elnät.
 * **⚡ Effektvakt / Effekttariff-skydd:** Koppla valfri effektmätare i HA (**Tibber Pulse**, **HomeWizard P1**, **Shelly 3EM** m.fl. – hanterar både `W` och `kW`). När husets totala effekt når ditt effekttak (`kW`) under valda timmar spärras kurvhöjningar, kurvan sänks tillfälligt och varmvattenladdning pausas tills effekttoppen passerat.
 * **Separata tidshorisonter & skydd mot utgångna priser:** Kör egen analyslängd för **Värme** (standard `14 h`) och **Varmvatten** (standard `7 h`) och återgår automatiskt till `0.0` om elprissensorn inte fått aktuella priser.
 
-### D. Kurvsummering, Failsafe, Larmövervakning & Smart Elpatronvakt (`safety`)
-* Summerar `Inomhus + Väder + Elpris` inom dina satta `Min`/`Max`-gränser.
+### D. Central Säkerhetsmotor, Failsafe, Rådgivare & Smart Elpatronvakt (`safety` / `advisor`)
+* **Central säkerhetsmotor (`safety_validator.py`) & Single-writer-skydd:** Alla skrivningar passerar en gemensam server-side validering med register-whitelist, **Single-writer-skydd** (så t.ex. NibePi och NibePilot aldrig kan skriva samtidigt), valfri max kurvförändring per skrivning (`±1 K`), larmblockering (`45001`), föråldrad givarspärr, `-3276.8`-filter samt strukturerad simuleringsjämförelse.
 * **Skarp 0.55-hysteres med direkt återgång till grundkurva:** Förhindrar onödig pendling men släpper direkt tillbaka till din grundkurva när styrmodulerna återgår till `0.0`.
 * **Failsafe vid Paus / Simulering / Omstart (`SIGTERM`):** Återställer automatiskt pannan till grundkurva, normalt varmvatten (`47041`), oblockerad VV-period (`47134` = `20 min`) och värme PÅ (`47371`).
-* **Watchdog för frysta givare & Nibe-larm (`45001`):** Nollställer modulen om en givare inte uppdaterats på > 2,5 h, visar röd larmbanner över alla flikar vid aktivt Nibe-larm och pausar automatiska skrivningar tills larmet är åtgärdat.
+* **✨ Rådgivare & Besparing (`advisor.py`):** Egen flik med **Anläggningshälsa (0–100)**, cykelbaserad kompressorrådgivare som läser din verkliga **Start-GM (`47206`)** och skiljer på värme- vs varmvattenstarter, värmedrifts-exklusivt median-ΔT, husprofil (oberoende Energiklass `A–G`, stomme, antal plan, `m²`), besparingsberäkning samt interaktiv *"Vad kostar 1 grad?"*-skala.
 * **Smart Elpatronvakt:** Om gradminuterna närmar sig tillsatsstart (t.ex. `-400 + 90 = -310 GM`) och det inte är extremkyla ute spärras alla *positiva* kurvhöjningar från elpris/prognos så dyra elpatronen aldrig triggas av misstag.
 
 > 📖 **Setup-manual för Nibe Heat Pump / NibeGW:** Se [nibepilot/DOCS.md](nibepilot/DOCS.md)  

@@ -47,14 +47,17 @@ Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → [din 
 | `Stop temperature HW Economy` *(valfri)* | `number.stop_temperature_hw_economy_47049` | VV stopptemp Ekonomi *(VV-AI)* |
 | `Stop temperature HW Normal` *(valfri)* | `number.stop_temperature_hw_normal_47048` | VV stopptemp Normal *(VV-AI)* |
 | `Stop temperature HW Luxury` *(valfri)* | `number.stop_temperature_hw_luxury_47047` | VV stopptemp Lyx *(VV-AI)* |
+| `DM start heating` *(valfri)* | `number.dm_start_heating_47206` | Verklig start-GM (läses av kompressorrådgivaren) |
 
 > **Tips:** Efter att du aktiverat entiteterna tar det ca 30 sekunder för Home Assistant att ladda om Nibe-integrationen och läsa in värdena. Gå sedan till **NibePilot → System & Entiteter** och klicka **Sök & fyll i Nibe-entiteter automatiskt** + **Spara ändringar**.
 
-### Inbyggda säkerhetsskydd & Failsafe
+### Inbyggda säkerhetsskydd & Failsafe (v1.3.1)
+- **Central säkerhetsmotor & Single-writer-skydd:** Slå på **Single-writer-skydd** under *Värmekurva & Läge → Säkerhetsgränser* så länge en annan styrning (t.ex. NibePi) är aktiv – då blockeras alla skrivningar från NibePilot på serversidan. Du kan även begränsa max kurvförändring per skrivning (t.ex. `±1 K`).
 - **Failsafe vid Paus / Simulering / Omstart:** När du lämnar *Skarp drift* eller när NibePilot/HA stängs ner kontrollerat återställs pannan automatiskt till din grundkurva (`Heat Offset`), normalt varmvatten (`47041`), oblockerad VV-period (`47134` = `20 min`) och värme PÅ (`47371`).
-- **Watchdog för frysta givare:** Har en innegivare inte uppdaterats på över 2,5 timmar nollställs inomhuskompenseringen säkert till `0.0` och en varning visas i *Diagnostik & Logg*.
+- **Watchdog för frysta givare & `-3276.8`-filter:** Avvisar automatiskt Nibes felvärde `-3276.8` och orimliga temperaturer; har en innegivare inte uppdaterats på över 2,5 timmar nollställs inomhuskompenseringen säkert till `0.0`.
 - **Larmövervakning (`45001`):** Vid aktivt Nibe-larm visas en röd larmbanner högst upp över alla flikar och automatiska kurv-/GM-skrivningar pausas automatiskt.
-- **Skydd mot utgångna elpriser & 15-minuters inomhusfilter:** Utgångna elpriser återgår till `0.0`, och korta kallras (t.ex. öppen ytterdörr) filtreras bort via 15-minuters medelvärde.
+- **Elprismodeller, Elnätstariff & Effektvakt:** Välj mellan *Smart Trading*, *Egna fasta prisgränser (`kr/kWh`)* eller *Kombinerad (Hybrid)*, lägg in direkt Tibber API-token, höglasttariff samt valfri Effektvakt (Tibber Pulse / P1).
+- **✨ Rådgivare & Besparing:** Analyserar verkliga kompressorcykler (värme vs varmvatten), värmedrifts-ΔT, GP1 viloläge utifrån husets våningsantal, Nibes riktkurvor utifrån energiklass och en interaktiv *"Vad kostar 1 grad?"*-skala.
 
 ### Simuleringsläge vs Skarp drift
 - **Simuleringsläge (standard):** Läser alla riktiga givare, elpriser och väderprognoser men skriver **inget** till värmepumpen. Perfekt för att verifiera beräkningar och beslutslogg första dygnet.
