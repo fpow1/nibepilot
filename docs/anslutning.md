@@ -14,7 +14,7 @@ Pumpen måste ha Modbus 40-tillbehöret aktiverat. En gateway på RS485 svarar p
 
 Bygg gatewayen med ESPHome: [elupus/esphome-nibe](https://github.com/elupus/esphome-nibe). Home Assistant lyssnar på port **9999**, läser på **9999** och skriver på **10000**. Hela port- och `LOG.SET`-genomgången står i [Nibe Heat Pump-dokumentationen](https://www.home-assistant.io/integrations/nibe_heatpump/).
 
-När integrationen är inne: aktivera sensorerna och reglagen i listan i [nibepilot/DOCS.md](../nibepilot/DOCS.md). Den listan visas också under **Dokumentation** på tillägget i Home Assistant. Gå sedan till **NibePilot → System & Entiteter**, välj **NibeGW / Modbus** och klicka **Sök & fyll i Nibe-entiteter automatiskt**.
+Hela gången, med portar och tabellerna över sensorer och reglage, står i [manualen](manual.md). Samma tabeller visas under **Dokumentation** på tillägget. Gå sedan till **NibePilot → System & Entiteter**, välj **NibeGW / Modbus** och klicka **Sök & fyll i Nibe-entiteter automatiskt**.
 
 ## Modbus
 
