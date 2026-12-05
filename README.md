@@ -16,9 +16,9 @@ Vid första start är alla moduler avstängda och läget är **Simulering**. Ing
 | :---: | :---: |
 | ![Inomhusreglering](screenshots/03_inomhus.png) | ![Elpris](screenshots/04_elpris.png) |
 
-| Varmvatten / VV-AI |
-| :---: |
-| ![VV-AI](screenshots/05_varmvatten_vvai.png) |
+| Varmvatten / VV-AI | Rådgivare & Besparing |
+| :---: | :---: |
+| ![VV-AI](screenshots/05_varmvatten_vvai.png) | ![Rådgivare & Besparing](screenshots/06_radgivare.png) |
 
 ## Installera
 
