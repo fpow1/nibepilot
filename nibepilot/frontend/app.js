@@ -313,8 +313,14 @@
     async function applyOperationMode(targetMode) {
       const res = await api("mode", "POST", { operation_mode: targetMode });
       state.config.operation_mode = res.config.operation_mode;
+      if (res.config && res.config.pump_backup_snapshot) {
+        state.config.pump_backup_snapshot = res.config.pump_backup_snapshot;
+      }
       if (state.savedConfigSnapshot) {
         state.savedConfigSnapshot.operation_mode = res.config.operation_mode;
+        if (res.config && res.config.pump_backup_snapshot) {
+          state.savedConfigSnapshot.pump_backup_snapshot = deepClone(res.config.pump_backup_snapshot);
+        }
       }
       state.evaluation = res.evaluation;
       state.logs = res.logs || state.logs;
@@ -967,29 +973,6 @@
         state.config.pump_settings = state.config.pump_settings || {};
         state.config.pump_settings[key] = next;
         renderDirectPumpControls();
-    renderPumpBackupSummary();
-
-  function renderPumpBackupSummary() {
-    const { state, t, escapeHtml } = NP;
-    const box = document.getElementById("pumpBackupSummary");
-    const restoreBtn = document.getElementById("btnBackupRestore");
-    if (!box) return;
-    const snap = (state.config && state.config.pump_backup_snapshot) || {};
-    const hasSnap = Boolean(snap && snap.captured_at);
-    if (restoreBtn) restoreBtn.disabled = !hasSnap;
-    if (!hasSnap) {
-      box.textContent = t("backup_empty");
-      return;
-    }
-    const parts = [];
-    if (snap.heat_curve_s1 !== undefined) parts.push(`${state.lang === "en" ? "Curve" : "Kurva"} ${snap.heat_curve_s1}`);
-    if (snap.base_offset_s1 !== undefined) parts.push(`Offset S1 ${snap.base_offset_s1 >= 0 ? "+" : ""}${snap.base_offset_s1}`);
-    if (snap.hotwater_demand_mode) parts.push(`VV: ${snap.hotwater_demand_mode}`);
-    if (snap.hotwater_period !== undefined) parts.push(`${state.lang === "en" ? "HW period" : "Periodisk VV"}: ${snap.hotwater_period} d`);
-    if (snap.allow_heating !== undefined) parts.push(`${state.lang === "en" ? "Heating" : "Värme"}: ${snap.allow_heating}`);
-    const dtStr = new Date(snap.captured_at).toLocaleString();
-    box.innerHTML = `<strong>💾 ${escapeHtml(state.lang === "en" ? "Saved" : "Sparad")} ${escapeHtml(dtStr)}:</strong> ${escapeHtml(parts.join(" · "))}`;
-  }
         NP.drawCurvePreviewChart();
 
         const res = await api("config", "POST", { pump_settings: { [key]: next } });
@@ -1562,11 +1545,12 @@
     if (snap.heat_curve_s1 !== undefined) parts.push(`${state.lang === "en" ? "Curve" : "Kurva"} ${snap.heat_curve_s1}`);
     if (snap.base_offset_s1 !== undefined) parts.push(`Offset S1 ${snap.base_offset_s1 >= 0 ? "+" : ""}${snap.base_offset_s1}`);
     if (snap.hotwater_demand_mode) parts.push(`VV: ${snap.hotwater_demand_mode}`);
-    if (snap.hotwater_period !== undefined) parts.push(`${state.lang === "en" ? "HW period" : "Periodisk VV"}: ${snap.hotwater_period} d`);
+    if (snap.hotwater_period !== undefined) parts.push(`${state.lang === "en" ? "HW period" : "Period"}: ${snap.hotwater_period}`);
     if (snap.allow_heating !== undefined) parts.push(`${state.lang === "en" ? "Heating" : "Värme"}: ${snap.allow_heating}`);
     const dtStr = new Date(snap.captured_at).toLocaleString();
     box.innerHTML = `<strong>💾 ${escapeHtml(state.lang === "en" ? "Saved" : "Sparad")} ${escapeHtml(dtStr)}:</strong> ${escapeHtml(parts.join(" · "))}`;
   }
+
   function renderAdvisorTab() {
     const { state, fmt, escapeHtml } = NP;
     const adv = state.advisor;

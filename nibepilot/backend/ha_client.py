@@ -21,6 +21,67 @@ from backend.tz_util import set_default_timezone
 
 logger = logging.getLogger("nibepilot.ha")
 
+_BACKUP_META_KEYS = frozenset({"captured_at", "source"})
+
+
+def backup_read_plan(config: Dict[str, Any]) -> List[Tuple[str, str, str]]:
+    """Snapshot key, entity-map key, and value kind for every pump setting backup can own."""
+    ent = config.get("entities", {})
+    systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+    plan: List[Tuple[str, str, str]] = []
+    for sys_idx in range(1, systems + 1):
+        plan.append((f"base_offset_s{sys_idx}", f"curve_offset_s{sys_idx}", "float"))
+    curve_key = "heat_curve_write_s1" if ent.get("heat_curve_write_s1") else "heat_curve_s1"
+    plan.extend([
+        ("heat_curve_s1", curve_key, "float"),
+        ("hotwater_demand_mode", "hotwater_demand_mode", "str"),
+        ("hotwater_period", "hotwater_period", "float"),
+        ("allow_heating", "allow_heating_switch", "str"),
+        ("stop_heating_outdoor_c", "stop_heating_write", "float"),
+        ("stop_additive_outdoor_c", "stop_additive_write", "float"),
+        ("min_supply_s1_c", "min_supply_s1_write", "float"),
+        ("max_supply_s1_c", "max_supply_s1_write", "float"),
+    ])
+    return plan
+
+
+def backup_value_keys(snap: Optional[Dict[str, Any]]) -> set:
+    return {k for k in (snap or {}) if k not in _BACKUP_META_KEYS}
+
+
+def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Keep already saved originals and fill only keys the previous read missed."""
+    base = dict(existing or {})
+    added = False
+    for key, val in (fresh or {}).items():
+        if key in _BACKUP_META_KEYS or key in base:
+            continue
+        base[key] = val
+        added = True
+    if added and not backup_value_keys(existing):
+        if (fresh or {}).get("captured_at"):
+            base["captured_at"] = fresh["captured_at"]
+        if (fresh or {}).get("source"):
+            base["source"] = fresh["source"]
+    elif added and not base.get("captured_at"):
+        base["captured_at"] = (fresh or {}).get("captured_at")
+        base["source"] = (fresh or {}).get("source")
+    return base
+
+
+def backup_snapshot_needs_fill(snap: Optional[Dict[str, Any]], config: Dict[str, Any]) -> bool:
+    """True when a mapped entity still has no saved original value."""
+    ent = config.get("entities", {})
+    configured = [
+        (snap_key, ent_key)
+        for snap_key, ent_key, _kind in backup_read_plan(config)
+        if str(ent.get(ent_key) or "").strip()
+    ]
+    saved = snap or {}
+    if not configured:
+        return not backup_value_keys(saved)
+    return any(snap_key not in saved for snap_key, _ent_key in configured)
+
 
 # Patterns for auto-discovering Nibe entities in Home Assistant (elupus/nibe, Modbus, NibePi, myUplink)
 # Note: (?<![a-z0-9])...(?![a-z0-9]) is used instead of \b so underscore-separated entity_ids like
@@ -842,20 +903,7 @@ class HomeAssistantClient:
                 snap["base_offset_s2"] = float(self._sim_offset_s2)
             return snap
 
-        keys_to_read: List[Tuple[str, str, str]] = []
-        for sys_idx in range(1, systems + 1):
-            keys_to_read.append((f"base_offset_s{sys_idx}", f"curve_offset_s{sys_idx}", "float"))
-        curve_key = "heat_curve_write_s1" if ent.get("heat_curve_write_s1") else "heat_curve_s1"
-        keys_to_read.extend([
-            ("heat_curve_s1", curve_key, "float"),
-            ("hotwater_demand_mode", "hotwater_demand_mode", "str"),
-            ("hotwater_period", "hotwater_period", "float"),
-            ("allow_heating", "allow_heating_switch", "str"),
-            ("stop_heating_outdoor_c", "stop_heating_write", "float"),
-            ("stop_additive_outdoor_c", "stop_additive_write", "float"),
-            ("min_supply_s1_c", "min_supply_s1_write", "float"),
-            ("max_supply_s1_c", "max_supply_s1_write", "float"),
-        ])
+        keys_to_read = backup_read_plan(config)
 
         eids_needed = sorted({str(ent.get(ek) or "").strip() for _, ek, _ in keys_to_read if str(ent.get(ek) or "").strip()})
         fetched: Dict[str, Dict[str, Any]] = {}
@@ -890,40 +938,53 @@ class HomeAssistantClient:
         ps = config.get("pump_settings", {})
         snap = config.get("pump_backup_snapshot") or {}
         systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+        has_backup = bool(backup_value_keys(snap))
 
         if not self.is_connected_to_ha:
-            self._sim_offset_s1 = float(snap.get("base_offset_s1", ps.get("base_offset_s1", 0.0)))
-            self._sim_offset_s2 = float(snap.get("base_offset_s2", ps.get("base_offset_s2", 0.0)))
-            self._sim_hw_mode = str(snap.get("hotwater_demand_mode") or "normal")
+            if has_backup and "base_offset_s1" in snap:
+                self._sim_offset_s1 = float(snap["base_offset_s1"])
+            elif not has_backup:
+                self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+            if has_backup and "base_offset_s2" in snap:
+                self._sim_offset_s2 = float(snap["base_offset_s2"])
+            elif not has_backup:
+                self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+            if has_backup and "hotwater_demand_mode" in snap:
+                self._sim_hw_mode = str(snap["hotwater_demand_mode"])
+            elif not has_backup:
+                self._sim_hw_mode = "normal"
             self._sim_temp_lux = False
             return [{"target": "simulator", "value": f"restored_base={self._sim_offset_s1},hw={self._sim_hw_mode}"}]
 
         try:
             for sys_idx in range(1, systems + 1):
                 e_key = f"curve_offset_s{sys_idx}"
-                base_val = float(snap.get(f"base_offset_s{sys_idx}", ps.get(f"base_offset_s{sys_idx}", 0.0)))
+                snap_key = f"base_offset_s{sys_idx}"
+                if has_backup and snap_key not in snap:
+                    continue
+                base_val = float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
                 if ent.get(e_key):
                     if await self._set_number_if_changed(ent[e_key], base_val):
                         actions.append({"target": ent[e_key], "value": str(base_val)})
 
-            if ent.get("hotwater_period"):
-                period_val = float(snap.get("hotwater_period", 20.0))
+            if ent.get("hotwater_period") and (not has_backup or "hotwater_period" in snap):
+                period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
                 if await self._set_number_if_changed(ent["hotwater_period"], period_val):
                     actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
 
-            if ent.get("hotwater_demand_mode"):
-                hw_target = str(snap.get("hotwater_demand_mode") or "normal")
+            if ent.get("hotwater_demand_mode") and (not has_backup or "hotwater_demand_mode" in snap):
+                hw_target = str(snap["hotwater_demand_mode"] if "hotwater_demand_mode" in snap else "normal")
                 if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], hw_target):
                     actions.append({"target": ent["hotwater_demand_mode"], "value": hw_target})
 
             allow_eid = ent.get("allow_heating_switch")
-            if allow_eid:
+            if allow_eid and (not has_backup or "allow_heating" in snap):
                 if allow_eid.startswith("select."):
-                    allow_opt = str(snap.get("allow_heating") or "auto")
+                    allow_opt = str(snap["allow_heating"] if "allow_heating" in snap else "auto")
                     if await self._select_option_fuzzy_if_changed(allow_eid, allow_opt):
                         actions.append({"target": allow_eid, "value": allow_opt})
                 else:
-                    allow_raw = str(snap.get("allow_heating") or "on").strip().lower()
+                    allow_raw = str(snap["allow_heating"] if "allow_heating" in snap else "on").strip().lower()
                     allow_bool = allow_raw not in ("off", "false", "0")
                     if await self._trigger_entity_if_changed(allow_eid, allow_bool):
                         actions.append({"target": allow_eid, "value": "on" if allow_bool else "off"})
@@ -1154,7 +1215,15 @@ class HomeAssistantClient:
             "speed_3": ["3", "speed 3", "hastighet 3", "medium", "high"],
             "speed_4": ["4", "speed 4", "hastighet 4", "boost", "max"],
         }
-        candidates = synonyms.get(canonical, [canonical])
+        canon_l = str(canonical).strip().lower()
+        raw_candidates = synonyms.get(canon_l)
+        if raw_candidates is None:
+            for vals in synonyms.values():
+                lowered = [str(v).lower() for v in vals]
+                if canon_l in lowered:
+                    raw_candidates = lowered
+                    break
+        candidates = [str(c).lower() for c in (raw_candidates or [canon_l])]
         chosen = None
         for opt in options:
             opt_l = str(opt).lower()

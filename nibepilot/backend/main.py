@@ -26,7 +26,12 @@ from backend.config_store import ConfigStore
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine
 from backend.engine.safety_validator import SafetyValidator
-from backend.ha_client import HomeAssistantClient
+from backend.ha_client import (
+    HomeAssistantClient,
+    backup_snapshot_needs_fill,
+    backup_value_keys,
+    merge_backup_snapshot,
+)
 from backend.history_store import HistoryStore
 from backend.providers.price_provider import PriceProvider
 from backend.providers.weather_provider import WeatherProvider
@@ -244,6 +249,30 @@ class NibePilotApp:
 TOKEN_MASK = "••••••••"
 
 
+async def _capture_backup_if_needed(app: "NibePilotApp", cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Save original pump values before Active Control, and fill any keys a later read still missed."""
+    snap = cfg.get("pump_backup_snapshot") or {}
+    if not backup_snapshot_needs_fill(snap, cfg):
+        return cfg
+    fresh = await app.ha.capture_pump_backup_snapshot(cfg)
+    merged = merge_backup_snapshot(snap, fresh)
+    if backup_value_keys(merged) == backup_value_keys(snap):
+        return cfg
+    updated = app.config_store.update({"pump_backup_snapshot": merged})
+    first = not backup_value_keys(snap)
+    app.history_store.log_decision(
+        "active",
+        "safety",
+        "Sparade automatisk backup av pumpens ursprungsinställningar före Skarp drift."
+        if first
+        else "Kompletterade backupen med pumpvärden som saknades.",
+        "Captured automatic backup snapshot of original pump settings before Active Control."
+        if first
+        else "Filled the pump backup snapshot with values that were missing.",
+    )
+    return updated
+
+
 def _sanitize_config_for_client(cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Never leak raw secret tokens (e.g. Tibber API token) in API responses."""
     out = json.loads(json.dumps(cfg))
@@ -425,15 +454,8 @@ async def route_request(
         if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
             patch["price"].pop("tibber_api_token", None)
         updated = app.config_store.update(patch)
-        if prev_mode != "active" and updated.get("operation_mode") == "active" and not updated.get("pump_backup_snapshot"):
-            snap = await app.ha.capture_pump_backup_snapshot(updated)
-            updated = app.config_store.update({"pump_backup_snapshot": snap})
-            app.history_store.log_decision(
-                "active",
-                "safety",
-                "Sparade automatisk backup av pumpens ursprungsinställningar före Skarp drift.",
-                "Captured automatic backup snapshot of original pump settings before Active Control.",
-            )
+        if prev_mode != "active" and updated.get("operation_mode") == "active":
+            updated = await _capture_backup_if_needed(app, updated)
         if isinstance(patch.get("pump_settings"), dict):
             await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"])
         eval_res = await app.run_cycle(force_write=True)
@@ -476,16 +498,9 @@ async def route_request(
             return _json_response({"error": "Invalid operation_mode"}, status=400)
         prev_cfg = app.config_store.get()
         prev_mode = prev_cfg.get("operation_mode", "simulation")
-        # Capture an automatic backup of original pump values before the very first Active Control write
-        if prev_mode != "active" and new_mode == "active" and not prev_cfg.get("pump_backup_snapshot"):
-            snap = await app.ha.capture_pump_backup_snapshot(prev_cfg)
-            app.config_store.update({"pump_backup_snapshot": snap})
-            app.history_store.log_decision(
-                "active",
-                "safety",
-                "Sparade automatisk backup av pumpens ursprungsinställningar före Skarp drift.",
-                "Captured automatic backup snapshot of original pump settings before Active Control.",
-            )
+        # Capture original pump values before the first Active Control write, and fill gaps on later starts.
+        if prev_mode != "active" and new_mode == "active":
+            prev_cfg = await _capture_backup_if_needed(app, prev_cfg)
         updated = app.config_store.update({"operation_mode": new_mode})
         mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
         mode_names_en = {"simulation": "Simulation mode", "active": "Active control", "paused": "Paused"}
@@ -499,11 +514,16 @@ async def route_request(
         if prev_mode == "active" and new_mode in ("paused", "simulation"):
             restored = await app.ha.restore_safe_defaults(updated)
             if restored:
+                used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
                 app.history_store.log_decision(
                     new_mode,
                     "safety",
-                    "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ.",
-                    "Failsafe: restored pump to base curve, normal hot water & heating ON.",
+                    "Failsafe: återställde pumpen till sparad backup."
+                    if used_backup
+                    else "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ.",
+                    "Failsafe: restored the pump to the saved backup snapshot."
+                    if used_backup
+                    else "Failsafe: restored pump to base curve, normal hot water & heating ON.",
                 )
         eval_res = await app.run_cycle(force_write=(new_mode == "active"))
         return _json_response({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)})

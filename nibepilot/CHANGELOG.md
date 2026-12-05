@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.5.3 (2026-12-05) — Backupen sparar bara värden som faktiskt lästes
+- **En misslyckad avläsning blir inte en låst backup.** Saknas kurva, offset eller varmvattenläge försöker nästa start av Skarp drift igen, och redan sparade värden skrivs inte över.
+- **Återställning rör bara det som finns i backupen.** En halv avläsning sätter inte varmvatten till Normal, period 20 eller värme PÅ. Svenska vallistor (`Ekonomi`, `Normal`, `Lyx`) matchas oavsett skiftläge.
+- **Systempanelen visar backupen direkt** när Skarp drift slås på, och perioden visas utan fel enhet.
+
 ## 1.5.2 (2026-12-05) — Automatisk backup & exakt återställning av pumpens ursprungsinställningar
 - **Automatisk backup före Skarp drift:** Första gången du slår på **Skarp drift** sparar NibePilot automatiskt en ögonblicksbild av värmepumpens nuvarande värden (kurva, grund-offset S1–S4, varmvattenläge, periodisk VV, värmespärr och stopptemperaturer).
 - **Exakt återställning vid paus/avstängning:** När du pausar, växlar till Simuleringsläge, stoppar tillägget eller klickar **Återställ pumpens ursprung** under *System & Entiteter* skrivs dina exakta ursprungsvärden tillbaka (t.ex. Ekonomi-varmvatten om du hade det innan). Du kan även spara en ny backup när som helst med knappen **Spara backup nu**.

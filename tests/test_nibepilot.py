@@ -1241,6 +1241,99 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_backup_skips_failed_reads_and_matches_swedish_options(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+
+        async def _partial_restore() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://fake-ha/api"
+            ha.token = "tok"
+            ha.mode = "supervisor"
+            fake_db = {
+                "number.offset_s1": {"entity_id": "number.offset_s1", "state": "4.0", "attributes": {}},
+                "select.hw_mode": {
+                    "entity_id": "select.hw_mode",
+                    "state": "Lyx",
+                    "attributes": {"options": ["Ekonomi", "Normal", "Lyx"]},
+                },
+            }
+
+            async def fake_http(method: str, path: str, payload=None):
+                if method == "GET" and path.startswith("/states/"):
+                    return fake_db[path[len("/states/"):]]
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            cfg = copy.deepcopy(DEFAULT_CONFIG)
+            cfg["entities"].update({
+                "curve_offset_s1": "number.offset_s1",
+                "hotwater_demand_mode": "select.hw_mode",
+                "hotwater_period": "number.period_hw",
+            })
+            cfg["pump_backup_snapshot"] = {
+                "captured_at": "2026-01-01T00:00:00+00:00",
+                "source": "home_assistant",
+                "base_offset_s1": 2.0,
+                "hotwater_demand_mode": "Ekonomi",
+            }
+            restored = await ha.restore_safe_defaults(cfg)
+            targets = {a["target"]: a["value"] for a in restored}
+            self.assertEqual(targets.get("number.offset_s1"), "2.0")
+            self.assertEqual(targets.get("select.hw_mode"), "Ekonomi")
+            self.assertNotIn("number.period_hw", targets)
+
+        async def _hollow_then_fill() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                ready = {"ok": False}
+                states = {
+                    "number.offset_s1": {"entity_id": "number.offset_s1", "state": "2.0"},
+                    "select.hw_mode": {
+                        "entity_id": "select.hw_mode",
+                        "state": "Ekonomi",
+                        "attributes": {"options": ["Ekonomi", "Normal", "Lyx"]},
+                    },
+                }
+
+                async def _fake_fetch(eid: str):
+                    if not ready["ok"]:
+                        return eid, {"entity_id": eid, "state": "unavailable"}, None
+                    return eid, states.get(eid), None
+
+                async def _noop(*_a, **_k):
+                    return False
+
+                app.ha._fetch_single_entity = _fake_fetch  # type: ignore[method-assign]
+                app.ha._set_number_if_changed = _noop  # type: ignore[method-assign]
+                app.ha._select_option_fuzzy_if_changed = _noop  # type: ignore[method-assign]
+                app.ha._trigger_entity_if_changed = _noop  # type: ignore[method-assign]
+                orig_prop = HomeAssistantClient.is_connected_to_ha
+                type(app.ha).is_connected_to_ha = property(lambda self: True)
+                try:
+                    app.config_store.update({
+                        "entities": {
+                            "curve_offset_s1": "number.offset_s1",
+                            "hotwater_demand_mode": "select.hw_mode",
+                        }
+                    })
+                    raw = await route_request(app, "POST", "/api/mode", {}, json.dumps({"operation_mode": "active"}).encode())
+                    body = json.loads(raw.split(b"\r\n\r\n", 1)[1].decode())
+                    self.assertFalse(body["config"]["pump_backup_snapshot"].get("captured_at"))
+
+                    await route_request(app, "POST", "/api/mode", {}, json.dumps({"operation_mode": "simulation"}).encode())
+                    ready["ok"] = True
+                    raw2 = await route_request(app, "POST", "/api/mode", {}, json.dumps({"operation_mode": "active"}).encode())
+                    body2 = json.loads(raw2.split(b"\r\n\r\n", 1)[1].decode())
+                    snap = body2["config"]["pump_backup_snapshot"]
+                    self.assertEqual(snap.get("base_offset_s1"), 2.0)
+                    self.assertEqual(snap.get("hotwater_demand_mode"), "Ekonomi")
+                finally:
+                    type(app.ha).is_connected_to_ha = orig_prop
+
+        asyncio.run(_partial_restore())
+        asyncio.run(_hollow_then_fill())
+
 
 if __name__ == "__main__":
     unittest.main()

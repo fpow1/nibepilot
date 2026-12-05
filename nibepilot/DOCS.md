@@ -1,11 +1,13 @@
 # NibePilot – Dokumentation / Documentation
 
+Hur pumpen kopplas in: [NibeGW och Modbus](https://www.home-assistant.io/integrations/nibe_heatpump/) (gateway: [ESPHome NibeGW](https://github.com/elupus/esphome-nibe)) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/). Längre genomgång: [docs/anslutning.md](https://github.com/fpow1/nibepilot/blob/main/docs/anslutning.md). Moduler och formler: [docs/moduler.md](https://github.com/fpow1/nibepilot/blob/main/docs/moduler.md).
+
 ## Svenska
 
 ### Kom igång på 2 minuter
 1. **Anslut värmepumpen i Home Assistant:**
-   - **NibeGW / Modbus (Lokal – rekommenderas):** Aktivera Nibe-entiteterna i *Nibe Heat Pump*-integrationen (se tabellen nedan).
-   - **myUplink (Moln / Distans):** Lägg till Home Assistants inbyggda **myUplink**-integration (fungerar även på distans, t.ex. sommarstuga). *Obs: Skrivning av kurva/offset/varmvatten kräver myUplink Premium ("Ändra inställningar").*
+   - **NibeGW / Modbus (lokalt):** lägg till [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) och aktivera entiteterna i tabellen nedan. NibeGW byggs enklast med [ESPHome](https://github.com/elupus/esphome-nibe).
+   - **myUplink (moln / distans):** lägg till [myUplink](https://www.home-assistant.io/integrations/myuplink/). Skrivning kräver Premium (*Ändra inställningar*).
 2. **Installera & Starta** tillägget och slå på **Visa i sidopanelen**.
 3. Öppna **NibePilot** i Home Assistants sidomeny.
 4. Gå till **System & Entiteter** (eller följ **Startguiden**), välj **Anslutning** (*NibeGW / Modbus* eller *myUplink*), pumptyp (*Bergvärme*, *Frånluft* eller *Luft/Vatten*), kompressortyp (*On/Off* eller *Inverter*), antal klimatsystem (`1–4`) samt ditt elområde (`SE1–SE4`, `NO1`, `DK1`, `FI`), och klicka **Sök & fyll i Nibe-entiteter automatiskt** + **Spara ändringar**.
@@ -53,9 +55,9 @@ Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → [din 
 
 > **Tips:** Efter att du aktiverat entiteterna tar det ca 30 sekunder för Home Assistant att ladda om Nibe-integrationen och läsa in värdena. Gå sedan till **NibePilot → System & Entiteter** och klicka **Sök & fyll i Nibe-entiteter automatiskt** + **Spara ändringar**.
 
-### Inbyggda säkerhetsskydd & Failsafe (v1.3.1)
+### Inbyggda säkerhetsskydd
 - **Central säkerhetsmotor & Single-writer-skydd:** Slå på **Single-writer-skydd** under *Värmekurva & Läge → Säkerhetsgränser* så länge en annan styrning (t.ex. NibePi) är aktiv – då blockeras alla skrivningar från NibePilot på serversidan. Du kan även begränsa max kurvförändring per skrivning (t.ex. `±1 K`).
-- **Failsafe vid Paus / Simulering / Omstart:** När du lämnar *Skarp drift* eller när NibePilot/HA stängs ner kontrollerat återställs pannan automatiskt till din grundkurva (`Heat Offset`), normalt varmvatten (`47041`), oblockerad VV-period (`47134` = `20 min`) och värme PÅ (`47371`).
+- **Backup vid Skarp drift:** Första gången du slår på *Skarp drift* sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering, omstart och **Återställ pumpens ursprung** skriver tillbaka de värdena. Saknas en backup återställs grundkurva, normalt varmvatten (`47041`), period `20` och värme PÅ (`47371`).
 - **Watchdog för frysta givare & `-3276.8`-filter:** Avvisar automatiskt Nibes felvärde `-3276.8` och orimliga temperaturer; har en innegivare inte uppdaterats på över 2,5 timmar nollställs inomhuskompenseringen säkert till `0.0`.
 - **Larmövervakning (`45001`):** Vid aktivt Nibe-larm visas en röd larmbanner högst upp över alla flikar och automatiska kurv-/GM-skrivningar pausas automatiskt.
 - **Elprismodeller, Elnätstariff & Effektvakt:** Välj mellan *Smart Trading*, *Egna fasta prisgränser (`kr/kWh`)* eller *Kombinerad (Hybrid)*, lägg in direkt Tibber API-token, höglasttariff samt valfri Effektvakt (Tibber Pulse / P1).
@@ -70,8 +72,6 @@ Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → [din 
 
 ## English
 
-### Quick Start
-1. **Install & Start** the add-on and enable **Show in sidebar**.
-2. Open **NibePilot** from the Home Assistant sidebar.
-3. Complete the **Setup Wizard** (heat pump type, compressor type, `1–4` climate systems, price area) and click **Auto-Discover Nibe Entities**.
-4. Keep **Simulation Mode** enabled for a few hours while checking **Diagnostics & Log**, then switch to **Active Control** at the top once everything looks right.
+Connect the pump with Home Assistant's own [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) integration (local **NibeGW** or **Modbus**) or [myUplink](https://www.home-assistant.io/integrations/myuplink/). A NibeGW is easiest to build with [ESPHome](https://github.com/elupus/esphome-nibe). Writing through myUplink needs Premium (*Change settings*).
+
+The Swedish tables above are the NibeGW entity checklist (diagnostics to read, configuration to write). In NibePilot choose the same connection, click **Auto-discover**, and stay in **Simulation** until the log looks right. The first switch to **Active control** saves the pump's current settings and restores them when you pause or stop.
