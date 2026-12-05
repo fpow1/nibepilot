@@ -633,9 +633,12 @@ class ControlEngine:
             heater_kw = float(tel.get("heater_power") or 0.0)
             allow_below = float(saf.get("allow_heater_below_outdoor_c", -10.0))
             dm_floor = float(saf.get("heater_start_dm", -400.0)) + float(saf.get("heater_margin_dm", 90.0))
+            block_drop = bool(saf.get("heater_guard_block_price_drop", True))
+            no_drop_below = float(saf.get("heater_guard_no_drop_below_c", -5.0))
 
             not_extreme_cold = outdoor is None or float(outdoor) > allow_below
             near_heater = (dm is not None and float(dm) <= dm_floor) or heater_kw > 0.1
+            too_cold_for_drop = outdoor is not None and float(outdoor) <= no_drop_below
 
             if not_extreme_cold and near_heater and (p_off > 0 or w_off > 0):
                 guard_active = True
@@ -643,6 +646,16 @@ class ControlEngine:
                 w_off = min(0.0, w_off)
                 guard_sv = f"Elpatronvakt aktiv (GM {float(dm) if dm is not None else 0:.0f} nära tillsatsgräns {dm_floor:.0f} → spärrar kurvhöjning)"
                 guard_en = f"Heater guard active (DM {float(dm) if dm is not None else 0:.0f} near backup threshold {dm_floor:.0f} → boost blocked)"
+
+            if block_drop and (near_heater or too_cold_for_drop) and p_off < 0:
+                guard_active = True
+                p_off = 0.0
+                if too_cold_for_drop and not near_heater:
+                    guard_sv = f"Elpatronvakt aktiv (ute {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → spärrar prissänkning för att undvika tillsats)"
+                    guard_en = f"Heater guard active (outdoor {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → price drop blocked to avoid aux heater)"
+                else:
+                    guard_sv = f"Elpatronvakt aktiv (GM {float(dm) if dm is not None else 0:.0f} nära tillsatsgräns {dm_floor:.0f} → pausar prissänkning)"
+                    guard_en = f"Heater guard active (DM {float(dm) if dm is not None else 0:.0f} near backup threshold {dm_floor:.0f} → price drop paused)"
 
         has_auto_mod = (
             bool(indoor_res.get("enabled"))

@@ -1,5 +1,8 @@
 # Changelog – NibePilot
 
+## 1.5.6 (2026-12-05) — Elpatronvakt för frånluft & kyla (F730/F750 m.fl.)
+- **Pausar även prissänkning vid kyla eller låg GM:** När Elpatronvakten är på kan den nu även blockera elpris-sänkningar under en valbar utetemp (standard `-5 °C`) eller när gradminuterna redan ligger nära tillsatsgränsen. Då bygger inte dyra timmar upp värmeskuld som annars triggar elpatronen vid återhämtning — extra värdefullt för frånluftsvärmepumpar som F730 och F750.
+
 ## 1.5.5 (2026-12-05) — Två borrhål och valfri rensning av loggen
 - **Ett eller två borrhål:** Startguiden och System har valet **Antal borrhål**. Med två hål visas in- och uttemperatur för båda på flödesschemat, och det finns rutor för det andra hålet.
 - **Rensa loggen vid Skarp drift:** I bekräftelsen kan du kryssa i att beslutsloggen ska tömmas när skarp körning startar.

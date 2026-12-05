@@ -359,6 +359,9 @@ window.NIBEPILOT_I18N = {
     lbl_heater_start_dm: "Pumpens tillsatsstart (GM)",
     lbl_heater_margin_dm: "Säkerhetsmarginal innan tillsats (GM)",
     lbl_allow_heater_c: "Tillåt tillsats vid utetemp under (°C)",
+    lbl_heater_block_drop: "Pausa även prissänkning vid kyla / låg GM (bra för frånluft, t.ex. F730/F750)",
+    desc_heater_block_drop: "Förhindrar att dyra timmar bygger upp värmeskuld som sedan triggar elpatronen vid återhämtning.",
+    lbl_heater_no_drop_c: "Ingen prissänkning under utetemp (°C)",
 
     sec_price_title: "Elprisoptimering (Trading-algoritm med separat Värme- & VV-horisont)",
     sec_price_enable: "Aktivera elprisstyrning",
@@ -851,6 +854,9 @@ window.NIBEPILOT_I18N = {
     lbl_heater_start_dm: "Pump aux heater start (DM)",
     lbl_heater_margin_dm: "Safety margin before aux heater (DM)",
     lbl_allow_heater_c: "Allow aux heater below outdoor temp (°C)",
+    lbl_heater_block_drop: "Also pause price cuts when cold / near heater DM (great for exhaust-air F730/F750)",
+    desc_heater_block_drop: "Prevents expensive hours from building up heat debt that triggers the immersion heater during recovery.",
+    lbl_heater_no_drop_c: "Block price cuts below outdoor temp (°C)",
 
     sec_price_title: "Electricity Price Optimization (Separate Heat & HW Horizons)",
     sec_price_enable: "Enable electricity price optimization",

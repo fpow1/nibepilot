@@ -173,15 +173,40 @@ class NibePilotEngineTests(unittest.TestCase):
         cfg = copy.deepcopy(self.cfg)
         cfg["price"]["enabled"] = True
         cfg["safety"]["heater_guard_enabled"] = True
+        cfg["safety"]["heater_guard_block_price_drop"] = True
+        cfg["safety"]["heater_guard_no_drop_below_c"] = -5.0
 
-        slots = [
+        # 1. Cheap hour + low GM (-350) -> blocks boost
+        slots_cheap = [
             {"start_ts": self.now + h * 3600, "end_ts": self.now + (h + 1) * 3600, "price": 0.15 if h == 0 else 1.60}
             for h in range(12)
         ]
         tel = {"outdoor_temp": -2.0, "indoor_temp_s1": 21.0, "degree_minutes": -350.0, "heater_power": 0.0}
-        res = self.engine.evaluate(cfg, tel, [], slots, now_ts=self.now + 60)
+        res = self.engine.evaluate(cfg, tel, [], slots_cheap, now_ts=self.now + 60)
         self.assertTrue(res["combined"]["heater_guard_active"])
         self.assertLessEqual(res["combined"]["offset_s1"], 0.0)
+
+        # 2. Expensive hour + cold outdoor (-7 C <= -5 C) -> blocks price drop to prevent F730 recovery heater spike
+        slots_exp = [
+            {"start_ts": self.now + h * 3600, "end_ts": self.now + (h + 1) * 3600, "price": 2.80 if h == 0 else 0.40}
+            for h in range(12)
+        ]
+        tel_cold = {"outdoor_temp": -7.0, "indoor_temp_s1": 21.0, "degree_minutes": -120.0, "heater_power": 0.0}
+        res_cold = self.engine.evaluate(cfg, tel_cold, [], slots_exp, now_ts=self.now + 60)
+        self.assertTrue(res_cold["combined"]["heater_guard_active"])
+        self.assertEqual(res_cold["combined"]["offset_s1"], 0.0)
+
+        # 3. Expensive hour + mild outdoor (+2 C) + low GM (-350) -> pauses price drop
+        tel_low_dm = {"outdoor_temp": 2.0, "indoor_temp_s1": 21.0, "degree_minutes": -350.0, "heater_power": 0.0}
+        res_dm = self.engine.evaluate(cfg, tel_low_dm, [], slots_exp, now_ts=self.now + 60)
+        self.assertTrue(res_dm["combined"]["heater_guard_active"])
+        self.assertEqual(res_dm["combined"]["offset_s1"], 0.0)
+
+        # 4. Expensive hour + mild outdoor (+2 C) + healthy GM (-100) -> allows normal price savings drop
+        tel_ok = {"outdoor_temp": 2.0, "indoor_temp_s1": 21.0, "degree_minutes": -100.0, "heater_power": 0.0}
+        res_ok = self.engine.evaluate(cfg, tel_ok, [], slots_exp, now_ts=self.now + 60)
+        self.assertFalse(res_ok["combined"]["heater_guard_active"])
+        self.assertLess(res_ok["combined"]["offset_s1"], 0.0)
 
     def test_vv_ai_learning_standby_rejection_and_charging_blocker(self) -> None:
         vv = VvAiEngine(data_dir=self.tmpdir.name, seed_demo=False)

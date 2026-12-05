@@ -227,6 +227,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "heater_start_dm": -400.0,
         "heater_margin_dm": 90.0,
         "allow_heater_below_outdoor_c": -10.0,
+        "heater_guard_block_price_drop": True,
+        "heater_guard_no_drop_below_c": -5.0,
         "vb_dt_warn_high": 10.0,
         "vb_dt_warn_low": 2.5,
         "kb_dt_warn_high": 5.5,
