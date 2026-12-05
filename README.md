@@ -29,6 +29,7 @@ Vid första start är alla moduler avstängda och läget är **Simulering**. Ing
 
 ## Dokumentation
 
+- [Manual: koppla in pumpen och husets enheter](docs/manual.md)
 - [Anslutning: NibeGW, Modbus och myUplink](docs/anslutning.md)
 - [Moduler, beräkningar och skillnad mot NibePi](docs/moduler.md)
 - [Entitetslista i tillägget](nibepilot/DOCS.md) (samma text som under Dokumentation i Home Assistant)

@@ -1,6 +1,6 @@
 # NibePilot – Dokumentation / Documentation
 
-Hur pumpen kopplas in: [NibeGW och Modbus](https://www.home-assistant.io/integrations/nibe_heatpump/) (gateway: [ESPHome NibeGW](https://github.com/elupus/esphome-nibe)) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/). Längre genomgång: [docs/anslutning.md](https://github.com/fpow1/nibepilot/blob/main/docs/anslutning.md). Moduler och formler: [docs/moduler.md](https://github.com/fpow1/nibepilot/blob/main/docs/moduler.md).
+Hur pumpen kopplas in: [NibeGW och Modbus](https://www.home-assistant.io/integrations/nibe_heatpump/) (gateway: [ESPHome NibeGW](https://github.com/elupus/esphome-nibe)) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/). Manual för entiteter och husets givare: [docs/manual.md](https://github.com/fpow1/nibepilot/blob/main/docs/manual.md). Kort anslutningsöversikt: [docs/anslutning.md](https://github.com/fpow1/nibepilot/blob/main/docs/anslutning.md). Moduler och formler: [docs/moduler.md](https://github.com/fpow1/nibepilot/blob/main/docs/moduler.md).
 
 ## Svenska
 

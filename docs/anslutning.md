@@ -1,6 +1,6 @@
 # Anslut värmepumpen
 
-NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home Assistant-entiteter. Välj samma anslutning i startguiden som du redan använder i Home Assistant.
+NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home Assistant-entiteter. Välj samma anslutning i startguiden som du redan använder i Home Assistant. Steg för steg, inklusive husets givare: [manual.md](manual.md).
 
 | Sätt | När | Var det sätts upp |
 | :--- | :--- | :--- |
