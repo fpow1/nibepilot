@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.4.4 (2026-12-05) — Mobil-layout & Varmvatten KPI-fix
+- **Ingen horisontell sid-overflow på mobil (390 px):** Låste grid-kolumner och kort (`minmax(0, 1fr)` / `min-width: 0`) så hela sidan sitter exakt inom mobilbredden och enbart flödesschemat skrollar i sidled inuti sin ram.
+- **Luftigare 2×2 KPI-kort i tvåkolumnsvyer (bl.a. Varmvatten):** Nyckelvärden i halvbreda kort (`BT7`, `BT6`, `Aktivt varmvattenläge`, `VV-drifttid`) lägger sig nu i ett rymligt 2×2-rutnät utan avklippt text eller radbrytningar på värdena.
+
 ## 1.4.3 (2026-12-05) — Flödesschemat följer ljust och mörkt tema
 - **Schemat är inte längre en nattpanel i ljust läge:** Bakgrund, borrhål, varmvatten och radiatorer följer temat. Pumpens skåp, display och insida är kvar som de ser ut, och rörens röda, orange och blå färger är samma i båda lägena.
 
