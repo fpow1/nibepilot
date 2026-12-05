@@ -1793,6 +1793,8 @@ input[type="range"].apple-range::-moz-range-thumb {
 }
 
 .live-mini-box {
+  min-width: 0;
+  overflow: hidden;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -1811,10 +1813,12 @@ input[type="range"].apple-range::-moz-range-thumb {
 }
 
 .live-mini-val {
-  font-size: 19px;
+  font-size: clamp(15px, 1.35vw, 18px);
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -0.02em;
   color: var(--text-main);
+  overflow-wrap: break-word;
 }
 
 .live-mini-val.accent {

@@ -1069,10 +1069,20 @@
 
     const pRes = ev.price || {};
     const lvlColor = (lvl) => (String(lvl).includes("CHEAP") ? "green" : String(lvl).includes("EXPENSIVE") ? "red" : "");
+    const formatPriceLevel = (lvl) => {
+      const code = String(lvl || "NORMAL").toUpperCase();
+      const isEn = state.lang === "en";
+      if (code === "VERY_CHEAP") return isEn ? "Very cheap" : "Mycket billigt";
+      if (code === "CHEAP") return isEn ? "Cheap" : "Billigt";
+      if (code === "EXPENSIVE") return isEn ? "Expensive" : "Dyrt";
+      if (code === "VERY_EXPENSIVE") return isEn ? "Very expensive" : "Mycket dyrt";
+      if (code === "NORMAL") return isEn ? "Normal" : "Normalt";
+      return code.replace(/_/g, " ");
+    };
     renderStrip("priceLiveStrip", [
       { label: t("kpi_price_now"), val: pRes.current_price !== null && pRes.current_price !== undefined ? `${fmt(pRes.current_price, 2)} kr/kWh` : "—", cls: "accent" },
-      { label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme", val: pRes.heat_level || "NORMAL", cls: lvlColor(pRes.heat_level) },
-      { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: pRes.hw_level || "NORMAL", cls: lvlColor(pRes.hw_level) },
+      { label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme", val: formatPriceLevel(pRes.heat_level), cls: lvlColor(pRes.heat_level) },
+      { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: formatPriceLevel(pRes.hw_level), cls: lvlColor(pRes.hw_level) },
       { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
       { label: t("lbl_price_part"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
     ]);

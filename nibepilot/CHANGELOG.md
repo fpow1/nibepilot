@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.5.4 (2026-12-05) — Svenska prisnivåer & fix för text som stack utanför rutorna på Elpris-fliken
+- **Läsliga prisnivåer:** `VERY_EXPENSIVE` / `VERY_CHEAP` visas nu som **Mycket dyrt** / **Dyrt** / **Normalt** / **Billigt** / **Mycket billigt** (och motsvarande på engelska).
+- **Ingen överlappande text i toppremsorna:** `.live-mini-box` och `.live-mini-val` håller nu alltid texten snyggt inuti rutorna även i smalare Home Assistant-fönster.
+
 ## 1.5.3 (2026-12-05) — Backupen sparar bara värden som faktiskt lästes
 - **En misslyckad avläsning blir inte en låst backup.** Saknas kurva, offset eller varmvattenläge försöker nästa start av Skarp drift igen, och redan sparade värden skrivs inte över.
 - **Återställning rör bara det som finns i backupen.** En halv avläsning sätter inte varmvatten till Normal, period 20 eller värme PÅ. Svenska vallistor (`Ekonomi`, `Normal`, `Lyx`) matchas oavsett skiftläge.
