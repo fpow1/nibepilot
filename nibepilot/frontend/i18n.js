@@ -437,6 +437,11 @@ window.NIBEPILOT_I18N = {
     lbl_cold_out_c: "Utetempgräns för sänkt fläkt (°C)",
 
     sec_profile_title: "Pumpprofil & Hemposition",
+    lbl_conn_type: "Anslutning till värmepumpen",
+    opt_conn_nibegw: "NibeGW / Modbus (Lokal – rekommenderas)",
+    opt_conn_myuplink: "myUplink (Moln / Distans via HA)",
+    opt_conn_auto: "Auto (NibeGW eller myUplink)",
+    myuplink_info_note: "myUplink-läge: Använder Home Assistants inbyggda myUplink-integration över molnet (fungerar även på distans). Skrivning kräver myUplink Premium (Ändra inställningar). NibePilot använder automatiskt minst 15 min skrivintervall och hoppar över lokal NibeGW RMU40-UDP.",
     lbl_pump_type: "Pumptyp",
     opt_ground: "Bergvärme / Jordvärme",
     opt_exhaust: "Frånluftsvärmepump",
@@ -914,6 +919,11 @@ window.NIBEPILOT_I18N = {
     lbl_cold_out_c: "Outdoor temp limit for reduced fan (°C)",
 
     sec_profile_title: "Heat Pump Profile & Location",
+    lbl_conn_type: "Heat pump connection",
+    opt_conn_nibegw: "NibeGW / Modbus (Local – recommended)",
+    opt_conn_myuplink: "myUplink (Cloud / Remote via HA)",
+    opt_conn_auto: "Auto (NibeGW or myUplink)",
+    myuplink_info_note: "myUplink mode: Uses Home Assistant's built-in myUplink cloud integration (works remotely). Writing changes requires myUplink Premium (Change Settings). NibePilot automatically enforces a 15-minute minimum write interval and skips local NibeGW RMU40 UDP.",
     lbl_pump_type: "Heat pump type",
     opt_ground: "Ground Source / Geothermal",
     opt_exhaust: "Exhaust Air Heat Pump",

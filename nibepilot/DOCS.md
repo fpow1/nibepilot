@@ -3,10 +3,12 @@
 ## Svenska
 
 ### Kom igång på 2 minuter
-1. **Aktivera Nibe-entiteterna i Home Assistant** (se tabellen nedan — *Nibe Heat Pump*-integrationen har de flesta givare avstängda som standard).
+1. **Anslut värmepumpen i Home Assistant:**
+   - **NibeGW / Modbus (Lokal – rekommenderas):** Aktivera Nibe-entiteterna i *Nibe Heat Pump*-integrationen (se tabellen nedan).
+   - **myUplink (Moln / Distans):** Lägg till Home Assistants inbyggda **myUplink**-integration (fungerar även på distans, t.ex. sommarstuga). *Obs: Skrivning av kurva/offset/varmvatten kräver myUplink Premium ("Ändra inställningar").*
 2. **Installera & Starta** tillägget och slå på **Visa i sidopanelen**.
 3. Öppna **NibePilot** i Home Assistants sidomeny.
-4. Gå till **System & Entiteter** (eller följ **Startguiden**), välj pumptyp (*Bergvärme*, *Frånluft* eller *Luft/Vatten*), kompressortyp (*On/Off* eller *Inverter*), antal klimatsystem (`1–4`) samt ditt elområde (`SE1–SE4`, `NO1`, `DK1`, `FI`), och klicka **Sök & fyll i Nibe-entiteter automatiskt** + **Spara ändringar**.
+4. Gå till **System & Entiteter** (eller följ **Startguiden**), välj **Anslutning** (*NibeGW / Modbus* eller *myUplink*), pumptyp (*Bergvärme*, *Frånluft* eller *Luft/Vatten*), kompressortyp (*On/Off* eller *Inverter*), antal klimatsystem (`1–4`) samt ditt elområde (`SE1–SE4`, `NO1`, `DK1`, `FI`), och klicka **Sök & fyll i Nibe-entiteter automatiskt** + **Spara ändringar**.
 
 ### Vilka entiteter ska aktiveras i Home Assistants *Nibe Heat Pump* (NibeGW)?
 Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → [din värmepump]** (t.ex. F1245 / F1145 / F1255). Klicka på **"+ X entiteter visas inte"** under **Diagnostik** och **Konfiguration** (eller gå till **Inställningar → Enheter och tjänster → Entiteter**, filtrera på din Nibe-enhet och välj att visa avaktiverade entiteter). Aktivera följande:

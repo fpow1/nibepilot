@@ -16,6 +16,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "operation_mode": "simulation",  # "simulation", "active", "paused"
     "pump_profile": {
         "pump_type": "ground",  # "ground", "exhaust", "air_water"
+        "connection_type": "nibegw",  # "nibegw" (NibeGW/Modbus local), "myuplink" (HA myUplink cloud/remote), "auto" (any)
         "model_name": "Nibe F1245",
         "compressor_type": "on_off",  # "on_off" (F1145/F1245/F370/F470) or "inverter" (F1155/F1255/F750/S-series)
         "emitter_type": "radiators",  # "radiators", "floor", "combo" (floor + radiators)

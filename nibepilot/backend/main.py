@@ -522,7 +522,10 @@ async def route_request(
         return _json_response({"entities": await app.ha.list_entities()})
 
     if path == "/api/discover" and method == "POST":
-        return _json_response(await app.ha.auto_discover())
+        payload = json.loads(body.decode("utf-8")) if body else {}
+        cfg_now = app.config_store.get()
+        conn_type = payload.get("connection_type") or cfg_now.get("pump_profile", {}).get("connection_type", "auto")
+        return _json_response(await app.ha.auto_discover(connection_type=str(conn_type)))
 
     if path == "/api/history" and method == "GET":
         hours = int((query.get("hours") or ["24"])[0])

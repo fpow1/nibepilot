@@ -63,16 +63,16 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "heater_power": [r"(?<![0-9])43084(?![0-9])", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
     "priority_mode": [r"(?<![0-9])43086(?![0-9])", r"prio", r"prioritet"],
     "alarm_number": [r"(?<![0-9])45001(?![0-9])", r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])"],
-    "curve_offset_s1": [r"^number\..*(47011|40030|offset.*s1|offset.*1|heat.*curve.*offset|kurv.*justering|f.rskjutning)"],
-    "curve_offset_s2": [r"^number\..*(47010|offset.*s2|offset.*2|kurv.*justering.*2)"],
-    "curve_offset_s3": [r"^number\..*(47009|offset.*s3|offset.*3|kurv.*justering.*3)"],
-    "curve_offset_s4": [r"^number\..*(47008|offset.*s4|offset.*4|kurv.*justering.*4)"],
-    "heat_curve_write_s1": [r"^number\..*(47007|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
-    "heat_curve_write_s2": [r"^number\..*(47006|heat.*curve.*s2|v.rmekurva.*2)"],
-    "heat_curve_write_s3": [r"^number\..*(47005|heat.*curve.*s3|v.rmekurva.*3)"],
-    "heat_curve_write_s4": [r"^number\..*(47004|heat.*curve.*s4|v.rmekurva.*4)"],
-    "stop_heating_write": [r"^number\..*(47375|stop.*temp.*heat|stopp.*v.rme|heating.*stop)"],
-    "stop_additive_write": [r"^number\..*(47376|stop.*temp.*add|stopp.*tillsats)"],
+    "curve_offset_s1": [r"^number\..*(47011|40030|offset.*climate.*system.*1|offset.*s1|offset.*1|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)"],
+    "curve_offset_s2": [r"^number\..*(47010|offset.*climate.*system.*2|offset.*s2|offset.*2|kurv.*justering.*2)"],
+    "curve_offset_s3": [r"^number\..*(47009|offset.*climate.*system.*3|offset.*s3|offset.*3|kurv.*justering.*3)"],
+    "curve_offset_s4": [r"^number\..*(47008|offset.*climate.*system.*4|offset.*s4|offset.*4|kurv.*justering.*4)"],
+    "heat_curve_write_s1": [r"^number\..*(47007|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "heat_curve_write_s2": [r"^number\..*(47006|heating.*curve.*climate.*system.*2|heat.*curve.*s2|v.rmekurva.*2)"],
+    "heat_curve_write_s3": [r"^number\..*(47005|heating.*curve.*climate.*system.*3|heat.*curve.*s3|v.rmekurva.*3)"],
+    "heat_curve_write_s4": [r"^number\..*(47004|heating.*curve.*climate.*system.*4|heat.*curve.*s4|v.rmekurva.*4)"],
+    "stop_heating_write": [r"^number\..*(47375|stop.*temp.*heat|stop.*heating|stopp.*v.rme|heating.*stop)"],
+    "stop_additive_write": [r"^number\..*(47376|stop.*temp.*add|stop.*additional|stopp.*tillsats)"],
     "min_supply_s1_write": [r"^number\..*(47015|min.*supply.*1|min.*framledning)"],
     "max_supply_s1_write": [r"^number\..*(47019|max.*supply.*1|max.*framledning)"],
     "degree_minutes_write": [r"^number\..*(43005|40940|degree.*minute|gradminut)"],
@@ -332,22 +332,54 @@ class HomeAssistantClient:
             self.last_error = str(exc)
             return []
 
-    async def auto_discover(self) -> Dict[str, Any]:
+    async def auto_discover(self, connection_type: str = "auto") -> Dict[str, Any]:
         entities = await self.list_entities()
         matched: Dict[str, str] = {}
         detected_type = "ground"
+        conn_pref = str(connection_type or "auto").strip().lower()
+        if conn_pref not in ("nibegw", "myuplink", "auto"):
+            conn_pref = "auto"
 
-        def nibe_score(ent: Dict[str, Any]) -> int:
-            txt = f"{ent['entity_id']} {ent['friendly_name']}".lower()
-            return 2 if ("nibe" in txt or re.search(r"f1[12]\d\d|f[347]\d\d|s1[12]\d\d|vvm|smo", txt)) else 1
+        _reg5_re = re.compile(r"(?<![0-9])[134]\d{4}(?![0-9])")
 
-        ranked = sorted(entities, key=nibe_score, reverse=True)
+        def entity_score(ent: Dict[str, Any]) -> int:
+            eid = str(ent.get("entity_id", "")).lower()
+            fname = str(ent.get("friendly_name", "")).lower()
+            txt = f"{eid} {fname}"
+            is_nibe = bool("nibe" in txt or "myuplink" in txt or re.search(r"f1[12]\d\d|f[347]\d\d|s1[12]\d\d|vvm|smo", txt))
+            has_reg5 = bool(_reg5_re.search(eid) or _reg5_re.search(fname))
+            is_myuplink_hint = bool("myuplink" in txt or "climate_system_" in eid or (is_nibe and not has_reg5))
+
+            score = 2 if is_nibe else 1
+            if conn_pref == "nibegw":
+                if has_reg5 or "nibegw" in txt:
+                    score += 4
+                elif "myuplink" in txt:
+                    score -= 1
+            elif conn_pref == "myuplink":
+                if "myuplink" in txt:
+                    score += 5
+                elif is_myuplink_hint:
+                    score += 3
+                elif has_reg5:
+                    score -= 1
+            return score
+
+        ranked = sorted(entities, key=entity_score, reverse=True)
         used_sensor_eids: set[str] = set()
 
         for key, patterns in DISCOVERY_RULES.items():
+            # In myUplink mode, skip NibeGW-only RMU-40 register discovery and prefer descriptive patterns over 5-digit Modbus IDs
+            if conn_pref == "myuplink" and key.startswith("rmu40_sensor_"):
+                continue
+            ordered_patterns = (
+                [p for p in patterns if not _reg5_re.search(p)] + [p for p in patterns if _reg5_re.search(p)]
+                if conn_pref == "myuplink"
+                else patterns
+            )
             sensor_only = key in _SENSOR_ONLY_DISCOVERY_KEYS
             excl = _DISCOVERY_EXCLUDE.get(key)
-            for pat in patterns:
+            for pat in ordered_patterns:
                 regex = re.compile(pat, re.IGNORECASE)
                 found = None
                 for e in ranked:
@@ -372,9 +404,20 @@ class HomeAssistantClient:
         elif matched.get("evaporator_temp") and not matched.get("brine_in"):
             detected_type = "air_water"
 
+        # Infer dominant connection type from matched Nibe entities
+        reg5_hits = sum(1 for eid in matched.values() if _reg5_re.search(eid))
+        uplink_hits = sum(1 for eid in matched.values() if "myuplink" in eid.lower() or "climate_system_" in eid.lower())
+        if conn_pref in ("nibegw", "myuplink"):
+            detected_connection = conn_pref
+        elif uplink_hits > reg5_hits:
+            detected_connection = "myuplink"
+        else:
+            detected_connection = "nibegw"
+
         return {
             "matched_entities": matched,
             "suggested_pump_type": detected_type,
+            "detected_connection": detected_connection,
             "total_ha_entities": len(entities),
         }
 
@@ -724,9 +767,10 @@ class HomeAssistantClient:
                     if await self._trigger_entity_if_changed(allow_eid, allow_heat):
                         actions.append({"target": allow_eid, "value": "on" if allow_heat else "off"})
 
-            # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional)
+            # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink)
             rmu_res = evaluation.get("rmu40", {})
-            if rmu_res.get("enabled"):
+            conn_type = str(config.get("pump_profile", {}).get("connection_type", "nibegw")).lower()
+            if rmu_res.get("enabled") and conn_type != "myuplink":
                 rmu_cfg = config.get("rmu40", {})
                 if rmu_res.get("mode") == "nibegw_udp":
                     host = str(rmu_cfg.get("nibegw_host") or "").strip()

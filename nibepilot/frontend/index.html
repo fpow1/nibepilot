@@ -686,6 +686,14 @@
 
       <div class="form-grid" style="margin-bottom: 16px;">
         <div class="field">
+          <label data-i18n="lbl_conn_type">Anslutning till värmepumpen</label>
+          <select id="wizConnectionType">
+            <option value="nibegw" data-i18n="opt_conn_nibegw">NibeGW / Modbus (Lokal – rekommenderas)</option>
+            <option value="myuplink" data-i18n="opt_conn_myuplink">myUplink (Moln / Distans via HA)</option>
+            <option value="auto" data-i18n="opt_conn_auto">Auto (NibeGW eller myUplink)</option>
+          </select>
+        </div>
+        <div class="field">
           <label data-i18n="lbl_model_name">Modellnamn</label>
           <input type="text" id="wizModelName" value="Nibe F1245" />
         </div>

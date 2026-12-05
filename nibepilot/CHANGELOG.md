@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.5.0 (2026-12-05) — Valbar anslutning: NibeGW (Lokal) eller myUplink (Moln/Distans)
+- **Kopplingsväljare i Startguiden & System-fliken:** Välj mellan **NibeGW / Modbus (Lokal)**, **myUplink (Moln / Distans via Home Assistant)** eller **Auto** så att du kan köra NibePilots elpris-, väder-, inne- och VV-AI-optimering även på distans via Home Assistants inbyggda myUplink-integration.
+- **Kopplingsanpassad Auto-upptäckt:** Auto-upptäckten prioriterar rätt entiteter utifrån ditt val (Modbus-register vid NibeGW vs myUplink-namn vid myUplink) och hoppar över NibeGW-specifika RMU-40-register i myUplink-läge.
+- **Molnvänlig säkerhetsmotor i myUplink-läge:** Tvingar automatiskt minst 15 minuters skrivintervall mellan rutinmässiga skrivningar för att respektera myUplinks API-gränser och hoppar över lokal NibeGW RMU-40 UDP.
+
 ## 1.4.4 (2026-12-05) — Mobil-layout & Varmvatten KPI-fix
 - **Ingen horisontell sid-overflow på mobil (390 px):** Låste grid-kolumner och kort (`minmax(0, 1fr)` / `min-width: 0`) så hela sidan sitter exakt inom mobilbredden och enbart flödesschemat skrollar i sidled inuti sin ram.
 - **Luftigare 2×2 KPI-kort i tvåkolumnsvyer (bl.a. Varmvatten):** Nyckelvärden i halvbreda kort (`BT7`, `BT6`, `Aktivt varmvattenläge`, `VV-drifttid`) lägger sig nu i ett rymligt 2×2-rutnät utan avklippt text eller radbrytningar på värdena.

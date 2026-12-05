@@ -106,19 +106,25 @@ class SafetyValidator:
                 )
 
         # 5. Minimum write interval guard (DM brake/reset respects min_write_interval_min too!)
+        # In myUplink cloud mode, enforce at least 15 min between routine writes to respect cloud API rate limits.
         hw = evaluation.get("hotwater", {})
         urgent = (
             bool(comb.get("heater_guard_active"))
             or bool(comb.get("peak_shaving_active"))
             or bool(hw.get("trigger_temp_lux"))
         )
-        min_int_sec = max(1.0, float(saf.get("min_write_interval_min", 10.0))) * 60.0
+        conn_type = str(config.get("pump_profile", {}).get("connection_type", "nibegw")).lower()
+        configured_min = float(saf.get("min_write_interval_min", 10.0))
+        effective_min = max(15.0, configured_min) if conn_type == "myuplink" else max(1.0, configured_min)
+        min_int_sec = effective_min * 60.0
         if not force_write and not urgent and last_write_ts > 0 and (now_ts - last_write_ts) < min_int_sec:
             rem_min = max(1, int(round((min_int_sec - (now_ts - last_write_ts)) / 60.0)))
+            suffix_sv = " (myUplink molnskydd)" if conn_type == "myuplink" else ""
+            suffix_en = " (myUplink cloud guard)" if conn_type == "myuplink" else ""
             return (
                 False,
-                f"Skrivintervallskydd: väntar {rem_min} min till nästa skrivning.",
-                f"Write rate limit: waiting {rem_min} min until next write.",
+                f"Skrivintervallskydd{suffix_sv}: väntar {rem_min} min till nästa skrivning.",
+                f"Write rate limit{suffix_en}: waiting {rem_min} min until next write.",
                 {},
             )
 

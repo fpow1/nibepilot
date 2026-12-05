@@ -1075,6 +1075,56 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertEqual(sanitized["price"]["tibber_api_token"], TOKEN_MASK)
         self.assertEqual(cfg_tok["price"]["tibber_api_token"], "secret-tibber-token-123")
 
+    def test_connection_type_nibegw_vs_myuplink_discovery_and_cloud_rate_limit(self) -> None:
+        from backend.engine.safety_validator import SafetyValidator
+        from backend.ha_client import HomeAssistantClient
+
+        ha = HomeAssistantClient()
+        mixed_entities = [
+            {"entity_id": "sensor.nibe_bt1_outdoor_40004", "friendly_name": "Nibe BT1 Outdoor 40004"},
+            {"entity_id": "number.nibe_offset_s1_47011", "friendly_name": "Nibe Offset S1 47011"},
+            {"entity_id": "number.nibe_rmu_s1_10060", "friendly_name": "Nibe RMU S1 10060"},
+            {"entity_id": "sensor.myuplink_f1245_outdoor_temperature_bt1", "friendly_name": "myUplink Outdoor temperature BT1"},
+            {"entity_id": "number.myuplink_f1245_offset_climate_system_1", "friendly_name": "myUplink Offset climate system 1"},
+            {"entity_id": "select.myuplink_f1245_hot_water_demand", "friendly_name": "myUplink Hot water demand"},
+        ]
+
+        async def _fake_list():
+            return mixed_entities
+
+        ha.list_entities = _fake_list  # type: ignore[method-assign]
+
+        disc_gw = asyncio.run(ha.auto_discover(connection_type="nibegw"))
+        self.assertEqual(disc_gw["detected_connection"], "nibegw")
+        self.assertEqual(disc_gw["matched_entities"].get("outdoor_temp"), "sensor.nibe_bt1_outdoor_40004")
+        self.assertEqual(disc_gw["matched_entities"].get("curve_offset_s1"), "number.nibe_offset_s1_47011")
+        self.assertEqual(disc_gw["matched_entities"].get("rmu40_sensor_s1"), "number.nibe_rmu_s1_10060")
+
+        disc_up = asyncio.run(ha.auto_discover(connection_type="myuplink"))
+        self.assertEqual(disc_up["detected_connection"], "myuplink")
+        self.assertEqual(disc_up["matched_entities"].get("outdoor_temp"), "sensor.myuplink_f1245_outdoor_temperature_bt1")
+        self.assertEqual(disc_up["matched_entities"].get("curve_offset_s1"), "number.myuplink_f1245_offset_climate_system_1")
+        self.assertEqual(disc_up["matched_entities"].get("hotwater_demand_mode"), "select.myuplink_f1245_hot_water_demand")
+        self.assertNotIn("rmu40_sensor_s1", disc_up["matched_entities"])
+
+        # myUplink cloud mode enforces >= 15 min write interval even when user configured 10 min
+        t0 = 1_768_400_000.0
+        cfg_up = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_up["operation_mode"] = "active"
+        cfg_up["pump_profile"]["connection_type"] = "myuplink"
+        cfg_up["safety"]["min_write_interval_min"] = 10
+        ok_12m, r_sv, r_en, _ = SafetyValidator.validate_cycle_writes(
+            cfg_up, {}, {"combined": {}}, now_ts=t0 + 12 * 60.0, last_write_ts=t0, force_write=False
+        )
+        self.assertFalse(ok_12m)
+        self.assertIn("myUplink", r_sv)
+        self.assertIn("myUplink", r_en)
+
+        ok_16m, _, _, _ = SafetyValidator.validate_cycle_writes(
+            cfg_up, {}, {"combined": {}}, now_ts=t0 + 16 * 60.0, last_write_ts=t0, force_write=False
+        )
+        self.assertTrue(ok_16m)
+
 
 if __name__ == "__main__":
     unittest.main()

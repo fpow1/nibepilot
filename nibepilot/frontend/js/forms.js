@@ -649,9 +649,20 @@
         `</div>`;
     }
 
+    const connType = prof.connection_type || "nibegw";
+    const myUplinkHint =
+      connType === "myuplink"
+        ? `<div class="helper-note" style="margin-top: 10px;">☁️ ${escapeHtml(t("myuplink_info_note"))}</div>`
+        : "";
+
     document.getElementById("formProfile").innerHTML =
       (ptype === "ground" ? toggleField("pump_profile.has_flm", "lbl_has_flm", prof.has_flm) : "") +
       `<div class="form-grid">` +
+      selectField("pump_profile.connection_type", "lbl_conn_type", connType, [
+        ["nibegw", t("opt_conn_nibegw")],
+        ["myuplink", t("opt_conn_myuplink")],
+        ["auto", t("opt_conn_auto")],
+      ]) +
       selectField("pump_profile.pump_type", "lbl_pump_type", ptype, [
         ["ground", t("opt_ground")],
         ["exhaust", t("opt_exhaust")],
@@ -675,7 +686,8 @@
       ]) +
       numField("location.latitude", "lbl_lat", c.location.latitude, "0.0001") +
       numField("location.longitude", "lbl_lon", c.location.longitude, "0.0001") +
-      `</div>`;
+      `</div>` +
+      myUplinkHint;
 
     const rmu = c.rmu40 || {};
     const rmuEl = document.getElementById("formRmu40");

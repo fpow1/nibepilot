@@ -440,6 +440,7 @@
         NP.syncDraftToStateConfig();
         if (
           [
+            "pump_profile.connection_type",
             "pump_profile.pump_type",
             "pump_profile.compressor_type",
             "pump_profile.emitter_type",
@@ -484,7 +485,9 @@
     document.getElementById("btnDiscardConfig").addEventListener("click", discardUnsavedChanges);
 
     document.getElementById("btnAutoDiscoverMain").addEventListener("click", async () => {
-      const disc = await api("discover", "POST");
+      NP.syncDraftToStateConfig();
+      const connType = (state.config && state.config.pump_profile && state.config.pump_profile.connection_type) || "auto";
+      const disc = await api("discover", "POST", { connection_type: connType });
       mergeDiscoveredEntities(disc.matched_entities || {});
       markDirty(true);
       NP.renderFormsFromConfig();
@@ -553,7 +556,9 @@
     });
 
     document.getElementById("btnWizardDiscover").addEventListener("click", async () => {
-      const disc = await api("discover", "POST");
+      const connEl = document.getElementById("wizConnectionType");
+      const connType = connEl ? connEl.value : "auto";
+      const disc = await api("discover", "POST", { connection_type: connType });
       mergeDiscoveredEntities(disc.matched_entities || {});
       NP.renderWizardQuickEntities();
       document.getElementById("wizDiscoverStatus").textContent = t("discover_done");
@@ -563,6 +568,7 @@
       const selectedCard = document.querySelector("#wizPumpChoices .pump-choice.selected");
       const ptype = selectedCard ? selectedCard.dataset.ptype : "ground";
       const emitter = document.getElementById("wizEmitterType").value;
+      const connEl = document.getElementById("wizConnectionType");
       const quickEnts = {};
       document.querySelectorAll("[data-wiz-ent]").forEach((inp) => {
         quickEnts[inp.dataset.wizEnt] = inp.value.trim();
@@ -571,6 +577,7 @@
       const patch = {
         wizard_completed: true,
         pump_profile: {
+          connection_type: connEl ? connEl.value : "nibegw",
           pump_type: ptype,
           model_name: document.getElementById("wizModelName").value.trim() || "Nibe",
           compressor_type: document.getElementById("wizCompressorType").value,
@@ -628,6 +635,8 @@
     const c = state.config;
     if (!c) return;
     const prof = c.pump_profile || {};
+    const wizConnEl = document.getElementById("wizConnectionType");
+    if (wizConnEl) wizConnEl.value = prof.connection_type || "nibegw";
     document.getElementById("wizModelName").value = prof.model_name || "Nibe F1245";
     document.getElementById("wizCompressorType").value = prof.compressor_type || "on_off";
     document.getElementById("wizEmitterType").value = prof.emitter_type || "radiators";
