@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.4.2 (2026-12-05) — Automatiskt ljust/mörkt tema (Auto / Ljust / Mörkt)
+- **Följer telefonen & systemet automatiskt (`◐ Auto`):** NibePilot startar nu som standard i `Auto`-läge som följer telefonens/datorns ljus- och mörkerläge live (`prefers-color-scheme`), inklusive i Home Assistant-appen på iOS/Android och när appen öppnas upp ur bakgrunden.
+- **3-stegs temaknapp i sidomenyn:** Klicka på temaknappen längst ner i menyn för att växla mellan `◐ Auto`, `☀ Ljust` och `☾ Mörkt`. Grafer, systemkontroller och mobilens temafärg uppdateras direkt utan flimmer.
+
 ## 1.4.1 (2026-12-04) — 36h-grafen visar kurvan i rätt skala
 - **Höger axel är bara kurvjustering (K):** Uteprognos och varmvattenläge påverkar inte längre skalan, så den orange kurvan syns som steg i stället för en platt linje. Förklaringen under grafen matchar det, och elpriset på Elpris-fliken står som `kr/kWh`.
 

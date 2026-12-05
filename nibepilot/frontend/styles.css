@@ -1,5 +1,6 @@
 /* NibePilot – Apple Human Interface Inspired Design System (Dark & Light) */
 :root {
+  color-scheme: dark;
   --bg-main: #090b10;
   --bg-glass: rgba(20, 24, 34, 0.76);
   --bg-panel: #131722;
@@ -22,6 +23,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg-main: #f5f5f7;
   --bg-glass: rgba(255, 255, 255, 0.78);
   --bg-panel: #ffffff;

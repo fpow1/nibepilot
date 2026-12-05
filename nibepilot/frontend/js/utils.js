@@ -4,9 +4,31 @@
 
   const NP = (window.NibePilot = window.NibePilot || {});
 
+  NP.resolveTheme = function resolveTheme(pref) {
+    if (pref === "light" || pref === "dark") return pref;
+    try {
+      if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+        return "dark";
+      }
+      if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+        return "light";
+      }
+    } catch (_e) {
+      // Fallback below
+    }
+    return "dark";
+  };
+
+  const _savedThemePref = localStorage.getItem("nibepilot_theme");
+  const _initialThemePref =
+    _savedThemePref === "light" || _savedThemePref === "dark" || _savedThemePref === "auto"
+      ? _savedThemePref
+      : "auto";
+
   NP.state = {
     lang: "sv",
-    theme: localStorage.getItem("nibepilot_theme") || "dark",
+    themePreference: _initialThemePref,
+    theme: NP.resolveTheme(_initialThemePref),
     muteAutoPopups: localStorage.getItem("nibepilot_mute_popups") === "1",
     activeTab: "overview",
     chartView: "36h",

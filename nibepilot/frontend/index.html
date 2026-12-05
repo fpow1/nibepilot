@@ -3,7 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" id="metaThemeColor" content="#090b10" />
   <title>NibePilot</title>
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem("nibepilot_theme") || "auto";
+        var resolved =
+          pref === "light" || pref === "dark"
+            ? pref
+            : window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+            ? "light"
+            : "dark";
+        document.documentElement.setAttribute("data-theme", resolved);
+        var meta = document.getElementById("metaThemeColor");
+        if (meta) meta.setAttribute("content", resolved === "light" ? "#f5f5f7" : "#090b10");
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -74,7 +92,7 @@
       </nav>
       <div class="sidebar-footer">
         <button class="icon-btn sidebar-util-btn" id="btnLangToggle">SV / EN</button>
-        <button class="icon-btn sidebar-util-btn" id="btnThemeToggle" title="Theme">☀ / ☾</button>
+        <button class="icon-btn sidebar-util-btn" id="btnThemeToggle" title="Tema: Auto">◐ Auto</button>
       </div>
     </aside>
 

@@ -4,9 +4,66 @@
 
   const NP = (window.NibePilot = window.NibePilot || {});
 
+  function updateThemeButton() {
+    const { state, t } = NP;
+    const btn = document.getElementById("btnThemeToggle");
+    if (!btn) return;
+    const pref = state.themePreference || "auto";
+    if (pref === "light") {
+      btn.textContent = t("theme_light");
+      btn.title = t("theme_title_light");
+    } else if (pref === "dark") {
+      btn.textContent = t("theme_dark");
+      btn.title = t("theme_title_dark");
+    } else {
+      btn.textContent = t("theme_auto");
+      btn.title = t("theme_title_auto");
+    }
+  }
+
+  function applyTheme(redraw = true) {
+    const { state } = NP;
+    const resolved = NP.resolveTheme(state.themePreference);
+    state.theme = resolved;
+    document.documentElement.setAttribute("data-theme", resolved);
+    const meta = document.getElementById("metaThemeColor");
+    if (meta) {
+      meta.setAttribute("content", resolved === "light" ? "#f5f5f7" : "#090b10");
+    }
+    updateThemeButton();
+    if (redraw) {
+      redrawVisibleCharts();
+    }
+  }
+
+  function bindSystemThemeListener() {
+    const { state } = NP;
+    const onSystemChange = () => {
+      if (state.themePreference !== "auto") return;
+      const next = NP.resolveTheme("auto");
+      if (next !== state.theme) {
+        applyTheme(true);
+      }
+    };
+    try {
+      if (window.matchMedia) {
+        const mq = window.matchMedia("(prefers-color-scheme: dark)");
+        if (mq.addEventListener) {
+          mq.addEventListener("change", onSystemChange);
+        } else if (mq.addListener) {
+          mq.addListener(onSystemChange);
+        }
+      }
+    } catch (_e) {}
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) onSystemChange();
+    });
+  }
+
   async function init() {
     const { state, api, deepClone } = NP;
-    document.documentElement.setAttribute("data-theme", state.theme);
+    applyTheme(false);
+    bindSystemThemeListener();
     bindStaticEvents();
 
     const boot = await api("bootstrap");
@@ -415,10 +472,11 @@
     });
 
     document.getElementById("btnThemeToggle").addEventListener("click", () => {
-      state.theme = state.theme === "dark" ? "light" : "dark";
-      localStorage.setItem("nibepilot_theme", state.theme);
-      document.documentElement.setAttribute("data-theme", state.theme);
-      redrawVisibleCharts();
+      const order = ["auto", "light", "dark"];
+      const idx = order.indexOf(state.themePreference);
+      state.themePreference = order[(idx + 1) % order.length];
+      localStorage.setItem("nibepilot_theme", state.themePreference);
+      applyTheme(true);
     });
 
     document.getElementById("btnRefresh").addEventListener("click", forceRefreshNow);
@@ -1320,6 +1378,7 @@
       activateTab("overview");
     }
     NP.updateSaveBarVisibility();
+    updateThemeButton();
     NP.renderLiveViews();
   };
 
