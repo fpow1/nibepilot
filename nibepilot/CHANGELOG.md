@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.5.8 (2026-12-05) — Rumsgivaren får inte tysta kurvan i smyg
+- **Kontroll per klimatsystem:** NibePilot läser om rumsgivaren är invald att styra zonen (47394 och faktorn 47402, samma för S2–S4). Står den på Värme, eller är faktorn över 0, skrivs inte kurvjusteringen dit. Varmvatten och gradminuter fortsätter.
+- **Varningen syns:** Diagnostik, beslutsloggen och inomhusfliken säger vilka zoner som hoppas över.
+
 ## 1.5.7 (2026-12-05) — Solöverskott från elmätaren
 - **Lagrar export i huset:** När effektmätaren (Tibber Pulse, HomeWizard P1 eller liknande) visar att el går ut på nätet, och det håller i sig, höjs kurvan lite och varmvattnet kan gå upp ett steg. Elpatronen startas inte.
 - **Samsas med elpris och elpatronvakt:** En prissänkning pausas medan det exporteras, men en redan hög billig timme staplas inte ovanpå. Nära tillsatsgränsen uteblir höjningen. Effektvakten vinner om huset samtidigt drar för mycket.

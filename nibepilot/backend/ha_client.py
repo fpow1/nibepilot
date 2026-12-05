@@ -154,6 +154,14 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
     "rmu40_sensor_s4": [r"^number\..*(10360|rmu.*s4|rmu.*4.*temp)"],
+    "room_sensor_use_s4": [r"(?<![0-9])47391(?![0-9])", r"use room sensor.*(?:s4|system\s*4)", r"room sensor setting.*(?:s4|system\s*4)", r"styrning rumsgivare.*s4", r"rumsgivare.*inst.*s4"],
+    "room_sensor_use_s3": [r"(?<![0-9])47392(?![0-9])", r"use room sensor.*(?:s3|system\s*3)", r"room sensor setting.*(?:s3|system\s*3)", r"styrning rumsgivare.*s3", r"rumsgivare.*inst.*s3"],
+    "room_sensor_use_s2": [r"(?<![0-9])47393(?![0-9])", r"use room sensor.*(?:s2|system\s*2)", r"room sensor setting.*(?:s2|system\s*2)", r"styrning rumsgivare.*s2", r"rumsgivare.*inst.*s2"],
+    "room_sensor_use_s1": [r"(?<![0-9])47394(?![0-9])", r"use room sensor(?!.*(?:s[2-8]|system\s*[2-8]|klimatsystem\s*[2-8]))", r"room sensor setting(?!.*(?:s[2-8]|system\s*[2-8]))", r"styrning rumsgivare(?!.*s[2-8])", r"rumsgivare.*inst(?!.*s[2-8])"],
+    "room_sensor_factor_s4": [r"(?<![0-9])47399(?![0-9])", r"room sensor factor.*(?:s4|system\s*4)", r"rumsgivarfaktor.*s4"],
+    "room_sensor_factor_s3": [r"(?<![0-9])47400(?![0-9])", r"room sensor factor.*(?:s3|system\s*3)", r"rumsgivarfaktor.*s3"],
+    "room_sensor_factor_s2": [r"(?<![0-9])47401(?![0-9])", r"room sensor factor.*(?:s2|system\s*2)", r"rumsgivarfaktor.*s2"],
+    "room_sensor_factor_s1": [r"(?<![0-9])47402(?![0-9])", r"room sensor factor(?!.*(?:s[2-8]|system\s*[2-8]))", r"rumsgivarfaktor(?!.*s[2-8])"],
 }
 
 # Read-only sensor keys that must only match Home Assistant `sensor.*` entities
@@ -195,6 +203,14 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     "heat_curve_write_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve", re.IGNORECASE),
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus|ut.?2|out.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
+    "room_sensor_use_s1": re.compile(r"factor|faktor|setpoint|b.rv|temp|bt50", re.IGNORECASE),
+    "room_sensor_use_s2": re.compile(r"factor|faktor|setpoint|b.rv|temp|bt50", re.IGNORECASE),
+    "room_sensor_use_s3": re.compile(r"factor|faktor|setpoint|b.rv|temp|bt50", re.IGNORECASE),
+    "room_sensor_use_s4": re.compile(r"factor|faktor|setpoint|b.rv|temp|bt50", re.IGNORECASE),
+    "room_sensor_factor_s1": re.compile(r"setpoint|b.rv|temp|bt50|use room|inst.llning|setting", re.IGNORECASE),
+    "room_sensor_factor_s2": re.compile(r"setpoint|b.rv|temp|bt50|use room|inst.llning|setting", re.IGNORECASE),
+    "room_sensor_factor_s3": re.compile(r"setpoint|b.rv|temp|bt50|use room|inst.llning|setting", re.IGNORECASE),
+    "room_sensor_factor_s4": re.compile(r"setpoint|b.rv|temp|bt50|use room|inst.llning|setting", re.IGNORECASE),
     "alarm_number": re.compile(r"condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171", re.IGNORECASE),
     "heater_power": re.compile(r"including|includ|kwh|of which|varav", re.IGNORECASE),
 }
@@ -671,6 +687,14 @@ class HomeAssistantClient:
         prio_eid = ent_map.get("priority_mode", "")
         tel["priority_mode"] = by_id[prio_eid]["state"] if prio_eid and prio_eid in by_id else "heating"
 
+        for zone_idx in (1, 2, 3, 4):
+            use_eid = ent_map.get(f"room_sensor_use_s{zone_idx}", "")
+            factor_eid = ent_map.get(f"room_sensor_factor_s{zone_idx}", "")
+            use_state = by_id[use_eid].get("state") if use_eid and use_eid in by_id else None
+            factor_state = by_id[factor_eid].get("state") if factor_eid and factor_eid in by_id else None
+            tel[f"room_sensor_use_s{zone_idx}"] = None if use_state is None else str(use_state)
+            tel[f"room_sensor_factor_s{zone_idx}"] = None if factor_state is None else str(factor_state)
+
         # Optional House Power Meter (Tibber Pulse / HomeWizard P1 / Shelly 3EM) — normalized to kW
         pwr_eid = ent_map.get("house_power_sensor", "")
         if pwr_eid and pwr_eid in by_id:
@@ -776,16 +800,17 @@ class HomeAssistantClient:
             return actions
 
         if not self.is_connected_to_ha:
-            if auto_heat and target_s1 is not None and abs(self._sim_offset_s1 - float(target_s1)) >= 0.05:
+            blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
+            if auto_heat and 1 not in blocked_zones and target_s1 is not None and abs(self._sim_offset_s1 - float(target_s1)) >= 0.05:
                 self._sim_offset_s1 = float(target_s1)
                 actions.append({"target": "curve_offset_s1", "value": str(target_s1)})
-            if auto_heat and target_s2 is not None and abs(self._sim_offset_s2 - float(target_s2)) >= 0.05:
+            if auto_heat and 2 not in blocked_zones and target_s2 is not None and abs(self._sim_offset_s2 - float(target_s2)) >= 0.05:
                 self._sim_offset_s2 = float(target_s2)
                 actions.append({"target": "curve_offset_s2", "value": str(target_s2)})
-            if auto_heat and target_s3 is not None and abs(self._sim_offset_s3 - float(target_s3)) >= 0.05:
+            if auto_heat and 3 not in blocked_zones and target_s3 is not None and abs(self._sim_offset_s3 - float(target_s3)) >= 0.05:
                 self._sim_offset_s3 = float(target_s3)
                 actions.append({"target": "curve_offset_s3", "value": str(target_s3)})
-            if auto_heat and target_s4 is not None and abs(self._sim_offset_s4 - float(target_s4)) >= 0.05:
+            if auto_heat and 4 not in blocked_zones and target_s4 is not None and abs(self._sim_offset_s4 - float(target_s4)) >= 0.05:
                 self._sim_offset_s4 = float(target_s4)
                 actions.append({"target": "curve_offset_s4", "value": str(target_s4)})
             if dm_override is not None and abs(self._sim_dm - float(dm_override)) >= 0.5:
@@ -801,7 +826,10 @@ class HomeAssistantClient:
         try:
             # 1-4. Curve offsets S1..S4 — ONLY written if whitelisted & smart heating modulation is ON!
             if auto_heat:
+                blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
                 for sys_idx, t_val in ((1, target_s1), (2, target_s2), (3, target_s3), (4, target_s4)):
+                    if sys_idx in blocked_zones:
+                        continue
                     e_key = f"curve_offset_s{sys_idx}"
                     if t_val is not None and ent.get(e_key) and SafetyValidator.is_register_whitelisted(e_key):
                         if await self._set_number_if_changed(ent[e_key], float(t_val)):

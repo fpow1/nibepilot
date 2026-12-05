@@ -1064,6 +1064,20 @@
       { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
       { label: t("kpi_degree_min"), val: fmt(tel.degree_minutes, 0, " GM") },
     ]);
+    const blockedZones = (ev.combined && ev.combined.curve_blocked_zones) || [];
+    if (blockedZones.length) {
+      const indoorEl = document.getElementById("indoorLiveStrip");
+      if (indoorEl) {
+        indoorEl.insertAdjacentHTML(
+          "beforeend",
+          `<div class="live-mini-box">
+            <div class="live-mini-label">${escapeHtml(t("lbl_room_sensor_zone"))}</div>
+            <div class="live-mini-val amber">${escapeHtml(blockedZones.map((z) => `S${z}`).join(", "))}</div>
+            <div class="live-mini-sub">${escapeHtml(t("room_sensor_blocks_curve"))}</div>
+          </div>`
+        );
+      }
+    }
 
     const combRes = ev.combined || {};
     renderStrip("safetyLiveStrip", [

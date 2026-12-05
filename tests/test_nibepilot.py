@@ -288,6 +288,71 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertEqual(missing["solar"]["phase"], "no_sensor")
         self.assertFalse(missing["solar"]["active"])
 
+    def test_room_sensor_blocks_curve_write_for_that_zone(self) -> None:
+        eng = ControlEngine(seed_demo=False)
+        cfg = copy.deepcopy(self.cfg)
+        cfg["indoor"]["enabled"] = True
+        cfg["indoor"]["target_s1"] = 21.0
+        cfg["pump_profile"]["climate_systems"] = 2
+        cold = {"indoor_temp_s1": 18.0, "indoor_temp_s2": 18.0, "degree_minutes": -80.0}
+
+        active = eng.evaluate(
+            cfg,
+            {**cold, "room_sensor_use_s1": "on", "room_sensor_factor_s1": "2.0", "room_sensor_use_s2": "off", "room_sensor_factor_s2": "2.0"},
+            [],
+            [],
+            now_ts=self.now,
+        )
+        self.assertEqual(active["combined"]["curve_blocked_zones"], [1])
+        self.assertGreater(active["combined"]["offset_s1"], 0.0)
+        self.assertIn("Rumsgivaren styr S1", active["summary_sv"])
+        self.assertTrue(any("S1" in a.get("sv", "") for a in active["diagnostics"]["alerts"]))
+
+        factor_only = eng.evaluate(
+            cfg,
+            {**cold, "room_sensor_factor_s2": "20"},
+            [],
+            [],
+            now_ts=self.now + 60,
+        )
+        self.assertIn(2, factor_only["combined"]["curve_blocked_zones"])
+        self.assertNotIn(1, factor_only["combined"]["curve_blocked_zones"])
+
+        cooling = eng.evaluate(
+            cfg,
+            {**cold, "room_sensor_use_s1": "cooling", "room_sensor_factor_s1": "2"},
+            [],
+            [],
+            now_ts=self.now + 120,
+        )
+        self.assertNotIn(1, cooling["combined"]["curve_blocked_zones"])
+
+        async def _skip_write() -> None:
+            ha = HomeAssistantClient()
+            write_cfg = copy.deepcopy(cfg)
+            write_cfg["operation_mode"] = "active"
+            write_cfg["entities"]["curve_offset_s1"] = "number.offset_s1"
+            evaluation = {
+                "combined": {
+                    "auto_heating_enabled": True,
+                    "offset_s1": 3.0,
+                    "offset_s2": None,
+                    "offset_s3": None,
+                    "offset_s4": None,
+                    "curve_blocked_zones": [1],
+                    "allow_heating": True,
+                    "dm_override": None,
+                },
+                "hotwater": {"enabled": False},
+                "fan": {},
+                "rmu40": {},
+            }
+            actions = await ha.apply_controls(write_cfg, evaluation)
+            self.assertEqual(actions, [])
+            self.assertEqual(ha._sim_offset_s1, 0.0)
+
+        asyncio.run(_skip_write())
+
     def test_vv_ai_learning_standby_rejection_and_charging_blocker(self) -> None:
         vv = VvAiEngine(data_dir=self.tmpdir.name, seed_demo=False)
         hw_cfg = copy.deepcopy(self.cfg["hotwater"])
@@ -788,6 +853,18 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertEqual(m.get("brine_in_2"), "sensor.borrhal_2_in")
             self.assertEqual(m.get("brine_out_2"), "sensor.borrhal_2_ut")
             self.assertEqual(m.get("alarm_number"), "sensor.alarm_45001")
+            fake_entities.extend([
+                {"entity_id": "sensor.nibe_bt50_room_temp_s1_40033", "domain": "sensor", "friendly_name": "BT50 Room temp S1", "state": "21.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "switch.use_room_sensor_s1_47394", "domain": "switch", "friendly_name": "Use room sensor S1", "state": "on", "unit": "", "attributes": {}},
+                {"entity_id": "number.room_sensor_factor_s1_47402", "domain": "number", "friendly_name": "Room sensor factor S1", "state": "2.0", "unit": "", "attributes": {}},
+                {"entity_id": "switch.use_room_sensor_s2_47393", "domain": "switch", "friendly_name": "Use room sensor S2", "state": "off", "unit": "", "attributes": {}},
+            ])
+            res_room = await ha.auto_discover()
+            room = res_room["matched_entities"]
+            self.assertEqual(room.get("room_sensor_use_s1"), "switch.use_room_sensor_s1_47394")
+            self.assertEqual(room.get("room_sensor_factor_s1"), "number.room_sensor_factor_s1_47402")
+            self.assertEqual(room.get("room_sensor_use_s2"), "switch.use_room_sensor_s2_47393")
+            self.assertNotEqual(room.get("room_sensor_use_s1"), "sensor.nibe_bt50_room_temp_s1_40033")
             self.assertEqual(len({m["outdoor_temp"], m["brine_in"], m["brine_out"], m["alarm_number"]}), 4)
 
             # Verify diagnostics emits a danger alert when alarm_active is True

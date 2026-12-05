@@ -476,6 +476,8 @@ window.NIBEPILOT_I18N = {
     lbl_clim_sys: "Antal klimatsystem",
     lbl_has_flm: "Har separat FLM-frånluftsmodul",
     lbl_boreholes: "Antal borrhål",
+    lbl_room_sensor_zone: "Rumsgivare i pumpen",
+    room_sensor_blocks_curve: "Kurvan skrivs inte, pumpen styr zonen själv",
     lbl_lat: "Latitud",
     lbl_lon: "Longitud",
 
@@ -985,6 +987,8 @@ window.NIBEPILOT_I18N = {
     lbl_clim_sys: "Climate systems count",
     lbl_has_flm: "Has separate FLM exhaust module",
     lbl_boreholes: "Number of boreholes",
+    lbl_room_sensor_zone: "Pump room sensor",
+    room_sensor_blocks_curve: "Curve is not written, the pump controls this zone",
     lbl_lat: "Latitude",
     lbl_lon: "Longitude",
 

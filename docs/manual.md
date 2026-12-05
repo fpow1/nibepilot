@@ -119,6 +119,8 @@ Minst det här, annars blir översikten och styrningen tom:
 
 Bergvärme behöver också köldbärare in och ut (BT10, BT11) och köldbärarpumpen GP2. Frånluft behöver frånluft och avluft (BT20, BT21). Luft/vatten behöver förångaren (BT16). Har du fler klimatsystem aktiverar du framledning och kurvjustering för S2–S4 också.
 
+Om **Rumsgivare styr** (47394) står på och **Rumsgivarfaktor** (47402) är över 0 sköter pumpen den zonen själv. NibePilot skriver då inte kurvjusteringen dit, för pumpen tar tillbaka den. Sätt rumsgivaren på Från, eller faktorn på 0, om kurvan ska få styra. Varmvatten och gradminuter påverkas inte.
+
 På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink finns färre skrivbara fält. Tomma rutor för kurva, stopp av värme, stopp av tillsats och varmvattenperiod är då väntat, och de hoppas över.
 
 ## 3. Startguiden i NibePilot

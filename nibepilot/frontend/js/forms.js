@@ -163,6 +163,14 @@
       ["hw", "hw_stop_lux", "VV Stopptemp Lyx (47047)", hwStrategy === "vv_ai"],
 
       // Category 5: Home Sensors (Indoor, Price, Weather, Air)
+      ["home", "room_sensor_use_s1", "Rumsgivare styr S1 (47394)", true],
+      ["home", "room_sensor_factor_s1", "Rumsgivarfaktor S1 (47402)", true],
+      ["home", "room_sensor_use_s2", "Rumsgivare styr S2 (47393)", systemsCount >= 2],
+      ["home", "room_sensor_factor_s2", "Rumsgivarfaktor S2 (47401)", systemsCount >= 2],
+      ["home", "room_sensor_use_s3", "Rumsgivare styr S3 (47392)", systemsCount >= 3],
+      ["home", "room_sensor_factor_s3", "Rumsgivarfaktor S3 (47400)", systemsCount >= 3],
+      ["home", "room_sensor_use_s4", "Rumsgivare styr S4 (47391)", systemsCount >= 4],
+      ["home", "room_sensor_factor_s4", "Rumsgivarfaktor S4 (47399)", systemsCount >= 4],
       ["home", "indoor_temp_s1", "Inomhusgivare S1 (sensor.*)", true],
       ["home", "indoor_temp_s2", "Inomhusgivare S2 (sensor.*)", systemsCount >= 2],
       ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.*)", systemsCount >= 3],

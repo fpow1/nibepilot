@@ -41,6 +41,68 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def _coerce_room_factor(raw: Any) -> Optional[float]:
+    """Room-sensor factor is 0–6. Some integrations publish the raw Modbus value (20 = 2.0)."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        value = float(raw)
+    else:
+        text = str(raw).strip().lower()
+        if text in ("", "unknown", "unavailable", "none", "null"):
+            return None
+        try:
+            value = float(text.replace(",", "."))
+        except ValueError:
+            return None
+    if math.isnan(value) or math.isinf(value):
+        return None
+    if value > 6.0:
+        value = value / 10.0
+    return value
+
+
+def _room_sensor_use_enabled(raw: Any) -> Optional[bool]:
+    """True when the pump setting says the room sensor may control the zone."""
+    if raw is None or isinstance(raw, bool):
+        return True if raw else (False if raw is False else None)
+    text = str(raw).strip().lower()
+    if text in ("", "unknown", "unavailable", "none", "null"):
+        return None
+    try:
+        value = float(text.replace(",", "."))
+    except ValueError:
+        value = None
+    if value is not None:
+        if value <= 0:
+            return False
+        if abs(value - 1.0) < 0.01:
+            return True
+        return None
+    if any(word in text for word in ("värme", "varme", "heat")):
+        return True
+    if text in ("off", "från", "fran", "false", "no", "nej") or "cool" in text or "kyla" in text:
+        return False
+    if text in ("on", "true", "yes", "ja"):
+        return True
+    return None
+
+
+def room_sensor_controls_heating(use_raw: Any, factor: Any) -> bool:
+    """The pump's own room sensor will cancel an external curve offset on this zone.
+
+    Use-room-sensor off wins even if a factor is stored. Factor 0 means the sensor
+    is connected but does not move the supply temperature.
+    """
+    use_on = _room_sensor_use_enabled(use_raw)
+    fac = _coerce_room_factor(factor)
+    if use_on is False:
+        return False
+    if use_on is True:
+        return True if fac is None else fac > 0.05
+    return fac is not None and fac > 0.05
+
+
 class ControlEngine:
     """Deterministic + rolling-memory controller for Nibe heat pumps."""
 
@@ -92,6 +154,11 @@ class ControlEngine:
                 reasons_sv.append(part["reason_sv"])
             if part.get("reason_en"):
                 reasons_en.append(part["reason_en"])
+        blocked_zones = combined.get("curve_blocked_zones") or []
+        if blocked_zones:
+            zones = ", ".join(f"S{idx}" for idx in blocked_zones)
+            reasons_sv.append(f"Rumsgivaren styr {zones}, så kurvjusteringen skrivs inte dit")
+            reasons_en.append(f"The room sensor controls {zones}, so the curve offset is not written there")
 
         return {
             "timestamp": now,
@@ -907,6 +974,14 @@ class ControlEngine:
             "peak_shaving_active": peak_shaving_active,
             "solar_active": solar_active,
             "solar_hw_lift": solar_hw_lift,
+            "curve_blocked_zones": [
+                idx
+                for idx in range(1, max(1, min(4, systems)) + 1)
+                if room_sensor_controls_heating(
+                    tel.get(f"room_sensor_use_s{idx}"),
+                    tel.get(f"room_sensor_factor_s{idx}"),
+                )
+            ],
             "house_power_kw": house_kw,
             "dm_override": dm_override_final,
             "reason_sv": guard_sv,
@@ -1182,6 +1257,22 @@ class ControlEngine:
         air_dt = round(float(exh) - float(ext), 1) if (exh is not None and ext is not None) else None
 
         alerts: List[Dict[str, str]] = []
+        blocked_zones = [
+            idx
+            for idx in range(1, max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1)))) + 1)
+            if room_sensor_controls_heating(
+                tel.get(f"room_sensor_use_s{idx}"),
+                tel.get(f"room_sensor_factor_s{idx}"),
+            )
+        ]
+        if blocked_zones:
+            zones = ", ".join(f"S{idx}" for idx in blocked_zones)
+            alerts.append({
+                "level": "warning",
+                "sv": f"Rumsgivaren styr {zones}. Kurvjusteringen skrivs inte dit, för pumpen tar tillbaka den.",
+                "en": f"The room sensor controls {zones}. The curve offset is not written there, because the pump cancels it.",
+            })
+
         if tel.get("alarm_active"):
             atext = str(tel.get("alarm_text") or tel.get("alarm_code") or "Aktivt larm")
             alerts.append({
