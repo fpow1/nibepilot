@@ -31,6 +31,7 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
         r"(?<![0-9])30001(?![0-9])",
         r"(?<![a-z0-9])bt1(?![a-z0-9])",
         r"outdoor.*temp",
+        r"outd.*temp",
         r"utetemp",
         r"utomhus.*temp",
     ],
@@ -57,7 +58,7 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "degree_minutes": [r"^sensor\..*(43005|40940|degree.*minute|gradminut)"],
     "dm_start_heating": [r"^(number|sensor)\..*(47206|dm.*start.*heat|start.*compressor|start.*kompressor)"],
     "compressor_freq": [r"(?<![0-9])(43136|41778)(?![0-9])", r"compressor.*freq", r"kompressor.*frekvens"],
-    "compressor_state": [r"(?<![0-9])43427(?![0-9])", r"compressor.*state", r"compressor.*status", r"kompressor.*status"],
+    "compressor_state": [r"(?<![0-9])43427(?![0-9])", r"compressor.*state", r"compressor.*status", r"status.*compressor", r"kompressor.*status", r"status.*kompressor"],
     "supply_pump_speed": [r"(?<![0-9])43437(?![0-9])", r"(?<![a-z0-9])gp1(?![a-z0-9])", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
     "brine_pump_speed": [r"(?<![0-9])43439(?![0-9])", r"(?<![a-z0-9])gp2(?![a-z0-9])", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
     "heater_power": [r"(?<![0-9])43084(?![0-9])", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
@@ -122,10 +123,15 @@ _SENSOR_ONLY_DISCOVERY_KEYS = {
 
 # Exclusion filters for specific keys to avoid false positives (e.g. average outdoor temp 40067)
 _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
-    "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor", re.IGNORECASE),
+    "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor|temp.*point", re.IGNORECASE),
+    "supply_temp_s1": re.compile(r"bt61|bt62|bt63|eb101|cooling|kyl", re.IGNORECASE),
+    "calc_supply_s1": re.compile(r"cooling|kyl|climate system [234]|system [234]|(?<![a-z0-9])s[234](?![a-z0-9])", re.IGNORECASE),
+    "heat_curve_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve", re.IGNORECASE),
+    "heat_curve_write_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve", re.IGNORECASE),
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])", re.IGNORECASE),
     "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus", re.IGNORECASE),
     "alarm_number": re.compile(r"condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171", re.IGNORECASE),
+    "heater_power": re.compile(r"including|includ|kwh|of which|varav", re.IGNORECASE),
 }
 
 
@@ -390,6 +396,10 @@ class HomeAssistantClient:
                     fname = str(e.get("friendly_name", ""))
                     if excl and (excl.search(eid) or excl.search(fname)):
                         continue
+                    if key == "heater_power":
+                        unit = str(e.get("unit") or "").lower()
+                        if "wh" in unit or "°" in unit or unit in {"h", "hrs", "hours"}:
+                            continue
                     if regex.search(eid) or regex.search(fname):
                         found = eid
                         break
@@ -397,6 +407,20 @@ class HomeAssistantClient:
                     matched[key] = found
                     if sensor_only:
                         used_sensor_eids.add(found)
+                    break
+
+        # myUplink names the writable degree-minute register (40940) "current value", unit DM.
+        # "Start compressor" is also DM, so the name has to be exact and the unit has to be DM/GM.
+        if "degree_minutes_write" not in matched:
+            dm_value_name = re.compile(r"^(current value|aktuellt v[aä]rde)$", re.IGNORECASE)
+            for e in ranked:
+                eid = str(e.get("entity_id", ""))
+                if not eid.startswith("number."):
+                    continue
+                fname = str(e.get("friendly_name", "")).strip()
+                unit = str(e.get("unit") or "").lower().replace("°", "").strip()
+                if dm_value_name.match(fname) and unit in {"dm", "gm"}:
+                    matched["degree_minutes_write"] = eid
                     break
 
         if matched.get("exhaust_temp") or matched.get("extract_temp"):

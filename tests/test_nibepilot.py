@@ -1125,6 +1125,46 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         )
         self.assertTrue(ok_16m)
 
+    def test_myuplink_real_parameter_names_skip_cooling_and_find_dm_write(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+
+        ha = HomeAssistantClient()
+        # Names as myUplink publishes them. Device id does not contain "myuplink".
+        # Sorted the way Home Assistant lists entities.
+        entities = [
+            {"entity_id": "number.nibe_f1245_current_value", "friendly_name": "current value", "unit": "DM"},
+            {"entity_id": "number.nibe_f1245_heating_curve", "friendly_name": "heating curve", "unit": ""},
+            {"entity_id": "number.nibe_f1245_heating_offset_climate_system_1", "friendly_name": "Heating offset climate system 1", "unit": ""},
+            {"entity_id": "number.nibe_f1245_start_compressor", "friendly_name": "start compressor", "unit": "DM"},
+            {"entity_id": "number.nibe_f1245_stop_heating", "friendly_name": "stop heating", "unit": "°C"},
+            {"entity_id": "select.nibe_f1245_comfort_mode", "friendly_name": "comfort mode", "unit": ""},
+            {"entity_id": "sensor.nibe_f1245_calculated_cooling_supply_climate_system_1", "friendly_name": "Calculated cooling supply climate system 1", "unit": "°C"},
+            {"entity_id": "sensor.nibe_f1245_calculated_supply_climate_system_1", "friendly_name": "Calculated supply climate system 1", "unit": "°C"},
+            {"entity_id": "sensor.nibe_f1245_current_outd_temp_bt1", "friendly_name": "Current outd temp (BT1)", "unit": "°C"},
+            {"entity_id": "sensor.nibe_f1245_degree_minutes", "friendly_name": "Degree minutes", "unit": "DM"},
+            {"entity_id": "sensor.nibe_f1245_heating_including_int_add_heat", "friendly_name": "Heating, including int. add. heat", "unit": "kWh"},
+            {"entity_id": "sensor.nibe_f1245_status_compressor_eb101", "friendly_name": "Status compressor (EB101)", "unit": ""},
+            {"entity_id": "sensor.nibe_f1245_supply_line_bt2", "friendly_name": "Supply line (BT2)", "unit": "°C"},
+            {"entity_id": "sensor.nibe_f1245_supply_line_bt61", "friendly_name": "Supply line (BT61)", "unit": "°C"},
+            {"entity_id": "switch.nibe_f1245_allow_heating", "friendly_name": "Allow heating", "unit": ""},
+        ]
+
+        async def _fake_list():
+            return entities
+
+        ha.list_entities = _fake_list  # type: ignore[method-assign]
+        matched = asyncio.run(ha.auto_discover(connection_type="myuplink"))["matched_entities"]
+        self.assertEqual(matched.get("calc_supply_s1"), "sensor.nibe_f1245_calculated_supply_climate_system_1")
+        self.assertEqual(matched.get("supply_temp_s1"), "sensor.nibe_f1245_supply_line_bt2")
+        self.assertEqual(matched.get("degree_minutes_write"), "number.nibe_f1245_current_value")
+        self.assertEqual(matched.get("degree_minutes"), "sensor.nibe_f1245_degree_minutes")
+        self.assertEqual(matched.get("compressor_state"), "sensor.nibe_f1245_status_compressor_eb101")
+        self.assertEqual(matched.get("curve_offset_s1"), "number.nibe_f1245_heating_offset_climate_system_1")
+        self.assertEqual(matched.get("heat_curve_write_s1"), "number.nibe_f1245_heating_curve")
+        self.assertEqual(matched.get("allow_heating_switch"), "switch.nibe_f1245_allow_heating")
+        self.assertNotEqual(matched.get("heater_power"), "sensor.nibe_f1245_heating_including_int_add_heat")
+        self.assertNotIn("rmu40_sensor_s1", matched)
+
 
 if __name__ == "__main__":
     unittest.main()

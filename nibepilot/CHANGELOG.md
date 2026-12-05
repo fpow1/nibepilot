@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.5.1 (2026-12-05) — myUplink träffar rätt givare
+- **Beräknad framledning är värme, inte kyla:** `Calculated cooling supply` används inte längre som börvärde när pumpen har kylning. Framledning S1 tar BT2, inte klimatsystem 2 (BT61).
+- **Gradminuter går att skriva:** Den skrivbara punkten som myUplink kallar `current value` (enhet DM) kopplas till gradminutskrivningen. `Start compressor`, som också är DM, lämnas ifred.
+- **Kompressorstatus** med namnet `Status compressor` hittas, och energimätare i kWh (`including int. add. heat`) tas inte som elpatroneffekt.
+- **Sommarläge** följer fortfarande `Allow heating` (47371), inte driftläget `op. mode`.
+
 ## 1.5.0 (2026-12-05) — Valbar anslutning: NibeGW (Lokal) eller myUplink (Moln/Distans)
 - **Kopplingsväljare i Startguiden & System-fliken:** Välj mellan **NibeGW / Modbus (Lokal)**, **myUplink (Moln / Distans via Home Assistant)** eller **Auto** så att du kan köra NibePilots elpris-, väder-, inne- och VV-AI-optimering även på distans via Home Assistants inbyggda myUplink-integration.
 - **Kopplingsanpassad Auto-upptäckt:** Auto-upptäckten prioriterar rätt entiteter utifrån ditt val (Modbus-register vid NibeGW vs myUplink-namn vid myUplink) och hoppar över NibeGW-specifika RMU-40-register i myUplink-läge.
