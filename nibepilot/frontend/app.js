@@ -494,6 +494,37 @@
       showToast(t("discover_done"));
     });
 
+    const btnBackupCapture = document.getElementById("btnBackupCapture");
+    if (btnBackupCapture) {
+      btnBackupCapture.addEventListener("click", async () => {
+        const res = await api("backup/capture", "POST");
+        if (res && res.config) {
+          state.config = res.config;
+          if (state.savedConfigSnapshot) state.savedConfigSnapshot.pump_backup_snapshot = deepClone(res.config.pump_backup_snapshot);
+        }
+        if (res && res.logs) state.logs = res.logs;
+        NP.renderLiveViews();
+        showToast(t("backup_saved_toast"));
+      });
+    }
+
+    const btnBackupRestore = document.getElementById("btnBackupRestore");
+    if (btnBackupRestore) {
+      btnBackupRestore.addEventListener("click", async () => {
+        const res = await api("backup/restore", "POST");
+        if (res && res.config) {
+          state.config = res.config;
+          state.savedConfigSnapshot = deepClone(res.config);
+          markDirty(false);
+        }
+        if (res && res.evaluation) state.evaluation = res.evaluation;
+        if (res && res.logs) state.logs = res.logs;
+        NP.renderFormsFromConfig();
+        NP.renderAll();
+        showToast(t("backup_restored_toast"));
+      });
+    }
+
     // Safe 2-step Factory Reset confirmation modal
     document.getElementById("btnFactoryReset").addEventListener("click", () => {
       document.getElementById("confirmResetModal").classList.add("open");
@@ -936,6 +967,29 @@
         state.config.pump_settings = state.config.pump_settings || {};
         state.config.pump_settings[key] = next;
         renderDirectPumpControls();
+    renderPumpBackupSummary();
+
+  function renderPumpBackupSummary() {
+    const { state, t, escapeHtml } = NP;
+    const box = document.getElementById("pumpBackupSummary");
+    const restoreBtn = document.getElementById("btnBackupRestore");
+    if (!box) return;
+    const snap = (state.config && state.config.pump_backup_snapshot) || {};
+    const hasSnap = Boolean(snap && snap.captured_at);
+    if (restoreBtn) restoreBtn.disabled = !hasSnap;
+    if (!hasSnap) {
+      box.textContent = t("backup_empty");
+      return;
+    }
+    const parts = [];
+    if (snap.heat_curve_s1 !== undefined) parts.push(`${state.lang === "en" ? "Curve" : "Kurva"} ${snap.heat_curve_s1}`);
+    if (snap.base_offset_s1 !== undefined) parts.push(`Offset S1 ${snap.base_offset_s1 >= 0 ? "+" : ""}${snap.base_offset_s1}`);
+    if (snap.hotwater_demand_mode) parts.push(`VV: ${snap.hotwater_demand_mode}`);
+    if (snap.hotwater_period !== undefined) parts.push(`${state.lang === "en" ? "HW period" : "Periodisk VV"}: ${snap.hotwater_period} d`);
+    if (snap.allow_heating !== undefined) parts.push(`${state.lang === "en" ? "Heating" : "Värme"}: ${snap.allow_heating}`);
+    const dtStr = new Date(snap.captured_at).toLocaleString();
+    box.innerHTML = `<strong>💾 ${escapeHtml(state.lang === "en" ? "Saved" : "Sparad")} ${escapeHtml(dtStr)}:</strong> ${escapeHtml(parts.join(" · "))}`;
+  }
         NP.drawCurvePreviewChart();
 
         const res = await api("config", "POST", { pump_settings: { [key]: next } });
@@ -1490,6 +1544,29 @@
     renderQuickModesUI();
     renderOverviewModuleStripAndDots();
     renderDirectPumpControls();
+    renderPumpBackupSummary();
+
+  function renderPumpBackupSummary() {
+    const { state, t, escapeHtml } = NP;
+    const box = document.getElementById("pumpBackupSummary");
+    const restoreBtn = document.getElementById("btnBackupRestore");
+    if (!box) return;
+    const snap = (state.config && state.config.pump_backup_snapshot) || {};
+    const hasSnap = Boolean(snap && snap.captured_at);
+    if (restoreBtn) restoreBtn.disabled = !hasSnap;
+    if (!hasSnap) {
+      box.textContent = t("backup_empty");
+      return;
+    }
+    const parts = [];
+    if (snap.heat_curve_s1 !== undefined) parts.push(`${state.lang === "en" ? "Curve" : "Kurva"} ${snap.heat_curve_s1}`);
+    if (snap.base_offset_s1 !== undefined) parts.push(`Offset S1 ${snap.base_offset_s1 >= 0 ? "+" : ""}${snap.base_offset_s1}`);
+    if (snap.hotwater_demand_mode) parts.push(`VV: ${snap.hotwater_demand_mode}`);
+    if (snap.hotwater_period !== undefined) parts.push(`${state.lang === "en" ? "HW period" : "Periodisk VV"}: ${snap.hotwater_period} d`);
+    if (snap.allow_heating !== undefined) parts.push(`${state.lang === "en" ? "Heating" : "Värme"}: ${snap.allow_heating}`);
+    const dtStr = new Date(snap.captured_at).toLocaleString();
+    box.innerHTML = `<strong>💾 ${escapeHtml(state.lang === "en" ? "Saved" : "Sparad")} ${escapeHtml(dtStr)}:</strong> ${escapeHtml(parts.join(" · "))}`;
+  }
   function renderAdvisorTab() {
     const { state, fmt, escapeHtml } = NP;
     const adv = state.advisor;

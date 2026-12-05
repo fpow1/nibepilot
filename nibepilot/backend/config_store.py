@@ -14,6 +14,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "wizard_completed": False,
     "language": "auto",  # "auto", "sv", "en"
     "operation_mode": "simulation",  # "simulation", "active", "paused"
+    "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
         "pump_type": "ground",  # "ground", "exhaust", "air_water"
         "connection_type": "nibegw",  # "nibegw" (NibeGW/Modbus local), "myuplink" (HA myUplink cloud/remote), "auto" (any)

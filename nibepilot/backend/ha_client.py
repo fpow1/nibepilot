@@ -819,44 +819,128 @@ class HomeAssistantClient:
 
         return actions
 
-    async def restore_safe_defaults(self, config: Dict[str, Any]) -> List[Dict[str, str]]:
-        """Failsafe restore: return pump to base curve, Normal HW, unblocked period & heating ON."""
-        actions: List[Dict[str, str]] = []
+    async def capture_pump_backup_snapshot(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Capture the heat pump's current baseline settings so NibePilot can restore them later."""
         ent = config.get("entities", {})
         ps = config.get("pump_settings", {})
         systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
         if not self.is_connected_to_ha:
-            self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
-            self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
-            self._sim_hw_mode = "normal"
+            snap: Dict[str, Any] = {
+                "captured_at": now_iso,
+                "source": "simulator",
+                "heat_curve_s1": float(ps.get("heat_curve_s1", 7.0)),
+                "base_offset_s1": float(self._sim_offset_s1),
+                "hotwater_demand_mode": str(self._sim_hw_mode or "normal"),
+                "hotwater_period": 20.0,
+                "allow_heating": "on",
+                "stop_heating_outdoor_c": float(ps.get("stop_heating_outdoor_c", 17.0)),
+                "stop_additive_outdoor_c": float(ps.get("stop_additive_outdoor_c", 5.0)),
+            }
+            if systems >= 2:
+                snap["base_offset_s2"] = float(self._sim_offset_s2)
+            return snap
+
+        keys_to_read: List[Tuple[str, str, str]] = []
+        for sys_idx in range(1, systems + 1):
+            keys_to_read.append((f"base_offset_s{sys_idx}", f"curve_offset_s{sys_idx}", "float"))
+        curve_key = "heat_curve_write_s1" if ent.get("heat_curve_write_s1") else "heat_curve_s1"
+        keys_to_read.extend([
+            ("heat_curve_s1", curve_key, "float"),
+            ("hotwater_demand_mode", "hotwater_demand_mode", "str"),
+            ("hotwater_period", "hotwater_period", "float"),
+            ("allow_heating", "allow_heating_switch", "str"),
+            ("stop_heating_outdoor_c", "stop_heating_write", "float"),
+            ("stop_additive_outdoor_c", "stop_additive_write", "float"),
+            ("min_supply_s1_c", "min_supply_s1_write", "float"),
+            ("max_supply_s1_c", "max_supply_s1_write", "float"),
+        ])
+
+        eids_needed = sorted({str(ent.get(ek) or "").strip() for _, ek, _ in keys_to_read if str(ent.get(ek) or "").strip()})
+        fetched: Dict[str, Dict[str, Any]] = {}
+        if eids_needed:
+            results = await asyncio.gather(*(self._fetch_single_entity(eid) for eid in eids_needed))
+            for eid, st_obj, _err in results:
+                if st_obj is not None:
+                    fetched[eid] = st_obj
+
+        snap = {"captured_at": now_iso, "source": "home_assistant"}
+        for snap_key, ent_key, kind in keys_to_read:
+            eid = str(ent.get(ent_key) or "").strip()
+            if not eid or eid not in fetched:
+                continue
+            raw_state = fetched[eid].get("state")
+            if raw_state is None or str(raw_state).strip().lower() in ("", "unknown", "unavailable", "none"):
+                continue
+            if kind == "float":
+                val = _parse_float(raw_state)
+                if val is not None:
+                    snap[snap_key] = round(val, 2)
+            else:
+                snap[snap_key] = str(raw_state).strip()
+
+        logger.info("Captured original pump backup snapshot: %s", snap)
+        return snap
+
+    async def restore_safe_defaults(self, config: Dict[str, Any]) -> List[Dict[str, str]]:
+        """Failsafe restore: return pump to saved original backup snapshot (or safe defaults)."""
+        actions: List[Dict[str, str]] = []
+        ent = config.get("entities", {})
+        ps = config.get("pump_settings", {})
+        snap = config.get("pump_backup_snapshot") or {}
+        systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+
+        if not self.is_connected_to_ha:
+            self._sim_offset_s1 = float(snap.get("base_offset_s1", ps.get("base_offset_s1", 0.0)))
+            self._sim_offset_s2 = float(snap.get("base_offset_s2", ps.get("base_offset_s2", 0.0)))
+            self._sim_hw_mode = str(snap.get("hotwater_demand_mode") or "normal")
             self._sim_temp_lux = False
-            return [{"target": "simulator", "value": f"failsafe_base={self._sim_offset_s1}"}]
+            return [{"target": "simulator", "value": f"restored_base={self._sim_offset_s1},hw={self._sim_hw_mode}"}]
 
         try:
             for sys_idx in range(1, systems + 1):
                 e_key = f"curve_offset_s{sys_idx}"
-                base_val = float(ps.get(f"base_offset_s{sys_idx}", 0.0))
+                base_val = float(snap.get(f"base_offset_s{sys_idx}", ps.get(f"base_offset_s{sys_idx}", 0.0)))
                 if ent.get(e_key):
                     if await self._set_number_if_changed(ent[e_key], base_val):
                         actions.append({"target": ent[e_key], "value": str(base_val)})
 
             if ent.get("hotwater_period"):
-                if await self._set_number_if_changed(ent["hotwater_period"], 20.0):
-                    actions.append({"target": ent["hotwater_period"], "value": "20.0"})
+                period_val = float(snap.get("hotwater_period", 20.0))
+                if await self._set_number_if_changed(ent["hotwater_period"], period_val):
+                    actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
 
             if ent.get("hotwater_demand_mode"):
-                if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], "normal"):
-                    actions.append({"target": ent["hotwater_demand_mode"], "value": "normal"})
+                hw_target = str(snap.get("hotwater_demand_mode") or "normal")
+                if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], hw_target):
+                    actions.append({"target": ent["hotwater_demand_mode"], "value": hw_target})
 
             allow_eid = ent.get("allow_heating_switch")
             if allow_eid:
                 if allow_eid.startswith("select."):
-                    if await self._select_option_fuzzy_if_changed(allow_eid, "auto"):
-                        actions.append({"target": allow_eid, "value": "auto"})
+                    allow_opt = str(snap.get("allow_heating") or "auto")
+                    if await self._select_option_fuzzy_if_changed(allow_eid, allow_opt):
+                        actions.append({"target": allow_eid, "value": allow_opt})
                 else:
-                    if await self._trigger_entity_if_changed(allow_eid, True):
-                        actions.append({"target": allow_eid, "value": "on"})
+                    allow_raw = str(snap.get("allow_heating") or "on").strip().lower()
+                    allow_bool = allow_raw not in ("off", "false", "0")
+                    if await self._trigger_entity_if_changed(allow_eid, allow_bool):
+                        actions.append({"target": allow_eid, "value": "on" if allow_bool else "off"})
+
+            # Also restore optional pump parameters if they were recorded in the original backup snapshot
+            optional_num_restores = [
+                ("heat_curve_s1", "heat_curve_write_s1"),
+                ("stop_heating_outdoor_c", "stop_heating_write"),
+                ("stop_additive_outdoor_c", "stop_additive_write"),
+                ("min_supply_s1_c", "min_supply_s1_write"),
+                ("max_supply_s1_c", "max_supply_s1_write"),
+            ]
+            for snap_k, ent_k in optional_num_restores:
+                if snap_k in snap and ent.get(ent_k):
+                    v = float(snap[snap_k])
+                    if await self._set_number_if_changed(ent[ent_k], v):
+                        actions.append({"target": ent[ent_k], "value": str(v)})
         except Exception as exc:
             logger.warning("Failsafe restore_safe_defaults encountered an error: %s", exc)
 

@@ -1165,6 +1165,82 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertNotEqual(matched.get("heater_power"), "sensor.nibe_f1245_heating_including_int_add_heat")
         self.assertNotIn("rmu40_sensor_s1", matched)
 
+    def test_automatic_pump_backup_snapshot_and_exact_restore(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                fake_states = {
+                    "number.offset_s1": {"entity_id": "number.offset_s1", "state": "2.0"},
+                    "number.curve_s1": {"entity_id": "number.curve_s1", "state": "8.0"},
+                    "select.hw_mode": {"entity_id": "select.hw_mode", "state": "economy", "attributes": {"options": ["economy", "normal", "lux"]}},
+                    "number.period_hw": {"entity_id": "number.period_hw", "state": "14.0"},
+                    "switch.allow_heat": {"entity_id": "switch.allow_heat", "state": "on"},
+                }
+                writes = []
+
+                async def _fake_fetch(eid: str):
+                    return eid, fake_states.get(eid), None if eid in fake_states else "not_found"
+
+                async def _fake_set_num(eid: str, val: float):
+                    writes.append((eid, float(val)))
+                    return True
+
+                async def _fake_sel_opt(eid: str, opt: str):
+                    writes.append((eid, str(opt)))
+                    return True
+
+                async def _fake_trig(eid: str, on_val: bool):
+                    writes.append((eid, "on" if on_val else "off"))
+                    return True
+
+                app.ha._fetch_single_entity = _fake_fetch  # type: ignore[method-assign]
+                app.ha._set_number_if_changed = _fake_set_num  # type: ignore[method-assign]
+                app.ha._select_option_fuzzy_if_changed = _fake_sel_opt  # type: ignore[method-assign]
+                app.ha._trigger_entity_if_changed = _fake_trig  # type: ignore[method-assign]
+                orig_prop = HomeAssistantClient.is_connected_to_ha
+                type(app.ha).is_connected_to_ha = property(lambda self: True)
+
+                try:
+                    app.config_store.update({
+                        "entities": {
+                            "curve_offset_s1": "number.offset_s1",
+                            "heat_curve_write_s1": "number.curve_s1",
+                            "hotwater_demand_mode": "select.hw_mode",
+                            "hotwater_period": "number.period_hw",
+                            "allow_heating_switch": "switch.allow_heat",
+                        }
+                    })
+
+                    # 1. Switching to Active Control automatically captures original pump backup snapshot
+                    raw_resp = await route_request(app, "POST", "/api/mode", {}, json.dumps({"operation_mode": "active"}).encode("utf-8"))
+                    body = json.loads(raw_resp.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+                    snap = body["config"]["pump_backup_snapshot"]
+                    self.assertTrue(snap.get("captured_at"))
+                    self.assertEqual(snap.get("base_offset_s1"), 2.0)
+                    self.assertEqual(snap.get("heat_curve_s1"), 8.0)
+                    self.assertEqual(snap.get("hotwater_demand_mode"), "economy")
+                    self.assertEqual(snap.get("hotwater_period"), 14.0)
+
+                    # 2. Restoring via POST /api/backup/restore writes back EXACT original values (economy & 14.0, NOT normal/20.0)
+                    writes.clear()
+                    raw_rest = await route_request(app, "POST", "/api/backup/restore", {}, b"{}")
+                    rest_body = json.loads(raw_rest.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+                    self.assertTrue(rest_body["ok"])
+                    self.assertEqual(rest_body["config"]["operation_mode"], "simulation")
+                    write_dict = dict(writes)
+                    self.assertEqual(write_dict.get("number.offset_s1"), 2.0)
+                    self.assertEqual(write_dict.get("number.curve_s1"), 8.0)
+                    self.assertEqual(write_dict.get("select.hw_mode"), "economy")
+                    self.assertEqual(write_dict.get("number.period_hw"), 14.0)
+                    self.assertEqual(write_dict.get("switch.allow_heat"), "on")
+                finally:
+                    type(app.ha).is_connected_to_ha = orig_prop
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

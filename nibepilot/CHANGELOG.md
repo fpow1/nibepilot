@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.5.2 (2026-12-05) — Automatisk backup & exakt återställning av pumpens ursprungsinställningar
+- **Automatisk backup före Skarp drift:** Första gången du slår på **Skarp drift** sparar NibePilot automatiskt en ögonblicksbild av värmepumpens nuvarande värden (kurva, grund-offset S1–S4, varmvattenläge, periodisk VV, värmespärr och stopptemperaturer).
+- **Exakt återställning vid paus/avstängning:** När du pausar, växlar till Simuleringsläge, stoppar tillägget eller klickar **Återställ pumpens ursprung** under *System & Entiteter* skrivs dina exakta ursprungsvärden tillbaka (t.ex. Ekonomi-varmvatten om du hade det innan). Du kan även spara en ny backup när som helst med knappen **Spara backup nu**.
+
 ## 1.5.1 (2026-12-05) — myUplink träffar rätt givare
 - **Beräknad framledning är värme, inte kyla:** `Calculated cooling supply` används inte längre som börvärde när pumpen har kylning. Framledning S1 tar BT2, inte klimatsystem 2 (BT61).
 - **Gradminuter går att skriva:** Den skrivbara punkten som myUplink kallar `current value` (enhet DM) kopplas till gradminutskrivningen. `Start compressor`, som också är DM, lämnas ifred.

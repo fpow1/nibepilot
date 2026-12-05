@@ -543,6 +543,20 @@
         <div id="formEntities"></div>
       </div>
 
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_backup_title">Backup av pumpens ursprungsinställningar</h2>
+            <div class="card-subtitle" data-i18n="sub_backup_card">Sparas automatiskt innan du slår på Skarp drift första gången och används när du pausar, stänger av eller vill återställa pumpen exakt som den stod innan.</div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <button type="button" class="btn" id="btnBackupCapture" data-i18n="btn_backup_capture">Spara backup nu</button>
+            <button type="button" class="btn btn-primary" id="btnBackupRestore" data-i18n="btn_backup_restore" disabled>Återställ pumpens ursprung</button>
+          </div>
+        </div>
+        <div class="helper-note" id="pumpBackupSummary" style="margin-top: 4px;">...</div>
+      </div>
+
       <div class="card danger-card">
         <div class="card-header" style="margin-bottom: 6px;">
           <div>

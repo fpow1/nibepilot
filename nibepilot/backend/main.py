@@ -419,10 +419,21 @@ async def route_request(
 
     if path == "/api/config" and method == "POST":
         patch = json.loads(body.decode("utf-8") or "{}")
+        prev_cfg = app.config_store.get()
+        prev_mode = prev_cfg.get("operation_mode", "simulation")
         # Preserve stored Tibber API token when the client submits the masked placeholder
         if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
             patch["price"].pop("tibber_api_token", None)
         updated = app.config_store.update(patch)
+        if prev_mode != "active" and updated.get("operation_mode") == "active" and not updated.get("pump_backup_snapshot"):
+            snap = await app.ha.capture_pump_backup_snapshot(updated)
+            updated = app.config_store.update({"pump_backup_snapshot": snap})
+            app.history_store.log_decision(
+                "active",
+                "safety",
+                "Sparade automatisk backup av pumpens ursprungsinställningar före Skarp drift.",
+                "Captured automatic backup snapshot of original pump settings before Active Control.",
+            )
         if isinstance(patch.get("pump_settings"), dict):
             await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"])
         eval_res = await app.run_cycle(force_write=True)
@@ -463,7 +474,18 @@ async def route_request(
         new_mode = str(payload.get("operation_mode", "simulation"))
         if new_mode not in ("simulation", "active", "paused"):
             return _json_response({"error": "Invalid operation_mode"}, status=400)
-        prev_mode = app.config_store.get().get("operation_mode", "simulation")
+        prev_cfg = app.config_store.get()
+        prev_mode = prev_cfg.get("operation_mode", "simulation")
+        # Capture an automatic backup of original pump values before the very first Active Control write
+        if prev_mode != "active" and new_mode == "active" and not prev_cfg.get("pump_backup_snapshot"):
+            snap = await app.ha.capture_pump_backup_snapshot(prev_cfg)
+            app.config_store.update({"pump_backup_snapshot": snap})
+            app.history_store.log_decision(
+                "active",
+                "safety",
+                "Sparade automatisk backup av pumpens ursprungsinställningar före Skarp drift.",
+                "Captured automatic backup snapshot of original pump settings before Active Control.",
+            )
         updated = app.config_store.update({"operation_mode": new_mode})
         mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
         mode_names_en = {"simulation": "Simulation mode", "active": "Active control", "paused": "Paused"}
@@ -515,6 +537,44 @@ async def route_request(
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    if path == "/api/backup/capture" and method == "POST":
+        cfg_now = app.config_store.get()
+        snap = await app.ha.capture_pump_backup_snapshot(cfg_now)
+        updated = app.config_store.update({"pump_backup_snapshot": snap})
+        app.history_store.log_decision(
+            updated.get("operation_mode", "simulation"),
+            "safety",
+            "Sparade ny backup av värmepumpens nuvarande grundinställningar.",
+            "Saved new backup snapshot of current heat pump settings.",
+        )
+        return _json_response({
+            "ok": True,
+            "snapshot": snap,
+            "config": _sanitize_config_for_client(updated),
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    if path == "/api/backup/restore" and method == "POST":
+        cfg_now = app.config_store.get()
+        if not cfg_now.get("pump_backup_snapshot"):
+            return _json_response({"ok": False, "error": "No pump backup snapshot saved yet."}, status=400)
+        restored = await app.ha.restore_safe_defaults(cfg_now)
+        updated = app.config_store.update({"operation_mode": "simulation"})
+        app.history_store.log_decision(
+            "simulation",
+            "safety",
+            f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
+            f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
+        )
+        eval_res = await app.run_cycle(force_write=False)
+        return _json_response({
+            "ok": True,
+            "restored": restored,
+            "config": _sanitize_config_for_client(updated),
+            "evaluation": eval_res,
             "logs": app.history_store.get_logs(limit=35),
         })
 
