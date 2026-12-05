@@ -1,5 +1,8 @@
 # Changelog – NibePilot
 
+## 1.4.3 (2026-12-05) — Flödesschemat följer ljust och mörkt tema
+- **Schemat är inte längre en nattpanel i ljust läge:** Bakgrund, borrhål, varmvatten och radiatorer följer temat. Pumpens skåp, display och insida är kvar som de ser ut, och rörens röda, orange och blå färger är samma i båda lägena.
+
 ## 1.4.2 (2026-12-05) — Automatiskt ljust/mörkt tema (Auto / Ljust / Mörkt)
 - **Följer telefonen & systemet automatiskt (`◐ Auto`):** NibePilot startar nu som standard i `Auto`-läge som följer telefonens/datorns ljus- och mörkerläge live (`prefers-color-scheme`), inklusive i Home Assistant-appen på iOS/Android och när appen öppnas upp ur bakgrunden.
 - **3-stegs temaknapp i sidomenyn:** Klicka på temaknappen längst ner i menyn för att växla mellan `◐ Auto`, `☀ Ljust` och `☾ Mörkt`. Grafer, systemkontroller och mobilens temafärg uppdateras direkt utan flimmer.

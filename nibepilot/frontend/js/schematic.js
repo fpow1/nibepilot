@@ -11,13 +11,13 @@
     const by = badgeAbove ? -38 : 22;
     return `
       <g transform="translate(${cx}, ${cy})">
-        <circle cx="0" cy="0" r="16" fill="#0b1322" stroke="${color}" stroke-width="2.4" />
+        <circle cx="0" cy="0" r="16" fill="var(--sch-impeller)" stroke="${color}" stroke-width="2.4" />
         <g class="${spinCls}">
           <circle cx="0" cy="0" r="3" fill="${color}" />
           <path d="M 0 -3 C 4 -7 8 -4 7 0 C 7 4 3 4 0 3 C -4 7 -8 4 -7 0 C -7 -4 -3 -4 0 -3 Z" fill="${color}" opacity="0.92" />
         </g>
-        <rect x="-43" y="${by - 2}" width="86" height="23" rx="8" fill="rgba(12, 18, 30, 0.96)" stroke="${color}" stroke-width="1.3" />
-        <text x="0" y="${by + 14}" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="800">${escapeHtml(txt)}</text>
+        <rect x="-43" y="${by - 2}" width="86" height="23" rx="8" fill="var(--sch-chip)" stroke="${color}" stroke-width="1.3" />
+        <text x="0" y="${by + 14}" text-anchor="middle" fill="var(--sch-text)" font-size="12.5" font-weight="800">${escapeHtml(txt)}</text>
       </g>`;
   }
 
@@ -27,58 +27,58 @@
       const dt = diag.air_delta_t !== null && diag.air_delta_t !== undefined ? `ΔT ${fmt(diag.air_delta_t, 1, " K")}` : "";
       return `
         <g transform="translate(14, 44)">
-          <rect x="0" y="0" width="200" height="278" rx="16" fill="rgba(19, 32, 51, 0.88)" stroke="#284163" stroke-width="1.5" />
-          <text x="18" y="28" fill="#38bdf8" font-size="13.5" font-weight="700">${escapeHtml(t("sch_exhaust_loop"))}</text>
-          <rect x="62" y="44" width="76" height="76" rx="14" fill="#0c1524" stroke="#38bdf8" stroke-width="1.5" />
+          <rect x="0" y="0" width="200" height="278" rx="16" fill="var(--sch-panel)" stroke="var(--sch-stroke)" stroke-width="1.5" />
+          <text x="18" y="28" fill="var(--sch-accent)" font-size="13.5" font-weight="700">${escapeHtml(t("sch_exhaust_loop"))}</text>
+          <rect x="62" y="44" width="76" height="76" rx="14" fill="var(--sch-well)" stroke="var(--sch-accent)" stroke-width="1.5" />
           <g transform="translate(100, 82)">
-            <circle cx="0" cy="0" r="27" fill="none" stroke="#1e3a5f" stroke-width="2" />
+            <circle cx="0" cy="0" r="27" fill="none" stroke="var(--sch-well-stroke)" stroke-width="2" />
             <g class="${isRunning ? "impeller-spin" : ""}">
-              <path d="M 0 -4 C 10 -18 22 -8 14 2 C 18 12 6 22 -2 12 C -12 18 -22 6 -12 -2 C -18 -12 -6 -22 0 -4 Z" fill="#38bdf8" opacity="0.88" />
+              <path d="M 0 -4 C 10 -18 22 -8 14 2 C 18 12 6 22 -2 12 C -12 18 -22 6 -12 -2 C -18 -12 -6 -22 0 -4 Z" fill="var(--sch-accent)" opacity="0.88" />
               <circle cx="0" cy="0" r="5" fill="#e2e8f0" />
             </g>
           </g>
-          <text x="18" y="150" fill="#93a4bf" font-size="12">${escapeHtml(t("sch_exhaust_air"))}</text>
+          <text x="18" y="150" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_exhaust_air"))}</text>
           <text x="18" y="174" fill="#fbbf24" font-size="20" font-weight="800">${escapeHtml(fmt(tel.exhaust_temp, 1, " °C"))}</text>
-          <text x="18" y="208" fill="#93a4bf" font-size="12">${escapeHtml(t("sch_extract_air"))}</text>
-          <text x="18" y="232" fill="#38bdf8" font-size="20" font-weight="800">${escapeHtml(fmt(tel.extract_temp, 1, " °C"))}</text>
-          ${dt ? `<rect x="18" y="244" width="112" height="24" rx="7" fill="#0f2942" /><text x="74" y="260" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">${escapeHtml(dt)}</text>` : ""}
+          <text x="18" y="208" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_extract_air"))}</text>
+          <text x="18" y="232" fill="var(--sch-accent)" font-size="20" font-weight="800">${escapeHtml(fmt(tel.extract_temp, 1, " °C"))}</text>
+          ${dt ? `<rect x="18" y="244" width="112" height="24" rx="7" fill="var(--sch-badge)" /><text x="74" y="260" text-anchor="middle" fill="var(--sch-accent-soft)" font-size="12" font-weight="700">${escapeHtml(dt)}</text>` : ""}
         </g>`;
     }
 
     if (ptype === "air_water") {
       return `
         <g transform="translate(14, 44)">
-          <rect x="0" y="0" width="200" height="278" rx="16" fill="rgba(19, 32, 51, 0.88)" stroke="#284163" stroke-width="1.5" />
-          <text x="18" y="28" fill="#38bdf8" font-size="13.5" font-weight="700">${escapeHtml(t("sch_air_loop"))}</text>
+          <rect x="0" y="0" width="200" height="278" rx="16" fill="var(--sch-panel)" stroke="var(--sch-stroke)" stroke-width="1.5" />
+          <text x="18" y="28" fill="var(--sch-accent)" font-size="13.5" font-weight="700">${escapeHtml(t("sch_air_loop"))}</text>
           <rect x="24" y="44" width="152" height="88" rx="10" fill="url(#nibeCabinetGrad)" stroke="#94a3b8" stroke-width="1.4" />
-          <circle cx="76" cy="88" r="32" fill="#0f1724" stroke="#334155" stroke-width="2.5" />
+          <circle cx="76" cy="88" r="32" fill="var(--sch-well)" stroke="var(--sch-stroke)" stroke-width="2.5" />
           <g transform="translate(76, 88)">
             <g class="${isRunning ? "impeller-spin" : ""}">
-              <path d="M 0 -3 C 12 -22 26 -8 14 3 C 22 14 6 26 -3 14 C -14 22 -26 6 -14 -3 C -22 -14 -6 -26 0 -3 Z" fill="#38bdf8" opacity="0.9" />
+              <path d="M 0 -3 C 12 -22 26 -8 14 3 C 22 14 6 26 -3 14 C -14 22 -26 6 -14 -3 C -22 -14 -6 -26 0 -3 Z" fill="var(--sch-accent)" opacity="0.9" />
               <circle cx="0" cy="0" r="5" fill="#cbd5e1" />
             </g>
           </g>
           <line x1="126" y1="54" x2="126" y2="122" stroke="#64748b" stroke-width="1.5" />
           <text x="150" y="74" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="800">NIBE</text>
-          <text x="18" y="160" fill="#93a4bf" font-size="12">${escapeHtml(t("kpi_outdoor"))}</text>
-          <text x="18" y="185" fill="#f8fafc" font-size="20" font-weight="800">${escapeHtml(fmt(tel.outdoor_temp, 1, " °C"))}</text>
-          <text x="18" y="218" fill="#93a4bf" font-size="12">${escapeHtml(t("sch_evaporator"))}</text>
-          <text x="18" y="242" fill="#38bdf8" font-size="20" font-weight="800">${escapeHtml(fmt(tel.evaporator_temp, 1, " °C"))}</text>
+          <text x="18" y="160" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("kpi_outdoor"))}</text>
+          <text x="18" y="185" fill="var(--sch-text)" font-size="20" font-weight="800">${escapeHtml(fmt(tel.outdoor_temp, 1, " °C"))}</text>
+          <text x="18" y="218" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_evaporator"))}</text>
+          <text x="18" y="242" fill="var(--sch-accent)" font-size="20" font-weight="800">${escapeHtml(fmt(tel.evaporator_temp, 1, " °C"))}</text>
         </g>`;
     }
 
     const dt = diag.kb_delta_t !== null && diag.kb_delta_t !== undefined ? `KB ΔT ${fmt(diag.kb_delta_t, 1, " K")}` : "";
     return `
       <g transform="translate(14, 44)">
-        <rect x="0" y="0" width="200" height="278" rx="16" fill="rgba(19, 32, 51, 0.88)" stroke="#284163" stroke-width="1.5" />
-        <text x="18" y="28" fill="#38bdf8" font-size="13.5" font-weight="700">${escapeHtml(t("sch_ground_loop"))}</text>
-        <rect x="142" y="44" width="42" height="214" rx="21" fill="#09111e" stroke="#1e3a5f" stroke-width="1.5" />
+        <rect x="0" y="0" width="200" height="278" rx="16" fill="var(--sch-panel)" stroke="var(--sch-stroke)" stroke-width="1.5" />
+        <text x="18" y="28" fill="var(--sch-accent)" font-size="13.5" font-weight="700">${escapeHtml(t("sch_ground_loop"))}</text>
+        <rect x="142" y="44" width="42" height="214" rx="21" fill="var(--sch-well)" stroke="var(--sch-well-stroke)" stroke-width="1.5" />
         <path d="M 155 52 V 232 A 8 8 0 0 0 171 232 V 52" fill="none" stroke="url(#brineLoopGrad)" stroke-width="4" stroke-linecap="round" />
-        <text x="18" y="74" fill="#93a4bf" font-size="13.5" font-weight="600">${escapeHtml(t("sch_brine_in"))}</text>
-        <text x="18" y="104" fill="#38bdf8" font-size="24" font-weight="800">${escapeHtml(fmt(tel.brine_in, 1, " °C"))}</text>
-        <text x="18" y="162" fill="#93a4bf" font-size="13.5" font-weight="600">${escapeHtml(t("sch_brine_out"))}</text>
-        <text x="18" y="192" fill="#60a5fa" font-size="24" font-weight="800">${escapeHtml(fmt(tel.brine_out, 1, " °C"))}</text>
-        ${dt ? `<rect x="18" y="230" width="114" height="28" rx="8" fill="#0f2942" stroke="#1e3a5f" /><text x="75" y="249" text-anchor="middle" fill="#7dd3fc" font-size="13" font-weight="800">${escapeHtml(dt)}</text>` : ""}
+        <text x="18" y="74" fill="var(--sch-text-dim)" font-size="13.5" font-weight="600">${escapeHtml(t("sch_brine_in"))}</text>
+        <text x="18" y="104" fill="var(--sch-accent)" font-size="24" font-weight="800">${escapeHtml(fmt(tel.brine_in, 1, " °C"))}</text>
+        <text x="18" y="162" fill="var(--sch-text-dim)" font-size="13.5" font-weight="600">${escapeHtml(t("sch_brine_out"))}</text>
+        <text x="18" y="192" fill="var(--sch-accent-2)" font-size="24" font-weight="800">${escapeHtml(fmt(tel.brine_out, 1, " °C"))}</text>
+        ${dt ? `<rect x="18" y="230" width="114" height="28" rx="8" fill="var(--sch-badge)" stroke="var(--sch-well-stroke)" /><text x="75" y="249" text-anchor="middle" fill="var(--sch-accent-soft)" font-size="13" font-weight="800">${escapeHtml(dt)}</text>` : ""}
       </g>`;
   }
 
@@ -130,7 +130,7 @@
     return `
       <g transform="translate(${x}, ${y}) scale(${scale})">
         ${waves}
-        <rect x="4" y="12" width="88" height="52" rx="7" fill="#0d1626" stroke="#283750" stroke-width="1.4" />
+        <rect x="4" y="12" width="88" height="52" rx="7" fill="var(--sch-floor)" stroke="var(--sch-stroke-dim)" stroke-width="1.4" />
         <line x1="6" y1="13" x2="90" y2="13" stroke="${floorLine}" stroke-width="2.6" stroke-linecap="round" />
         <path d="M 10 23 H 78 A 5.5 5.5 0 0 1 78 34 H 18 A 5.5 5.5 0 0 0 18 45 H 78 A 5.5 5.5 0 0 1 78 56 H 10"
               fill="none" stroke="${coilStroke}" stroke-width="3.4" stroke-linecap="round" />
@@ -145,7 +145,7 @@
     if (emitterType === "combo") {
       return (
         buildRadiatorUnitSvg(798, 198, 0.84, isHeatingActive) +
-        `<line x1="794" y1="258" x2="888" y2="258" stroke="#283750" stroke-width="1" stroke-dasharray="3 3" />` +
+        `<line x1="794" y1="258" x2="888" y2="258" stroke="var(--sch-stroke-dim)" stroke-width="1" stroke-dasharray="3 3" />` +
         buildFloorHeatingUnitSvg(796, 266, 0.84, isHeatingActive)
       );
     }
@@ -204,7 +204,7 @@
 
     const s2LineSvg =
       climSys >= 2
-        ? `<text x="618" y="294" fill="#93a4bf" font-size="12.5">S2: <tspan fill="#f8fafc" font-weight="700">${escapeHtml(fmt(tel.supply_temp_s2, 1, " °C"))}</tspan></text>`
+        ? `<text x="618" y="294" fill="var(--sch-text-dim)" font-size="12.5">S2: <tspan fill="var(--sch-text)" font-weight="700">${escapeHtml(fmt(tel.supply_temp_s2, 1, " °C"))}</tspan></text>`
         : "";
 
     const gp2Spin =
@@ -223,21 +223,21 @@
       : isHeatingFlow
       ? "url(#gradHot)"
       : isIdleCirc
-      ? "#38bdf8"
-      : "#334155";
-    const gp1IconColor = isHwFlow ? "#f59e0b" : isHeatingFlow ? "#fb923c" : isIdleCirc ? "#38bdf8" : "#64748b";
+      ? "var(--sch-accent)"
+      : "var(--sch-pipe-idle)";
+    const gp1IconColor = isHwFlow ? "#f59e0b" : isHeatingFlow ? "#fb923c" : isIdleCirc ? "var(--sch-accent)" : "#64748b";
     const hwBranchActive = isHwFlow || (isIdleCirc && isHw);
-    const hwBranchColor = isHwFlow ? "#f59e0b" : isIdleCirc && isHw ? "#38bdf8" : "#334155";
+    const hwBranchColor = isHwFlow ? "#f59e0b" : isIdleCirc && isHw ? "var(--sch-accent)" : "var(--sch-pipe-idle)";
     const heatBranchActive = isHeatingFlow || (isIdleCirc && !isHw);
-    const heatBranchColor = isHeatingFlow ? "#ef4444" : isIdleCirc && !isHw ? "#38bdf8" : "#334155";
-    const brineInColor = gp2Spin ? "#38bdf8" : "#253449";
-    const brineOutColor = gp2Spin ? "#0284c7" : "#1f2e42";
+    const heatBranchColor = isHeatingFlow ? "#ef4444" : isIdleCirc && !isHw ? "var(--sch-accent)" : "var(--sch-pipe-idle)";
+    const brineInColor = gp2Spin ? "var(--sch-accent)" : "var(--sch-pipe-dim)";
+    const brineOutColor = gp2Spin ? "var(--sch-accent-2)" : "var(--sch-pipe-dim-2)";
 
     const svg = `
       <svg viewBox="0 0 920 370" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <pattern id="techGrid" width="24" height="24" patternUnits="userSpaceOnUse">
-            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148, 163, 184, 0.05)" stroke-width="1" />
+            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="var(--sch-grid)" stroke-width="1" />
           </pattern>
           <linearGradient id="nibeCabinetGrad" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#f8fafc" />
@@ -276,54 +276,54 @@
             <stop offset="100%" stop-color="#0284c7" />
           </linearGradient>
           <filter id="softShadow" x="-10%" y="-10%" width="125%" height="125%">
-            <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.38" />
+            <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="var(--sch-shadow-opacity)" />
           </filter>
         </defs>
 
         <rect x="0" y="0" width="920" height="370" fill="url(#techGrid)" />
 
         <!-- Brine / Air Pipes (Left <-> Nibe Cabinet) -->
-        <path d="M 214 134 L 306 134" stroke="#0c243c" stroke-width="9" fill="none" stroke-linecap="round" />
+        <path d="M 214 134 L 306 134" stroke="var(--sch-pipe-brine-in)" stroke-width="9" fill="none" stroke-linecap="round" />
         <path d="M 214 134 L 306 134" stroke="${brineInColor}" stroke-width="4.5" fill="none" class="${gp2Spin ? "pipe-active" : ""}" />
 
-        <path d="M 306 232 L 214 232" stroke="#081b2e" stroke-width="9" fill="none" stroke-linecap="round" />
+        <path d="M 306 232 L 214 232" stroke="var(--sch-pipe-brine-out)" stroke-width="9" fill="none" stroke-linecap="round" />
         <path d="M 306 232 L 214 232" stroke="${brineOutColor}" stroke-width="4.5" fill="none" class="${gp2Spin ? "pipe-active" : ""}" />
 
-        ${ptype === "ground" ? buildPumpImpellerSvg(260, 134, gp2Spin ? "#38bdf8" : "#64748b", "GP2", gp2Speed, gp2Spin, true) : ""}
+        ${ptype === "ground" ? buildPumpImpellerSvg(260, 134, gp2Spin ? "var(--sch-accent)" : "#64748b", "GP2", gp2Speed, gp2Spin, true) : ""}
 
         <!-- Supply Pipe (Nibe -> GP1 -> 3-Way Valve) -->
-        <path d="M 482 164 L 564 164" stroke="#2d1518" stroke-width="10" fill="none" stroke-linecap="round" />
+        <path d="M 482 164 L 564 164" stroke="var(--sch-pipe-supply)" stroke-width="10" fill="none" stroke-linecap="round" />
         <path d="M 482 164 L 564 164" stroke="${mainSupplyColor}" stroke-width="5" fill="none" class="${gp1Spin ? "pipe-active" : ""}" />
 
         ${buildPumpImpellerSvg(520, 164, gp1IconColor, "GP1", gp1Speed, gp1Spin, true)}
 
         <!-- 3-Way Valve -> Hot Water Tank -->
-        <path d="M 564 147 L 564 82 L 602 82" stroke="#292012" stroke-width="9" fill="none" stroke-linejoin="round" />
+        <path d="M 564 147 L 564 82 L 602 82" stroke="var(--sch-pipe-hw)" stroke-width="9" fill="none" stroke-linejoin="round" />
         <path d="M 564 147 L 564 82 L 602 82" stroke="${hwBranchColor}" stroke-width="4.5" fill="none" class="${hwBranchActive ? "pipe-active" : ""}" />
 
         <!-- 3-Way Valve -> House Emitters -->
-        <path d="M 564 181 L 564 234 L 602 234" stroke="#2a1419" stroke-width="9" fill="none" stroke-linejoin="round" />
+        <path d="M 564 181 L 564 234 L 602 234" stroke="var(--sch-pipe-heat)" stroke-width="9" fill="none" stroke-linejoin="round" />
         <path d="M 564 181 L 564 234 L 602 234" stroke="${heatBranchColor}" stroke-width="4.5" fill="none" class="${heatBranchActive ? "pipe-active" : ""}" />
 
         <!-- Return Pipes: inactive branch dimmed underneath, active branch (HW tank OR House) highlighted on top -->
         ${
           isHw
             ? `
-          <path d="M 602 320 L 452 320 L 452 304" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
-          <path d="M 602 320 L 452 320 L 452 304" stroke="#1f2e42" stroke-width="4" fill="none" />
-          <path d="M 602 122 L 588 122 L 588 320 L 452 320 L 452 304" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
-          <path d="M 602 122 L 588 122 L 588 320 L 452 320 L 452 304" stroke="${hwBranchActive ? "#38bdf8" : "#253449"}" stroke-width="4" fill="none" class="${hwBranchActive ? "pipe-active" : ""}" />`
+          <path d="M 602 320 L 452 320 L 452 304" stroke="var(--sch-pipe-return)" stroke-width="8.5" fill="none" stroke-linejoin="round" />
+          <path d="M 602 320 L 452 320 L 452 304" stroke="var(--sch-pipe-dim-2)" stroke-width="4" fill="none" />
+          <path d="M 602 122 L 588 122 L 588 320 L 452 320 L 452 304" stroke="var(--sch-pipe-return)" stroke-width="8.5" fill="none" stroke-linejoin="round" />
+          <path d="M 602 122 L 588 122 L 588 320 L 452 320 L 452 304" stroke="${hwBranchActive ? "var(--sch-accent)" : "var(--sch-pipe-dim)"}" stroke-width="4" fill="none" class="${hwBranchActive ? "pipe-active" : ""}" />`
             : `
-          <path d="M 602 122 L 588 122 L 588 320" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
-          <path d="M 602 122 L 588 122 L 588 320" stroke="#1f2e42" stroke-width="4" fill="none" />
-          <path d="M 602 320 L 452 320 L 452 304" stroke="#0d2138" stroke-width="8.5" fill="none" stroke-linejoin="round" />
-          <path d="M 602 320 L 452 320 L 452 304" stroke="${heatBranchActive ? "#60a5fa" : "#253449"}" stroke-width="4" fill="none" class="${heatBranchActive ? "pipe-active" : ""}" />`
+          <path d="M 602 122 L 588 122 L 588 320" stroke="var(--sch-pipe-return)" stroke-width="8.5" fill="none" stroke-linejoin="round" />
+          <path d="M 602 122 L 588 122 L 588 320" stroke="var(--sch-pipe-dim-2)" stroke-width="4" fill="none" />
+          <path d="M 602 320 L 452 320 L 452 304" stroke="var(--sch-pipe-return)" stroke-width="8.5" fill="none" stroke-linejoin="round" />
+          <path d="M 602 320 L 452 320 L 452 304" stroke="${heatBranchActive ? "var(--sch-accent-2)" : "var(--sch-pipe-dim)"}" stroke-width="4" fill="none" class="${heatBranchActive ? "pipe-active" : ""}" />`
         }
 
         <!-- 3-Way Valve Badge -->
         <g transform="translate(564, 164)">
-          <circle cx="0" cy="0" r="17" fill="#131c2e" stroke="#a855f7" stroke-width="2.4" />
-          <text x="0" y="4.5" text-anchor="middle" fill="#f3e8ff" font-size="11" font-weight="800">${isHw ? "VV" : "VB"}</text>
+          <circle cx="0" cy="0" r="17" fill="var(--sch-valve)" stroke="#a855f7" stroke-width="2.4" />
+          <text x="0" y="4.5" text-anchor="middle" fill="var(--sch-valve-text)" font-size="11" font-weight="800">${isHw ? "VV" : "VB"}</text>
         </g>
 
         <!-- LEFT: Energy Source -->
@@ -347,7 +347,7 @@
           <!-- Large, Crisp Nibe Display + Dial -->
           <rect x="18" y="34" width="140" height="66" rx="9" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
           <rect x="24" y="40" width="96" height="54" rx="5" fill="#091322" stroke="#0ea5e9" stroke-width="1" />
-          <text x="72" y="64" text-anchor="middle" fill="#38bdf8" font-size="19" font-weight="800">${escapeHtml(fmt(tel.indoor_temp_s1 ?? tel.supply_temp_s1, 1, "°C"))}</text>
+          <text x="72" y="64" text-anchor="middle" fill="var(--sch-accent)" font-size="19" font-weight="800">${escapeHtml(fmt(tel.indoor_temp_s1 ?? tel.supply_temp_s1, 1, "°C"))}</text>
           <text x="72" y="85" text-anchor="middle" fill="#cbd5e1" font-size="13.5" font-weight="700">${escapeHtml(fmt(tel.degree_minutes, 0, " GM"))}</text>
           <!-- Rotary Dial -->
           <circle cx="139" cy="67" r="11.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1.3" />
@@ -359,35 +359,35 @@
 
           <!-- Cutaway Window (Compressor & Immersion Heater) -->
           <rect x="14" y="146" width="148" height="146" rx="10" fill="url(#nibeXrayGrad)" stroke="#334155" stroke-width="1.5" />
-          <text x="88" y="164" text-anchor="middle" fill="#93a4bf" font-size="12" font-weight="600">${escapeHtml(t("sch_compressor"))}</text>
+          <text x="88" y="164" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="600">${escapeHtml(t("sch_compressor"))}</text>
           <rect x="42" y="171" width="92" height="48" rx="14" fill="#0b1220" stroke="${cprColor}" stroke-width="2.5" />
           <text x="88" y="203" text-anchor="middle" fill="${cprColor}" font-size="20" font-weight="800">${escapeHtml(cprText)}</text>
 
           <rect x="22" y="229" width="132" height="52" rx="9" fill="#0b1220" stroke="${heaterKw > 0.1 ? "#ef4444" : "#283750"}" stroke-width="1.3" />
-          <text x="88" y="247" text-anchor="middle" fill="#93a4bf" font-size="11.5" font-weight="600">${escapeHtml(t("sch_aux_heater"))}</text>
+          <text x="88" y="247" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-weight="600">${escapeHtml(t("sch_aux_heater"))}</text>
           <text x="88" y="271" text-anchor="middle" fill="${heaterKw > 0.1 ? "#ef4444" : "#f8fafc"}" font-size="17" font-weight="800">${escapeHtml(fmt(heaterKw, 1, " kW"))}</text>
         </g>
 
         <!-- TOP RIGHT: Hot Water Tank -->
-        <rect x="602" y="18" width="304" height="126" rx="16" fill="rgba(23, 35, 54, 0.92)" stroke="${isHwFlow ? "#f59e0b" : "#283750"}" stroke-width="1.8" filter="url(#softShadow)" />
+        <rect x="602" y="18" width="304" height="126" rx="16" fill="var(--sch-panel-2)" stroke="${isHwFlow ? "#f59e0b" : "var(--sch-stroke-dim)"}" stroke-width="1.8" filter="url(#softShadow)" />
         <text x="618" y="43" fill="#f59e0b" font-size="14.5" font-weight="700">${escapeHtml(t("sch_hotwater_tank"))}</text>
-        <text x="618" y="77" fill="#f8fafc" font-size="26" font-weight="800">${escapeHtml(fmt(tel.hotwater_top, 1, " °C"))}</text>
-        <text x="618" y="102" fill="#93a4bf" font-size="14">BT6: <tspan fill="#e2e8f0" font-weight="700">${escapeHtml(fmt(tel.hotwater_charging, 1, " °C"))}</tspan></text>
+        <text x="618" y="77" fill="var(--sch-text)" font-size="26" font-weight="800">${escapeHtml(fmt(tel.hotwater_top, 1, " °C"))}</text>
+        <text x="618" y="102" fill="var(--sch-text-dim)" font-size="14">BT6: <tspan fill="var(--sch-text-mid)" font-weight="700">${escapeHtml(fmt(tel.hotwater_charging, 1, " °C"))}</tspan></text>
         <text x="618" y="126" fill="#fbbf24" font-size="14" font-weight="700">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}${hw.target_temp_c ? ` → ${escapeHtml(fmt(hw.target_temp_c, 0, "°C"))}` : ""}</text>
         <rect x="838" y="34" width="46" height="94" rx="15" fill="url(#hwTankGrad)" opacity="0.92" stroke="#cbd5e1" stroke-width="1.5" />
         <path d="M 847 68 Q 861 61 875 68 T 847 81 T 875 94" fill="none" stroke="rgba(255,255,255,0.68)" stroke-width="2" />
 
         <!-- BOTTOM RIGHT: House Heating Emitters (Strict 2-Column Layout — ZERO Overlap!) -->
-        <rect x="602" y="160" width="304" height="190" rx="16" fill="rgba(23, 35, 54, 0.92)" stroke="${isHeatingFlow ? "#fb923c" : "#283750"}" stroke-width="1.8" filter="url(#softShadow)" />
+        <rect x="602" y="160" width="304" height="190" rx="16" fill="var(--sch-panel-2)" stroke="${isHeatingFlow ? "#fb923c" : "var(--sch-stroke-dim)"}" stroke-width="1.8" filter="url(#softShadow)" />
         <text x="618" y="186" fill="#fb923c" font-size="14.5" font-weight="700">${escapeHtml(emitterTitle)}</text>
 
         <!-- Left Text Column (x = 618..770) -->
-        <text x="618" y="216" fill="#93a4bf" font-size="13.5">${escapeHtml(t("sch_supply"))}: <tspan fill="#f8fafc" font-weight="800" font-size="18">${escapeHtml(fmt(tel.supply_temp_s1, 1, " °C"))}</tspan></text>
-        <text x="618" y="244" fill="#93a4bf" font-size="13.5">${escapeHtml(t("lbl_setpoint_short"))}: <tspan fill="#e2e8f0" font-weight="700" font-size="15.5">${escapeHtml(fmt(tel.calc_supply_s1, 1, " °C"))}</tspan></text>
-        <text x="618" y="272" fill="#93a4bf" font-size="13.5">${escapeHtml(t("sch_return"))}: <tspan fill="#60a5fa" font-weight="800" font-size="18">${escapeHtml(fmt(tel.return_temp, 1, " °C"))}</tspan></text>
+        <text x="618" y="216" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(t("sch_supply"))}: <tspan fill="var(--sch-text)" font-weight="800" font-size="18">${escapeHtml(fmt(tel.supply_temp_s1, 1, " °C"))}</tspan></text>
+        <text x="618" y="244" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(t("lbl_setpoint_short"))}: <tspan fill="var(--sch-text-mid)" font-weight="700" font-size="15.5">${escapeHtml(fmt(tel.calc_supply_s1, 1, " °C"))}</tspan></text>
+        <text x="618" y="272" fill="var(--sch-text-dim)" font-size="13.5">${escapeHtml(t("sch_return"))}: <tspan fill="var(--sch-accent-2)" font-weight="800" font-size="18">${escapeHtml(fmt(tel.return_temp, 1, " °C"))}</tspan></text>
         ${s2LineSvg}
-        <rect x="618" y="308" width="128" height="28" rx="8" fill="#2a1a1f" stroke="#7c2d12" />
-        <text x="682" y="327" text-anchor="middle" fill="#fdba74" font-size="13" font-weight="800">VB ΔT ${escapeHtml(fmt(diag.vb_delta_t, 1, " K"))}</text>
+        <rect x="618" y="308" width="128" height="28" rx="8" fill="var(--sch-dt-bg)" stroke="var(--sch-dt-stroke)" />
+        <text x="682" y="327" text-anchor="middle" fill="var(--sch-dt-text)" font-size="13" font-weight="800">VB ΔT ${escapeHtml(fmt(diag.vb_delta_t, 1, " K"))}</text>
 
         <!-- Dedicated Right Artwork Column (x = 796..894) -->
         ${buildEmitterArtworkSvg(emitterType, !isHw && isRunning)}
