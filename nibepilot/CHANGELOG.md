@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.5.7 (2026-12-05) — Solöverskott från elmätaren
+- **Lagrar export i huset:** När effektmätaren (Tibber Pulse, HomeWizard P1 eller liknande) visar att el går ut på nätet, och det håller i sig, höjs kurvan lite och varmvattnet kan gå upp ett steg. Elpatronen startas inte.
+- **Samsas med elpris och elpatronvakt:** En prissänkning pausas medan det exporteras, men en redan hög billig timme staplas inte ovanpå. Nära tillsatsgränsen uteblir höjningen. Effektvakten vinner om huset samtidigt drar för mycket.
+
 ## 1.5.6 (2026-12-05) — Elpatronvakt för frånluft & kyla (F730/F750 m.fl.)
 - **Pausar även prissänkning vid kyla eller låg GM:** När Elpatronvakten är på kan den nu även blockera elpris-sänkningar under en valbar utetemp (standard `-5 °C`) eller när gradminuterna redan ligger nära tillsatsgränsen. Då bygger inte dyra timmar upp värmeskuld som annars triggar elpatronen vid återhämtning — extra värdefullt för frånluftsvärmepumpar som F730 och F750.
 

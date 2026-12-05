@@ -147,7 +147,7 @@ De här finns inte i pumpen. Auto-upptäckt hittar dem bara om namnet liknar Nor
 | Inomhusgivare S1 | En `sensor` med rumstemperatur, till exempel en termometer i vardagsrummet | Inomhusreglering |
 | Elprissensor | Nord Pool, Tibber eller Energi Data Service, enhet `kr/kWh` | Elpris och VV-AI |
 | Väderentitet | En `weather`-entitet, om du inte vill använda SMHI via koordinater | Väderprognos |
-| Effektmätare hus | Tibber Pulse, HomeWizard P1, Shelly 3EM, i W eller kW | Effektvakt |
+| Effektmätare hus | Tibber Pulse, HomeWizard P1, Shelly 3EM, i W eller kW. Minus betyder att el går ut på nätet | Effektvakt och solöverskott |
 | CO₂ och fukt | Givare i frånluftshus eller hus med FLM | Fläkt |
 | Bortaläge | En `input_boolean` eller switch som är på när ni är bortresta | Bortaläge |
 

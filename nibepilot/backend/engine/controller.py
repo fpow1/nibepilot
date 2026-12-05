@@ -49,6 +49,9 @@ class ControlEngine:
         self._rh_history: List[Tuple[float, float]] = []
         self._indoor_history: Dict[int, List[Tuple[float, float]]] = {}
         self._humidity_boost_until: float = 0.0
+        self._solar_active = False
+        self._solar_above_since: Optional[float] = None
+        self._solar_below_since: Optional[float] = None
         self.vv_ai = VvAiEngine(data_dir=data_dir, seed_demo=seed_demo)
 
     def evaluate(
@@ -66,7 +69,10 @@ class ControlEngine:
         indoor_res = self._eval_indoor(config, telemetry, now)
         weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
         price_res = self._eval_price(config, telemetry, prepared_slots, now)
-        combined = self._combine_and_guard(config, telemetry, indoor_res, weather_res, price_res, now)
+        solar_res = self._eval_solar(config, telemetry, now)
+        combined = self._combine_and_guard(
+            config, telemetry, indoor_res, weather_res, price_res, now, solar_res
+        )
 
         vv_ai_res = self.vv_ai.build_plan_and_evaluate(
             config.get("hotwater", {}), telemetry, prepared_slots, now
@@ -81,7 +87,7 @@ class ControlEngine:
 
         reasons_sv: List[str] = []
         reasons_en: List[str] = []
-        for part in (indoor_res, weather_res, price_res, combined, hotwater_res, fan_res):
+        for part in (indoor_res, weather_res, price_res, solar_res, combined, hotwater_res, fan_res):
             if part.get("reason_sv"):
                 reasons_sv.append(part["reason_sv"])
             if part.get("reason_en"):
@@ -93,6 +99,7 @@ class ControlEngine:
             "indoor": indoor_res,
             "weather": weather_res,
             "price": price_res,
+            "solar": solar_res,
             "combined": combined,
             "hotwater": hotwater_res,
             "vv_ai": vv_ai_res,
@@ -593,6 +600,100 @@ class ControlEngine:
         }
 
     # ------------------------------------------------------------------
+    # 3b. Solar surplus from the grid meter (negative power = export)
+    # ------------------------------------------------------------------
+    def _eval_solar(self, config: Dict[str, Any], tel: Dict[str, Any], now_ts: float) -> Dict[str, Any]:
+        """Latch export that stays above a threshold, so a passing cloud does not hunt the curve.
+
+        The signal is the house meter, not the inverter. Positive house power is import.
+        Negative house power is electricity leaving the building, which is the surplus.
+        """
+        cfg = config.get("solar") or {}
+        enabled = bool(cfg.get("enabled", False))
+        boost_k = max(0.0, float(cfg.get("boost_k", 1.0)))
+        charge_hw = bool(cfg.get("charge_hotwater", True))
+        if not enabled:
+            self._solar_active = False
+            self._solar_above_since = None
+            self._solar_below_since = None
+            return {
+                "enabled": False,
+                "active": False,
+                "export_w": None,
+                "phase": "off",
+                "boost_k": boost_k,
+                "charge_hotwater": charge_hw,
+                "boost_applied": 0.0,
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        start_w = max(100.0, float(cfg.get("start_w", 1000.0)))
+        release_w = float(cfg.get("release_w", 300.0))
+        if release_w >= start_w:
+            release_w = round(start_w * 0.3, 0)
+        release_w = max(0.0, release_w)
+        hold_on = max(0.0, float(cfg.get("hold_on_min", 10))) * 60.0
+        hold_off = max(0.0, float(cfg.get("hold_off_min", 10))) * 60.0
+
+        house_kw = tel.get("house_power_kw")
+        if house_kw is None:
+            export_w: Optional[float] = None
+            sample_w = 0.0
+        else:
+            export_w = round(max(0.0, -float(house_kw) * 1000.0), 0)
+            sample_w = export_w
+
+        if self._solar_above_since is not None and now_ts < self._solar_above_since:
+            self._solar_above_since = now_ts
+        if self._solar_below_since is not None and now_ts < self._solar_below_since:
+            self._solar_below_since = now_ts
+
+        if sample_w >= start_w:
+            self._solar_below_since = None
+            if self._solar_above_since is None:
+                self._solar_above_since = now_ts
+            if not self._solar_active and (now_ts - self._solar_above_since) >= hold_on:
+                self._solar_active = True
+        elif self._solar_active and sample_w > release_w:
+            # Between release and start: stay latched, and do not accumulate the release timer.
+            self._solar_above_since = None
+            self._solar_below_since = None
+        else:
+            self._solar_above_since = None
+            if self._solar_active:
+                if self._solar_below_since is None:
+                    self._solar_below_since = now_ts
+                if (now_ts - self._solar_below_since) >= hold_off:
+                    self._solar_active = False
+                    self._solar_below_since = None
+            else:
+                self._solar_below_since = None
+
+        if house_kw is None:
+            phase = "releasing" if self._solar_active else "no_sensor"
+        elif self._solar_active and sample_w >= start_w:
+            phase = "active"
+        elif self._solar_active:
+            phase = "releasing"
+        elif sample_w >= start_w:
+            phase = "arming"
+        else:
+            phase = "idle"
+
+        return {
+            "enabled": True,
+            "active": self._solar_active,
+            "export_w": export_w,
+            "phase": phase,
+            "boost_k": boost_k,
+            "charge_hotwater": charge_hw,
+            "boost_applied": 0.0,
+            "reason_sv": "",
+            "reason_en": "",
+        }
+
+    # ------------------------------------------------------------------
     # 4. Combine offsets + Smart Auxiliary Heater Guard (Elpatronvakt)
     # ------------------------------------------------------------------
     def _combine_and_guard(
@@ -603,6 +704,7 @@ class ControlEngine:
         weather_res: Dict[str, Any],
         price_res: Dict[str, Any],
         now_ts: Optional[float] = None,
+        solar_res: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         saf = config.get("safety", {})
         ps = config.get("pump_settings", {})
@@ -622,6 +724,8 @@ class ControlEngine:
         guard_active = False
         guard_sv = ""
         guard_en = ""
+        solar = solar_res if solar_res is not None else {}
+        heater_blocks_solar = False
 
         # Check summer heating stop indicator (outdoor threshold OR manual Sommarläge)
         outdoor = tel.get("outdoor_temp")
@@ -639,6 +743,8 @@ class ControlEngine:
             not_extreme_cold = outdoor is None or float(outdoor) > allow_below
             near_heater = (dm is not None and float(dm) <= dm_floor) or heater_kw > 0.1
             too_cold_for_drop = outdoor is not None and float(outdoor) <= no_drop_below
+            # Surplus electricity is still a poor reason to pull in the immersion heater.
+            heater_blocks_solar = near_heater
 
             if not_extreme_cold and near_heater and (p_off > 0 or w_off > 0):
                 guard_active = True
@@ -672,6 +778,27 @@ class ControlEngine:
                     guard_sv = f"Bortaläge aktivt (−{away_drop_k:.1f} K)"
                     guard_en = f"Away mode active (−{away_drop_k:.1f} K)"
 
+        # Solar surplus. Marginal kWh is export revenue, so a spot-price cut is paused.
+        # The boost is the larger of the price boost and the surplus boost, never the sum.
+        solar_active = bool(solar.get("active"))
+        solar_boost_k = float(solar.get("boost_k") or 0.0)
+        if solar_active and not summer_mode and not away_mode:
+            p_off = max(0.0, p_off)
+            applied = 0.0
+            if not heater_blocks_solar and solar_boost_k > 0:
+                p_off = max(p_off, solar_boost_k)
+                applied = solar_boost_k
+            solar["boost_applied"] = applied
+            has_auto_mod = True
+            export_w = solar.get("export_w")
+            export_txt = f"{float(export_w):.0f} W" if export_w is not None else "export"
+            if heater_blocks_solar:
+                solar["reason_sv"] = f"Solöverskott {export_txt} → prissänkning pausad, kurvhöjning blockerad av elpatronvakten"
+                solar["reason_en"] = f"Solar surplus {export_txt} → price cut paused, curve boost blocked by the heater guard"
+            else:
+                solar["reason_sv"] = f"Solöverskott {export_txt} → kurva +{applied:.1f} K, prissänkning pausad"
+                solar["reason_en"] = f"Solar surplus {export_txt} → curve +{applied:.1f} K, price cut paused"
+
         # Peak Shaving / Effektvakt (Tibber Pulse, HomeWizard P1, Shelly 3EM)
         pr_cfg = config.get("price", {})
         peak_shaving_active = False
@@ -694,6 +821,19 @@ class ControlEngine:
                 peak_curve_adj = -abs(float(pr_cfg.get("peak_curve_drop_k", 2.0)))
                 guard_sv = f"⚡ Effektvakt aktiv ({float(house_kw):.1f} kW ≥ tak {limit_kw:.1f} kW → kurva {peak_curve_adj:+.1f} K)"
                 guard_en = f"⚡ Peak shaving active ({float(house_kw):.1f} kW ≥ cap {limit_kw:.1f} kW → curve {peak_curve_adj:+.1f} K)"
+
+        hw_enabled = bool(config.get("hotwater", {}).get("enabled", False))
+        solar_hw_lift = (
+            solar_active
+            and bool(solar.get("charge_hotwater", True))
+            and hw_enabled
+            and not away_mode
+            and not peak_shaving_active
+        )
+        if peak_shaving_active:
+            solar["boost_applied"] = 0.0
+            solar["reason_sv"] = ""
+            solar["reason_en"] = ""
 
         raw_s1 = _clamp(base_s1 + float(indoor_res.get("offset_s1", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
         cur_s1 = tel.get("current_offset_s1")
@@ -765,6 +905,8 @@ class ControlEngine:
             "allow_heating": not summer_mode,
             "heater_guard_active": guard_active,
             "peak_shaving_active": peak_shaving_active,
+            "solar_active": solar_active,
+            "solar_hw_lift": solar_hw_lift,
             "house_power_kw": house_kw,
             "dm_override": dm_override_final,
             "reason_sv": guard_sv,
@@ -866,6 +1008,17 @@ class ControlEngine:
                 sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
                 reason_sv = f"VV Prisläge: {sv_names.get(demand_mode, demand_mode)} ({hw_level})"
                 reason_en = f"HW Price mode: {demand_mode.capitalize()} ({hw_level})"
+
+        # One comfort step on confirmed export. Temporary lux stays untouched, so the
+        # immersion heater is not pulsed. Away mode and peak shaving below still win.
+        if combined_res and combined_res.get("solar_hw_lift") and not temp_lux:
+            lifted = {"blocked": "economy", "economy": "normal", "normal": "luxury"}.get(demand_mode)
+            if lifted and lifted != demand_mode:
+                demand_mode = lifted
+                block_hw = False
+                sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                reason_sv = f"VV solöverskott: {sv_names.get(demand_mode, demand_mode)}"
+                reason_en = f"HW solar surplus: {demand_mode.capitalize()}"
 
         # Away mode HW cap (respects min_comfort_temp_c guard if tank gets cold)
         qm = config.get("quick_modes", {})

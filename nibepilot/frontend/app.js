@@ -1100,6 +1100,26 @@
       { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
       { label: t("lbl_price_part"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
     ]);
+    if (c.solar && c.solar.enabled) {
+      const sol = ev.solar || {};
+      const phaseKey = {
+        active: "solar_storing",
+        arming: "solar_arming",
+        releasing: "solar_releasing",
+        no_sensor: "solar_no_sensor",
+      }[sol.phase] || "solar_idle";
+      const priceTiles = document.getElementById("priceLiveStrip");
+      if (priceTiles) {
+        priceTiles.insertAdjacentHTML(
+          "beforeend",
+          `<div class="live-mini-box">
+            <div class="live-mini-label">${escapeHtml(t("lbl_solar_export"))}</div>
+            <div class="live-mini-val ${sol.active ? "green" : ""}">${escapeHtml(sol.export_w === null || sol.export_w === undefined ? "—" : `${fmt(sol.export_w, 0)} W`)}</div>
+            <div class="live-mini-sub">${escapeHtml(t(phaseKey))}</div>
+          </div>`
+        );
+      }
+    }
 
     renderStrip("fanLiveStrip", [
       { label: "CO₂", val: fmt(tel.co2_ppm, 0, " ppm") },

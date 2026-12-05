@@ -170,7 +170,7 @@
       ["home", "extra_room_1", "Extra rumsgivare / Övervåning (sensor.*)", true],
       ["home", "extra_room_2", "Extra rumsgivare / Källare (sensor.*)", true],
       ["home", "price_sensor", "Elprissensor (Nord Pool / Tibber)", true],
-      ["home", "house_power_sensor", "Effektmätare hus (Tibber Pulse / P1 / W eller kW)", true],
+      ["home", "house_power_sensor", "Effektmätare hus (Tibber Pulse / P1, minus = export)", true],
       ["home", "weather_entity", "Väderentitet (weather.*)", true],
       ["home", "co2_sensor", "CO₂-givare (ppm)", hasVent],
       ["home", "humidity_sensor", "Fuktgivare badrum (% RH)", hasVent],
@@ -464,8 +464,23 @@
             `</div>`
         );
     }
+    const solar = c.solar || {};
+    const solarBox = subFeatureBox(
+      "solar.enabled",
+      "lbl_solar_surplus",
+      Boolean(solar.enabled),
+      `<div class="slider-stack">` +
+        sliderField("solar.start_w", "lbl_solar_start_w", solar.start_w ?? 1000, 200, 8000, 100, " W") +
+        sliderField("solar.release_w", "lbl_solar_release_w", solar.release_w ?? 300, 0, 4000, 50, " W") +
+        sliderField("solar.hold_on_min", "lbl_solar_hold_on", solar.hold_on_min ?? 10, 5, 30, 1, " min") +
+        sliderField("solar.hold_off_min", "lbl_solar_hold_off", solar.hold_off_min ?? 10, 5, 30, 1, " min") +
+        sliderField("solar.boost_k", "lbl_solar_boost", solar.boost_k ?? 1, 0.5, 3, 0.5, " K", true) +
+        toggleField("solar.charge_hotwater", "lbl_solar_hw", solar.charge_hotwater !== false, false) +
+        `</div>`,
+      "desc_solar_surplus"
+    );
     document.getElementById("formPrice").innerHTML =
-      toggleField("price.enabled", "sec_price_enable", c.price.enabled, true) + priceBody;
+      toggleField("price.enabled", "sec_price_enable", c.price.enabled, true) + priceBody + solarBox;
 
     // ----------------------------------------------------------------
     // 4. GLOBAL SAFETY & AUXILIARY HEATER GUARD

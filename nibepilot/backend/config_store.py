@@ -215,6 +215,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "min_indoor_offset_c": -0.5,
         "fast_start_dm_enabled": False,
     },
+    "solar": {
+        "enabled": False,
+        # Meter power going out to the grid (Tibber Pulse / P1, negative W). Not inverter production.
+        "start_w": 1000.0,
+        "release_w": 300.0,
+        "hold_on_min": 10,
+        "hold_off_min": 10,
+        "boost_k": 1.0,
+        "charge_hotwater": True,
+    },
     "safety": {
         "min_total_offset": -4.0,
         "max_total_offset": 4.0,

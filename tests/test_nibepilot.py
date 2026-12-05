@@ -48,6 +48,7 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertFalse(self.cfg["weather"]["wind_enabled"])
         self.assertFalse(self.cfg["weather"]["sun_enabled"])
         self.assertFalse(self.cfg["price"]["enabled"])
+        self.assertFalse(self.cfg["solar"]["enabled"])
         self.assertFalse(self.cfg["safety"]["heater_guard_enabled"])
         self.assertFalse(self.cfg["hotwater"]["enabled"])
         self.assertFalse(self.cfg["hotwater"]["vv_ai_learning_enabled"])
@@ -207,6 +208,85 @@ class NibePilotEngineTests(unittest.TestCase):
         res_ok = self.engine.evaluate(cfg, tel_ok, [], slots_exp, now_ts=self.now + 60)
         self.assertFalse(res_ok["combined"]["heater_guard_active"])
         self.assertLess(res_ok["combined"]["offset_s1"], 0.0)
+
+    def test_solar_surplus_uses_meter_export_with_hold_and_guards(self) -> None:
+        cfg = copy.deepcopy(self.cfg)
+        cfg["solar"]["enabled"] = True
+        cfg["solar"]["boost_k"] = 1.0
+        cfg["solar"]["charge_hotwater"] = True
+        cfg["hotwater"]["enabled"] = True
+        cfg["hotwater"]["strategy"] = "price_levels"
+        cfg["price"]["enabled"] = True
+        eng = self.engine
+        exporting = {"outdoor_temp": 2.0, "degree_minutes": -80.0, "house_power_kw": -2.0, "hotwater_top": 50.0}
+
+        early = eng.evaluate(cfg, exporting, [], [], now_ts=self.now)
+        self.assertEqual(early["solar"]["phase"], "arming")
+        self.assertEqual(early["combined"]["offset_s1"], 0.0)
+
+        dipped = eng.evaluate(
+            cfg, {**exporting, "house_power_kw": -0.2}, [], [], now_ts=self.now + 9 * 60
+        )
+        self.assertEqual(dipped["solar"]["phase"], "idle")
+        still_arming = eng.evaluate(cfg, exporting, [], [], now_ts=self.now + 10 * 60)
+        self.assertFalse(still_arming["solar"]["active"])
+
+        latched = eng.evaluate(cfg, exporting, [], [], now_ts=self.now + 20 * 60)
+        self.assertTrue(latched["solar"]["active"])
+        self.assertEqual(latched["combined"]["offset_s1"], 1.0)
+        self.assertIn("Solöverskott", latched["summary_sv"])
+
+        slots_exp = [
+            {"start_ts": self.now + 21 * 60, "end_ts": self.now + 21 * 60 + 3600, "price": 2.80},
+            {"start_ts": self.now + 21 * 60 + 3600, "end_ts": self.now + 21 * 60 + 7200, "price": 0.40},
+        ]
+        expensive = eng.evaluate(cfg, exporting, [], slots_exp, now_ts=self.now + 21 * 60)
+        self.assertLess(expensive["price"]["offset"], 0.0)
+        self.assertEqual(expensive["combined"]["offset_s1"], 1.0)
+        self.assertEqual(expensive["hotwater"]["demand_mode"], "economy")
+        self.assertFalse(expensive["hotwater"]["trigger_temp_lux"])
+
+        slots_cheap = [
+            {"start_ts": self.now + 22 * 60, "end_ts": self.now + 22 * 60 + 3600, "price": 0.15},
+            {"start_ts": self.now + 22 * 60 + 3600, "end_ts": self.now + 22 * 60 + 7200, "price": 1.80},
+        ]
+        cheap = eng.evaluate(cfg, exporting, [], slots_cheap, now_ts=self.now + 22 * 60)
+        self.assertEqual(cheap["price"]["offset"], 2.0)
+        self.assertEqual(cheap["combined"]["offset_s1"], 2.0)
+
+        held = eng.evaluate(
+            cfg, {**exporting, "house_power_kw": -0.5}, [], [], now_ts=self.now + 40 * 60
+        )
+        self.assertTrue(held["solar"]["active"])
+        self.assertEqual(held["solar"]["phase"], "releasing")
+
+        still = eng.evaluate(
+            cfg, {**exporting, "house_power_kw": 0.4}, [], [], now_ts=self.now + 41 * 60
+        )
+        self.assertTrue(still["solar"]["active"])
+        released = eng.evaluate(
+            cfg, {**exporting, "house_power_kw": 0.4}, [], [], now_ts=self.now + 51 * 60
+        )
+        self.assertFalse(released["solar"]["active"])
+        self.assertEqual(released["combined"]["offset_s1"], 0.0)
+
+        cfg["solar"]["hold_on_min"] = 0
+        cfg["safety"]["heater_guard_enabled"] = True
+        guarded = eng.evaluate(
+            cfg,
+            {**exporting, "degree_minutes": -350.0},
+            [],
+            slots_cheap,
+            now_ts=self.now + 52 * 60,
+        )
+        self.assertTrue(guarded["solar"]["active"])
+        self.assertLessEqual(guarded["combined"]["offset_s1"], 0.0)
+        self.assertIn("elpatronvakten", guarded["summary_sv"])
+
+        blind = ControlEngine(data_dir=self.tmpdir.name, seed_demo=False)
+        missing = blind.evaluate(cfg, {**exporting, "house_power_kw": None}, [], [], now_ts=self.now)
+        self.assertEqual(missing["solar"]["phase"], "no_sensor")
+        self.assertFalse(missing["solar"]["active"])
 
     def test_vv_ai_learning_standby_rejection_and_charging_blocker(self) -> None:
         vv = VvAiEngine(data_dir=self.tmpdir.name, seed_demo=False)
