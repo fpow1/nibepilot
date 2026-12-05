@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.5.5 (2026-12-05) — Två borrhål och valfri rensning av loggen
+- **Ett eller två borrhål:** Startguiden och System har valet **Antal borrhål**. Med två hål visas in- och uttemperatur för båda på flödesschemat, och det finns rutor för det andra hålet.
+- **Rensa loggen vid Skarp drift:** I bekräftelsen kan du kryssa i att beslutsloggen ska tömmas när skarp körning startar.
+
 ## 1.5.4 (2026-12-05) — Svenska prisnivåer & fix för text som stack utanför rutorna på Elpris-fliken
 - **Läsliga prisnivåer:** `VERY_EXPENSIVE` / `VERY_CHEAP` visas nu som **Mycket dyrt** / **Dyrt** / **Normalt** / **Billigt** / **Mycket billigt** (och motsvarande på engelska).
 - **Ingen överlappande text i toppremsorna:** `.live-mini-box` och `.live-mini-val` håller nu alltid texten snyggt inuti rutorna även i smalare Home Assistant-fönster.

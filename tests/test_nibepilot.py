@@ -665,6 +665,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 {"entity_id": "sensor.nibe_f1245_utomhustemperatur_bt1", "domain": "sensor", "friendly_name": "Utomhustemperatur BT1", "state": "-3.2", "unit": "°C", "attributes": {}},
                 {"entity_id": "sensor.nibe_f1245_bt10_koldbarare_in", "domain": "sensor", "friendly_name": "Köldbärare in BT10", "state": "3.8", "unit": "°C", "attributes": {}},
                 {"entity_id": "sensor.nibe_f1245_bt11_koldbarare_ut", "domain": "sensor", "friendly_name": "Köldbärare ut BT11", "state": "0.5", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.borrhal_2_in", "domain": "sensor", "friendly_name": "Köldbärare in borrhål 2", "state": "3.1", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.borrhal_2_ut", "domain": "sensor", "friendly_name": "Köldbärare ut borrhål 2", "state": "0.2", "unit": "°C", "attributes": {}},
                 {"entity_id": "sensor.eb101_ep14_alarm_condensor_out_level_41773", "domain": "sensor", "friendly_name": "EB101-EP14 Alarm condensor out level", "state": "65", "unit": "°C", "attributes": {}},
                 {"entity_id": "sensor.alarm_45001", "domain": "sensor", "friendly_name": "Alarm", "state": "0", "unit": "", "attributes": {}},
             ]
@@ -678,6 +680,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertEqual(m.get("outdoor_temp"), "sensor.nibe_f1245_utomhustemperatur_bt1")
             self.assertEqual(m.get("brine_in"), "sensor.nibe_f1245_bt10_koldbarare_in")
             self.assertEqual(m.get("brine_out"), "sensor.nibe_f1245_bt11_koldbarare_ut")
+            self.assertEqual(m.get("brine_in_2"), "sensor.borrhal_2_in")
+            self.assertEqual(m.get("brine_out_2"), "sensor.borrhal_2_ut")
             self.assertEqual(m.get("alarm_number"), "sensor.alarm_45001")
             self.assertEqual(len({m["outdoor_temp"], m["brine_in"], m["brine_out"], m["alarm_number"]}), 4)
 

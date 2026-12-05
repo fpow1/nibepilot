@@ -21,7 +21,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "model_name": "Nibe F1245",
         "compressor_type": "on_off",  # "on_off" (F1145/F1245/F370/F470) or "inverter" (F1155/F1255/F750/S-series)
         "emitter_type": "radiators",  # "radiators", "floor", "combo" (floor + radiators)
-        "climate_systems": 1,  # 1 or 2
+        "climate_systems": 1,  # 1 to 4
+        "boreholes": 1,  # 1 or 2 collector circuits on a ground-source pump
         "has_flm": False,
     },
     "pump_settings": {
@@ -58,6 +59,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "calc_supply_s4": "",
         "brine_in": "",
         "brine_out": "",
+        "brine_in_2": "",
+        "brine_out_2": "",
         "exhaust_temp": "",
         "extract_temp": "",
         "evaporator_temp": "",

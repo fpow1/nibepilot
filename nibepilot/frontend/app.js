@@ -310,8 +310,10 @@
     const btnBoostTab = document.getElementById("btnBoostHwTab");
     if (btnBoostTab) btnBoostTab.addEventListener("click", triggerHotWaterBoostNow);
 
-    async function applyOperationMode(targetMode) {
-      const res = await api("mode", "POST", { operation_mode: targetMode });
+    async function applyOperationMode(targetMode, clearLog) {
+      const body = { operation_mode: targetMode };
+      if (clearLog) body.clear_log = true;
+      const res = await api("mode", "POST", body);
       state.config.operation_mode = res.config.operation_mode;
       if (res.config && res.config.pump_backup_snapshot) {
         state.config.pump_backup_snapshot = res.config.pump_backup_snapshot;
@@ -335,6 +337,8 @@
         const targetMode = btn.dataset.mode;
         if (targetMode === "active" && state.config && state.config.operation_mode !== "active") {
           const modal = document.getElementById("confirmActiveModeModal");
+          const clearBox = document.getElementById("chkClearLogOnActive");
+          if (clearBox) clearBox.checked = false;
           if (modal) {
             modal.classList.add("open");
             return;
@@ -358,7 +362,8 @@
     if (btnConfirmAct && actModal) {
       btnConfirmAct.addEventListener("click", async () => {
         actModal.classList.remove("open");
-        await applyOperationMode("active");
+        const clearBox = document.getElementById("chkClearLogOnActive");
+        await applyOperationMode("active", Boolean(clearBox && clearBox.checked));
       });
     }
 
@@ -451,6 +456,7 @@
             "pump_profile.compressor_type",
             "pump_profile.emitter_type",
             "pump_profile.climate_systems",
+            "pump_profile.boreholes",
             "hotwater.strategy",
             "price.source",
             "weather.source",
@@ -576,6 +582,8 @@
         document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((c) => c.classList.toggle("selected", c === card));
         const pt = card.dataset.ptype;
         document.getElementById("wizFlmRow").style.display = pt === "ground" ? "flex" : "none";
+        const boreRow = document.getElementById("wizBoreholeRow");
+        if (boreRow) boreRow.style.display = pt === "ground" ? "block" : "none";
         const modelInput = document.getElementById("wizModelName");
         if (pt === "ground" && /F7|F21/i.test(modelInput.value)) {
           modelInput.value = "Nibe F1245";
@@ -620,6 +628,7 @@
           compressor_type: document.getElementById("wizCompressorType").value,
           emitter_type: emitter,
           climate_systems: Number(document.getElementById("wizClimateSystems").value),
+          boreholes: ptype === "ground" ? Number(document.getElementById("wizBoreholes").value) : 1,
           has_flm: ptype === "ground" ? document.getElementById("wizHasFlm").checked : false,
         },
         weather: { lookahead_hours: suggestedLookahead },
@@ -680,7 +689,12 @@
     document.getElementById("wizClimateSystems").value = String(prof.climate_systems || 1);
     document.getElementById("wizPriceArea").value = c.location.price_area || "SE3";
     document.getElementById("wizHasFlm").checked = Boolean(prof.has_flm);
-    document.getElementById("wizFlmRow").style.display = (prof.pump_type || "ground") === "ground" ? "flex" : "none";
+    const boreEl = document.getElementById("wizBoreholes");
+    if (boreEl) boreEl.value = String(Math.max(1, Math.min(2, Number(prof.boreholes || 1))));
+    const ground = (prof.pump_type || "ground") === "ground";
+    document.getElementById("wizFlmRow").style.display = ground ? "flex" : "none";
+    const boreRow = document.getElementById("wizBoreholeRow");
+    if (boreRow) boreRow.style.display = ground ? "block" : "none";
     document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((card) => {
       card.classList.toggle("selected", card.dataset.ptype === prof.pump_type);
     });

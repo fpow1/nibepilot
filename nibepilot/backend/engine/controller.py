@@ -1010,6 +1010,9 @@ class ControlEngine:
 
         vb_dt = round(float(sup) - float(ret), 1) if (sup is not None and ret is not None) else None
         kb_dt = round(float(br_in) - float(br_out), 1) if (br_in is not None and br_out is not None) else None
+        br_in_2 = tel.get("brine_in_2")
+        br_out_2 = tel.get("brine_out_2")
+        kb_dt_2 = round(float(br_in_2) - float(br_out_2), 1) if (br_in_2 is not None and br_out_2 is not None) else None
         air_dt = round(float(exh) - float(ext), 1) if (exh is not None and ext is not None) else None
 
         alerts: List[Dict[str, str]] = []
@@ -1069,6 +1072,7 @@ class ControlEngine:
         return {
             "vb_delta_t": vb_dt,
             "kb_delta_t": kb_dt,
+            "kb_delta_t_2": kb_dt_2,
             "air_delta_t": air_dt,
             "alerts": alerts,
         }

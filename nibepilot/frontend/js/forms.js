@@ -97,6 +97,7 @@
     const ptype = prof.pump_type || "ground";
     const cprType = prof.compressor_type || "on_off";
     const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
+    const boreholes = Math.max(1, Math.min(2, Number(prof.boreholes || 1)));
     const hasVent = ptype === "exhaust" || (ptype === "ground" && prof.has_flm);
     const hwStrategy = c.hotwater.strategy || "vv_ai";
     const rmuEnabled = Boolean(c.rmu40 && c.rmu40.enabled);
@@ -113,8 +114,10 @@
       ["temps", "calc_supply_s3", "Beräknad framledning S3 (43007)", systemsCount >= 3],
       ["temps", "supply_temp_s4", "BT2 Framledning S4 (40005)", systemsCount >= 4],
       ["temps", "calc_supply_s4", "Beräknad framledning S4 (43006)", systemsCount >= 4],
-      ["temps", "brine_in", "BT10 Köldbärare In (40015)", ptype === "ground"],
-      ["temps", "brine_out", "BT11 Köldbärare Ut (40016)", ptype === "ground"],
+      ["temps", "brine_in", boreholes >= 2 ? "Borrhål 1 in / BT10 (40015)" : "BT10 Köldbärare In (40015)", ptype === "ground"],
+      ["temps", "brine_out", boreholes >= 2 ? "Borrhål 1 ut / BT11 (40016)" : "BT11 Köldbärare Ut (40016)", ptype === "ground"],
+      ["temps", "brine_in_2", "Borrhål 2 in", ptype === "ground" && boreholes >= 2],
+      ["temps", "brine_out_2", "Borrhål 2 ut", ptype === "ground" && boreholes >= 2],
       ["temps", "exhaust_temp", "BT20 Frånluft (40025)", hasVent],
       ["temps", "extract_temp", "BT21 Avluft (40026)", hasVent],
       ["temps", "evaporator_temp", "BT16 Förångare / Utedel (40020)", ptype === "air_water"],
@@ -678,6 +681,12 @@
         ["combo", t("opt_emit_combo")],
       ]) +
       `<div class="field"><label>${escapeHtml(t("lbl_model_name"))}</label><input type="text" data-cfg-str="pump_profile.model_name" value="${escapeHtml(prof.model_name || "")}" /></div>` +
+      (ptype === "ground"
+        ? selectField("pump_profile.boreholes", "lbl_boreholes", Math.max(1, Math.min(2, Number(prof.boreholes || 1))), [
+            [1, "1"],
+            [2, "2"],
+          ])
+        : "") +
       selectField("pump_profile.climate_systems", "lbl_clim_sys", systemsCount, [
         ["1", "1 (S1)"],
         ["2", "2 (S1 + S2)"],
@@ -758,7 +767,7 @@
     });
     document.querySelectorAll("[data-cfg-str]").forEach((el) => {
       const v = el.value.trim();
-      if (el.dataset.cfgStr === "safety.offset_step" || el.dataset.cfgStr === "pump_profile.climate_systems") {
+      if (el.dataset.cfgStr === "safety.offset_step" || el.dataset.cfgStr === "pump_profile.climate_systems" || el.dataset.cfgStr === "pump_profile.boreholes") {
         setDeep(patch, el.dataset.cfgStr, Number(v));
       } else {
         setDeep(patch, el.dataset.cfgStr, v);

@@ -21,7 +21,7 @@
       </g>`;
   }
 
-  function buildSourceGraphicSvg(ptype, tel, diag, isRunning) {
+  function buildSourceGraphicSvg(ptype, tel, diag, isRunning, boreholes) {
     const { t, fmt, escapeHtml } = NP;
     if (ptype === "exhaust") {
       const dt = diag.air_delta_t !== null && diag.air_delta_t !== undefined ? `ΔT ${fmt(diag.air_delta_t, 1, " K")}` : "";
@@ -68,6 +68,24 @@
     }
 
     const dt = diag.kb_delta_t !== null && diag.kb_delta_t !== undefined ? `KB ΔT ${fmt(diag.kb_delta_t, 1, " K")}` : "";
+    if (Number(boreholes) >= 2) {
+      const hole = t("sch_hole");
+      return `
+      <g transform="translate(14, 44)">
+        <rect x="0" y="0" width="200" height="278" rx="16" fill="var(--sch-panel)" stroke="var(--sch-stroke)" stroke-width="1.5" />
+        <text x="18" y="26" fill="var(--sch-accent)" font-size="13.5" font-weight="700">${escapeHtml(t("sch_ground_loop"))}</text>
+        <text x="18" y="52" fill="var(--sch-text-dim)" font-size="12" font-weight="700">${escapeHtml(hole)} 1</text>
+        <text x="18" y="74" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_brine_in"))}</text>
+        <text x="18" y="96" fill="var(--sch-accent)" font-size="18" font-weight="800">${escapeHtml(fmt(tel.brine_in, 1, " °C"))}</text>
+        <text x="18" y="118" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_brine_out"))}</text>
+        <text x="18" y="140" fill="var(--sch-accent-2)" font-size="18" font-weight="800">${escapeHtml(fmt(tel.brine_out, 1, " °C"))}</text>
+        <text x="18" y="166" fill="var(--sch-text-dim)" font-size="12" font-weight="700">${escapeHtml(hole)} 2</text>
+        <text x="18" y="188" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_brine_in"))}</text>
+        <text x="18" y="210" fill="var(--sch-accent)" font-size="18" font-weight="800">${escapeHtml(fmt(tel.brine_in_2, 1, " °C"))}</text>
+        <text x="18" y="232" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_brine_out"))}</text>
+        <text x="18" y="254" fill="var(--sch-accent-2)" font-size="18" font-weight="800">${escapeHtml(fmt(tel.brine_out_2, 1, " °C"))}</text>
+      </g>`;
+    }
     return `
       <g transform="translate(14, 44)">
         <rect x="0" y="0" width="200" height="278" rx="16" fill="var(--sch-panel)" stroke="var(--sch-stroke)" stroke-width="1.5" />
@@ -162,6 +180,7 @@
     const cprType = prof.compressor_type || "on_off";
     const emitterType = prof.emitter_type || "radiators";
     const climSys = Number(prof.climate_systems || 1);
+    const boreholes = Number(prof.boreholes || 1);
     const modelLabel = escapeHtml((prof.model_name || "NIBE").toUpperCase());
 
     const cprHz = Number(tel.compressor_freq || 0);
@@ -183,7 +202,13 @@
       : t("sch_valve_heat");
     const typeLabel = ptype === "ground" ? t("opt_ground") : ptype === "exhaust" ? t("opt_exhaust") : t("opt_air_water");
     document.getElementById("schematicSubtitle").textContent = `${typeLabel} • VB ΔT: ${fmt(diag.vb_delta_t, 1, " K")}${
-      ptype === "ground" && diag.kb_delta_t !== null ? ` • KB ΔT: ${fmt(diag.kb_delta_t, 1, " K")}` : ""
+      ptype === "ground" && diag.kb_delta_t !== null
+        ? ` • KB ΔT: ${fmt(diag.kb_delta_t, 1, " K")}${
+            boreholes >= 2 && diag.kb_delta_t_2 !== null && diag.kb_delta_t_2 !== undefined
+              ? ` / ${fmt(diag.kb_delta_t_2, 1, " K")}`
+              : ""
+          }`
+        : ""
     }`;
 
     const cprColor = isRunning ? "#30d158" : "#64748b";
@@ -327,7 +352,7 @@
         </g>
 
         <!-- LEFT: Energy Source -->
-        ${buildSourceGraphicSvg(ptype, tel, diag, isRunning)}
+        ${buildSourceGraphicSvg(ptype, tel, diag, isRunning, boreholes)}
 
         <!-- CENTER: Wider, High-Contrast Realistic Nibe Heat Pump Cabinet -->
         <g transform="translate(306, 18)" filter="url(#softShadow)">

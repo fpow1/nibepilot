@@ -501,6 +501,8 @@ async def route_request(
         # Capture original pump values before the first Active Control write, and fill gaps on later starts.
         if prev_mode != "active" and new_mode == "active":
             prev_cfg = await _capture_backup_if_needed(app, prev_cfg)
+            if bool(payload.get("clear_log")):
+                app.history_store.clear_logs()
         updated = app.config_store.update({"operation_mode": new_mode})
         mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
         mode_names_en = {"simulation": "Simulation mode", "active": "Active control", "paused": "Paused"}

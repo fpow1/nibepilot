@@ -209,6 +209,10 @@ class HistoryStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def clear_logs(self) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM decision_log")
+
     def get_logs(self, limit: int = 60) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(

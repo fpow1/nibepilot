@@ -749,6 +749,14 @@
         </div>
       </div>
 
+      <div class="field" id="wizBoreholeRow" style="margin-bottom: 12px;">
+        <label data-i18n="lbl_boreholes">Antal borrhål</label>
+        <select id="wizBoreholes">
+          <option value="1">1</option>
+          <option value="2">2</option>
+        </select>
+      </div>
+
       <div class="toggle-row" id="wizFlmRow">
         <span data-i18n="lbl_has_flm">Har separat FLM-frånluftsmodul</span>
         <label class="switch">
@@ -807,6 +815,10 @@
     <div class="info-popup-card">
       <h3 style="margin: 0 0 8px; font-size: 18px; color: var(--amber);" data-i18n="confirm_active_title">Aktivera Skarp drift?</h3>
       <p style="margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.5;" data-i18n="confirm_active_desc">NibePilot kommer nu att skicka styrkommandon direkt till din värmepump via Home Assistant. Kontrollera att eventuell annan styrning (t.ex. NibePi) är pausad så två system inte styr samtidigt.</p>
+      <label class="toggle-row" style="margin-top: 16px;">
+        <span data-i18n="confirm_clear_log">Rensa beslutsloggen när Skarp drift startar</span>
+        <input type="checkbox" id="chkClearLogOnActive" />
+      </label>
       <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
         <button type="button" class="btn" id="btnCancelActiveMode" data-i18n="btn_discard">Avbryt</button>
         <button type="button" class="btn btn-primary" id="btnConfirmActiveModeNow" data-i18n="btn_confirm_active_yes">Ja, aktivera Skarp drift</button>

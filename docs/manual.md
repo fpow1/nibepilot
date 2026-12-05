@@ -12,7 +12,24 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Registerlista 
 | [myUplink](https://www.home-assistant.io/integrations/myuplink/) | **myUplink** |
 | Osäker | **Auto** |
 
-NibeGW är en liten gateway på pumpens RS485. Bygget och portarna (lyssna 9999, läs 9999, skriv 10000) står hos Home Assistant och i [ESPHome NibeGW](https://github.com/elupus/esphome-nibe). Modbus TCP används på S-serien när pumpen själv har nätverk. myUplink kräver Premium (*Ändra inställningar*) om NibePilot ska få skriva kurva och varmvatten.
+NibeGW är en liten gateway på pumpens RS485. Bygget och portarna (lyssna 9999, läs 9999, skriv 10000) står hos Home Assistant och i [ESPHome NibeGW](https://github.com/elupus/esphome-nibe). myUplink kräver Premium (*Ändra inställningar*) om NibePilot ska få skriva kurva och varmvatten.
+
+## S-pumpar och andra med Modbus TCP
+
+S-serien (S1155, S1255, S2125 och liknande) och en del SMO/VVM har **Modbus TCP** i pumpen. Den vägen ger fler värden än myUplink: värmekurva, stopp av värme, stopp av tillsats, tillåt värme och köldbärare.
+
+1. Slå på Modbus TCP i pumpen. Nibe beskriver det i dokument M12676.
+2. I Home Assistant: lägg till [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) och välj Modbus, adressen `tcp://pumpens-ip`.
+3. Aktivera entiteterna som i avsnittet nedan. De heter med register, som på NibeGW.
+4. I NibePilot väljer du **NibeGW / Modbus** och kör **Sök & fyll i automatiskt**.
+
+Samma steg gäller varje pump som redan har Modbus TCP, inte bara S-serien. myUplink kan ligga kvar för annat, men styrningen och de extra registren kommer från Modbus-entiteterna.
+
+## Två borrhål
+
+I startguiden, och under **System**, väljer du **Antal borrhål**: 1 eller 2. Med två hål visas båda temperaturerna på flödesschemat, in och ut.
+
+Hål 1 är pumpens BT10 och BT11. Hål 2 är ofta en egen givare i Home Assistant, inte ett standardregister. Peka ut den under **System & Entiteter** när valet står på 2. Ligger båda hålen på samma slinga räcker ett givarepar, och då lämnar du valet på 1.
 
 ## 2. Slå på entiteterna i Home Assistant
 
@@ -72,6 +89,8 @@ Elpris kan också hämtas utan sensor, antingen med en Tibber-token under Elpris
 ## 5. Se att det lever, sedan Skarp drift
 
 Stå kvar i **Simulering**. Översikten ska visa ute, framledning, varmvatten och elpris. Beslutsloggen skriver vad NibePilot *skulle* göra. Inget skickas till pumpen.
+
+När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då töms loggen och den nya körningen börjar på en tom lista. Kryssar du inte i rutan ligger den gamla loggen kvar.
 
 När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den.
 
