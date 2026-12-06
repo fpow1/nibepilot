@@ -175,3 +175,7 @@ Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempe
 Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två system till samma register.
 
 På myUplink kan det gå upp till 15 minuter mellan vanliga skrivningar. En grön prick som inte byter värde direkt efter Skarp drift är oftast det skyddet.
+
+**Skrivskydd & felsökning (`HTTP 500`):** Numeriska värden begränsas automatiskt till entitetens tillåtna `min`/`max` och `step`, och `unavailable`-entiteter hoppas över. Misslyckas en enskild skrivning fortsätter övriga kontroller, och den felande entiteten pausas med backoff (2–15 min) medan exakt entitet och HA-feltext visas i loggen/Diagnostik (nollställs direkt när du sparar ändringar).
+
+**Uppdatera tillägget:** Ser du inte en ny version direkt i Home Assistant, gå till **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Sök efter uppdateringar** (*Check for updates*).
