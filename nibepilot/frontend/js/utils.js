@@ -127,11 +127,43 @@
     setTimeout(() => el.classList.remove("show"), 2600);
   };
 
+  function resolveApiUrl(path) {
+    const clean = String(path || "").replace(/^\//, "");
+    const baseEl = document.querySelector("base[href]");
+    if (baseEl && baseEl.href) {
+      return new URL(`api/${clean}`, baseEl.href).toString();
+    }
+    const loc = window.location;
+    let dirPath = loc.pathname || "/";
+    if (!dirPath.endsWith("/")) {
+      if (/\.[a-z0-9]+$/i.test(dirPath)) {
+        dirPath = dirPath.slice(0, dirPath.lastIndexOf("/") + 1);
+      } else {
+        dirPath = `${dirPath}/`;
+      }
+    }
+    return `${loc.origin}${dirPath}api/${clean}`;
+  }
+
   NP.api = async function api(path, method = "GET", body = null) {
     const opts = { method, headers: { "Content-Type": "application/json" } };
     if (body !== null) opts.body = JSON.stringify(body);
-    const res = await fetch(`./api/${path.replace(/^\//, "")}`, opts);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const res = await fetch(resolveApiUrl(path), opts);
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const raw = await res.text();
+        if (raw) {
+          try {
+            const j = JSON.parse(raw);
+            detail = j && (j.error || j.message) ? String(j.error || j.message) : raw.slice(0, 160);
+          } catch (_) {
+            detail = raw.slice(0, 160);
+          }
+        }
+      } catch (_) {}
+      throw new Error(`HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
+    }
     return res.json();
   };
 

@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.2 (2026-12-06) — Ingress-sparningsfix (405), säkrare HA-skrivningar (HTTP 500-skydd) & Buy Me a Coffee
+
+- **Ingress-sparningsfix (`405 Method Not Allowed`):** Injicerar `<base href="<x-ingress-path>/" />` i `index.html`, upplöser `./api/*` säkert via `resolveApiUrl()` även utan avslutande `/`, tillåter `POST`/`PUT`/`PATCH` samt avslutande `/` på `/api/config`, avkodar `Transfer-Encoding: chunked` och visar tydlig feltoast om sparning skulle misslyckas.
+- **Säkrare HA-skrivningar & HTTP 500-skydd:** Numeriska skrivningar begränsas automatiskt till entitetens `min`/`max` och snäpps till `step`, `unavailable`-entiteter hoppas över, varje entitet skrivs isolerat så ett fel inte stoppar övriga kontroller, och HA:s feldetaljer loggas med exponentiell backoff (`120–900 s`) som nollställs automatiskt när konfiguration sparas.
+- **Stöd projektet (Buy Me a Coffee):** Lade till en diskret **Bjud på en kaffe / Buy me a coffee**-länk längst ned i sidomenyn (`https://buymeacoffee.com/s9awgntjrj`), i `README.md` och i `.github/FUNDING.yml`.
+
 ## 1.9.1 (2026-12-06) — Live "Nu"-linje i 36h-grafer, skarpare elmätartäckning & ärligare rådgivare
 
 - **36-timmarsgrafer & tidsfönster:** Ny vertikal **"Nu HH:MM"**-markör och skuggad förfluten tid i både elpris- och vädergrafen (hanterar både 15-minuters- och timslots). Schemats fönster utökas från max 120 slots till `now - 1 h` .. `now + 36 h` (upp till 160 slots) så hela 36-timmarsprognosen syns även med kvartspriser.

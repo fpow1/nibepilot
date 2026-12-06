@@ -2701,6 +2701,199 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertEqual(adv_partial["energy"]["energy_source"], "extrapolated")
             self.assertGreater(adv_partial["energy"]["kwh_24h"], 40.0)
 
+    def test_set_number_clamps_range_snaps_step_and_skips_unavailable(self) -> None:
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://supervisor/core/api"
+            ha.token = "fake_token"
+            ha.mode = "supervisor"
+            calls = []
+
+            async def fake_http(method: str, path: str, payload=None):
+                calls.append((method, path, payload))
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            ha._last_states_cache = {
+                "number.offset_s1": {
+                    "entity_id": "number.offset_s1",
+                    "state": "0",
+                    "attributes": {"min": -5, "max": 5, "step": 1},
+                },
+                "number.dead_ent": {
+                    "entity_id": "number.dead_ent",
+                    "state": "unavailable",
+                    "attributes": {"min": -10, "max": 10, "step": 1},
+                },
+            }
+
+            # Clamped to max=5
+            changed = await ha._set_number_if_changed("number.offset_s1", 12.0)
+            self.assertTrue(changed)
+            self.assertEqual(calls[-1][2]["value"], 5.0)
+
+            # Snapped to step=1 (1.6 -> 2.0)
+            changed = await ha._set_number_if_changed("number.offset_s1", 1.6)
+            self.assertTrue(changed)
+            self.assertEqual(calls[-1][2]["value"], 2.0)
+
+            # Out-of-bounds value that clamps right back to current cached value (5.0 -> 5.0) skips write
+            ha._last_states_cache["number.offset_s1"]["state"] = "5"
+            pre_len = len(calls)
+            changed = await ha._set_number_if_changed("number.offset_s1", 9.0)
+            self.assertFalse(changed)
+            self.assertEqual(len(calls), pre_len)
+
+            # Unavailable entity skips without calling _http
+            changed = await ha._set_number_if_changed("number.dead_ent", 3.0)
+            self.assertFalse(changed)
+            self.assertEqual(len(calls), pre_len)
+
+        asyncio.run(_run())
+
+    def test_apply_controls_isolates_http_500_with_backoff_and_recovery(self) -> None:
+        import io
+        import urllib.error
+        from unittest import mock
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://supervisor/core/api"
+            ha.token = "fake_token"
+            ha.mode = "supervisor"
+
+            # Verify _http_sync enriches HTTPError reason/msg with body detail
+            raw_err = urllib.error.HTTPError(
+                "http://supervisor/core/api/services/number/set_value",
+                500,
+                "Internal Server Error",
+                {},
+                io.BytesIO(b'{"message":"out of range"}'),
+            )
+            with mock.patch("urllib.request.urlopen", side_effect=raw_err):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    ha._http_sync("POST", "/services/number/set_value", {"entity_id": "number.bad", "value": 9})
+            self.assertEqual(ctx.exception.code, 500)
+            self.assertIn("out of range", str(ctx.exception))
+
+            calls = []
+
+            async def fake_http(method: str, path: str, payload=None):
+                calls.append((method, path, payload))
+                eid = (payload or {}).get("entity_id", "")
+                if eid == "number.offset_s1":
+                    err = urllib.error.HTTPError(
+                        path, 500, "Internal Server Error", {}, io.BytesIO(b"bad register write")
+                    )
+                    err.msg = "Internal Server Error (bad register write)"
+                    raise err
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            ha._last_states_cache = {
+                "number.offset_s1": {"entity_id": "number.offset_s1", "state": "0", "attributes": {}},
+                "number.offset_s2": {"entity_id": "number.offset_s2", "state": "0", "attributes": {}},
+            }
+
+            cfg = copy.deepcopy(DEFAULT_CONFIG)
+            cfg["operation_mode"] = "active"
+            cfg["pump_profile"]["climate_systems"] = 2
+            cfg["entities"]["curve_offset_s1"] = "number.offset_s1"
+            cfg["entities"]["curve_offset_s2"] = "number.offset_s2"
+            ev = {
+                "combined": {
+                    "auto_heating_enabled": True,
+                    "offset_s1": 2.0,
+                    "offset_s2": 3.0,
+                    "allow_heating": True,
+                },
+                "hotwater": {"enabled": False},
+                "fan": {"enabled": False},
+                "rmu40": {"enabled": False},
+            }
+
+            # 1) First entity fails with HTTP 500 -> second entity STILL writes, and last_write_error captures entity + body
+            actions = await ha.apply_controls(cfg, ev)
+            self.assertEqual(actions, [{"target": "number.offset_s2", "value": "3.0"}])
+            self.assertIsNotNone(ha.last_write_error)
+            self.assertIn("number.offset_s1", ha.last_write_error or "")
+            self.assertIn("bad register write", ha.last_write_error or "")
+
+            # 2) Second call immediately skips failing entity due to backoff
+            calls.clear()
+            ha._last_states_cache["number.offset_s2"]["state"] = "1.0"
+            actions2 = await ha.apply_controls(cfg, ev)
+            self.assertEqual(actions2, [{"target": "number.offset_s2", "value": "3.0"}])
+            self.assertFalse(any((c[2] or {}).get("entity_id") == "number.offset_s1" for c in calls))
+
+            # 3) clear_write_backoff() allows retrying number.offset_s1 on next call
+            ha.clear_write_backoff()
+            self.assertIsNone(ha.last_write_error)
+            calls.clear()
+            await ha.apply_controls(cfg, ev)
+            self.assertTrue(any((c[2] or {}).get("entity_id") == "number.offset_s1" for c in calls))
+
+        asyncio.run(_run())
+
+    def test_config_accepts_put_trailing_slash_chunked_and_ingress_base_href(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+
+                # 1. PUT /api/config and POST /api/config/ both update config (no 405!)
+                res_put = await route_request(
+                    app,
+                    "PUT",
+                    "/api/config",
+                    {},
+                    json.dumps({"location": {"price_area": "SE4"}}).encode("utf-8"),
+                )
+                self.assertTrue(res_put.startswith(b"HTTP/1.1 200 OK"))
+                body_put = json.loads(res_put.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+                self.assertEqual(body_put["config"]["location"]["price_area"], "SE4")
+
+                res_post_slash = await route_request(
+                    app,
+                    "POST",
+                    "/api/config/",
+                    {},
+                    json.dumps({"location": {"price_area": "SE2"}}).encode("utf-8"),
+                )
+                self.assertTrue(res_post_slash.startswith(b"HTTP/1.1 200 OK"))
+                body_slash = json.loads(res_post_slash.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+                self.assertEqual(body_slash["config"]["location"]["price_area"], "SE2")
+
+                # 2. _read_http_request decodes Transfer-Encoding: chunked JSON body
+                part1 = b'{"location":'
+                part2 = b'{"price_area":"SE1"}}'
+                chunked_raw = (
+                    b"POST /api/config HTTP/1.1\r\n"
+                    b"Host: localhost\r\n"
+                    b"Transfer-Encoding: chunked\r\n\r\n"
+                    + f"{len(part1):x}\r\n".encode("ascii")
+                    + part1
+                    + b"\r\n"
+                    + f"{len(part2):x}\r\n".encode("ascii")
+                    + part2
+                    + b"\r\n0\r\n\r\n"
+                )
+                reader = asyncio.StreamReader()
+                reader.feed_data(chunked_raw)
+                reader.feed_eof()
+                method, target, _, req_body = await _read_http_request(reader)  # type: ignore[misc]
+                self.assertEqual(method, "POST")
+                self.assertEqual(target, "/api/config")
+                self.assertEqual(json.loads(req_body.decode("utf-8")), {"location": {"price_area": "SE1"}})
+
+                # 3. route_request injects <base href="/api/hassio_ingress/abc123/" /> into index.html
+                raw_html = await route_request(
+                    app, "GET", "/index.html", {}, b"", ingress_prefix="/api/hassio_ingress/abc123"
+                )
+                self.assertIn(b'<base href="/api/hassio_ingress/abc123/" />', raw_html)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -43,3 +43,7 @@ python3 -m backend.main
 ```
 
 Öppna `http://localhost:8099`. Tester: `python3 -m unittest discover -s tests -v` från repo-roten.
+
+## Stöd projektet
+
+NibePilot är helt gratis och öppen källkod. Om tillägget hjälper dig att spara pengar eller tid får du gärna [☕ bjuda på en kaffe](https://buymeacoffee.com/s9awgntjrj).

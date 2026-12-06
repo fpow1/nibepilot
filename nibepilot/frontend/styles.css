@@ -2305,6 +2305,12 @@ input[type="range"].apple-range::-moz-range-thumb {
   padding: 12px 14px;
   border-top: 1px solid var(--border);
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidebar-footer-row {
+  display: flex;
   gap: 8px;
 }
 
@@ -2313,4 +2319,40 @@ input[type="range"].apple-range::-moz-range-thumb {
   justify-content: center;
   font-size: 12px;
   padding: 7px 8px;
+}
+
+.sidebar-coffee-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 159, 10, 0.28);
+  background: rgba(255, 159, 10, 0.1);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.sidebar-coffee-link:hover {
+  background: rgba(255, 159, 10, 0.18);
+  border-color: rgba(255, 159, 10, 0.45);
+  transform: translateY(-0.5px);
+}
+
+.sidebar-coffee-link:active {
+  transform: scale(0.98);
+}
+
+[data-theme="light"] .sidebar-coffee-link {
+  border-color: rgba(255, 149, 0, 0.35);
+  background: rgba(255, 149, 0, 0.1);
+}
+
+[data-theme="light"] .sidebar-coffee-link:hover {
+  background: rgba(255, 149, 0, 0.18);
+  border-color: rgba(255, 149, 0, 0.55);
 }

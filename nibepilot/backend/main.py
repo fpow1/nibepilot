@@ -410,6 +410,37 @@ async def _read_http_request(reader: asyncio.StreamReader) -> Optional[Tuple[str
             k, v = line.split(":", 1)
             headers[k.strip().lower()] = v.strip()
 
+    transfer_enc = headers.get("transfer-encoding", "").lower()
+    if "chunked" in transfer_enc:
+        chunks: List[bytes] = []
+        total_len = 0
+        try:
+            while True:
+                size_line = await asyncio.wait_for(reader.readuntil(b"\r\n"), timeout=10.0)
+                size_str = size_line[:-2].decode("ascii", errors="strict").split(";", 1)[0].strip()
+                chunk_size = int(size_str, 16)
+                if chunk_size < 0:
+                    raise HttpRequestError(400, "Negative chunk size")
+                if chunk_size == 0:
+                    while True:
+                        trailer = await asyncio.wait_for(reader.readuntil(b"\r\n"), timeout=10.0)
+                        if trailer == b"\r\n":
+                            break
+                    break
+                total_len += chunk_size
+                if total_len > MAX_BODY_BYTES:
+                    raise HttpRequestError(413, "Payload exceeds 1 MB limit")
+                chunk_data = await asyncio.wait_for(reader.readexactly(chunk_size), timeout=10.0)
+                crlf = await asyncio.wait_for(reader.readexactly(2), timeout=10.0)
+                if crlf != b"\r\n":
+                    raise HttpRequestError(400, "Malformed chunked framing")
+                chunks.append(chunk_data)
+        except HttpRequestError:
+            raise
+        except (ValueError, UnicodeDecodeError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            raise HttpRequestError(400, "Malformed chunked body")
+        return method, raw_target, headers, b"".join(chunks)
+
     raw_cl = headers.get("content-length", "0") or "0"
     try:
         content_len = int(raw_cl)
@@ -445,6 +476,7 @@ async def handle_http_client(
             return
         method, raw_target, headers, body = req
         parsed = urllib.parse.urlsplit(raw_target)
+        ingress_prefix = headers.get("x-ingress-path", "").rstrip("/")
         path = _normalize_ingress_path(parsed.path, headers)
         query = urllib.parse.parse_qs(parsed.query)
 
@@ -461,7 +493,7 @@ async def handle_http_client(
                 if headers.get("authorization", "") != f"Bearer {app.ha.token}":
                     raise HttpRequestError(401, "Unauthorized")
 
-        response_bytes = await route_request(app, method, path, query, body)
+        response_bytes = await route_request(app, method, path, query, body, ingress_prefix=ingress_prefix)
         writer.write(response_bytes)
         await writer.drain()
     except HttpRequestError as hre:
@@ -493,7 +525,11 @@ async def route_request(
     path: str,
     query: Dict[str, List[str]],
     body: bytes,
+    ingress_prefix: str = "",
 ) -> bytes:
+    if path.startswith("/api/") and len(path) > 5:
+        path = path.rstrip("/")
+
     if path == "/api/health" and method == "GET":
         return _json_response({"ok": True, "mode": app.ha.mode})
 
@@ -507,7 +543,7 @@ async def route_request(
     if path == "/api/config" and method == "GET":
         return _json_response(_sanitize_config_for_client(app.config_store.get()))
 
-    if path == "/api/config" and method == "POST":
+    if path == "/api/config" and method in ("POST", "PUT", "PATCH"):
         patch = json.loads(body.decode("utf-8") or "{}")
         prev_cfg = app.config_store.get()
         prev_mode = prev_cfg.get("operation_mode", "simulation")
@@ -515,6 +551,7 @@ async def route_request(
         if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
             patch["price"].pop("tibber_api_token", None)
         updated = app.config_store.update(patch)
+        app.ha.clear_write_backoff()
         if prev_mode != "active" and updated.get("operation_mode") == "active":
             updated = await _capture_backup_if_needed(app, updated)
         if prev_mode == "active" and updated.get("operation_mode") != "active":
@@ -894,7 +931,15 @@ async def route_request(
         ctype = "text/html; charset=utf-8"
     elif target.suffix == ".svg":
         ctype = "image/svg+xml"
-    return _build_http_response(200, target.read_bytes(), ctype or "application/octet-stream")
+    data = target.read_bytes()
+    if target.name == "index.html" and ingress_prefix:
+        if (
+            ingress_prefix.startswith("/")
+            and not any(ch in ingress_prefix for ch in ("<", ">", '"', "'", "\r", "\n"))
+        ):
+            base_tag = f'<base href="{ingress_prefix}/" />'.encode("utf-8")
+            data = data.replace(b"<head>", b"<head>\n  " + base_tag, 1)
+    return _build_http_response(200, data, ctype or "application/octet-stream")
 
 
 async def _background_loop(app: NibePilotApp, stop_event: asyncio.Event) -> None:

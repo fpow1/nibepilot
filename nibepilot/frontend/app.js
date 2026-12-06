@@ -831,17 +831,29 @@
       if (spec && !spec.supports_rmu40) {
         patch.rmu40 = { enabled: false };
       }
-      const res = await api("config", "POST", patch);
-      state.config = res.config;
-      state.savedConfigSnapshot = deepClone(res.config);
-      markDirty(false);
-      state.telemetry = res.telemetry;
-      state.evaluation = res.evaluation;
-      state.logs = res.logs || state.logs;
-      document.getElementById("wizardModal").classList.remove("open");
-      NP.renderFormsFromConfig();
-      NP.renderAll();
-      showToast(t("saved_toast"));
+      const wizFinishBtn = document.getElementById("btnWizardFinish");
+      if (wizFinishBtn) wizFinishBtn.disabled = true;
+      try {
+        const res = await api("config", "POST", patch);
+        state.config = res.config;
+        state.savedConfigSnapshot = deepClone(res.config);
+        markDirty(false);
+        state.telemetry = res.telemetry;
+        state.evaluation = res.evaluation;
+        state.logs = res.logs || state.logs;
+        document.getElementById("wizardModal").classList.remove("open");
+        NP.renderFormsFromConfig();
+        NP.renderAll();
+        showToast(t("saved_toast"));
+      } catch (err) {
+        console.error("Wizard save failed:", err);
+        const msg = state.lang === "en"
+          ? `Save failed (${err && err.message ? err.message : "error"})`
+          : `Sparning misslyckades (${err && err.message ? err.message : "fel"})`;
+        showToast(msg);
+      } finally {
+        if (wizFinishBtn) wizFinishBtn.disabled = false;
+      }
     });
   }
 
@@ -857,19 +869,32 @@
 
   async function saveAllForms() {
     const { state, t, api, showToast, deepClone, markDirty } = NP;
-    NP.syncDraftToStateConfig();
-    const res = await api("config", "POST", state.config);
-    state.config = res.config;
-    state.savedConfigSnapshot = deepClone(res.config);
-    markDirty(false);
-    state.telemetry = res.telemetry;
-    state.evaluation = res.evaluation;
-    if (res.advisor) state.advisor = res.advisor;
-    state.stats24h = res.stats_24h || state.stats24h;
-    state.logs = res.logs || state.logs;
-    NP.renderFormsFromConfig();
-    NP.renderAll();
-    showToast(t("saved_toast"));
+    const saveBtn = document.getElementById("btnSaveConfig");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      NP.syncDraftToStateConfig();
+      const res = await api("config", "POST", state.config);
+      state.config = res.config;
+      state.savedConfigSnapshot = deepClone(res.config);
+      markDirty(false);
+      state.telemetry = res.telemetry;
+      state.evaluation = res.evaluation;
+      if (res.advisor) state.advisor = res.advisor;
+      state.stats24h = res.stats_24h || state.stats24h;
+      state.logs = res.logs || state.logs;
+      NP.renderFormsFromConfig();
+      NP.renderAll();
+      showToast(t("saved_toast"));
+    } catch (err) {
+      console.error("Save failed:", err);
+      markDirty(true);
+      const msg = state.lang === "en"
+        ? `Save failed (${err && err.message ? err.message : "error"})`
+        : `Sparning misslyckades (${err && err.message ? err.message : "fel"})`;
+      showToast(msg);
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
   }
 
   function openWizard() {

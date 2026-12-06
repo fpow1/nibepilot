@@ -426,6 +426,12 @@ class HomeAssistantClient:
         self._hw_period_forced_off = False
         self.restore_failures: List[Dict[str, str]] = []
         self.last_error: Optional[str] = None
+        self.last_write_error: Optional[str] = None
+        self._write_fail_backoff: Dict[str, Tuple[float, int, str]] = {}
+
+    def clear_write_backoff(self) -> None:
+        self._write_fail_backoff.clear()
+        self.last_write_error = None
 
     @property
     def is_connected_to_ha(self) -> bool:
@@ -437,9 +443,25 @@ class HomeAssistantClient:
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Authorization", f"Bearer {self.token}")
         req.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            raw = resp.read().decode("utf-8")
-            return json.loads(raw) if raw else {}
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as hexc:
+            detail = ""
+            try:
+                detail = hexc.read().decode("utf-8", errors="replace").strip()[:300]
+            except Exception:
+                pass
+            if detail:
+                base_reason = getattr(hexc, "reason", "") or getattr(hexc, "msg", "") or f"HTTP {hexc.code}"
+                enriched = f"{base_reason} ({detail})"
+                hexc.msg = enriched
+                try:
+                    hexc.reason = enriched
+                except AttributeError:
+                    pass
+            raise
 
     async def _http(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
         return await asyncio.to_thread(self._http_sync, method, path, payload)
@@ -740,8 +762,9 @@ class HomeAssistantClient:
             self.last_error = None
 
         tel: Dict[str, Any] = {}
-        if self.last_error:
-            tel["_ha_error"] = self.last_error
+        err_msg = self.last_error or self.last_write_error
+        if err_msg:
+            tel["_ha_error"] = err_msg
         if missing_entities:
             tel["_missing_entities"] = missing_entities
 
@@ -1053,115 +1076,189 @@ class HomeAssistantClient:
                 self._sim_fan = fan.get("target_speed", "normal")
             return actions
 
-        try:
-            # 1-4. Curve offsets S1..S4 — ONLY written if whitelisted & smart heating modulation is ON!
-            if auto_heat:
-                blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
-                for sys_idx, t_val in ((1, target_s1), (2, target_s2), (3, target_s3), (4, target_s4)):
-                    if sys_idx in blocked_zones:
-                        continue
-                    e_key = f"curve_offset_s{sys_idx}"
-                    if t_val is not None and SafetyValidator.entity_target_allowed(e_key, ent.get(e_key, "")):
-                        if await self._set_number_if_changed(ent[e_key], float(t_val)):
-                            actions.append({"target": ent[e_key], "value": str(t_val)})
+        now_mono = time.monotonic()
+        any_failed = False
 
-            # 3. Degree minutes brake/reset
-            if dm_override is not None and SafetyValidator.entity_target_allowed("degree_minutes_write", ent.get("degree_minutes_write", "")):
-                if await self._set_number_if_changed(ent["degree_minutes_write"], float(dm_override), tol=0.5):
-                    actions.append({"target": ent["degree_minutes_write"], "value": str(dm_override)})
+        async def _try_write(eid: str, value_desc: str, coro_fn, record_action: bool = True) -> bool:
+            nonlocal any_failed
+            backoff = self._write_fail_backoff.get(eid)
+            if backoff and now_mono < backoff[0]:
+                return False
+            try:
+                changed = bool(await coro_fn())
+                self._write_fail_backoff.pop(eid, None)
+                if changed and record_action:
+                    actions.append({"target": eid, "value": value_desc})
+                return changed
+            except Exception as exc:
+                any_failed = True
+                prev_cnt = backoff[1] if backoff else 0
+                fail_count = prev_cnt + 1
+                delay = min(900.0, 120.0 * (2 ** (fail_count - 1)))
+                err_str = str(exc)
+                self._write_fail_backoff[eid] = (now_mono + delay, fail_count, err_str)
+                self.last_write_error = f"Write failed ({eid} = {value_desc}): {err_str}"
+                hint = ""
+                if "500" in err_str or "403" in err_str:
+                    hint = " [Hint: check HA Core log, entity min/max, NibeGW write port, or myUplink Premium Manage]"
+                logger.error(
+                    "Failed writing %s = %s to Home Assistant: %s (retrying in %ds)%s",
+                    eid,
+                    value_desc,
+                    err_str,
+                    int(delay),
+                    hint,
+                )
+                return False
 
-            # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
-            if hw.get("enabled"):
-                period_ok = SafetyValidator.entity_target_allowed("hotwater_period", ent.get("hotwater_period", ""))
-                if hw.get("block_hw") and period_ok:
-                    if await self._set_number_if_changed(ent["hotwater_period"], 0.0):
-                        actions.append({"target": ent["hotwater_period"], "value": "0.0"})
+        # 1-4. Curve offsets S1..S4 — ONLY written if whitelisted & smart heating modulation is ON!
+        if auto_heat:
+            blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
+            for sys_idx, t_val in ((1, target_s1), (2, target_s2), (3, target_s3), (4, target_s4)):
+                if sys_idx in blocked_zones:
+                    continue
+                e_key = f"curve_offset_s{sys_idx}"
+                eid = ent.get(e_key, "")
+                if t_val is not None and SafetyValidator.entity_target_allowed(e_key, eid):
+                    await _try_write(
+                        eid,
+                        str(t_val),
+                        lambda target=eid, val=float(t_val): self._set_number_if_changed(target, val),
+                    )
+
+        # 3. Degree minutes brake/reset
+        dm_eid = ent.get("degree_minutes_write", "")
+        if dm_override is not None and SafetyValidator.entity_target_allowed("degree_minutes_write", dm_eid):
+            await _try_write(
+                dm_eid,
+                str(dm_override),
+                lambda target=dm_eid, val=float(dm_override): self._set_number_if_changed(target, val, tol=0.5),
+            )
+
+        # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
+        if hw.get("enabled"):
+            hw_period_eid = ent.get("hotwater_period", "")
+            period_ok = SafetyValidator.entity_target_allowed("hotwater_period", hw_period_eid)
+            if hw.get("block_hw") and period_ok:
+                await _try_write(
+                    hw_period_eid,
+                    "0.0",
+                    lambda target=hw_period_eid: self._set_number_if_changed(target, 0.0),
+                )
+                if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = True
-                elif period_ok and hw.get("strategy") == "vv_ai":
-                    if await self._set_number_if_changed(ent["hotwater_period"], 20.0):
-                        actions.append({"target": ent["hotwater_period"], "value": "20.0"})
+            elif period_ok and hw.get("strategy") == "vv_ai":
+                await _try_write(
+                    hw_period_eid,
+                    "20.0",
+                    lambda target=hw_period_eid: self._set_number_if_changed(target, 20.0),
+                )
+                if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = False
-                elif period_ok and self._hw_period_forced_off:
-                    snap = config.get("pump_backup_snapshot") or {}
-                    try:
-                        restore_period = float(snap.get("hotwater_period"))
-                    except (TypeError, ValueError):
-                        restore_period = 20.0
-                    if restore_period <= 0:
-                        restore_period = 20.0
-                    if await self._set_number_if_changed(ent["hotwater_period"], restore_period):
-                        actions.append({"target": ent["hotwater_period"], "value": str(restore_period)})
+            elif period_ok and self._hw_period_forced_off:
+                snap = config.get("pump_backup_snapshot") or {}
+                try:
+                    restore_period = float(snap.get("hotwater_period"))
+                except (TypeError, ValueError):
+                    restore_period = 20.0
+                if restore_period <= 0:
+                    restore_period = 20.0
+                await _try_write(
+                    hw_period_eid,
+                    str(restore_period),
+                    lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
+                )
+                if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = False
-                if SafetyValidator.entity_target_allowed("hotwater_temp_lux", ent.get("hotwater_temp_lux", "")):
-                    want_lux = bool(hw.get("trigger_temp_lux", False))
-                    lux_eid = ent.get("hotwater_temp_lux", "")
-                    changed_lux = False
-                    if lux_eid.startswith("number."):
-                        changed_lux = await self._set_number_if_changed(lux_eid, 4.0 if want_lux else 0.0)
-                    elif lux_eid.startswith("select."):
-                        changed_lux = await self._select_option_fuzzy_if_changed(
-                            lux_eid, "one_time" if want_lux else "off"
+            lux_eid = ent.get("hotwater_temp_lux", "")
+            if SafetyValidator.entity_target_allowed("hotwater_temp_lux", lux_eid):
+                want_lux = bool(hw.get("trigger_temp_lux", False))
+
+                async def _write_lux(target=lux_eid, want=want_lux) -> bool:
+                    if target.startswith("number."):
+                        return await self._set_number_if_changed(target, 4.0 if want else 0.0)
+                    if target.startswith("select."):
+                        return await self._select_option_fuzzy_if_changed(
+                            target, "one_time" if want else "off"
                         )
-                    elif want_lux or lux_eid.startswith("switch.") or lux_eid.startswith("input_boolean."):
-                        changed_lux = await self._trigger_entity_if_changed(lux_eid, want_lux)
-                    if changed_lux and want_lux:
-                        actions.append({"target": lux_eid, "value": "startHW=4"})
-                demand_mode = str(hw.get("demand_mode", "normal"))
-                if demand_mode == "blocked" and not period_ok:
-                    demand_mode = "economy"
-                if demand_mode != "blocked" and SafetyValidator.entity_target_allowed("hotwater_demand_mode", ent.get("hotwater_demand_mode", "")):
-                    if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], demand_mode):
-                        actions.append({"target": ent["hotwater_demand_mode"], "value": demand_mode})
+                    if want or target.startswith("switch.") or target.startswith("input_boolean."):
+                        return await self._trigger_entity_if_changed(target, want)
+                    return False
 
-            # 5. Ventilation fan speed
-            if fan.get("enabled") and SafetyValidator.entity_target_allowed("fan_speed_mode", ent.get("fan_speed_mode", "")):
-                if await self._select_option_fuzzy_if_changed(
-                    ent["fan_speed_mode"], fan.get("target_speed", "normal")
-                ):
-                    actions.append({"target": ent["fan_speed_mode"], "value": fan.get("target_speed", "normal")})
+                await _try_write(lux_eid, "startHW=4" if want_lux else "off", _write_lux, record_action=want_lux)
+            demand_mode = str(hw.get("demand_mode", "normal"))
+            if demand_mode == "blocked" and not period_ok:
+                demand_mode = "economy"
+            hw_mode_eid = ent.get("hotwater_demand_mode", "")
+            if demand_mode != "blocked" and SafetyValidator.entity_target_allowed("hotwater_demand_mode", hw_mode_eid):
+                await _try_write(
+                    hw_mode_eid,
+                    demand_mode,
+                    lambda target=hw_mode_eid, mode=demand_mode: self._select_option_fuzzy_if_changed(target, mode),
+                )
 
-            # 6. Summer mode allow_heating_switch (47371 / operational mode)
-            allow_eid = ent.get("allow_heating_switch")
-            if SafetyValidator.entity_target_allowed("allow_heating_switch", allow_eid or ""):
-                allow_heat = bool(comb.get("allow_heating", True))
-                if allow_eid.startswith("select."):
-                    if await self._select_option_fuzzy_if_changed(
-                        allow_eid, "auto" if allow_heat else "hot_water_only"
-                    ):
-                        actions.append({"target": allow_eid, "value": "auto" if allow_heat else "hot_water_only"})
-                else:
-                    if await self._trigger_entity_if_changed(allow_eid, allow_heat):
-                        actions.append({"target": allow_eid, "value": "on" if allow_heat else "off"})
+        # 5. Ventilation fan speed
+        fan_eid = ent.get("fan_speed_mode", "")
+        if fan.get("enabled") and SafetyValidator.entity_target_allowed("fan_speed_mode", fan_eid):
+            target_spd = fan.get("target_speed", "normal")
+            await _try_write(
+                fan_eid,
+                target_spd,
+                lambda target=fan_eid, spd=target_spd: self._select_option_fuzzy_if_changed(target, spd),
+            )
 
-            # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink)
-            rmu_res = evaluation.get("rmu40", {})
-            conn_type = str(config.get("pump_profile", {}).get("connection_type", "nibegw")).lower()
-            if rmu_res.get("enabled") and conn_type != "myuplink":
-                rmu_cfg = config.get("rmu40", {})
-                if rmu_res.get("mode") == "nibegw_udp":
-                    host = str(rmu_cfg.get("nibegw_host") or "").strip()
-                    if host:
-                        default_ports = {1: 9999, 2: 10000, 3: 10001, 4: 10002}
-                        for sys_idx in (1, 2, 3, 4):
-                            t_rmu = rmu_res.get(f"s{sys_idx}_temp")
-                            if rmu_res.get(f"s{sys_idx}_enabled") and t_rmu is not None:
-                                port = int(rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx]))
-                                self._send_rmu40_nibegw_udp(host, port, float(t_rmu))
-                else:
+        # 6. Summer mode allow_heating_switch (47371 / operational mode)
+        allow_eid = ent.get("allow_heating_switch") or ""
+        if SafetyValidator.entity_target_allowed("allow_heating_switch", allow_eid):
+            allow_heat = bool(comb.get("allow_heating", True))
+            if allow_eid.startswith("select."):
+                opt_val = "auto" if allow_heat else "hot_water_only"
+                await _try_write(
+                    allow_eid,
+                    opt_val,
+                    lambda target=allow_eid, val=opt_val: self._select_option_fuzzy_if_changed(target, val),
+                )
+            else:
+                state_val = "on" if allow_heat else "off"
+                await _try_write(
+                    allow_eid,
+                    state_val,
+                    lambda target=allow_eid, on=allow_heat: self._trigger_entity_if_changed(target, on),
+                )
+
+        # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink)
+        rmu_res = evaluation.get("rmu40", {})
+        conn_type = str(config.get("pump_profile", {}).get("connection_type", "nibegw")).lower()
+        if rmu_res.get("enabled") and conn_type != "myuplink":
+            rmu_cfg = config.get("rmu40", {})
+            if rmu_res.get("mode") == "nibegw_udp":
+                host = str(rmu_cfg.get("nibegw_host") or "").strip()
+                if host:
+                    default_ports = {1: 9999, 2: 10000, 3: 10001, 4: 10002}
                     for sys_idx in (1, 2, 3, 4):
-                        e_key = f"rmu40_sensor_s{sys_idx}"
                         t_rmu = rmu_res.get(f"s{sys_idx}_temp")
-                        if (
-                            rmu_res.get(f"s{sys_idx}_enabled")
-                            and t_rmu is not None
-                            and SafetyValidator.entity_target_allowed(e_key, ent.get(e_key, ""))
-                        ):
-                            v_rmu = round(float(t_rmu), 1)
-                            if await self._set_number_if_changed(ent[e_key], v_rmu, tol=0.1):
-                                actions.append({"target": ent[e_key], "value": str(v_rmu)})
-        except Exception as exc:
-            self.last_error = f"Write failed: {exc}"
-            logger.error("Failed writing controls to Home Assistant: %s", exc)
+                        if rmu_res.get(f"s{sys_idx}_enabled") and t_rmu is not None:
+                            port = int(rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx]))
+                            self._send_rmu40_nibegw_udp(host, port, float(t_rmu))
+            else:
+                for sys_idx in (1, 2, 3, 4):
+                    e_key = f"rmu40_sensor_s{sys_idx}"
+                    eid = ent.get(e_key, "")
+                    t_rmu = rmu_res.get(f"s{sys_idx}_temp")
+                    if (
+                        rmu_res.get(f"s{sys_idx}_enabled")
+                        and t_rmu is not None
+                        and SafetyValidator.entity_target_allowed(e_key, eid)
+                    ):
+                        v_rmu = round(float(t_rmu), 1)
+                        await _try_write(
+                            eid,
+                            str(v_rmu),
+                            lambda target=eid, val=v_rmu: self._set_number_if_changed(target, val, tol=0.1),
+                        )
+
+        if not any_failed and not self._write_fail_backoff:
+            self.last_write_error = None
 
         return actions
 
@@ -1477,7 +1574,33 @@ class HomeAssistantClient:
             except Exception as exc:
                 logger.debug("Status sensor publish failed for %s: %s", eid, exc)
 
+    def _is_entity_unavailable(self, entity_id: str) -> bool:
+        st = self._last_states_cache.get(entity_id)
+        if not st:
+            return False
+        return str(st.get("state", "")).strip().lower() == "unavailable"
+
     async def _set_number_if_changed(self, entity_id: str, value: float, tol: float = 0.05) -> bool:
+        if self._is_entity_unavailable(entity_id):
+            return False
+        attrs = (self._last_states_cache.get(entity_id) or {}).get("attributes") or {}
+        min_v = _parse_float(attrs.get("min"))
+        max_v = _parse_float(attrs.get("max"))
+        step_v = _parse_float(attrs.get("step"))
+        if min_v is not None:
+            value = max(min_v, value)
+        if max_v is not None:
+            value = min(max_v, value)
+        if step_v is not None and step_v > 0:
+            base = min_v if min_v is not None else 0.0
+            value = base + round((value - base) / step_v) * step_v
+            step_str = f"{step_v:.6f}".rstrip("0").rstrip(".")
+            decimals = len(step_str.split(".", 1)[1]) if "." in step_str else 0
+            value = round(value, min(4, decimals))
+            if min_v is not None:
+                value = max(min_v, value)
+            if max_v is not None:
+                value = min(max_v, value)
         cur = self._cached_float(entity_id)
         if cur is not None and abs(cur - value) < tol:
             return False
@@ -1492,6 +1615,8 @@ class HomeAssistantClient:
     async def _trigger_entity_if_changed(
         self, entity_id: str, turn_on: bool, force_button: bool = False
     ) -> bool:
+        if self._is_entity_unavailable(entity_id):
+            return False
         domain = entity_id.split(".")[0]
         if domain == "button":
             if turn_on or force_button:
@@ -1512,6 +1637,8 @@ class HomeAssistantClient:
         return False
 
     async def _select_option_fuzzy_if_changed(self, entity_id: str, canonical: str) -> bool:
+        if self._is_entity_unavailable(entity_id):
+            return False
         domain = entity_id.split(".")[0]
         if domain not in ("select", "input_select"):
             return False
