@@ -330,11 +330,18 @@ def _ingress_peer_allowed(peer_ip: str) -> bool:
 
 
 def _listen_host(mode: str, requested_host: Optional[str]) -> str:
-    """Supervisor and demo listen on all interfaces. External HA mode stays on localhost unless asked."""
+    """Bind the Supervisor add-on for Ingress; keep standalone modes on loopback by default."""
     chosen = (requested_host or "").strip()
-    if mode == "external" and not chosen:
+    if mode == "supervisor":
+        return chosen or "0.0.0.0"
+    if mode == "demo_simulator":
+        loopback_hosts = {"127.0.0.1", "localhost", "::1"}
+        if chosen in loopback_hosts:
+            return chosen
+        if chosen:
+            logger.warning("Ignoring NIBEPILOT_HOST=%s in unauthenticated demo mode; binding to localhost", chosen)
         return "127.0.0.1"
-    return chosen or "0.0.0.0"
+    return chosen or "127.0.0.1"
 
 
 # ----------------------------------------------------------------------
