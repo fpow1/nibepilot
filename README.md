@@ -1,6 +1,6 @@
 # NibePilot
 
-Fristående Home Assistant-tillägg för 21 Nibe-modeller i F- och S-serien (bergvärme, frånluft och luft/vatten). Elpris, väder, innetemperatur, dubbla elmätare och varmvatten styrs i sidomenyn via Ingress, utan MQTT, Node-RED eller Plejd. Stöd för automatiskt ljust/mörkt tema samt flerårig borrhåls- och energihistorik med CSV-export.
+Fristående Home Assistant-tillägg för 21 Nibe-modeller i F- och S-serien (bergvärme, frånluft och luft/vatten). Elpris, väder, innetemperatur, dubbla elmätare, varmvatten och tidsstyrt bortaläge med automatisk förvärmning styrs i sidomenyn via Ingress, utan MQTT, Node-RED eller Plejd. Stöd för automatiskt ljust/mörkt tema samt flerårig borrhåls- och energihistorik med CSV-export.
 
 Pumpen kopplas in med Home Assistants egna integrationer: [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) (NibeGW eller Modbus) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/). NibePilot pratar bara med de entiteterna.
 

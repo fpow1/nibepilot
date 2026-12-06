@@ -24,7 +24,7 @@ if str(_APP_ROOT) not in sys.path:
 
 from backend.config_store import ConfigStore
 from backend.engine.advisor import evaluate_advisor
-from backend.engine.controller import ControlEngine
+from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.safety_validator import SafetyValidator
 from backend.ha_client import (
     NON_ACKABLE_ALARM_CODES,
@@ -175,6 +175,19 @@ class NibePilotApp:
             )
 
             evaluation = self.engine.evaluate(cfg, telemetry, weather_fc, price_slots)
+            if evaluation.get("away", {}).get("auto_ended") and (
+                bool(cfg.get("quick_modes", {}).get("away_mode_enabled", False))
+                or bool(cfg.get("quick_modes", {}).get("away_return_at"))
+                or bool(telemetry.get("away_mode"))
+            ):
+                cfg = self.config_store.update({"quick_modes": {"away_mode_enabled": False, "away_return_at": ""}})
+                await self.ha.sync_quick_modes_to_ha(cfg, {"away_mode_enabled": False}, telemetry)
+                self.history_store.log_decision(
+                    cfg.get("operation_mode", "simulation"),
+                    "control",
+                    "Bortaläge avslutades automatiskt vid planerad hemkomsttid.",
+                    "Away mode ended automatically at the scheduled return time.",
+                )
             self.latest_telemetry = telemetry
             self.latest_evaluation = evaluation
             self._last_cycle_ts = time.time()
@@ -591,6 +604,8 @@ async def route_request(
 
     if path == "/api/quick_modes" and method == "POST":
         payload = json.loads(body.decode("utf-8") or "{}")
+        cfg_cur = app.config_store.get()
+        tz_name = cfg_cur.get("location", {}).get("time_zone")
         clean_patch: Dict[str, Any] = {}
         if "summer_mode_enabled" in payload:
             clean_patch["summer_mode_enabled"] = bool(payload["summer_mode_enabled"])
@@ -600,7 +615,16 @@ async def route_request(
             clean_patch["away_curve_drop_k"] = float(payload["away_curve_drop_k"])
         if "away_hw_mode" in payload and str(payload["away_hw_mode"]) in ("economy", "blocked", "unchanged"):
             clean_patch["away_hw_mode"] = str(payload["away_hw_mode"])
-        updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else app.config_store.get()
+        if "away_preheat_enabled" in payload:
+            clean_patch["away_preheat_enabled"] = bool(payload["away_preheat_enabled"])
+        if "away_return_at" in payload:
+            ret_str = str(payload.get("away_return_at") or "").strip()
+            if ret_str and parse_local_return_ts(ret_str, tz_name) is None:
+                return _json_response({"ok": False, "error": "Invalid away_return_at datetime format."}, status=400)
+            clean_patch["away_return_at"] = ret_str
+        elif "away_mode_enabled" in clean_patch and not clean_patch["away_mode_enabled"]:
+            clean_patch["away_return_at"] = ""
+        updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else cfg_cur
         if clean_patch:
             await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
             op_mode = updated.get("operation_mode", "simulation")
@@ -609,8 +633,11 @@ async def route_request(
                 on_off_en = "enabled (hot water only)" if clean_patch["summer_mode_enabled"] else "disabled"
                 app.history_store.log_decision(op_mode, "control", f"Sommarläge {on_off_sv}.", f"Summer mode {on_off_en}.")
             if "away_mode_enabled" in clean_patch:
-                on_off_sv = "aktiverat" if clean_patch["away_mode_enabled"] else "avaktiverat"
-                on_off_en = "enabled" if clean_patch["away_mode_enabled"] else "disabled"
+                ret_txt = str(updated.get("quick_modes", {}).get("away_return_at") or "").strip().replace("T", " ")
+                ret_sv = f" (hemkomst {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
+                ret_en = f" (return {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
+                on_off_sv = f"aktiverat{ret_sv}" if clean_patch["away_mode_enabled"] else "avaktiverat"
+                on_off_en = f"enabled{ret_en}" if clean_patch["away_mode_enabled"] else "disabled"
                 app.history_store.log_decision(op_mode, "control", f"Bortaläge {on_off_sv}.", f"Away mode {on_off_en}.")
         eval_res = await app.run_cycle(force_write=(updated.get("operation_mode") == "active"))
         return _json_response({

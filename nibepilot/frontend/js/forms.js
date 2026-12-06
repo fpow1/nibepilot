@@ -219,6 +219,14 @@
       ["pumps", "heater_power", withHint("heater_power", "Tillsatseffekt / Elpatron kW"), true],
       ["pumps", "priority_mode", withHint("priority_mode", "Prioritet / Växelventil"), true],
       ["pumps", "alarm_number", withHint("alarm_number", "Larmstatus / Alarm"), true],
+      ["pumps", "room_sensor_use_s1", withHint("room_sensor_use_s1", "Nibe rumsgivarstyrning S1", t("lbl_opt_nibe_not_temp")), true],
+      ["pumps", "room_sensor_factor_s1", withHint("room_sensor_factor_s1", "Nibe rumsgivarfaktor S1", t("lbl_opt_nibe_not_temp")), true],
+      ["pumps", "room_sensor_use_s2", withHint("room_sensor_use_s2", "Nibe rumsgivarstyrning S2", t("lbl_opt_nibe_not_temp")), systemsCount >= 2],
+      ["pumps", "room_sensor_factor_s2", withHint("room_sensor_factor_s2", "Nibe rumsgivarfaktor S2", t("lbl_opt_nibe_not_temp")), systemsCount >= 2],
+      ["pumps", "room_sensor_use_s3", withHint("room_sensor_use_s3", "Nibe rumsgivarstyrning S3", t("lbl_opt_nibe_not_temp")), systemsCount >= 3],
+      ["pumps", "room_sensor_factor_s3", withHint("room_sensor_factor_s3", "Nibe rumsgivarfaktor S3", t("lbl_opt_nibe_not_temp")), systemsCount >= 3],
+      ["pumps", "room_sensor_use_s4", withHint("room_sensor_use_s4", "Nibe rumsgivarstyrning S4", t("lbl_opt_nibe_not_temp")), systemsCount >= 4],
+      ["pumps", "room_sensor_factor_s4", withHint("room_sensor_factor_s4", "Nibe rumsgivarfaktor S4", t("lbl_opt_nibe_not_temp")), systemsCount >= 4],
 
       // Category 4: Hot Water
       ["hw", "hotwater_top", withHint("hotwater_top", "BT7 Varmvatten Topp", extHwNote), true],
@@ -231,14 +239,6 @@
       ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx"), hwStrategy === "vv_ai"],
 
       // Category 5: Home Sensors (Indoor, Price, Weather, Air)
-      ["home", "room_sensor_use_s1", withHint("room_sensor_use_s1", "Rumsgivare styr S1"), true],
-      ["home", "room_sensor_factor_s1", withHint("room_sensor_factor_s1", "Rumsgivarfaktor S1"), true],
-      ["home", "room_sensor_use_s2", withHint("room_sensor_use_s2", "Rumsgivare styr S2"), systemsCount >= 2],
-      ["home", "room_sensor_factor_s2", withHint("room_sensor_factor_s2", "Rumsgivarfaktor S2"), systemsCount >= 2],
-      ["home", "room_sensor_use_s3", withHint("room_sensor_use_s3", "Rumsgivare styr S3"), systemsCount >= 3],
-      ["home", "room_sensor_factor_s3", withHint("room_sensor_factor_s3", "Rumsgivarfaktor S3"), systemsCount >= 3],
-      ["home", "room_sensor_use_s4", withHint("room_sensor_use_s4", "Rumsgivare styr S4"), systemsCount >= 4],
-      ["home", "room_sensor_factor_s4", withHint("room_sensor_factor_s4", "Rumsgivarfaktor S4"), systemsCount >= 4],
       ["home", "indoor_temp_s1", "Inomhusgivare S1 (sensor.*)", true],
       ["home", "indoor_temp_s2", "Inomhusgivare S2 (sensor.*)", systemsCount >= 2],
       ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.*)", systemsCount >= 3],
@@ -348,8 +348,44 @@
     const qm = c.quick_modes || {};
     const qmEl = document.getElementById("formQuickModes");
     if (qmEl) {
+      const isEn = state.lang === "en";
+      const awayEval = (state.evaluation && state.evaluation.away) || {};
+      const retVal = String(qm.away_return_at || "");
+      let awayStatusPill = "";
+      if (awayEval.preheat_active) {
+        const hrsTxt = awayEval.hours_until_return !== null && awayEval.hours_until_return !== undefined
+          ? `${NP.fmt(awayEval.hours_until_return, 1)} h`
+          : "";
+        awayStatusPill = `<div class="away-preheat-pill is-preheating">🔥 ${escapeHtml(
+          isEn ? `Pre-heating active (${hrsTxt} until return)` : `Förvärmning aktiv (${hrsTxt} till hemkomst)`
+        )}</div>`;
+      } else if (retVal && awayEval.required_preheat_hours) {
+        const startStr = awayEval.preheat_start_ts
+          ? new Date(awayEval.preheat_start_ts * 1000).toLocaleString(isEn ? "en-GB" : "sv-SE", {
+              day: "numeric",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : "";
+        awayStatusPill = `<div class="away-preheat-pill">⏱ ${escapeHtml(
+          isEn
+            ? `Estimated pre-heat start: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h before return${startStr ? ` (${startStr})` : ""}`
+            : `Beräknad förvärmningsstart: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h före hemkomst${startStr ? ` (${startStr})` : ""}`
+        )}</div>`;
+      }
       qmEl.innerHTML =
         `<div class="slider-stack">` +
+        `<div class="field">
+           <label>${escapeHtml(t("lbl_away_return_at"))}</label>
+           <div class="away-return-row">
+             <input type="datetime-local" data-cfg-str="quick_modes.away_return_at" value="${escapeHtml(retVal)}" />
+             ${retVal ? `<button type="button" class="btn btn-sm" id="btnClearAwayReturn">${escapeHtml(t("btn_clear_time"))}</button>` : ""}
+           </div>
+           <div class="helper-note">${escapeHtml(t("desc_away_return_at"))}</div>
+           ${awayStatusPill}
+         </div>` +
+        toggleField("quick_modes.away_preheat_enabled", "lbl_away_preheat", qm.away_preheat_enabled !== false, false, "desc_away_preheat") +
         sliderField("quick_modes.away_curve_drop_k", "lbl_away_curve_drop", qm.away_curve_drop_k ?? 2.0, 0.5, 6.0, 0.5, " K") +
         selectField("quick_modes.away_hw_mode", "lbl_away_hw_mode", qm.away_hw_mode || "economy", [
           ["economy", t("opt_away_hw_eco")],

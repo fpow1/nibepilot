@@ -1343,10 +1343,57 @@ details.adv-disclosure .adv-body {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.health-grid-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 1120px) {
+  .health-grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 960px) {
   .health-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+@media (max-width: 720px) {
+  .health-grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.away-return-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.away-return-row input[type="datetime-local"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.away-preheat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.away-preheat-pill.is-preheating {
+  background: rgba(255, 159, 10, 0.14);
+  border-color: rgba(255, 159, 10, 0.35);
+  color: var(--amber);
 }
 
 .peak-list {

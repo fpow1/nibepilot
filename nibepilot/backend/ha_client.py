@@ -857,13 +857,36 @@ class HomeAssistantClient:
         prio_eid = ent_map.get("priority_mode", "")
         tel["priority_mode"] = by_id[prio_eid]["state"] if prio_eid and prio_eid in by_id else "heating"
 
+        def _is_temp_state(st: Optional[Dict[str, Any]]) -> bool:
+            if not isinstance(st, dict):
+                return False
+            attrs = st.get("attributes") or {}
+            if str(attrs.get("device_class") or "").strip().lower() == "temperature":
+                return True
+            unit_l = str(attrs.get("unit_of_measurement") or "").strip().lower()
+            return "°" in unit_l or unit_l in {"c", "f", "k"}
+
+        misconfigured_room_guards: List[str] = []
         for zone_idx in (1, 2, 3, 4):
             use_eid = ent_map.get(f"room_sensor_use_s{zone_idx}", "")
             factor_eid = ent_map.get(f"room_sensor_factor_s{zone_idx}", "")
-            use_state = by_id[use_eid].get("state") if use_eid and use_eid in by_id else None
-            factor_state = by_id[factor_eid].get("state") if factor_eid and factor_eid in by_id else None
-            tel[f"room_sensor_use_s{zone_idx}"] = None if use_state is None else str(use_state)
-            tel[f"room_sensor_factor_s{zone_idx}"] = None if factor_state is None else str(factor_state)
+            use_st = by_id.get(use_eid) if use_eid else None
+            factor_st = by_id.get(factor_eid) if factor_eid else None
+            if use_st is not None and _is_temp_state(use_st):
+                tel[f"room_sensor_use_s{zone_idx}"] = None
+                misconfigured_room_guards.append(use_eid)
+            else:
+                use_state = use_st.get("state") if use_st is not None else None
+                tel[f"room_sensor_use_s{zone_idx}"] = None if use_state is None else str(use_state)
+            if factor_st is not None and _is_temp_state(factor_st):
+                tel[f"room_sensor_factor_s{zone_idx}"] = None
+                if factor_eid not in misconfigured_room_guards:
+                    misconfigured_room_guards.append(factor_eid)
+            else:
+                factor_state = factor_st.get("state") if factor_st is not None else None
+                tel[f"room_sensor_factor_s{zone_idx}"] = None if factor_state is None else str(factor_state)
+        if misconfigured_room_guards:
+            tel["_misconfigured_room_guard_entities"] = misconfigured_room_guards
 
         def _read_power_kw(eid: str, non_negative: bool = False) -> Optional[float]:
             if not eid or eid not in by_id:
@@ -1575,7 +1598,6 @@ class HomeAssistantClient:
         cpr_type = config.get("pump_profile", {}).get("compressor_type", "on_off")
         qm = config.get("quick_modes", {})
         summer_active = bool(qm.get("summer_mode_enabled", False))
-        away_active = bool(qm.get("away_mode_enabled", False))
         hw_active_demo = (t < self._sim_hw_boost_until) or (slow_wave > 0.82)
         is_running = ((outdoor < stop_heat_c) and not summer_active) or hw_active_demo
         cpr_freq = (
@@ -1648,7 +1670,7 @@ class HomeAssistantClient:
             "extra_room_2": round(19.6 + 0.15 * slow_wave, 1),
             "co2_ppm": round(690 + 180 * abs(wave), 0),
             "humidity_rh": round(46 + 10 * abs(slow_wave), 0),
-            "away_mode": away_active,
+            "away_mode": False,
         }
 
     def _demo_entity_catalog(self) -> List[Dict[str, Any]]:

@@ -231,17 +231,43 @@
       .join("");
   }
 
-  function mergeDiscoveredEntities(matched) {
+  const HOME_ENTITY_KEYS = new Set([
+    "indoor_temp_s1",
+    "indoor_temp_s2",
+    "indoor_temp_s3",
+    "indoor_temp_s4",
+    "extra_room_1",
+    "extra_room_2",
+    "price_sensor",
+    "house_power_sensor",
+    "pump_power_sensor",
+    "weather_entity",
+    "co2_sensor",
+    "humidity_sensor",
+    "away_mode_entity",
+  ]);
+
+  function mergeDiscoveredEntities(matched, options = {}) {
     const { state } = NP;
-    if (!state.config) return;
+    if (!state.config) return { totalMatched: 0, pumpMatched: 0 };
     state.config.entities = state.config.entities || {};
+    const replacePump = Boolean(options.replacePumpEntities);
     const validIds = new Set((state.entitiesCatalog || []).map((e) => e.entity_id));
-    Object.entries(matched).forEach(([k, v]) => {
+    let totalMatched = 0;
+    let pumpMatched = 0;
+    Object.entries(matched || {}).forEach(([k, v]) => {
+      if (!v) return;
+      totalMatched += 1;
+      if (!HOME_ENTITY_KEYS.has(k)) {
+        pumpMatched += 1;
+      }
       const cur = state.config.entities[k];
-      if (v && (!cur || (validIds.size > 0 && !validIds.has(cur)))) {
+      const canReplacePump = replacePump && !HOME_ENTITY_KEYS.has(k);
+      if (!cur || canReplacePump || (validIds.size > 0 && !validIds.has(cur))) {
         state.config.entities[k] = v;
       }
     });
+    return { totalMatched, pumpMatched };
   }
 
   async function triggerHotWaterBoostNow() {
@@ -418,6 +444,15 @@
       localStorage.setItem("nibepilot_mute_popups", state.muteAutoPopups ? "1" : "0");
     });
     document.addEventListener("click", (ev) => {
+      if (ev.target && ev.target.id === "btnClearAwayReturn") {
+        if (state.config && state.config.quick_modes) {
+          state.config.quick_modes.away_return_at = "";
+          markDirty(true);
+          NP.renderFormsFromConfig();
+          renderQuickModesUI();
+        }
+        return;
+      }
       const helpBtn = ev.target.closest("[data-help-key]");
       if (helpBtn) {
         ev.preventDefault();
@@ -541,15 +576,26 @@
       const connType = prof.connection_type || "auto";
       const modelId = prof.model_id || "";
       const effSeries = prof.model_id === "custom" ? (prof.pump_series || "auto") : NP.getEffectivePumpSeries(prof);
-      const disc = await api("discover", "POST", {
-        connection_type: connType,
-        model_id: modelId,
-        pump_series: effSeries,
-      });
-      mergeDiscoveredEntities(disc.matched_entities || {});
+      const [entResp, disc] = await Promise.all([
+        api("entities"),
+        api("discover", "POST", {
+          connection_type: connType,
+          model_id: modelId,
+          pump_series: effSeries,
+        }),
+      ]);
+      if (entResp && Array.isArray(entResp.entities)) {
+        state.entitiesCatalog = entResp.entities;
+        populateEntitiesDatalist();
+      }
+      const stats = mergeDiscoveredEntities(disc.matched_entities || {}, { replacePumpEntities: true });
       markDirty(true);
       NP.renderFormsFromConfig();
-      showToast(t("discover_done"));
+      if (stats.pumpMatched === 0) {
+        showToast(t("discover_none_pump"));
+      } else {
+        showToast(t("discover_done_count").replace("{n}", String(stats.totalMatched)));
+      }
     });
 
     const btnBackupCapture = document.getElementById("btnBackupCapture");
@@ -726,14 +772,24 @@
       const modelId = wizModelEl ? wizModelEl.value : "";
       const spec = NP.getPumpModelSpec(modelId);
       const effSeries = spec && spec.id !== "custom" ? spec.series : "auto";
-      const disc = await api("discover", "POST", {
-        connection_type: connType,
-        model_id: modelId,
-        pump_series: effSeries,
-      });
-      mergeDiscoveredEntities(disc.matched_entities || {});
+      const [entResp, disc] = await Promise.all([
+        api("entities"),
+        api("discover", "POST", {
+          connection_type: connType,
+          model_id: modelId,
+          pump_series: effSeries,
+        }),
+      ]);
+      if (entResp && Array.isArray(entResp.entities)) {
+        state.entitiesCatalog = entResp.entities;
+        populateEntitiesDatalist();
+      }
+      const stats = mergeDiscoveredEntities(disc.matched_entities || {}, { replacePumpEntities: true });
       NP.renderWizardQuickEntities();
-      document.getElementById("wizDiscoverStatus").textContent = t("discover_done");
+      document.getElementById("wizDiscoverStatus").textContent =
+        stats.pumpMatched === 0
+          ? t("discover_none_pump")
+          : t("discover_done_count").replace("{n}", String(stats.totalMatched));
     });
 
     document.getElementById("btnWizardFinish").addEventListener("click", async () => {
@@ -879,10 +935,32 @@
   }
 
   function renderQuickModesUI() {
-    const { state, t, escapeHtml } = NP;
+    const { state, t, fmt, escapeHtml } = NP;
     const qm = (state.config && state.config.quick_modes) || {};
+    const awayEval = (state.evaluation && state.evaluation.away) || {};
     const summerOn = Boolean(qm.summer_mode_enabled);
-    const awayOn = Boolean(qm.away_mode_enabled);
+    const awayOn = awayEval.phase
+      ? Boolean(awayEval.active)
+      : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
+
+    let awaySubText = awayOn ? t("qm_away_sub_on") : t("qm_away_sub_off");
+    if (awayOn && qm.away_return_at) {
+      const dt = new Date(qm.away_return_at);
+      const retStr = !Number.isNaN(dt.getTime())
+        ? dt.toLocaleString(state.lang === "en" ? "en-GB" : "sv-SE", {
+            day: "numeric",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        : String(qm.away_return_at).replace("T", " ");
+      if (awayEval.preheat_active) {
+        awaySubText = `🔥 ${t("qm_away_preheat_sub")} (${retStr})`;
+      } else {
+        const leadTxt = awayEval.required_preheat_hours ? ` · ~${fmt(awayEval.required_preheat_hours, 0)}h` : "";
+        awaySubText = `${retStr}${leadTxt}`;
+      }
+    }
 
     const buildCardHtml = (includeHwBoost) => `
       <button type="button" class="quick-mode-btn ${summerOn ? "is-summer-on" : ""}" data-qm-toggle="summer_mode_enabled">
@@ -895,7 +973,7 @@
       <button type="button" class="quick-mode-btn ${awayOn ? "is-away-on" : ""}" data-qm-toggle="away_mode_enabled">
         <div>
           <div class="quick-mode-title">🧳 ${escapeHtml(t("qm_away_title"))}</div>
-          <div class="quick-mode-sub">${escapeHtml(awayOn ? t("qm_away_sub_on") : t("qm_away_sub_off"))}</div>
+          <div class="quick-mode-sub">${escapeHtml(awaySubText)}</div>
         </div>
         <span class="quick-mode-pill">${escapeHtml(awayOn ? t("lbl_on_short") : t("lbl_off_short"))}</span>
       </button>
@@ -1578,12 +1656,12 @@
         let pSub = "";
         if (hasPumpPwr && hasHousePwr) {
           const otherKw = Math.max(0, Number(telNow.house_power_kw) - Number(telNow.pump_power_kw));
-          pVal = `${NP.fmt(telNow.pump_power_kw, 2)} kW`;
+          pVal = `Pump: ${NP.fmt(telNow.pump_power_kw, 2)} kW`;
           pSub = isEn
             ? `House net: ${NP.fmt(telNow.house_power_kw, 1)} kW · Other: ${NP.fmt(otherKw, 1)} kW`
             : `Hus netto: ${NP.fmt(telNow.house_power_kw, 1)} kW · Övrigt: ${NP.fmt(otherKw, 1)} kW`;
         } else if (hasPumpPwr) {
-          pVal = `${NP.fmt(telNow.pump_power_kw, 2)} kW`;
+          pVal = `Pump: ${NP.fmt(telNow.pump_power_kw, 2)} kW`;
           pSub = isEn ? "Dedicated heat pump meter" : "Separat pump-elmätare (Shelly / EM)";
         } else {
           pVal = `${NP.fmt(telNow.house_power_kw, 2)} kW`;
@@ -1595,6 +1673,7 @@
           sub: pSub,
         });
       }
+      healthEl.classList.toggle("health-grid-5", healthTiles.length === 5);
       healthEl.innerHTML = healthTiles
         .map(
           (h) => `

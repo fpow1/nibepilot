@@ -131,6 +131,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "away_mode_enabled": False,
         "away_curve_drop_k": 2.0,
         "away_hw_mode": "economy",  # "economy", "blocked", "unchanged"
+        "away_return_at": "",
+        "away_preheat_enabled": True,
     },
     "house_profile": {
         "energy_class": "B",  # "A", "B", "C", "D", "E", "F", "G", "unknown"

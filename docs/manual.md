@@ -121,7 +121,7 @@ Minst det här, annars blir översikten och styrningen tom:
 
 Bergvärme behöver också köldbärare in och ut (BT10, BT11) och köldbärarpumpen GP2. Frånluft behöver frånluft och avluft (BT20, BT21). Luft/vatten behöver förångaren (BT16). Har du fler klimatsystem aktiverar du framledning och kurvjustering för S2–S4 också.
 
-Om **Rumsgivare styr** (47394) står på sköter pumpen den zonen själv. På F-serien och äldre gäller det när **Rumsgivarfaktor** (47402) är över 0. På S-serien finns ingen faktor, så på eller av räcker. NibePilot skriver då inte kurvjusteringen dit, för pumpen tar tillbaka den. Sätt rumsgivaren på Från om kurvan ska få styra. På F-serien går det också att sätta faktorn på 0. Varmvatten och gradminuter påverkas inte.
+Om **Nibe rumsgivarstyrning** (`47394`) står på sköter pumpen den zonen själv. På F-serien och äldre gäller det när **Nibe rumsgivarfaktor** (`47402`) är över 0. På S-serien finns ingen faktor, så på eller av räcker. NibePilot skriver då inte kurvjusteringen dit, för pumpen tar tillbaka den. Sätt rumsgivaren på Från om kurvan ska få styra. På F-serien går det också att sätta faktorn på 0. Varmvatten och gradminuter påverkas inte. *Obs:* Fälten för `47394`/`47402` ligger under **3. Pumpar, Kompressor & Drift** (valfri spärrkontroll) — lämna dem tomma om du inte använder Nibes egen rumsgivare och lägg aldrig din vanliga `°C`-termometer där (NibePilot ignorerar `°C`-givare i de fälten och varnar under *Diagnostik*).
 
 På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink finns färre skrivbara fält. Tomma rutor för kurva, stopp av värme, stopp av tillsats och varmvattenperiod är då väntat, och de hoppas över.
 
@@ -134,7 +134,7 @@ På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink
 3. Klicka **Sök & fyll i automatiskt**.
 4. Kontrollera att rutorna fått ett `sensor.`- eller `number.`-id, och klicka **Slutför**.
 
-Samma sak görs senare under **System & Entiteter** med **Sök & fyll i Nibe-entiteter automatiskt** och **Spara ändringar**.
+Samma sak görs senare under **System & Entiteter** med **Sök & fyll i Nibe-entiteter automatiskt** och **Spara ändringar**. När du klickar på automatisk sökning hämtar NibePilot en färsk entitetslista från Home Assistant och uppdaterar pumpentiteterna (t.ex. om du bytt från myUplink till Modbus), medan husets egna givare lämnas orörda. Hittas inga aktiva Nibe-entiteter visas en påminnelse om att slå på dem i Home Assistant först.
 
 Varje rad har en prick:
 
@@ -154,7 +154,7 @@ De här finns inte i pumpen. Auto-upptäckt hittar dem bara om namnet liknar Nor
 | Effektmätare hus | Tibber Pulse, HomeWizard P1 eller annan huvudsäkring/P1-mätare, i W eller kW. Minus betyder att el går ut på nätet | Effektvakt och solöverskott |
 | Elmätare värmepump | Shelly 3EM / Shelly Pro 3EM (F-serie) eller S-seriens inbyggda EM (`pump_power_sensor`), i W eller kW | Mätt pump-kWh/kostnad i historik & Rådgivare, smartare effektvakt och anti-ping-pong vid solöverskott |
 | CO₂ och fukt | Givare i frånluftshus eller hus med FLM | Fläkt |
-| Bortaläge | En `input_boolean` eller switch som är på när ni är bortresta | Bortaläge |
+| Bortaläge | En `input_boolean` eller switch som är på när ni är bortresta (kan kombineras med **Planerad hemkomst** för automatisk förvärmning & auto-avstängning) | Bortaläge |
 
 Elpris kan också hämtas utan sensor, antingen med en Tibber-token under Elpris eller via elprisetjustnu.se för SE1–SE4. Koordinater för väder ställs under System om du väljer SMHI/Open-Meteo.
 

@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.engine.price_trading import classify_price_levels
 from backend.engine.vv_ai import VvAiEngine, week_hour_index
-from backend.tz_util import local_dt
+from backend.tz_util import get_tzinfo, local_dt
 
 
 HW_MODE_TO_CODE = {
@@ -39,6 +39,20 @@ def _round_step(value: float, step: float) -> float:
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def parse_local_return_ts(raw_val: Any, tz_name: Optional[str] = None) -> Optional[float]:
+    """Parse an ISO local datetime string (from `<input type='datetime-local'>`) into UTC epoch seconds."""
+    text = str(raw_val or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=get_tzinfo(tz_name))
+    return dt.timestamp()
 
 
 def _coerce_room_factor(raw: Any) -> Optional[float]:
@@ -128,18 +142,19 @@ class ControlEngine:
         now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
 
         prepared_slots = self._prepare_price_slots(config, price_slots)
-        indoor_res = self._eval_indoor(config, telemetry, now)
+        away_state = self._eval_away_state(config, telemetry, now)
+        indoor_res = self._eval_indoor(config, telemetry, now, away_state=away_state)
         weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
         price_res = self._eval_price(config, telemetry, prepared_slots, now)
         solar_res = self._eval_solar(config, telemetry, now)
         combined = self._combine_and_guard(
-            config, telemetry, indoor_res, weather_res, price_res, now, solar_res
+            config, telemetry, indoor_res, weather_res, price_res, now, solar_res, away_state=away_state
         )
 
         vv_ai_res = self.vv_ai.build_plan_and_evaluate(
             config.get("hotwater", {}), telemetry, prepared_slots, now
         )
-        hotwater_res = self._eval_hotwater(config, telemetry, price_res, vv_ai_res, now, combined)
+        hotwater_res = self._eval_hotwater(config, telemetry, price_res, vv_ai_res, now, combined, away_state=away_state)
         fan_res = self._eval_fan(config, telemetry, now)
         rmu40_res = self._eval_rmu40(config, telemetry)
         diagnostics = self._eval_diagnostics(config, telemetry)
@@ -149,7 +164,7 @@ class ControlEngine:
 
         reasons_sv: List[str] = []
         reasons_en: List[str] = []
-        for part in (indoor_res, weather_res, price_res, solar_res, combined, hotwater_res, fan_res):
+        for part in (indoor_res, weather_res, price_res, solar_res, away_state, combined, hotwater_res, fan_res):
             if part.get("reason_sv"):
                 reasons_sv.append(part["reason_sv"])
             if part.get("reason_en"):
@@ -163,6 +178,7 @@ class ControlEngine:
         return {
             "timestamp": now,
             "mode": config.get("operation_mode", "simulation"),
+            "away": away_state,
             "indoor": indoor_res,
             "weather": weather_res,
             "price": price_res,
@@ -257,6 +273,95 @@ class ControlEngine:
         return enriched
 
     # ------------------------------------------------------------------
+    # 0. Timed Away Mode & Smart Pre-heat Calculation
+    # ------------------------------------------------------------------
+    def _eval_away_state(self, config: Dict[str, Any], tel: Dict[str, Any], now_ts: float) -> Dict[str, Any]:
+        qm = config.get("quick_modes", {})
+        tz_name = config.get("location", {}).get("time_zone")
+        manual_away = bool(qm.get("away_mode_enabled", False))
+        ha_away = bool(tel.get("away_mode", False))
+        raw_away = manual_away or ha_away
+        return_at = str(qm.get("away_return_at") or "").strip()
+        preheat_enabled = bool(qm.get("away_preheat_enabled", True))
+        return_ts = parse_local_return_ts(return_at, tz_name) if return_at else None
+
+        emitter = str(config.get("pump_profile", {}).get("emitter_type", "radiators")).lower()
+        mass = str(config.get("house_profile", {}).get("thermal_mass", "normal")).lower()
+        if emitter == "floor":
+            hours_per_deg = 4.5 + (1.5 if mass == "heavy" else (-0.5 if mass == "light" else 0.0))
+        elif emitter in ("combo", "both"):
+            hours_per_deg = 3.0 + (1.0 if mass == "heavy" else (-0.5 if mass == "light" else 0.0))
+        else:
+            hours_per_deg = 2.0 + (0.75 if mass == "heavy" else (-0.4 if mass == "light" else 0.0))
+
+        indoor_cfg = config.get("indoor", {})
+        if indoor_cfg.get("enabled") and tel.get("indoor_temp_s1") is not None:
+            deficit_c = max(0.5, float(indoor_cfg.get("target_s1", 21.0)) - float(tel["indoor_temp_s1"]))
+        else:
+            deficit_c = max(1.0, float(qm.get("away_curve_drop_k", 2.0)) * 0.8)
+
+        outdoor = tel.get("outdoor_temp")
+        if outdoor is not None and float(outdoor) <= -10.0:
+            cold_mult = 1.45
+        elif outdoor is not None and float(outdoor) <= -2.0:
+            cold_mult = 1.25
+        elif outdoor is not None and float(outdoor) <= 5.0:
+            cold_mult = 1.10
+        else:
+            cold_mult = 1.0
+
+        req_heat_h = round(_clamp(deficit_c * hours_per_deg * cold_mult + 1.0, 2.0, 36.0), 1)
+        req_hw_h = 3.0
+        hours_left: Optional[float] = None
+        phase = "off"
+        effective_away_heating = False
+        effective_away_hw = False
+        preheat_heating = False
+        preheat_hw = False
+        auto_ended = False
+        reason_sv = ""
+        reason_en = ""
+
+        if raw_away:
+            if return_ts is None:
+                phase = "away"
+                effective_away_heating = True
+                effective_away_hw = True
+            else:
+                hours_left = (return_ts - now_ts) / 3600.0
+                if hours_left <= 0.0:
+                    phase = "returned"
+                    auto_ended = True
+                else:
+                    preheat_heating = preheat_enabled and (hours_left <= req_heat_h)
+                    preheat_hw = preheat_enabled and (hours_left <= req_hw_h)
+                    effective_away_heating = not preheat_heating
+                    effective_away_hw = not preheat_hw
+                    phase = "preheat" if (preheat_heating or preheat_hw) else "away"
+                    if phase == "preheat":
+                        reason_sv = f"Bortaläge: förvärmer inför hemkomst om {hours_left:.1f} h"
+                        reason_en = f"Away mode: pre-heating for return in {hours_left:.1f} h"
+
+        return {
+            "active": bool(raw_away and phase != "returned"),
+            "phase": phase,
+            "return_at": return_at,
+            "return_ts": return_ts,
+            "hours_until_return": round(hours_left, 1) if hours_left is not None else None,
+            "preheat_enabled": preheat_enabled,
+            "preheat_active": bool(preheat_heating or preheat_hw),
+            "preheat_heating": preheat_heating,
+            "preheat_hw": preheat_hw,
+            "required_preheat_hours": req_heat_h,
+            "preheat_start_ts": round(return_ts - req_heat_h * 3600.0, 1) if return_ts is not None else None,
+            "effective_away_heating": effective_away_heating,
+            "effective_away_hw": effective_away_hw,
+            "auto_ended": auto_ended,
+            "reason_sv": reason_sv,
+            "reason_en": reason_en,
+        }
+
+    # ------------------------------------------------------------------
     # 1. Indoor temperature & Degree Minutes brake/reset
     # ------------------------------------------------------------------
     def _smooth_indoor(self, sys_idx: int, raw_val: Optional[float], now_ts: float, window_sec: float = 900.0) -> Optional[float]:
@@ -276,11 +381,20 @@ class ControlEngine:
         self._indoor_history[sys_idx] = hist
         return round(sum(v for _, v in hist) / len(hist), 2)
 
-    def _eval_indoor(self, config: Dict[str, Any], tel: Dict[str, Any], now_ts: Optional[float] = None) -> Dict[str, Any]:
+    def _eval_indoor(
+        self,
+        config: Dict[str, Any],
+        tel: Dict[str, Any],
+        now_ts: Optional[float] = None,
+        away_state: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         cfg = config.get("indoor", {})
-        qm = config.get("quick_modes", {})
+        if away_state is None:
+            away_state = self._eval_away_state(
+                config, tel, now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+            )
         systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
-        away = bool(qm.get("away_mode_enabled", False)) or bool(tel.get("away_mode", False))
+        away = bool(away_state.get("effective_away_heating", False))
         away_drop = float(cfg.get("away_drop_c", 2.0)) if away else 0.0
         target_s1 = float(cfg.get("target_s1", 21.0)) - away_drop
         target_s2 = float(cfg.get("target_s2", 20.5)) - away_drop
@@ -795,6 +909,7 @@ class ControlEngine:
         price_res: Dict[str, Any],
         now_ts: Optional[float] = None,
         solar_res: Optional[Dict[str, Any]] = None,
+        away_state: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         saf = config.get("safety", {})
         ps = config.get("pump_settings", {})
@@ -806,8 +921,14 @@ class ControlEngine:
         max_off = min(10.0, base_s1 + float(saf.get("max_total_offset", 4.0)))
         step = float(saf.get("offset_step", 1.0))
 
+        if away_state is None:
+            away_state = self._eval_away_state(
+                config, tel, now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+            )
         summer_mode = bool(qm.get("summer_mode_enabled", False))
-        away_mode = bool(qm.get("away_mode_enabled", False)) or bool(tel.get("away_mode", False))
+        away_mode = bool(away_state.get("effective_away_heating", False))
+        away_any = bool(away_state.get("active", False))
+        preheat_heating = bool(away_state.get("preheat_heating", False))
 
         w_off = float(weather_res.get("offset", 0.0))
         p_off = float(price_res.get("offset", 0.0))
@@ -867,6 +988,18 @@ class ControlEngine:
                 if not guard_sv:
                     guard_sv = f"Bortaläge aktivt (−{away_drop_k:.1f} K)"
                     guard_en = f"Away mode active (−{away_drop_k:.1f} K)"
+        elif preheat_heating and not summer_mode:
+            has_auto_mod = True
+            if not bool(indoor_res.get("enabled")):
+                hours_left_ret = float(away_state.get("hours_until_return") or 0.0)
+                req_h_ret = float(away_state.get("required_preheat_hours") or 4.0)
+                price_lvl = str(price_res.get("heat_level", "NORMAL"))
+                hold_for_cheaper = price_lvl in ("EXPENSIVE", "VERY_EXPENSIVE") and hours_left_ret > max(2.0, req_h_ret * 0.5)
+                if not hold_for_cheaper and not heater_blocks_solar:
+                    away_curve_adj = 1.0
+                    if not guard_sv:
+                        guard_sv = "Bortaläge: förvärmning (+1.0 K inför hemkomst)"
+                        guard_en = "Away mode: pre-heating (+1.0 K before return)"
 
         # Solar surplus. Marginal kWh is export revenue, so a spot-price cut is paused.
         # The boost is the larger of the price boost and the surplus boost, never the sum.
@@ -1002,7 +1135,8 @@ class ControlEngine:
             "offset_s4": final_s4,
             "heating_stopped": heating_stopped,
             "summer_mode_active": summer_mode,
-            "away_mode_active": away_mode,
+            "away_mode_active": away_any,
+            "away_preheat_active": bool(away_state.get("preheat_active", False)),
             "allow_heating": not summer_mode,
             "heater_guard_active": guard_active,
             "peak_shaving_active": peak_shaving_active,
@@ -1045,6 +1179,7 @@ class ControlEngine:
         vv_ai_res: Dict[str, Any],
         now_ts: float,
         combined_res: Optional[Dict[str, Any]] = None,
+        away_state: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         cfg = config.get("hotwater", {})
         if not cfg.get("enabled", True):
@@ -1131,9 +1266,11 @@ class ControlEngine:
                 reason_sv = f"VV solöverskott: {sv_names.get(demand_mode, demand_mode)}"
                 reason_en = f"HW solar surplus: {demand_mode.capitalize()}"
 
-        # Away mode HW cap (respects min_comfort_temp_c guard if tank gets cold)
+        # Away mode HW cap (respects min_comfort_temp_c guard if tank gets cold and stops during return preheat)
         qm = config.get("quick_modes", {})
-        away_active = bool(qm.get("away_mode_enabled", False)) or bool(tel.get("away_mode", False))
+        if away_state is None:
+            away_state = self._eval_away_state(config, tel, now_ts)
+        away_active = bool(away_state.get("effective_away_hw", False))
         away_hw = str(qm.get("away_hw_mode", "economy"))
         min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
         if away_active and not temp_lux and away_hw in ("economy", "blocked"):
@@ -1356,6 +1493,14 @@ class ControlEngine:
                 "level": "warning",
                 "sv": f"Fryst/gammal givare upptäckt ({len(stale)} st): {sample_st} — modulen återgår säkert till 0.0.",
                 "en": f"Stale/frozen sensor detected ({len(stale)}): {sample_st} — module safely reverted to 0.0.",
+            })
+        bad_rg = tel.get("_misconfigured_room_guard_entities") or []
+        if bad_rg:
+            sample_rg = ", ".join(str(x) for x in bad_rg[:3])
+            alerts.append({
+                "level": "warning",
+                "sv": f"Rumsgivare ({sample_rg}) ligger i fältet för Nibe-register 47394/47402 och ignoreras automatiskt. Rensa fältet under System & Entiteter.",
+                "en": f"Temperature sensor ({sample_rg}) is mapped to Nibe room-sensor setting 47394/47402 and is ignored. Clear that field under System & Entities.",
             })
 
         if is_running and vb_dt is not None:

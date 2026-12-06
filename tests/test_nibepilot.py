@@ -2442,6 +2442,185 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_room_sensor_guard_ignores_temperature_sensors(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+
+            cfg = copy.deepcopy(DEFAULT_CONFIG)
+            cfg["entities"]["room_sensor_use_s1"] = "sensor.vardagsrum_temp"
+            cfg["entities"]["room_sensor_factor_s1"] = "sensor.vardagsrum_temp"
+
+            async def _fake_fetch(eid: str):
+                if eid == "sensor.vardagsrum_temp":
+                    return eid, {
+                        "entity_id": eid,
+                        "state": "21.09",
+                        "attributes": {"device_class": "temperature", "unit_of_measurement": "°C"},
+                    }, None
+                return eid, None, "not_found"
+
+            ha._fetch_single_entity = _fake_fetch  # type: ignore[method-assign]
+            tel, _ = await ha.read_telemetry(cfg)
+            self.assertIsNone(tel["room_sensor_use_s1"])
+            self.assertIsNone(tel["room_sensor_factor_s1"])
+            self.assertEqual(tel.get("_misconfigured_room_guard_entities"), ["sensor.vardagsrum_temp"])
+
+            ev = ControlEngine(seed_demo=False).evaluate(cfg, tel, [], [], now_ts=1_768_400_000.0)
+            self.assertEqual(ev["combined"]["curve_blocked_zones"], [])
+            self.assertTrue(
+                any(
+                    a.get("level") == "warning" and "sensor.vardagsrum_temp" in a.get("sv", "")
+                    for a in ev["diagnostics"]["alerts"]
+                )
+            )
+
+        asyncio.run(_run())
+
+    def test_timed_away_mode_smart_preheat_and_auto_end(self) -> None:
+        import time
+        from datetime import datetime
+        from backend.main import NibePilotApp, route_request
+        from backend.tz_util import get_tzinfo
+
+        tz = get_tzinfo("Europe/Stockholm")
+        t_base = 1_768_400_000.0  # 2026-01-14 ~12:33 UTC
+
+        def _fmt_offset(hours_ahead: float) -> str:
+            return datetime.fromtimestamp(t_base + hours_ahead * 3600.0, tz=tz).strftime("%Y-%m-%dT%H:%M")
+
+        eng = ControlEngine(seed_demo=False)
+
+        # 1. Indefinite away mode behaves exactly like before
+        cfg_indef = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_indef["location"]["time_zone"] = "Europe/Stockholm"
+        cfg_indef["indoor"]["enabled"] = True
+        cfg_indef["indoor"]["target_s1"] = 21.0
+        cfg_indef["indoor"]["away_drop_c"] = 2.5
+        cfg_indef["quick_modes"]["away_mode_enabled"] = True
+        cfg_indef["quick_modes"]["away_return_at"] = ""
+        ev_indef = eng.evaluate(cfg_indef, {"outdoor_temp": 2.0, "indoor_temp_s1": 18.5}, [], [], now_ts=t_base)
+        self.assertEqual(ev_indef["away"]["phase"], "away")
+        self.assertTrue(ev_indef["away"]["effective_away_heating"])
+        self.assertEqual(ev_indef["indoor"]["target_s1"], 18.5)
+
+        # 2. Floor > combo > radiators preheat lead time, and cold weather increases lead time
+        cfg_floor = copy.deepcopy(cfg_indef)
+        cfg_floor["pump_profile"]["emitter_type"] = "floor"
+        cfg_floor["quick_modes"]["away_return_at"] = _fmt_offset(48.0)
+        cfg_combo = copy.deepcopy(cfg_floor)
+        cfg_combo["pump_profile"]["emitter_type"] = "combo"
+        cfg_rad = copy.deepcopy(cfg_floor)
+        cfg_rad["pump_profile"]["emitter_type"] = "radiators"
+
+        ev_floor_warm = eng.evaluate(cfg_floor, {"outdoor_temp": 8.0, "indoor_temp_s1": 19.0}, [], [], now_ts=t_base)
+        ev_combo_warm = eng.evaluate(cfg_combo, {"outdoor_temp": 8.0, "indoor_temp_s1": 19.0}, [], [], now_ts=t_base)
+        ev_rad_warm = eng.evaluate(cfg_rad, {"outdoor_temp": 8.0, "indoor_temp_s1": 19.0}, [], [], now_ts=t_base)
+        ev_floor_cold = eng.evaluate(cfg_floor, {"outdoor_temp": -12.0, "indoor_temp_s1": 19.0}, [], [], now_ts=t_base)
+        self.assertEqual(ev_floor_warm["away"]["phase"], "away")
+        self.assertTrue(ev_floor_warm["away"]["effective_away_heating"])
+        self.assertTrue(ev_floor_warm["away"]["effective_away_hw"])
+        self.assertGreater(ev_floor_warm["away"]["required_preheat_hours"], ev_combo_warm["away"]["required_preheat_hours"])
+        self.assertGreater(ev_combo_warm["away"]["required_preheat_hours"], ev_rad_warm["away"]["required_preheat_hours"])
+        self.assertGreater(ev_floor_cold["away"]["required_preheat_hours"], ev_floor_warm["away"]["required_preheat_hours"])
+
+        # 3. Inside heating preheat window (5h left for floor heating) -> heating target restored to 21.0, HW still away-capped
+        cfg_floor["quick_modes"]["away_return_at"] = _fmt_offset(5.0)
+        cfg_floor["hotwater"]["enabled"] = True
+        cfg_floor["hotwater"]["strategy"] = "price_levels"
+        cfg_floor["hotwater"]["hw_mode_normal"] = "normal"
+        cfg_floor["quick_modes"]["away_hw_mode"] = "blocked"
+        ev_pre_heat = eng.evaluate(
+            cfg_floor,
+            {"outdoor_temp": 0.0, "indoor_temp_s1": 19.0, "hotwater_top": 46.0},
+            [],
+            [],
+            now_ts=t_base,
+        )
+        self.assertEqual(ev_pre_heat["away"]["phase"], "preheat")
+        self.assertTrue(ev_pre_heat["away"]["preheat_heating"])
+        self.assertFalse(ev_pre_heat["away"]["preheat_hw"])
+        self.assertEqual(ev_pre_heat["indoor"]["target_s1"], 21.0)
+        self.assertEqual(ev_pre_heat["hotwater"]["demand_mode"], "blocked")
+
+        # 4. At 2h before return -> BOTH heating and hot water release away setback
+        cfg_floor["quick_modes"]["away_return_at"] = _fmt_offset(2.0)
+        ev_pre_both = eng.evaluate(
+            cfg_floor,
+            {"outdoor_temp": 0.0, "indoor_temp_s1": 20.0, "hotwater_top": 46.0},
+            [],
+            [],
+            now_ts=t_base,
+        )
+        self.assertEqual(ev_pre_both["away"]["phase"], "preheat")
+        self.assertTrue(ev_pre_both["away"]["preheat_heating"])
+        self.assertTrue(ev_pre_both["away"]["preheat_hw"])
+        self.assertFalse(ev_pre_both["away"]["effective_away_hw"])
+        self.assertEqual(ev_pre_both["hotwater"]["demand_mode"], "normal")
+
+        # 5. API validation + auto-end in run_cycle when return time has passed
+        async def _run_api() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                raw_bad = await route_request(
+                    app,
+                    "POST",
+                    "/api/quick_modes",
+                    {},
+                    json.dumps({"away_mode_enabled": True, "away_return_at": "not-a-date"}).encode("utf-8"),
+                )
+                self.assertIn(b"400 Bad Request", raw_bad.split(b"\r\n\r\n", 1)[0])
+
+                future_str = datetime.fromtimestamp(time.time() + 72000.0, tz=tz).strftime("%Y-%m-%dT%H:%M")
+                raw_ok = await route_request(
+                    app,
+                    "POST",
+                    "/api/quick_modes",
+                    {},
+                    json.dumps({
+                        "away_mode_enabled": True,
+                        "away_return_at": future_str,
+                        "away_preheat_enabled": True,
+                    }).encode("utf-8"),
+                )
+                _, body_ok = raw_ok.split(b"\r\n\r\n", 1)
+                ok_json = json.loads(body_ok.decode("utf-8"))
+                self.assertTrue(ok_json["config"]["quick_modes"]["away_mode_enabled"])
+                self.assertEqual(ok_json["config"]["quick_modes"]["away_return_at"], future_str)
+
+                # Set return time in the past and run cycle -> automatically turns off away_mode_enabled and clears away_return_at
+                past_str = datetime.fromtimestamp(time.time() - 3600.0, tz=tz).strftime("%Y-%m-%dT%H:%M")
+                app.config_store.update({"quick_modes": {"away_mode_enabled": True, "away_return_at": past_str}})
+                await app.run_cycle(force_write=False)
+                after_qm = app.config_store.get()["quick_modes"]
+                self.assertFalse(after_qm["away_mode_enabled"])
+                self.assertEqual(after_qm["away_return_at"], "")
+
+                # HA-driven away_mode_entity also auto-ends cleanly when scheduled return time passes
+                sync_calls = []
+
+                async def _fake_read_tel(_cfg):
+                    return {"outdoor_temp": 2.0, "away_mode": True}, {}
+
+                async def _spy_sync(_cfg, changed_qm, _tel=None):
+                    sync_calls.append(dict(changed_qm))
+
+                app.ha.read_telemetry = _fake_read_tel  # type: ignore[method-assign]
+                app.ha.sync_quick_modes_to_ha = _spy_sync  # type: ignore[method-assign]
+                app.config_store.update({
+                    "entities": {"away_mode_entity": "input_boolean.bortalage"},
+                    "quick_modes": {"away_mode_enabled": False, "away_return_at": past_str},
+                })
+                await app.run_cycle(force_write=False)
+                after_ha_qm = app.config_store.get()["quick_modes"]
+                self.assertEqual(after_ha_qm["away_return_at"], "")
+                self.assertEqual(sync_calls, [{"away_mode_enabled": False}])
+
+        asyncio.run(_run_api())
+
 
 if __name__ == "__main__":
     unittest.main()
