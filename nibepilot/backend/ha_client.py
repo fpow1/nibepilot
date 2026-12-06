@@ -831,24 +831,24 @@ class HomeAssistantClient:
                     if sys_idx in blocked_zones:
                         continue
                     e_key = f"curve_offset_s{sys_idx}"
-                    if t_val is not None and ent.get(e_key) and SafetyValidator.is_register_whitelisted(e_key):
+                    if t_val is not None and SafetyValidator.entity_target_allowed(e_key, ent.get(e_key, "")):
                         if await self._set_number_if_changed(ent[e_key], float(t_val)):
                             actions.append({"target": ent[e_key], "value": str(t_val)})
 
             # 3. Degree minutes brake/reset
-            if dm_override is not None and ent.get("degree_minutes_write") and SafetyValidator.is_register_whitelisted("degree_minutes_write"):
+            if dm_override is not None and SafetyValidator.entity_target_allowed("degree_minutes_write", ent.get("degree_minutes_write", "")):
                 if await self._set_number_if_changed(ent["degree_minutes_write"], float(dm_override), tol=0.5):
                     actions.append({"target": ent["degree_minutes_write"], "value": str(dm_override)})
 
             # 4. Hot water temporary luxury, VV-AI period block (47134) & demand mode (47041)
             if hw.get("enabled"):
-                if ent.get("hotwater_period") and hw.get("strategy") == "vv_ai" and SafetyValidator.is_register_whitelisted("hotwater_period"):
+                if hw.get("strategy") == "vv_ai" and SafetyValidator.entity_target_allowed("hotwater_period", ent.get("hotwater_period", "")):
                     period_val = 0.0 if hw.get("block_hw") else 20.0
                     if await self._set_number_if_changed(ent["hotwater_period"], period_val):
                         actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
-                if ent.get("hotwater_temp_lux") and SafetyValidator.is_register_whitelisted("hotwater_temp_lux"):
+                if SafetyValidator.entity_target_allowed("hotwater_temp_lux", ent.get("hotwater_temp_lux", "")):
                     want_lux = bool(hw.get("trigger_temp_lux", False))
-                    lux_eid = ent["hotwater_temp_lux"]
+                    lux_eid = ent.get("hotwater_temp_lux", "")
                     changed_lux = False
                     if lux_eid.startswith("number."):
                         changed_lux = await self._set_number_if_changed(lux_eid, 4.0 if want_lux else 0.0)
@@ -860,14 +860,14 @@ class HomeAssistantClient:
                         changed_lux = await self._trigger_entity_if_changed(lux_eid, want_lux)
                     if changed_lux and want_lux:
                         actions.append({"target": lux_eid, "value": "startHW=4"})
-                if ent.get("hotwater_demand_mode") and hw.get("demand_mode") != "blocked":
+                if hw.get("demand_mode") != "blocked" and SafetyValidator.entity_target_allowed("hotwater_demand_mode", ent.get("hotwater_demand_mode", "")):
                     if await self._select_option_fuzzy_if_changed(
                         ent["hotwater_demand_mode"], hw.get("demand_mode", "normal")
                     ):
                         actions.append({"target": ent["hotwater_demand_mode"], "value": hw.get("demand_mode", "normal")})
 
             # 5. Ventilation fan speed
-            if fan.get("enabled") and ent.get("fan_speed_mode"):
+            if fan.get("enabled") and SafetyValidator.entity_target_allowed("fan_speed_mode", ent.get("fan_speed_mode", "")):
                 if await self._select_option_fuzzy_if_changed(
                     ent["fan_speed_mode"], fan.get("target_speed", "normal")
                 ):
@@ -875,7 +875,7 @@ class HomeAssistantClient:
 
             # 6. Summer mode allow_heating_switch (47371 / operational mode)
             allow_eid = ent.get("allow_heating_switch")
-            if allow_eid:
+            if SafetyValidator.entity_target_allowed("allow_heating_switch", allow_eid or ""):
                 allow_heat = bool(comb.get("allow_heating", True))
                 if allow_eid.startswith("select."):
                     if await self._select_option_fuzzy_if_changed(
@@ -904,7 +904,11 @@ class HomeAssistantClient:
                     for sys_idx in (1, 2, 3, 4):
                         e_key = f"rmu40_sensor_s{sys_idx}"
                         t_rmu = rmu_res.get(f"s{sys_idx}_temp")
-                        if rmu_res.get(f"s{sys_idx}_enabled") and ent.get(e_key) and t_rmu is not None:
+                        if (
+                            rmu_res.get(f"s{sys_idx}_enabled")
+                            and t_rmu is not None
+                            and SafetyValidator.entity_target_allowed(e_key, ent.get(e_key, ""))
+                        ):
                             v_rmu = round(float(t_rmu), 1)
                             if await self._set_number_if_changed(ent[e_key], v_rmu, tol=0.1):
                                 actions.append({"target": ent[e_key], "value": str(v_rmu)})
@@ -997,22 +1001,22 @@ class HomeAssistantClient:
                 if has_backup and snap_key not in snap:
                     continue
                 base_val = float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
-                if ent.get(e_key):
+                if SafetyValidator.entity_target_allowed(e_key, ent.get(e_key, "")):
                     if await self._set_number_if_changed(ent[e_key], base_val):
                         actions.append({"target": ent[e_key], "value": str(base_val)})
 
-            if ent.get("hotwater_period") and (not has_backup or "hotwater_period" in snap):
+            if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed("hotwater_period", ent.get("hotwater_period", "")):
                 period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
                 if await self._set_number_if_changed(ent["hotwater_period"], period_val):
                     actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
 
-            if ent.get("hotwater_demand_mode") and (not has_backup or "hotwater_demand_mode" in snap):
+            if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed("hotwater_demand_mode", ent.get("hotwater_demand_mode", "")):
                 hw_target = str(snap["hotwater_demand_mode"] if "hotwater_demand_mode" in snap else "normal")
                 if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], hw_target):
                     actions.append({"target": ent["hotwater_demand_mode"], "value": hw_target})
 
             allow_eid = ent.get("allow_heating_switch")
-            if allow_eid and (not has_backup or "allow_heating" in snap):
+            if (not has_backup or "allow_heating" in snap) and SafetyValidator.entity_target_allowed("allow_heating_switch", allow_eid or ""):
                 if allow_eid.startswith("select."):
                     allow_opt = str(snap["allow_heating"] if "allow_heating" in snap else "auto")
                     if await self._select_option_fuzzy_if_changed(allow_eid, allow_opt):
@@ -1032,7 +1036,7 @@ class HomeAssistantClient:
                 ("max_supply_s1_c", "max_supply_s1_write"),
             ]
             for snap_k, ent_k in optional_num_restores:
-                if snap_k in snap and ent.get(ent_k):
+                if snap_k in snap and SafetyValidator.entity_target_allowed(ent_k, ent.get(ent_k, "")):
                     v = float(snap[snap_k])
                     if await self._set_number_if_changed(ent[ent_k], v):
                         actions.append({"target": ent[ent_k], "value": str(v)})
@@ -1043,7 +1047,12 @@ class HomeAssistantClient:
             logger.info("Failsafe restored safe pump defaults: %s", actions)
         return actions
 
-    async def apply_direct_pump_settings(self, config: Dict[str, Any], changed_ps: Dict[str, Any]) -> List[str]:
+    async def apply_direct_pump_settings(
+        self,
+        config: Dict[str, Any],
+        changed_ps: Dict[str, Any],
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> List[str]:
         """Write user-initiated direct dial adjustments (curve, offset, stop limits) immediately when in active mode."""
         written: List[str] = []
         ps = config.get("pump_settings", {})
@@ -1055,11 +1064,10 @@ class HomeAssistantClient:
             self._sim_offset_s3 = float(ps.get("base_offset_s3", 0.0))
         if "base_offset_s4" in changed_ps:
             self._sim_offset_s4 = float(ps.get("base_offset_s4", 0.0))
-        if (
-            config.get("operation_mode") != "active"
-            or bool(config.get("safety", {}).get("external_controller_active", False))
-            or not self.is_connected_to_ha
-        ):
+        block = SafetyValidator.manual_write_block_reason(config, telemetry)
+        if block or not self.is_connected_to_ha:
+            if block and self.is_connected_to_ha:
+                logger.info("Direct pump write blocked: %s", block)
             return written
 
         ent = config.get("entities", {})
@@ -1078,7 +1086,7 @@ class HomeAssistantClient:
             ("max_supply_s1_c", "max_supply_s1_write"),
         ]
         for ps_key, ent_key in direct_map:
-            if ps_key in changed_ps and ent.get(ent_key) and SafetyValidator.is_register_whitelisted(ent_key):
+            if ps_key in changed_ps and SafetyValidator.entity_target_allowed(ent_key, ent.get(ent_key, "")):
                 try:
                     if await self._set_number_if_changed(ent[ent_key], float(ps[ps_key])):
                         written.append(f"{ps_key}={ps[ps_key]}")
@@ -1097,16 +1105,19 @@ class HomeAssistantClient:
         except Exception as exc:
             logger.warning("Failed sending RMU-40 UDP frame to %s:%s: %s", host, port, exc)
 
-    async def sync_quick_modes_to_ha(self, config: Dict[str, Any], changed_qm: Dict[str, Any]) -> None:
+    async def sync_quick_modes_to_ha(
+        self,
+        config: Dict[str, Any],
+        changed_qm: Dict[str, Any],
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Immediately mirror Sommarläge / Bortaläge switches to Home Assistant when in active mode."""
-        if (
-            config.get("operation_mode") != "active"
-            or bool(config.get("safety", {}).get("external_controller_active", False))
-            or not self.is_connected_to_ha
-        ):
+        if SafetyValidator.manual_write_block_reason(config, telemetry) or not self.is_connected_to_ha:
             return
         ent = config.get("entities", {})
-        if "summer_mode_enabled" in changed_qm and ent.get("allow_heating_switch"):
+        if "summer_mode_enabled" in changed_qm and SafetyValidator.entity_target_allowed(
+            "allow_heating_switch", ent.get("allow_heating_switch", "")
+        ):
             allow_eid = ent["allow_heating_switch"]
             allow_heat = not bool(changed_qm["summer_mode_enabled"])
             try:
@@ -1126,12 +1137,24 @@ class HomeAssistantClient:
                 except Exception as exc:
                     logger.warning("Failed syncing away_mode_entity %s: %s", away_eid, exc)
 
-    async def trigger_manual_hotwater_boost(self, config: Dict[str, Any]) -> bool:
+    async def trigger_manual_hotwater_boost(
+        self,
+        config: Dict[str, Any],
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        block = SafetyValidator.manual_write_block_reason(config, telemetry)
+        if block:
+            if self.is_connected_to_ha:
+                logger.info("Manual hot water boost blocked: %s", block)
+                return False
         self._sim_temp_lux = True
         self._sim_hw_boost_until = time.time() + 180.0
         if config.get("operation_mode") == "active" and self.is_connected_to_ha:
             ent = config.get("entities", {})
             lux_eid = ent.get("hotwater_temp_lux", "")
+            if not SafetyValidator.entity_target_allowed("hotwater_temp_lux", lux_eid):
+                logger.info("Manual hot water boost blocked: otillåten målentitet")
+                return False
             if lux_eid:
                 try:
                     if lux_eid.startswith("number."):

@@ -11,6 +11,33 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 
+# Home Assistant domain a mapped entity must have before NibePilot may write it.
+WRITABLE_ENTITY_DOMAINS = {
+    "curve_offset_s1": ("number.",),
+    "curve_offset_s2": ("number.",),
+    "curve_offset_s3": ("number.",),
+    "curve_offset_s4": ("number.",),
+    "heat_curve_write_s1": ("number.",),
+    "heat_curve_write_s2": ("number.",),
+    "heat_curve_write_s3": ("number.",),
+    "heat_curve_write_s4": ("number.",),
+    "stop_heating_write": ("number.",),
+    "stop_additive_write": ("number.",),
+    "min_supply_s1_write": ("number.",),
+    "max_supply_s1_write": ("number.",),
+    "degree_minutes_write": ("number.",),
+    "hotwater_demand_mode": ("select.",),
+    "hotwater_temp_lux": ("number.", "select.", "switch.", "button.", "input_boolean."),
+    "hotwater_period": ("number.",),
+    "fan_speed_mode": ("select.", "number."),
+    "allow_heating_switch": ("switch.", "select.", "input_boolean."),
+    "rmu40_sensor_s1": ("number.",),
+    "rmu40_sensor_s2": ("number.",),
+    "rmu40_sensor_s3": ("number.",),
+    "rmu40_sensor_s4": ("number.",),
+}
+
+
 # Whitelist of NibePilot entity keys permitted to be written to Home Assistant
 WRITABLE_ENTITY_KEYS = frozenset({
     "curve_offset_s1",
@@ -44,6 +71,30 @@ class SafetyValidator:
     @staticmethod
     def is_register_whitelisted(entity_key: str) -> bool:
         return entity_key in WRITABLE_ENTITY_KEYS
+
+    @staticmethod
+    def entity_target_allowed(entity_key: str, entity_id: str) -> bool:
+        """The mapped target is a whitelisted key and a Home Assistant entity of the expected type."""
+        if entity_key not in WRITABLE_ENTITY_KEYS:
+            return False
+        eid = str(entity_id or "").strip()
+        return any(eid.startswith(prefix) for prefix in WRITABLE_ENTITY_DOMAINS.get(entity_key, ()))
+
+    @staticmethod
+    def manual_write_block_reason(config: Dict[str, Any], telemetry: Optional[Dict[str, Any]] = None) -> str:
+        """Why a deliberate button or dial must not reach the pump. Empty when the write may proceed.
+
+        The routine write interval does not apply here. The user asked for this change now.
+        Active mode, single-writer and an active Nibe alarm still apply.
+        """
+        op_mode = str(config.get("operation_mode", "simulation"))
+        if op_mode != "active":
+            return f"driftläge är '{op_mode}'"
+        if bool(config.get("safety", {}).get("external_controller_active", False)):
+            return "single-writer-skydd"
+        if bool((telemetry or {}).get("alarm_active")):
+            return "aktivt Nibe-larm"
+        return ""
 
     @staticmethod
     def validate_cycle_writes(

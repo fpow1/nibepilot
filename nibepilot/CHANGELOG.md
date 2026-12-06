@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.5.9 (2026-12-06) — Samma skrivskydd på knappar och direktreglage
+- **Manuell varmvattenboost, direktreglage och sommarläge** går inte längre förbi single-writer-skyddet eller ett aktivt Nibe-larm. Målentiteten måste vara rätt typ av Home Assistant-entitet.
+- **Ingress** släpper bara igenom anrop från Home Assistants proxy. En klient kan inte längre ta sig in genom att skicka headern `X-Ingress-Path`.
+
 ## 1.5.8 (2026-12-05) — Rumsgivaren får inte tysta kurvan i smyg
 - **Kontroll per klimatsystem:** NibePilot läser om rumsgivaren är invald att styra zonen (47394 och faktorn 47402, samma för S2–S4). Står den på Värme, eller är faktorn över 0, skrivs inte kurvjusteringen dit. Varmvatten och gradminuter fortsätter.
 - **Varningen syns:** Diagnostik, beslutsloggen och inomhusfliken säger vilka zoner som hoppas över.

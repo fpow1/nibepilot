@@ -19,9 +19,11 @@ from backend.engine.price_trading import classify_price_levels  # noqa: E402
 from backend.engine.vv_ai import VvAiEngine, week_hour_index  # noqa: E402
 from backend.ha_client import HomeAssistantClient  # noqa: E402
 from backend.history_store import HistoryStore  # noqa: E402
+from backend.engine.safety_validator import SafetyValidator  # noqa: E402
 from backend.main import (  # noqa: E402
     HttpRequestError,
     NibePilotApp,
+    _ingress_peer_allowed,
     _normalize_ingress_path,
     _read_http_request,
     route_request,
@@ -352,6 +354,64 @@ class NibePilotEngineTests(unittest.TestCase):
             self.assertEqual(ha._sim_offset_s1, 0.0)
 
         asyncio.run(_skip_write())
+
+    def test_manual_writes_honor_single_writer_alarm_entity_type_and_ingress_peer(self) -> None:
+        self.assertFalse(SafetyValidator.entity_target_allowed("curve_offset_s1", "sensor.not_a_number"))
+        self.assertTrue(SafetyValidator.entity_target_allowed("hotwater_temp_lux", "number.temporary_lux_48132"))
+        self.assertTrue(
+            SafetyValidator.manual_write_block_reason(
+                {"operation_mode": "active", "safety": {"external_controller_active": True}}, {}
+            )
+        )
+        self.assertTrue(
+            SafetyValidator.manual_write_block_reason({"operation_mode": "active", "safety": {}}, {"alarm_active": True})
+        )
+        self.assertEqual(
+            SafetyValidator.manual_write_block_reason({"operation_mode": "active", "safety": {}}, {}),
+            "",
+        )
+        self.assertTrue(_ingress_peer_allowed("172.30.32.2"))
+        self.assertFalse(_ingress_peer_allowed("10.0.0.8"))
+        self.assertFalse(_ingress_peer_allowed(""))
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://supervisor/core/api"
+            ha.token = "tok"
+            ha.mode = "supervisor"
+            calls = []
+
+            async def fake_http(method, path, payload=None):
+                calls.append((method, path, payload))
+                if method == "GET":
+                    return {"state": "0"}
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            cfg = copy.deepcopy(DEFAULT_CONFIG)
+            cfg["operation_mode"] = "active"
+            cfg["safety"]["external_controller_active"] = True
+            cfg["entities"]["hotwater_temp_lux"] = "number.temporary_lux_48132"
+            self.assertFalse(await ha.trigger_manual_hotwater_boost(cfg, {}))
+            self.assertEqual(calls, [])
+
+            cfg["safety"]["external_controller_active"] = False
+            self.assertFalse(await ha.trigger_manual_hotwater_boost(cfg, {"alarm_active": True}))
+            self.assertEqual(calls, [])
+
+            cfg["entities"]["curve_offset_s1"] = "sensor.wrong_type"
+            written = await ha.apply_direct_pump_settings(cfg, {"base_offset_s1": 3.0}, {})
+            self.assertEqual(written, [])
+            self.assertEqual(calls, [])
+
+            cfg["entities"]["curve_offset_s1"] = "number.offset_s1"
+            cfg["pump_settings"]["base_offset_s1"] = 3.0
+            ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "0"}
+            written_ok = await ha.apply_direct_pump_settings(cfg, {"base_offset_s1": 3.0}, {})
+            self.assertTrue(written_ok)
+            self.assertTrue(any("number/set_value" in path for _, path, _ in calls))
+
+        asyncio.run(_run())
 
     def test_vv_ai_learning_standby_rejection_and_charging_blocker(self) -> None:
         vv = VvAiEngine(data_dir=self.tmpdir.name, seed_demo=False)

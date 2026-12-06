@@ -285,6 +285,11 @@ def _sanitize_config_for_client(cfg: Dict[str, Any]) -> Dict[str, Any]:
 _INGRESS_ALLOWED_HOSTS = frozenset({"172.30.32.2", "127.0.0.1", "::1", "::ffff:127.0.0.1", "::ffff:172.30.32.2"})
 
 
+def _ingress_peer_allowed(peer_ip: str) -> bool:
+    """Supervisor mode only accepts the Home Assistant proxy, never a client-supplied header."""
+    return bool(peer_ip) and peer_ip in _INGRESS_ALLOWED_HOSTS
+
+
 # ----------------------------------------------------------------------
 # Minimal, hardened HTTP/1.1 Server with Home Assistant Ingress support
 # ----------------------------------------------------------------------
@@ -397,7 +402,7 @@ async def handle_http_client(
         if app.ha.mode == "supervisor" and path != "/api/health":
             peer = writer.get_extra_info("peername")
             peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
-            if peer_ip and peer_ip not in _INGRESS_ALLOWED_HOSTS and not headers.get("x-ingress-path"):
+            if not _ingress_peer_allowed(peer_ip):
                 raise HttpRequestError(403, "Forbidden: Home Assistant Ingress required")
 
         response_bytes = await route_request(app, method, path, query, body)
@@ -457,7 +462,7 @@ async def route_request(
         if prev_mode != "active" and updated.get("operation_mode") == "active":
             updated = await _capture_backup_if_needed(app, updated)
         if isinstance(patch.get("pump_settings"), dict):
-            await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"])
+            await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
         eval_res = await app.run_cycle(force_write=True)
         app.history_store.log_decision(
             updated.get("operation_mode", "simulation"),
@@ -476,13 +481,21 @@ async def route_request(
 
     if path == "/api/boost_hotwater" and method == "POST":
         cfg_now = app.config_store.get()
-        ok = await app.ha.trigger_manual_hotwater_boost(cfg_now)
-        app.history_store.log_decision(
-            cfg_now.get("operation_mode", "simulation"),
-            "hotwater",
-            "Manuell Tillfällig Lyx (Extra varmvatten) aktiverad.",
-            "Manual Temporary Luxury (Extra hot water) triggered.",
-        )
+        ok = await app.ha.trigger_manual_hotwater_boost(cfg_now, app.latest_telemetry)
+        if ok:
+            app.history_store.log_decision(
+                cfg_now.get("operation_mode", "simulation"),
+                "hotwater",
+                "Manuell Tillfällig Lyx (Extra varmvatten) aktiverad.",
+                "Manual Temporary Luxury (Extra hot water) triggered.",
+            )
+        else:
+            app.history_store.log_decision(
+                cfg_now.get("operation_mode", "simulation"),
+                "safety",
+                "Manuell varmvattenboost blockerades av skrivskyddet.",
+                "Manual hot water boost was blocked by the write guard.",
+            )
         eval_res = await app.run_cycle(force_write=False)
         return _json_response({
             "ok": ok,
@@ -543,7 +556,7 @@ async def route_request(
             clean_patch["away_hw_mode"] = str(payload["away_hw_mode"])
         updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else app.config_store.get()
         if clean_patch:
-            await app.ha.sync_quick_modes_to_ha(updated, clean_patch)
+            await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
             op_mode = updated.get("operation_mode", "simulation")
             if "summer_mode_enabled" in clean_patch:
                 on_off_sv = "aktiverat (endast varmvatten)" if clean_patch["summer_mode_enabled"] else "avaktiverat"
