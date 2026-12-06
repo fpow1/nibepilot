@@ -49,7 +49,7 @@ Gå till **Inställningar → Enheter och tjänster → Nibe Heat Pump → din p
 | `EP14-GP2 Brine Pump Status EP14` | `sensor.ep14_gp2_brine_pump_status_ep14_43439` | GP2 köldbärarpump (bergvärme) |
 | `Int. el.add. Power` | `sensor.int_el_add_power_43084` | Elpatron (kW) |
 | `Prio` | `sensor.prio_43086` | Prioritet, värme eller varmvatten |
-| `Alarm` | `sensor.alarm_45001` | Larm. Vid larm pausas skrivningarna |
+| `Alarm` | `sensor.alarm_45001` | Larm. Ett aktivt larm pausar skrivningarna. Svarar givaren `unknown` eller `unavailable` pausas de också |
 
 Beroende på pump:
 
@@ -83,14 +83,16 @@ När entiteterna är på: **NibePilot → System & Entiteter → Sök & fyll i N
 
 ## S-pumpar och andra med Modbus TCP
 
-S-serien (S1155, S1255, S2125 och liknande) och en del SMO/VVM har **Modbus TCP** i pumpen. Den vägen ger fler värden än myUplink: värmekurva, stopp av värme, stopp av tillsats, tillåt värme och köldbärare.
+S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) och en del nyare moduler har **Modbus TCP** i pumpen. Den vägen ger fler värden än myUplink: värmekurva, stopp av värme, stopp av tillsats, tillåt värme och köldbärare.
 
 1. Slå på Modbus TCP i pumpen. Nibe beskriver det i dokument M12676.
 2. I Home Assistant: lägg till [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) och välj Modbus, adressen `tcp://pumpens-ip`.
-3. Aktivera samma sensorer och reglage som i NibeGW-tabellerna ovan. De heter med register, till exempel `sensor.bt1_outdoor_temperature_40004`.
-4. I NibePilot väljer du **NibeGW / Modbus** och kör **Sök & fyll i automatiskt**.
+3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30001` (BT1 ute), `30005` (BT2 framledning), `30007` (BT3 retur), `30008`/`30009` (BT7/BT6 varmvatten), `30010`/`30011` (BT10/BT11 köldbärare), `31029` (prio), `31976`/`1975` (larm), `40018` (gradminuter), `40026` (kurva), `40030` (offset), `40056` (varmvattenbehov: Liten/Medel/Stor), `40697` (extra VV), samt `30020`/`30021`/`32134` på S735.
+4. Välj din S-modell i NibePilots modellväljare först – då anpassas registertips och auto-upptäckt automatiskt till S-seriens register. Välj **NibeGW / Modbus** och kör **Sök & fyll i automatiskt**.
 
-Samma steg gäller varje pump som redan har Modbus TCP, inte bara S-serien. myUplink kan ligga kvar för annat, men styrningen och de extra registren kommer från Modbus-entiteterna.
+Kör du S-serien via **myUplink** prioriterar NibePilot `binary_sensor.*_alarm` före `sensor.*_alarm_number` och väljer `calculated_supply_climate_system_1` framför `maximum_allowable_calculated_supply`. RMU-40 över UDP gäller bara F-serien med NibeGW – S-serien använder RMU S40.
+
+Samma Modbus-steg gäller varje pump som redan har Modbus TCP, inte bara S-serien. myUplink kan ligga kvar för annat, men styrningen och de extra registren kommer från Modbus-entiteterna.
 
 ## Två borrhål
 
@@ -119,7 +121,7 @@ Minst det här, annars blir översikten och styrningen tom:
 
 Bergvärme behöver också köldbärare in och ut (BT10, BT11) och köldbärarpumpen GP2. Frånluft behöver frånluft och avluft (BT20, BT21). Luft/vatten behöver förångaren (BT16). Har du fler klimatsystem aktiverar du framledning och kurvjustering för S2–S4 också.
 
-Om **Rumsgivare styr** (47394) står på och **Rumsgivarfaktor** (47402) är över 0 sköter pumpen den zonen själv. NibePilot skriver då inte kurvjusteringen dit, för pumpen tar tillbaka den. Sätt rumsgivaren på Från, eller faktorn på 0, om kurvan ska få styra. Varmvatten och gradminuter påverkas inte.
+Om **Rumsgivare styr** (47394) står på sköter pumpen den zonen själv. På F-serien och äldre gäller det när **Rumsgivarfaktor** (47402) är över 0. På S-serien finns ingen faktor, så på eller av räcker. NibePilot skriver då inte kurvjusteringen dit, för pumpen tar tillbaka den. Sätt rumsgivaren på Från om kurvan ska få styra. På F-serien går det också att sätta faktorn på 0. Varmvatten och gradminuter påverkas inte.
 
 På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink finns färre skrivbara fält. Tomma rutor för kurva, stopp av värme, stopp av tillsats och varmvattenperiod är då väntat, och de hoppas över.
 
@@ -127,8 +129,8 @@ På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink
 
 Öppna NibePilot i sidomenyn. Första gången kommer startguiden.
 
-1. Välj **Bergvärme**, **Frånluft** eller **Luft/vatten**, och anslutningen från steg 1.
-2. Fyll i modell, on/off eller inverter, radiatorer eller golvvärme, antal klimatsystem och elområde.
+1. Välj din **Nibe-modell** i den grupperade modellväljaren (21 modeller i F- och S-serien) samt anslutningen från steg 1. Pumptyp, kompressortyp och rätt registerkarta (F-serie vs S-serie) fylls i automatiskt.
+2. Kontrollera eller finjustera radiatorsystem eller golvvärme, antal klimatsystem, antal borrhål och elområde.
 3. Klicka **Sök & fyll i automatiskt**.
 4. Kontrollera att rutorna fått ett `sensor.`- eller `number.`-id, och klicka **Slutför**.
 
@@ -149,11 +151,14 @@ De här finns inte i pumpen. Auto-upptäckt hittar dem bara om namnet liknar Nor
 | Inomhusgivare S1 | En `sensor` med rumstemperatur, till exempel en termometer i vardagsrummet | Inomhusreglering |
 | Elprissensor | Nord Pool, Tibber eller Energi Data Service, enhet `kr/kWh` | Elpris och VV-AI |
 | Väderentitet | En `weather`-entitet, om du inte vill använda SMHI via koordinater | Väderprognos |
-| Effektmätare hus | Tibber Pulse, HomeWizard P1, Shelly 3EM, i W eller kW. Minus betyder att el går ut på nätet | Effektvakt och solöverskott |
+| Effektmätare hus | Tibber Pulse, HomeWizard P1 eller annan huvudsäkring/P1-mätare, i W eller kW. Minus betyder att el går ut på nätet | Effektvakt och solöverskott |
+| Elmätare värmepump | Shelly 3EM / Shelly Pro 3EM (F-serie) eller S-seriens inbyggda EM (`pump_power_sensor`), i W eller kW | Mätt pump-kWh/kostnad i historik & Rådgivare, smartare effektvakt och anti-ping-pong vid solöverskott |
 | CO₂ och fukt | Givare i frånluftshus eller hus med FLM | Fläkt |
 | Bortaläge | En `input_boolean` eller switch som är på när ni är bortresta | Bortaläge |
 
 Elpris kan också hämtas utan sensor, antingen med en Tibber-token under Elpris eller via elprisetjustnu.se för SE1–SE4. Koordinater för väder ställs under System om du väljer SMHI/Open-Meteo.
+
+I **Skarp drift** används bara riktiga priser och prognoser, eller den cache som fortfarande gäller. Ett avbrott mot Tibber, elprisetjustnu.se eller vädertjänsten ger påslag `0`. En påhittad kurva används bara i simulering. En Home Assistant-väderentitet utan det gamla prognosattributet läses via vädertjänsten `get_forecasts`.
 
 ## 5. Se att det lever, sedan Skarp drift
 
@@ -161,7 +166,11 @@ Stå kvar i **Simulering**. Översikten ska visa ute, framledning, varmvatten oc
 
 När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då töms loggen och den nya körningen börjar på en tom lista. Kryssar du inte i rutan ligger den gamla loggen kvar.
 
-När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den.
+När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den. Misslyckas ett värde fortsätter de andra, och loggen visar vilka som inte kom tillbaka.
+
+Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempel via myUplink, skrivs **Ekonomi** så pumpen inte ligger kvar i Lyx under den dyraste timmen. Extra varmvatten, direktreglage och sommarläge använder samma skrivskydd som den vanliga cykeln: bara Skarp drift, ingen annan styrning aktiv, och inget larm.
+
+**Larm och kvittering:** Ett aktivt larm – eller en kopplad larmgivare som svarar `unknown` eller `unavailable` – stoppar alltid skrivningar till pumpen. Om en numerisk larmgivare ger en känd eller kvarhängande felkod kan just den aktiva koden kvitteras direkt i larmbannern för pågående händelse (och återaktiveras under *Diagnostik*). Kvitteringen nollställs automatiskt när givaren återgår till OK, och nya eller andra larmkoder stoppar alltid driften. Binära larmgivare (`binary_sensor`) kan inte kvitteras.
 
 Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två system till samma register.
 

@@ -18,14 +18,14 @@ Hela gången, med portar och tabellerna över sensorer och reglage, står i [man
 
 ## Modbus
 
-På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676) och lägger till integrationen med `tcp://pumpens-ip`. Samma entitetslista och auto-upptäckt som för NibeGW. Register-id i entitetsnamnet gör matchningen träffsäker.
+På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676) och lägger till integrationen med `tcp://pumpens-ip`. S-serien använder egna Modbus-register (`30001`–`30011`, `31029`, `31976`, `40018`, `40026`, `40030`, `40056`, `40697`), så välj din S-modell i NibePilot innan du kör auto-upptäckten – då kolliderar inte F- och S-register med samma nummer. RMU-40 över UDP gäller bara F-serien med NibeGW (S-serien använder RMU S40).
 
 ## myUplink
 
-Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens namn (`Supply line (BT2)`, `comfort mode`, `Allow heating`, `current value` med enhet DM), inte femsiffriga Modbus-register.
+Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens namn (`Supply line (BT2)`, `comfort mode` inkl. svenska `Liten`/`Medel`/`Stor`/`3 timmar`, `Allow heating`, `current value` med enhet DM, `calculated_supply_climate_system_1` utan `maximum_allowable_*`), och prioriterar `binary_sensor.*_alarm` framför `sensor.*_alarm_number`.
 
 Rutinmässiga skrivningar väntar minst 15 minuter. Sommarläge följer **Allow heating**, inte `op. mode`. RMU-40 över UDP används bara med NibeGW.
 
 ## Innan Skarp drift
 
-Låt **Simulering** vara på och läs beslutsloggen. Första gången du slår på **Skarp drift** sparas pumpens nuvarande kurva, offset, varmvattenläge och värmespärr. Paus, simulering och avstängning lägger tillbaka den backupen.
+Låt **Simulering** vara på och läs beslutsloggen. Första gången du slår på **Skarp drift** sparas pumpens nuvarande kurva, offset, varmvattenläge och värmespärr. Paus, simulering och avstängning lägger tillbaka den backupen. Ett aktivt larm, eller en larmgivare som inte svarar, pausar skrivningarna. En aktiv numerisk larmkod kan kvitteras för pågående händelse och nollställs automatiskt när larmet försvinner (binära `binary_sensor`-larm kan inte kvitteras). Ett avbrott i elpris eller väder styr inte pumpen på en påhittad kurva.

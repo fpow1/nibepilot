@@ -27,12 +27,14 @@ from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine
 from backend.engine.safety_validator import SafetyValidator
 from backend.ha_client import (
+    NON_ACKABLE_ALARM_CODES,
     HomeAssistantClient,
     backup_snapshot_needs_fill,
     backup_value_keys,
     merge_backup_snapshot,
 )
 from backend.history_store import HistoryStore
+from backend.pump_models import export_catalog_for_client
 from backend.providers.price_provider import PriceProvider
 from backend.providers.weather_provider import WeatherProvider
 from backend.tz_util import configure_logging, set_default_timezone
@@ -146,6 +148,19 @@ class NibePilotApp:
 
             telemetry, extras = await self.ha.read_telemetry(cfg)
             extras = extras or {}
+            if (
+                cfg.get("safety", {}).get("acknowledged_alarm_codes")
+                and not telemetry.get("alarm_active")
+                and not telemetry.get("alarm_acknowledged")
+                and not telemetry.get("alarm_unknown")
+            ):
+                cfg = self.config_store.update({"safety": {"acknowledged_alarm_codes": []}})
+                self.history_store.log_decision(
+                    cfg.get("operation_mode", "simulation"),
+                    "safety",
+                    "Larmgivaren återgick till OK — tidigare larmkvittering rensades automatiskt.",
+                    "Alarm sensor returned to OK — previous alarm acknowledgement was cleared automatically.",
+                )
             cfg = self._sync_pump_readbacks_into_config(cfg, telemetry)
 
             weather_fc = await self.weather_provider.get_forecast(
@@ -233,6 +248,7 @@ class NibePilotApp:
             await self.initialize()
         return {
             "config": _sanitize_config_for_client(self.config_store.get()),
+            "pump_models": export_catalog_for_client(),
             "ha_info": self.ha_info,
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
@@ -654,14 +670,94 @@ async def route_request(
             "logs": app.history_store.get_logs(limit=35),
         })
 
+    if path == "/api/alarm/acknowledge" and method == "POST":
+        payload = json.loads(body.decode("utf-8")) if body else {}
+        cfg_now = app.config_store.get()
+        tel_now = app.latest_telemetry or {}
+        alarm_eid = str(cfg_now.get("entities", {}).get("alarm_number") or "").strip()
+        if alarm_eid.startswith("binary_sensor."):
+            return _json_response(
+                {"ok": False, "error": "Binary alarm sensors have no distinct alarm code and cannot be acknowledged."},
+                status=400,
+            )
+        if not tel_now.get("alarm_active") or not tel_now.get("alarm_can_acknowledge"):
+            return _json_response(
+                {"ok": False, "error": "No acknowledgeable active alarm."},
+                status=400,
+            )
+        active_code = str(
+            tel_now.get("alarm_code")
+            if tel_now.get("alarm_code") not in (None, "", 0)
+            else (tel_now.get("alarm_text") or "")
+        ).strip()
+        active_text = str(tel_now.get("alarm_text") or "").strip()
+        if not active_code or active_code.lower() in NON_ACKABLE_ALARM_CODES:
+            return _json_response({"ok": False, "error": "No distinct active alarm code."}, status=400)
+        req_code = str(payload.get("code") or "").strip()
+        if req_code and req_code.lower() not in {c for c in (active_code.lower(), active_text.lower()) if c}:
+            return _json_response(
+                {"ok": False, "error": "Provided code does not match the currently active alarm."},
+                status=400,
+            )
+        updated = app.config_store.update({"safety": {"acknowledged_alarm_codes": [active_code]}})
+        app.history_store.log_decision(
+            updated.get("operation_mode", "simulation"),
+            "safety",
+            f"Larmkod '{active_code}' kvitterad av användaren — styrningen fortsätter (nya koder pausar fortfarande driften).",
+            f"Alarm code '{active_code}' acknowledged by user — control resumes (any new code still pauses writes).",
+        )
+        eval_res = await app.run_cycle(force_write=False)
+        return _json_response({
+            "ok": True,
+            "acknowledged": active_code,
+            "config": _sanitize_config_for_client(updated),
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
+    if path == "/api/alarm/clear_ack" and method == "POST":
+        payload = json.loads(body.decode("utf-8")) if body else {}
+        cfg_now = app.config_store.get()
+        code_filter = str(payload.get("code") or "").strip().lower()
+        cur_codes = list(cfg_now.get("safety", {}).get("acknowledged_alarm_codes") or [])
+        if code_filter:
+            next_codes = [c for c in cur_codes if str(c).strip().lower() != code_filter]
+        else:
+            next_codes = []
+        updated = app.config_store.update({"safety": {"acknowledged_alarm_codes": next_codes}})
+        app.history_store.log_decision(
+            updated.get("operation_mode", "simulation"),
+            "safety",
+            "Återställde kvitterade larmkoder — skyddsstopp gäller återigen för alla larm.",
+            "Cleared acknowledged alarm codes — safety stop now applies to all alarms again.",
+        )
+        eval_res = await app.run_cycle(force_write=False)
+        return _json_response({
+            "ok": True,
+            "config": _sanitize_config_for_client(updated),
+            "telemetry": app.latest_telemetry,
+            "evaluation": eval_res,
+            "logs": app.history_store.get_logs(limit=35),
+        })
+
     if path == "/api/entities" and method == "GET":
         return _json_response({"entities": await app.ha.list_entities()})
 
     if path == "/api/discover" and method == "POST":
         payload = json.loads(body.decode("utf-8")) if body else {}
         cfg_now = app.config_store.get()
-        conn_type = payload.get("connection_type") or cfg_now.get("pump_profile", {}).get("connection_type", "auto")
-        return _json_response(await app.ha.auto_discover(connection_type=str(conn_type)))
+        prof = cfg_now.get("pump_profile", {})
+        conn_type = payload.get("connection_type") or prof.get("connection_type", "auto")
+        pump_series = payload.get("pump_series") or prof.get("pump_series", "auto")
+        model_id = payload.get("model_id") if "model_id" in payload else prof.get("model_id", "")
+        return _json_response(
+            await app.ha.auto_discover(
+                connection_type=str(conn_type),
+                pump_series=str(pump_series),
+                model_id=str(model_id or ""),
+            )
+        )
 
     if path == "/api/history" and method == "GET":
         try:

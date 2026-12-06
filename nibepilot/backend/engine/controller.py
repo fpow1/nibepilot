@@ -716,6 +716,7 @@ class ControlEngine:
         hold_off = max(0.0, float(cfg.get("hold_off_min", 10))) * 60.0
 
         house_kw = tel.get("house_power_kw")
+        pump_kw = tel.get("pump_power_kw")
         if house_kw is None:
             export_w: Optional[float] = None
             sample_w = 0.0
@@ -728,14 +729,23 @@ class ControlEngine:
         if self._solar_below_since is not None and now_ts < self._solar_below_since:
             self._solar_below_since = now_ts
 
+        # Anti-ping-pong: once solar boost turns the heat pump on, pump_kw absorbs part of
+        # the export. Stay latched if (-house_kw + pump_kw) covers start_w and grid import stays <= release_w.
+        self_consumed_latch = False
+        if self._solar_active and house_kw is not None and pump_kw is not None and float(pump_kw) >= 0.25:
+            grid_import_w = max(0.0, float(house_kw) * 1000.0)
+            solar_covered_w = max(0.0, (-float(house_kw) + float(pump_kw)) * 1000.0)
+            if solar_covered_w >= start_w and grid_import_w <= release_w:
+                self_consumed_latch = True
+
         if sample_w >= start_w:
             self._solar_below_since = None
             if self._solar_above_since is None:
                 self._solar_above_since = now_ts
             if not self._solar_active and (now_ts - self._solar_above_since) >= hold_on:
                 self._solar_active = True
-        elif self._solar_active and sample_w > release_w:
-            # Between release and start: stay latched, and do not accumulate the release timer.
+        elif self._solar_active and (sample_w > release_w or self_consumed_latch):
+            # Between release and start (or pump consuming its own solar share): stay latched.
             self._solar_above_since = None
             self._solar_below_since = None
         else:
@@ -751,7 +761,7 @@ class ControlEngine:
 
         if house_kw is None:
             phase = "releasing" if self._solar_active else "no_sensor"
-        elif self._solar_active and sample_w >= start_w:
+        elif self._solar_active and (sample_w >= start_w or self_consumed_latch):
             phase = "active"
         elif self._solar_active:
             phase = "releasing"
@@ -764,6 +774,7 @@ class ControlEngine:
             "enabled": True,
             "active": self._solar_active,
             "export_w": export_w,
+            "pump_power_w": round(float(pump_kw) * 1000.0, 0) if pump_kw is not None else None,
             "phase": phase,
             "boost_k": boost_k,
             "charge_hotwater": charge_hw,
@@ -883,6 +894,7 @@ class ControlEngine:
         peak_shaving_active = False
         peak_curve_adj = 0.0
         house_kw = tel.get("house_power_kw")
+        pump_kw = tel.get("pump_power_kw")
         if pr_cfg.get("peak_shaving_enabled", False) and house_kw is not None and not summer_mode:
             limit_kw = float(pr_cfg.get("peak_limit_kw", 6.0))
             p_start = int(pr_cfg.get("peak_start_hour", 7))
@@ -898,8 +910,16 @@ class ControlEngine:
                 p_off = min(0.0, p_off)
                 w_off = min(0.0, w_off)
                 peak_curve_adj = -abs(float(pr_cfg.get("peak_curve_drop_k", 2.0)))
-                guard_sv = f"⚡ Effektvakt aktiv ({float(house_kw):.1f} kW ≥ tak {limit_kw:.1f} kW → kurva {peak_curve_adj:+.1f} K)"
-                guard_en = f"⚡ Peak shaving active ({float(house_kw):.1f} kW ≥ cap {limit_kw:.1f} kW → curve {peak_curve_adj:+.1f} K)"
+                if pump_kw is not None:
+                    if float(pump_kw) < 0.25:
+                        guard_sv = f"⚡ Effektvakt aktiv (Hus {float(house_kw):.1f} kW ≥ tak {limit_kw:.1f} kW · Pump {float(pump_kw):.1f} kW — hindrar pumpstart → kurva {peak_curve_adj:+.1f} K)"
+                        guard_en = f"⚡ Peak shaving active (House {float(house_kw):.1f} kW ≥ cap {limit_kw:.1f} kW · Pump {float(pump_kw):.1f} kW — preventing start → curve {peak_curve_adj:+.1f} K)"
+                    else:
+                        guard_sv = f"⚡ Effektvakt aktiv (Hus {float(house_kw):.1f} kW ≥ tak {limit_kw:.1f} kW · Pump {float(pump_kw):.1f} kW → kurva {peak_curve_adj:+.1f} K)"
+                        guard_en = f"⚡ Peak shaving active (House {float(house_kw):.1f} kW ≥ cap {limit_kw:.1f} kW · Pump {float(pump_kw):.1f} kW → curve {peak_curve_adj:+.1f} K)"
+                else:
+                    guard_sv = f"⚡ Effektvakt aktiv ({float(house_kw):.1f} kW ≥ tak {limit_kw:.1f} kW → kurva {peak_curve_adj:+.1f} K)"
+                    guard_en = f"⚡ Peak shaving active ({float(house_kw):.1f} kW ≥ cap {limit_kw:.1f} kW → curve {peak_curve_adj:+.1f} K)"
 
         hw_enabled = bool(config.get("hotwater", {}).get("enabled", False))
         solar_hw_lift = (
@@ -997,6 +1017,8 @@ class ControlEngine:
                 )
             ],
             "house_power_kw": house_kw,
+            "pump_power_kw": pump_kw,
+            "other_house_kw": round(max(0.0, float(house_kw) - float(pump_kw)), 2) if (house_kw is not None and pump_kw is not None) else None,
             "dm_override": dm_override_final,
             "reason_sv": guard_sv,
             "reason_en": guard_en,
@@ -1302,6 +1324,15 @@ class ControlEngine:
                 "level": "danger",
                 "sv": f"🚨 AKTIVT NIBE-LARM{asrc}: {atext} — Kontrollera värmepumpen omgående!",
                 "en": f"🚨 ACTIVE NIBE ALARM{asrc}: {atext} — Check the heat pump immediately!",
+            })
+        elif tel.get("alarm_acknowledged"):
+            atext = str(tel.get("acknowledged_alarm_text") or tel.get("acknowledged_alarm_code") or "Larm")
+            aeid = str(tel.get("alarm_entity") or "").strip()
+            asrc = f" ({aeid})" if aeid else ""
+            alerts.append({
+                "level": "info",
+                "sv": f"ℹ️ Nibe-larm kvitterat{asrc}: {atext} — styrningen fortsätter. Nya larmkoder pausar fortfarande driften.",
+                "en": f"ℹ️ Nibe alarm acknowledged{asrc}: {atext} — control continues. Any new alarm code will still pause writes.",
             })
         ha_err = tel.get("_ha_error")
         if ha_err:

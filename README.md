@@ -1,6 +1,6 @@
 # NibePilot
 
-Fristående Home Assistant-tillägg för Nibe-värmepumpar. Elpris, väder, innetemperatur och varmvatten styrs i sidomenyn via Ingress, utan MQTT, Node-RED eller Plejd.
+Fristående Home Assistant-tillägg för 21 Nibe-modeller i F- och S-serien (bergvärme, frånluft och luft/vatten). Elpris, väder, innetemperatur, dubbla elmätare och varmvatten styrs i sidomenyn via Ingress, utan MQTT, Node-RED eller Plejd. Stöd för automatiskt ljust/mörkt tema samt flerårig borrhåls- och energihistorik med CSV-export.
 
 Pumpen kopplas in med Home Assistants egna integrationer: [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) (NibeGW eller Modbus) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/). NibePilot pratar bara med de entiteterna.
 
@@ -25,7 +25,7 @@ Vid första start är alla moduler avstängda och läget är **Simulering**. Ing
 1. **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Arkiv**.
 2. Lägg till `https://github.com/fpow1/nibepilot`.
 3. Installera **NibePilot**, slå på **Visa i sidopanelen** och starta.
-4. Koppla pumpen och välj anslutning i startguiden. Håll simulering på tills loggen ser rätt ut.
+4. Välj din Nibe-modell och anslutning i startguiden, lägg vid behov till husets elmätare och pumpens elmätare (t.ex. Tibber Pulse + Shelly 3EM / inbyggd EM), och håll simulering på tills loggen ser rätt ut.
 
 ## Dokumentation
 

@@ -133,6 +133,7 @@
   function applyBootstrapData(boot) {
     const { state } = NP;
     state.config = boot.config;
+    if (boot.pump_models) state.pumpModels = boot.pump_models;
     state.haInfo = boot.ha_info || {};
     state.telemetry = boot.telemetry || {};
     state.evaluation = boot.evaluation || {};
@@ -478,25 +479,33 @@
           openFeatureHelp(path, el.checked, false);
         }
       } else if (el.dataset.cfgStr) {
-        NP.syncDraftToStateConfig();
-        if (
-          [
-            "pump_profile.connection_type",
-            "pump_profile.pump_type",
-            "pump_profile.compressor_type",
-            "pump_profile.emitter_type",
-            "pump_profile.climate_systems",
-            "pump_profile.boreholes",
-            "hotwater.strategy",
-            "price.source",
-            "weather.source",
-            "rmu40.mode",
-          ].includes(el.dataset.cfgStr)
-        ) {
+        if (el.dataset.cfgStr === "pump_profile.model_id") {
+          NP.applyPumpModelPreset(el.value, state.config);
+          markDirty(true);
           NP.renderFormsFromConfig();
           NP.renderAll();
-        } else if (el.dataset.cfgStr.startsWith("entities.")) {
-          NP.renderEntitiesListOnly();
+        } else {
+          NP.syncDraftToStateConfig();
+          if (
+            [
+              "pump_profile.connection_type",
+              "pump_profile.pump_series",
+              "pump_profile.pump_type",
+              "pump_profile.compressor_type",
+              "pump_profile.emitter_type",
+              "pump_profile.climate_systems",
+              "pump_profile.boreholes",
+              "hotwater.strategy",
+              "price.source",
+              "weather.source",
+              "rmu40.mode",
+            ].includes(el.dataset.cfgStr)
+          ) {
+            NP.renderFormsFromConfig();
+            NP.renderAll();
+          } else if (el.dataset.cfgStr.startsWith("entities.")) {
+            NP.renderEntitiesListOnly();
+          }
         }
       }
     });
@@ -528,8 +537,15 @@
 
     document.getElementById("btnAutoDiscoverMain").addEventListener("click", async () => {
       NP.syncDraftToStateConfig();
-      const connType = (state.config && state.config.pump_profile && state.config.pump_profile.connection_type) || "auto";
-      const disc = await api("discover", "POST", { connection_type: connType });
+      const prof = (state.config && state.config.pump_profile) || {};
+      const connType = prof.connection_type || "auto";
+      const modelId = prof.model_id || "";
+      const effSeries = prof.model_id === "custom" ? (prof.pump_series || "auto") : NP.getEffectivePumpSeries(prof);
+      const disc = await api("discover", "POST", {
+        connection_type: connType,
+        model_id: modelId,
+        pump_series: effSeries,
+      });
       mergeDiscoveredEntities(disc.matched_entities || {});
       markDirty(true);
       NP.renderFormsFromConfig();
@@ -572,6 +588,48 @@
       });
     }
 
+    const btnAckAlarm = document.getElementById("btnAckAlarm");
+    if (btnAckAlarm) {
+      btnAckAlarm.addEventListener("click", async () => {
+        const tel = state.telemetry || {};
+        const codeStr = String(
+          tel.alarm_code !== null && tel.alarm_code !== undefined && tel.alarm_code !== 0
+            ? tel.alarm_code
+            : tel.alarm_text || ""
+        ).trim();
+        if (!codeStr) return;
+        const msg = t("confirm_ack_alarm").replace("{code}", codeStr);
+        if (!window.confirm(msg)) return;
+        const res = await api("alarm/acknowledge", "POST", { code: codeStr });
+        if (res && res.config) {
+          state.config = res.config;
+          state.savedConfigSnapshot = deepClone(res.config);
+        }
+        if (res && res.telemetry) state.telemetry = res.telemetry;
+        if (res && res.evaluation) state.evaluation = res.evaluation;
+        if (res && res.logs) state.logs = res.logs;
+        NP.renderLiveViews();
+        showToast(t("alarm_acked_toast"));
+      });
+    }
+
+    const alertsListEl = document.getElementById("diagAlertsList");
+    if (alertsListEl) {
+      alertsListEl.addEventListener("click", async (ev) => {
+        if (!ev.target || ev.target.id !== "btnClearAckAlarm") return;
+        const res = await api("alarm/clear_ack", "POST", {});
+        if (res && res.config) {
+          state.config = res.config;
+          state.savedConfigSnapshot = deepClone(res.config);
+        }
+        if (res && res.telemetry) state.telemetry = res.telemetry;
+        if (res && res.evaluation) state.evaluation = res.evaluation;
+        if (res && res.logs) state.logs = res.logs;
+        NP.renderLiveViews();
+        showToast(t("alarm_ack_cleared_toast"));
+      });
+    }
+
     // Safe 2-step Factory Reset confirmation modal
     document.getElementById("btnFactoryReset").addEventListener("click", () => {
       document.getElementById("confirmResetModal").classList.add("open");
@@ -600,37 +658,64 @@
     });
 
     // Wizard events
+    function syncWizardUiForPumpType(pt) {
+      document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((c) => c.classList.toggle("selected", c.dataset.ptype === pt));
+      document.getElementById("wizFlmRow").style.display = pt === "ground" ? "flex" : "none";
+      const boreRow = document.getElementById("wizBoreholeRow");
+      if (boreRow) boreRow.style.display = pt === "ground" ? "block" : "none";
+    }
+
+    function applyWizardModelSelection(modelId) {
+      const spec = NP.getPumpModelSpec(modelId);
+      const customRow = document.getElementById("wizCustomModelRow");
+      const nameInp = document.getElementById("wizModelName");
+      const isCustom = !spec || spec.id === "custom";
+      if (customRow) customRow.style.display = isCustom ? "flex" : "none";
+      if (!isCustom) {
+        if (nameInp) nameInp.value = spec.name;
+        syncWizardUiForPumpType(spec.pump_type || "ground");
+        document.getElementById("wizCompressorType").value = spec.compressor_type || "inverter";
+      }
+      NP.renderWizardQuickEntities();
+    }
+
     document.getElementById("btnWizard").addEventListener("click", openWizard);
     document.getElementById("btnWizardClose").addEventListener("click", () => {
       document.getElementById("wizardModal").classList.remove("open");
     });
+
+    const wizModelEl = document.getElementById("wizModelId");
+    if (wizModelEl) {
+      wizModelEl.addEventListener("change", (ev) => {
+        applyWizardModelSelection(ev.target.value);
+      });
+    }
+
+    const wizConnSel = document.getElementById("wizConnectionType");
+    if (wizConnSel) {
+      wizConnSel.addEventListener("change", () => {
+        NP.renderWizardQuickEntities();
+      });
+    }
 
     document.getElementById("wizModelName").addEventListener("input", (ev) => {
       const guessed = guessCompressorType(ev.target.value);
       if (guessed) {
         document.getElementById("wizCompressorType").value = guessed;
       }
+      NP.renderWizardQuickEntities();
     });
 
     document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((card) => {
       card.addEventListener("click", () => {
-        document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((c) => c.classList.toggle("selected", c === card));
         const pt = card.dataset.ptype;
-        document.getElementById("wizFlmRow").style.display = pt === "ground" ? "flex" : "none";
-        const boreRow = document.getElementById("wizBoreholeRow");
-        if (boreRow) boreRow.style.display = pt === "ground" ? "block" : "none";
-        const modelInput = document.getElementById("wizModelName");
-        if (pt === "ground" && /F7|F21/i.test(modelInput.value)) {
-          modelInput.value = "Nibe F1245";
-          document.getElementById("wizCompressorType").value = "on_off";
-        }
-        if (pt === "exhaust" && /F12|F21/i.test(modelInput.value)) {
-          modelInput.value = "Nibe F750";
-          document.getElementById("wizCompressorType").value = "inverter";
-        }
-        if (pt === "air_water" && /F12|F7/i.test(modelInput.value)) {
-          modelInput.value = "Nibe F2120";
-          document.getElementById("wizCompressorType").value = "inverter";
+        syncWizardUiForPumpType(pt);
+        const curModelId = wizModelEl ? wizModelEl.value : "";
+        const curSpec = NP.getPumpModelSpec(curModelId);
+        if (wizModelEl && (!curSpec || (curSpec.id !== "custom" && curSpec.pump_type !== pt))) {
+          const fallbackModel = pt === "exhaust" ? "f750" : pt === "air_water" ? "f2120_vvm" : "f1245";
+          wizModelEl.value = fallbackModel;
+          applyWizardModelSelection(fallbackModel);
         }
       });
     });
@@ -638,7 +723,14 @@
     document.getElementById("btnWizardDiscover").addEventListener("click", async () => {
       const connEl = document.getElementById("wizConnectionType");
       const connType = connEl ? connEl.value : "auto";
-      const disc = await api("discover", "POST", { connection_type: connType });
+      const modelId = wizModelEl ? wizModelEl.value : "";
+      const spec = NP.getPumpModelSpec(modelId);
+      const effSeries = spec && spec.id !== "custom" ? spec.series : "auto";
+      const disc = await api("discover", "POST", {
+        connection_type: connType,
+        model_id: modelId,
+        pump_series: effSeries,
+      });
       mergeDiscoveredEntities(disc.matched_entities || {});
       NP.renderWizardQuickEntities();
       document.getElementById("wizDiscoverStatus").textContent = t("discover_done");
@@ -649,6 +741,11 @@
       const ptype = selectedCard ? selectedCard.dataset.ptype : "ground";
       const emitter = document.getElementById("wizEmitterType").value;
       const connEl = document.getElementById("wizConnectionType");
+      const modelId = wizModelEl ? wizModelEl.value : "custom";
+      const spec = NP.getPumpModelSpec(modelId);
+      const customName = document.getElementById("wizModelName").value.trim() || "Nibe";
+      const modelName = spec && spec.id !== "custom" ? spec.name : customName;
+      const pumpSeries = spec && spec.id !== "custom" ? spec.series : ((state.config && state.config.pump_profile && state.config.pump_profile.pump_series) || "auto");
       const quickEnts = {};
       document.querySelectorAll("[data-wiz-ent]").forEach((inp) => {
         quickEnts[inp.dataset.wizEnt] = inp.value.trim();
@@ -657,9 +754,11 @@
       const patch = {
         wizard_completed: true,
         pump_profile: {
+          model_id: modelId,
+          pump_series: pumpSeries,
           connection_type: connEl ? connEl.value : "nibegw",
           pump_type: ptype,
-          model_name: document.getElementById("wizModelName").value.trim() || "Nibe",
+          model_name: modelName,
           compressor_type: document.getElementById("wizCompressorType").value,
           emitter_type: emitter,
           climate_systems: Number(document.getElementById("wizClimateSystems").value),
@@ -670,6 +769,12 @@
         location: { price_area: document.getElementById("wizPriceArea").value },
         entities: quickEnts,
       };
+      if (spec && spec.id !== "custom" && spec.typical_compressor_kw) {
+        patch.house_profile = { compressor_kw: spec.typical_compressor_kw };
+      }
+      if (spec && !spec.supports_rmu40) {
+        patch.rmu40 = { enabled: false };
+      }
       const res = await api("config", "POST", patch);
       state.config = res.config;
       state.savedConfigSnapshot = deepClone(res.config);
@@ -718,6 +823,14 @@
     const prof = c.pump_profile || {};
     const wizConnEl = document.getElementById("wizConnectionType");
     if (wizConnEl) wizConnEl.value = prof.connection_type || "nibegw";
+    const wizModelEl = document.getElementById("wizModelId");
+    const modelId = prof.model_id || "f1245";
+    if (wizModelEl) {
+      wizModelEl.innerHTML = NP.buildModelSelectOptionsHtml(modelId);
+      wizModelEl.value = modelId;
+    }
+    const customRow = document.getElementById("wizCustomModelRow");
+    if (customRow) customRow.style.display = modelId === "custom" ? "flex" : "none";
     document.getElementById("wizModelName").value = prof.model_name || "Nibe F1245";
     document.getElementById("wizCompressorType").value = prof.compressor_type || "on_off";
     document.getElementById("wizEmitterType").value = prof.emitter_type || "radiators";
@@ -1456,6 +1569,32 @@
           sub: state.lang === "en" ? "Hours with recorded usage" : "Veckotimmar med registrerat tapp",
         },
       ];
+      const telNow = state.telemetry || {};
+      const hasPumpPwr = telNow.pump_power_kw !== null && telNow.pump_power_kw !== undefined;
+      const hasHousePwr = telNow.house_power_kw !== null && telNow.house_power_kw !== undefined;
+      if (hasPumpPwr || hasHousePwr) {
+        const isEn = state.lang === "en";
+        let pVal = "";
+        let pSub = "";
+        if (hasPumpPwr && hasHousePwr) {
+          const otherKw = Math.max(0, Number(telNow.house_power_kw) - Number(telNow.pump_power_kw));
+          pVal = `${NP.fmt(telNow.pump_power_kw, 2)} kW`;
+          pSub = isEn
+            ? `House net: ${NP.fmt(telNow.house_power_kw, 1)} kW · Other: ${NP.fmt(otherKw, 1)} kW`
+            : `Hus netto: ${NP.fmt(telNow.house_power_kw, 1)} kW · Övrigt: ${NP.fmt(otherKw, 1)} kW`;
+        } else if (hasPumpPwr) {
+          pVal = `${NP.fmt(telNow.pump_power_kw, 2)} kW`;
+          pSub = isEn ? "Dedicated heat pump meter" : "Separat pump-elmätare (Shelly / EM)";
+        } else {
+          pVal = `${NP.fmt(telNow.house_power_kw, 2)} kW`;
+          pSub = isEn ? "Total house meter (Pulse / P1)" : "Husets totalmätare (Pulse / P1)";
+        }
+        healthTiles.push({
+          label: isEn ? "Live Power" : "Effekt just nu",
+          val: pVal,
+          sub: pSub,
+        });
+      }
       healthEl.innerHTML = healthTiles
         .map(
           (h) => `
@@ -1469,12 +1608,20 @@
     }
 
     const alertsEl = document.getElementById("diagAlertsList");
+    const ackCodes = ((state.config && state.config.safety && state.config.safety.acknowledged_alarm_codes) || []).filter(Boolean);
+    const ackFooter = ackCodes.length
+      ? `<div class="acked-codes-bar">
+           <span>ℹ️ ${escapeHtml(t("lbl_acked_codes"))} <strong>${escapeHtml(ackCodes.join(", "))}</strong></span>
+           <button type="button" class="btn btn-sm" id="btnClearAckAlarm">${escapeHtml(t("btn_clear_ack_alarm"))}</button>
+         </div>`
+      : "";
     if (!alerts.length) {
-      alertsEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("no_alerts"))}</div>`;
+      alertsEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("no_alerts"))}</div>${ackFooter}`;
     } else {
-      alertsEl.innerHTML = alerts
-        .map((a) => `<div class="alert-item">${escapeHtml(state.lang === "en" ? a.en : a.sv)}</div>`)
-        .join("");
+      alertsEl.innerHTML =
+        alerts
+          .map((a) => `<div class="alert-item alert-${escapeHtml(a.level || "warning")}">${escapeHtml(state.lang === "en" ? a.en : a.sv)}</div>`)
+          .join("") + ackFooter;
     }
 
     const flt = state.logFilter || "all";
@@ -1560,10 +1707,18 @@
         sum.price_saving_pct !== null && sum.price_saving_pct !== undefined && sum.price_saving_pct > 0
           ? `${isEn ? "Run price" : "Körpris"} −${fmt(sum.price_saving_pct, 1)}% (${fmt(sum.avg_price_run, 2)} vs ${fmt(sum.avg_price, 2)} kr)`
           : `${isEn ? "Avg spot" : "Snitt elpris"}: ${fmt(sum.avg_price, 2)} kr/kWh`;
+      const hasPumpKwhSum = sum.total_pump_kwh !== null && sum.total_pump_kwh !== undefined;
+      const pumpKwhLine = hasPumpKwhSum
+        ? ` · ${fmt(sum.total_pump_kwh, 0)} kWh${
+            sum.total_pump_cost_sek !== null && sum.total_pump_cost_sek !== undefined
+              ? ` (${fmt(sum.total_pump_cost_sek, 0)} kr)`
+              : ""
+          }`
+        : "";
       kpis.push({
         label: isEn ? "Price & Database" : "Elpris & Databas",
         val: `${fmt(sum.db_size_kb, 1)} KB`,
-        sub: savTxt,
+        sub: savTxt + pumpKwhLine,
       });
       kpiEl.innerHTML = kpis
         .map(
@@ -1605,6 +1760,7 @@
       const thStarts = escapeHtml(isEn ? "Starts" : "Starter");
       const thPrice = escapeHtml(isEn ? "Price (Avg/Run)" : "Elpris (Snitt/Drift)");
 
+      const hasPumpKwhCol = days.some((d) => d.pump_kwh !== null && d.pump_kwh !== undefined);
       const recent = days.slice(-60).reverse();
       const rowsHtml = recent
         .map((d) => {
@@ -1618,6 +1774,9 @@
               : `${fmt(d.supply_avg, 1)} °C`;
           const dtCell =
             ptype === "ground" ? `${fmt(d.kb_dt_avg, 1)} / ${fmt(d.vb_dt_avg, 1)} K` : `${fmt(d.vb_dt_avg, 1)} K`;
+          const pumpCell = hasPumpKwhCol
+            ? `<td>${d.pump_kwh !== null && d.pump_kwh !== undefined ? escapeHtml(`${fmt(d.pump_kwh, 1)} kWh`) : "–"}</td>`
+            : "";
           return `<tr>
             <td style="white-space: nowrap;">${escapeHtml(d.day)}</td>
             <td>${escapeHtml(`${fmt(d.outdoor_avg, 1)} / ${fmt(d.outdoor_min, 1)} °C`)}</td>
@@ -1626,13 +1785,14 @@
             <td>${escapeHtml(`${fmt(d.heating_hours, 1)}h / ${fmt(d.hotwater_hours, 1)}h / ${fmt(d.heater_hours, 1)}h`)}</td>
             <td>${escapeHtml(String(d.compressor_starts || 0))}</td>
             <td>${escapeHtml(`${fmt(d.price_avg, 2)} / ${fmt(d.price_run_avg, 2)} kr`)}</td>
+            ${pumpCell}
           </tr>`;
         })
         .join("");
 
       tblEl.innerHTML = `
         <thead>
-          <tr><th>${thDay}</th><th>${thOut}</th><th>${thSource}</th><th>${thDt}</th><th>${thRun}</th><th>${thStarts}</th><th>${thPrice}</th></tr>
+          <tr><th>${thDay}</th><th>${thOut}</th><th>${thSource}</th><th>${thDt}</th><th>${thRun}</th><th>${thStarts}</th><th>${thPrice}</th>${hasPumpKwhCol ? "<th>Pump (kWh)</th>" : ""}</tr>
         </thead>
         <tbody>${rowsHtml}</tbody>`;
     }
@@ -1675,6 +1835,7 @@
     const tel = state.telemetry || {};
     const alarmBanner = document.getElementById("nibeAlarmBanner");
     const alarmBannerText = document.getElementById("nibeAlarmBannerText");
+    const btnAckAlarm = document.getElementById("btnAckAlarm");
     if (alarmBanner && alarmBannerText) {
       if (tel.alarm_active) {
         const atxt = tel.alarm_text || tel.alarm_code || "";
@@ -1683,8 +1844,12 @@
           state.lang === "en"
             ? `ACTIVE NIBE ALARM${asrc}: ${atxt} — Check your heat pump!`
             : `AKTIVT NIBE-LARM${asrc}: ${atxt} — Kontrollera värmepumpen!`;
+        if (btnAckAlarm) {
+          btnAckAlarm.style.display = tel.alarm_can_acknowledge ? "" : "none";
+        }
         alarmBanner.classList.remove("hidden");
       } else {
+        if (btnAckAlarm) btnAckAlarm.style.display = "none";
         alarmBanner.classList.add("hidden");
       }
     }
@@ -1805,9 +1970,18 @@
           : `Riktkurva ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 vila ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`,
       },
       {
-        label: isEn ? "Estimated Monthly Cost" : "Beräknad driftkostnad",
+        label:
+          en.energy_source === "measured"
+            ? (isEn ? "Measured Pump Cost" : "Mätt pumpkostnad")
+            : (isEn ? "Estimated Monthly Cost" : "Beräknad driftkostnad"),
         val: `${fmt(en.cost_month_sek, 0)} kr/mån`,
-        sub: `${fmt(en.kwh_per_m2_yr, 0)} kWh/m²/år • ${ecLabel}`,
+        sub:
+          `${fmt(en.kwh_per_m2_yr, 0)} kWh/m²/år • ${ecLabel}` +
+          (en.energy_source === "measured"
+            ? (isEn ? " · Measured via meter" : " · Mätt via elmätare")
+            : en.energy_source === "extrapolated"
+            ? (isEn ? ` · Scaled from ${fmt(en.measured_hours, 0)}h meter` : ` · Skalad från ${fmt(en.measured_hours, 0)} h elmätare`)
+            : ""),
       },
       {
         label: isEn ? "Saved by NibePilot" : "Redan sparat med NibePilot",

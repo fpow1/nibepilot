@@ -56,6 +56,7 @@
     hasUnsavedFormEdits: false,
     savedConfigSnapshot: null,
     config: null,
+    pumpModels: { models: [], registers: {} },
     haInfo: {},
     telemetry: {},
     evaluation: {},
@@ -137,8 +138,36 @@
   NP.guessCompressorType = function guessCompressorType(modelName) {
     const m = (modelName || "").toLowerCase();
     if (/f1145|f1245|f1345|f370|f470/.test(m)) return "on_off";
-    if (/f1155|f1255|f1355|f730|f750|s1155|s1255|s735|f2120|s2125/.test(m)) return "inverter";
+    if (/f1155|f1255|f1355|f730|f750|f2040|f2120|s1155|s1156|s1255|s1256|s735|s2125|smo\s*s?40|vvm\s*s/.test(m)) return "inverter";
     return null;
+  };
+
+  NP.getPumpModelSpec = function getPumpModelSpec(modelId) {
+    const models = (NP.state.pumpModels && NP.state.pumpModels.models) || [];
+    const key = String(modelId || "").trim().toLowerCase();
+    return models.find((m) => m.id === key) || null;
+  };
+
+  NP.getEffectivePumpSeries = function getEffectivePumpSeries(prof) {
+    const p = prof || (NP.state.config && NP.state.config.pump_profile) || {};
+    const spec = NP.getPumpModelSpec(p.model_id);
+    if (spec && spec.id !== "custom" && spec.series) return spec.series;
+    if (p.pump_series === "f_series" || p.pump_series === "s_series") return p.pump_series;
+    return p.connection_type === "myuplink" ? "s_series" : "f_series";
+  };
+
+  NP.getRegisterHint = function getRegisterHint(key, series, connType) {
+    const regs = (NP.state.pumpModels && NP.state.pumpModels.registers) || {};
+    let eff = series;
+    if (eff !== "f_series" && eff !== "s_series") {
+      eff = connType === "myuplink" ? "s_series" : "f_series";
+    }
+    const primary = (regs[eff] && regs[eff][key]) || "";
+    if (primary) return primary;
+    if (eff === "s_series") {
+      return (regs.s_series && regs.s_series[key]) || "";
+    }
+    return (regs.f_series && regs.f_series[key]) || "";
   };
 
   NP.nibeSupplyAtOutdoor = function nibeSupplyAtOutdoor(outdoorC, slope, offset, minSup, maxSup) {

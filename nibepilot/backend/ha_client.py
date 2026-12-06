@@ -17,11 +17,13 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.engine.safety_validator import SafetyValidator
+from backend.pump_models import infer_model_id, infer_pump_series
 from backend.tz_util import set_default_timezone
 
 logger = logging.getLogger("nibepilot.ha")
 
 _BACKUP_META_KEYS = frozenset({"captured_at", "source"})
+NON_ACKABLE_ALARM_CODES = frozenset({"on", "true", "problem", "active", "aktivt larm"})
 
 
 def backup_read_plan(config: Dict[str, Any]) -> List[Tuple[str, str, str]]:
@@ -99,13 +101,13 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "heat_curve_s1": [r"(?<![0-9])47007(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
     "supply_temp_s1": [r"(?<![0-9])(40008|30005)(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
     "return_temp": [r"(?<![0-9])(40012|30007)(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
-    "calc_supply_s1": [r"(?<![0-9])43009(?![0-9])", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
+    "calc_supply_s1": [r"(?<![0-9])43009(?![0-9])", r"calculated.*supply.*climate.*system.*1", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
     "supply_temp_s2": [r"(?<![0-9])40007(?![0-9])", r"supply.*temp.*s2", r"framledning.*s2"],
-    "calc_supply_s2": [r"(?<![0-9])43008(?![0-9])", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
+    "calc_supply_s2": [r"(?<![0-9])43008(?![0-9])", r"calculated.*supply.*climate.*system.*2", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
     "supply_temp_s3": [r"(?<![0-9])40006(?![0-9])", r"supply.*temp.*s3", r"framledning.*s3"],
-    "calc_supply_s3": [r"(?<![0-9])43007(?![0-9])", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
+    "calc_supply_s3": [r"(?<![0-9])43007(?![0-9])", r"calculated.*supply.*climate.*system.*3", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
     "supply_temp_s4": [r"(?<![0-9])40005(?![0-9])", r"supply.*temp.*s4", r"framledning.*s4"],
-    "calc_supply_s4": [r"(?<![0-9])43006(?![0-9])", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
+    "calc_supply_s4": [r"(?<![0-9])43006(?![0-9])", r"calculated.*supply.*climate.*system.*4", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
     "brine_in": [r"(?<![0-9])(40015|30010)(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
     "brine_out": [r"(?<![0-9])(40016|30011)(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
     "brine_in_2": [r"brine.*in.*2", r"k.ldb.rare.*in.*2", r"kb.*in.*2", r"borrh.l.*2.*in", r"collector.*2.*in"],
@@ -128,10 +130,11 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "priority_mode": [r"(?<![0-9])(43086|31029)(?![0-9])", r"prio", r"prioritet"],
     "alarm_number": [
         r"(?<![0-9])(45001|31976)(?![0-9])",
+        r"^binary_sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
         r"^(sensor|binary_sensor)\..*(?<![a-z0-9])1975(?![a-z0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
     ],
     "curve_offset_s1": [r"^number\..*(47011|40030|offset.*climate.*system.*1|offset.*s1|offset.*1|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)"],
     "curve_offset_s2": [r"^number\..*(47010|offset.*climate.*system.*2|offset.*s2|offset.*2|kurv.*justering.*2)"],
@@ -151,7 +154,15 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_period": [r"^number\..*(47134|period.*hw|hw_period|periodic.*interval)"],
     "fan_speed_mode": [r"^(select|number)\..*(47260|fan.*speed|fl.kthastighet|ventilation)"],
     "price_sensor": [r"^sensor\..*(nordpool|tibber.*price|electricity_price|spotpris|elpris|energi_data_service)"],
-    "house_power_sensor": [r"^sensor\..*(tibber.*pulse.*power|pulse.*power|homewizard.*active_power|p1.*power|power_consumption|total.*power|hus.*effekt|momentan.*effekt)"],
+    "house_power_sensor": [
+        r"^sensor\..*(tibber.*pulse.*power|pulse.*power|homewizard.*active_power|p1.*power)",
+        r"^sensor\..*(power_consumption|total.*power|hus.*effekt|momentan.*effekt)",
+    ],
+    "pump_power_sensor": [
+        r"^sensor\..*shelly.*(?:nibe|vp|pump|varmepump|v.rmepump|heat).*power",
+        r"^sensor\..*(?:nibe|s1[12]\d\d|s735|s2125|vvm|smo).*(?:total.*active.*power|active.*power|current.*power|momentan.*effekt|el.*effekt)",
+        r"^sensor\..*shelly.*3em.*total.*active_power",
+    ],
     "weather_entity": [r"^weather\..*(smhi|home|hem|forecast|met)"],
     "co2_sensor": [r"^sensor\..*(co2|carbon_dioxide|koldioxid)"],
     "humidity_sensor": [r"^sensor\..*(badrum.*humidity|bathroom.*humidity|shower.*humidity|luftfuktighet)"],
@@ -197,13 +208,18 @@ _SENSOR_ONLY_DISCOVERY_KEYS = {
     "brine_pump_speed",
     "heater_power",
     "priority_mode",
+    "house_power_sensor",
+    "pump_power_sensor",
 }
 
 # Exclusion filters for specific keys to avoid false positives (e.g. average outdoor temp 40067)
 _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
-    "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor|temp.*point", re.IGNORECASE),
-    "supply_temp_s1": re.compile(r"bt61|bt62|bt63|eb101|cooling|kyl", re.IGNORECASE),
-    "calc_supply_s1": re.compile(r"cooling|kyl|climate system [234]|system [234]|(?<![a-z0-9])s[234](?![a-z0-9])", re.IGNORECASE),
+    "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor|temp.*point|maximum|minimum|allowable|limit|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
+    "supply_temp_s1": re.compile(r"bt61|bt62|bt63|eb101|cooling|kyl|maximum|minimum|allowable|limit|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
+    "calc_supply_s1": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])|climate system [234]|system [234]|(?<![a-z0-9])s[234](?![a-z0-9])", re.IGNORECASE),
+    "calc_supply_s2": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
+    "calc_supply_s3": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
+    "calc_supply_s4": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
     "heat_curve_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve", re.IGNORECASE),
     "heat_curve_write_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve", re.IGNORECASE),
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![0-9])30011(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
@@ -225,6 +241,63 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "heater_power": re.compile(r"including|includ|kwh|of which|varav", re.IGNORECASE),
+    "house_power_sensor": re.compile(r"(?<![a-z0-9])(nibe|varmepump|v.rmepump|heat_?pump|heatpump|pump|kompressor|compressor|elpatron|43084)(?![a-z0-9])|kwh|energy|energi", re.IGNORECASE),
+    "pump_power_sensor": re.compile(r"additional|tillsats|elpatron|43084|kwh|energy|energi|tibber|pulse|homewizard|p1|hus|house|grid", re.IGNORECASE),
+}
+
+# Series-specific pattern overrides prevent F-series vs S-series register collisions
+# (e.g. 40018 is BT14 Hot Gas on F-series vs Degree Minutes on S-series; 40026 is BT21 vs Heat Curve;
+# 40030 is BT50 S4 vs Curve Offset).
+_S_SERIES_DISCOVERY_OVERRIDES: Dict[str, List[str]] = {
+    "outdoor_temp": [r"(?<![0-9])30001(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
+    "supply_temp_s1": [r"(?<![0-9])30005(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![0-9])30007(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "hotwater_top": [r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "brine_in": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
+    "brine_out": [r"(?<![0-9])30011(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "exhaust_temp": [r"(?<![0-9])30020(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
+    "extract_temp": [r"(?<![0-9])30021(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
+    "degree_minutes": [r"^sensor\..*(40018|40940|degree.*minute|gradminut)"],
+    "degree_minutes_write": [r"^number\..*(40018|40940|degree.*minute|gradminut)"],
+    "heat_curve_s1": [r"(?<![0-9])40026(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
+    "heat_curve_write_s1": [r"^number\..*(40026|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "curve_offset_s1": [r"^number\..*(40030|offset.*climate.*system.*1|offset.*s1|offset.*1|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)"],
+    "hotwater_demand_mode": [r"^select\..*(40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
+    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40697|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
+    "hw_stop_normal": [r"^(number|sensor)\..*(40063|stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
+    "dm_start_heating": [r"^(number|sensor)\..*(40159|dm.*start.*heat|start.*compressor|start.*kompressor)"],
+    "priority_mode": [r"(?<![0-9])31029(?![0-9])", r"prio", r"prioritet"],
+    "alarm_number": [
+        r"(?<![0-9])31976(?![0-9])",
+        r"^binary_sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])1975(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+        r"(?<![0-9])45001(?![0-9])",
+    ],
+    "fan_speed_mode": [r"^(select|number)\..*(32134|gq2|fan.*speed|fl.kthastighet|ventilation)"],
+}
+
+_F_SERIES_DISCOVERY_OVERRIDES: Dict[str, List[str]] = {
+    "outdoor_temp": [r"(?<![0-9])40004(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
+    "supply_temp_s1": [r"(?<![0-9])40008(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![0-9])40012(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "hotwater_top": [r"(?<![0-9])40013(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])40014(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "brine_in": [r"(?<![0-9])40015(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
+    "brine_out": [r"(?<![0-9])40016(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
+    "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
+    "curve_offset_s1": [r"^number\..*(47011|offset.*climate.*system.*1|offset.*s1|offset.*1|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)"],
+    "priority_mode": [r"(?<![0-9])43086(?![0-9])", r"prio", r"prioritet"],
+    "alarm_number": [
+        r"(?<![0-9])45001(?![0-9])",
+        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
+        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
+        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+    ],
 }
 
 
@@ -435,13 +508,44 @@ class HomeAssistantClient:
             self.last_error = str(exc)
             return []
 
-    async def auto_discover(self, connection_type: str = "auto") -> Dict[str, Any]:
+    async def auto_discover(
+        self,
+        connection_type: str = "auto",
+        pump_series: str = "auto",
+        model_id: str = "",
+    ) -> Dict[str, Any]:
         entities = await self.list_entities()
         matched: Dict[str, str] = {}
         detected_type = "ground"
         conn_pref = str(connection_type or "auto").strip().lower()
         if conn_pref not in ("nibegw", "myuplink", "auto"):
             conn_pref = "auto"
+
+        req_series = str(pump_series or "auto").strip().lower()
+        if req_series in ("f_series", "s_series"):
+            effective_series = req_series
+        else:
+            effective_series = infer_pump_series(model_id=str(model_id or ""))
+
+        if effective_series == "auto":
+            s_hint_re = re.compile(
+                r"(?<![a-z0-9])(s1[12]\d\d|s735|s2125|vvm.?s|smo.?s40)(?![a-z0-9])"
+                r"|(?<![0-9])(31976|31029|30001|30005|30010|30011|30020|30021|32134)(?![0-9])",
+                re.IGNORECASE,
+            )
+            f_only_re = re.compile(r"(?<![0-9])(45001|47011|47007|47041|43086)(?![0-9])")
+            has_s = any(
+                s_hint_re.search(f"{e.get('entity_id', '')} {e.get('friendly_name', '')}")
+                for e in entities
+            )
+            has_f = any(
+                f_only_re.search(f"{e.get('entity_id', '')} {e.get('friendly_name', '')}")
+                for e in entities
+            )
+            if has_s and not has_f:
+                effective_series = "s_series"
+            elif has_f and not has_s:
+                effective_series = "f_series"
 
         _reg5_re = re.compile(r"(?<![0-9])[134]\d{4}(?![0-9])")
         _nibe_model_re = re.compile(r"(?<![a-z0-9])(f1[12]\d\d|f[347]\d\d|s1[12]\d\d|s[237]\d\d|vvm|smo)(?![a-z0-9])", re.IGNORECASE)
@@ -488,10 +592,16 @@ class HomeAssistantClient:
         ranked = sorted(entities, key=entity_score, reverse=True)
         used_sensor_eids: set[str] = set()
 
-        for key, patterns in DISCOVERY_RULES.items():
-            # In myUplink mode, skip NibeGW-only RMU-40 register discovery and prefer descriptive patterns over 5-digit Modbus IDs
-            if conn_pref == "myuplink" and key.startswith("rmu40_sensor_"):
+        for key, base_patterns in DISCOVERY_RULES.items():
+            # RMU-40 register 10060 only exists on NibeGW F-series
+            if key.startswith("rmu40_sensor_") and (conn_pref == "myuplink" or effective_series == "s_series"):
                 continue
+            if effective_series == "s_series":
+                patterns = _S_SERIES_DISCOVERY_OVERRIDES.get(key, base_patterns)
+            elif effective_series == "f_series":
+                patterns = _F_SERIES_DISCOVERY_OVERRIDES.get(key, base_patterns)
+            else:
+                patterns = base_patterns
             ordered_patterns = (
                 [p for p in patterns if not _reg5_re.search(p)] + [p for p in patterns if _reg5_re.search(p)]
                 if conn_pref == "myuplink"
@@ -517,10 +627,12 @@ class HomeAssistantClient:
                             continue
                     if excl and (excl.search(eid) or excl.search(fname)):
                         continue
-                    if key == "heater_power":
+                    if key in ("heater_power", "house_power_sensor", "pump_power_sensor"):
                         unit = str(e.get("unit") or "").lower()
                         if "wh" in unit or "°" in unit or unit in {"h", "hrs", "hours"}:
                             continue
+                    if key == "pump_power_sensor" and eid == matched.get("house_power_sensor"):
+                        continue
                     if regex.search(eid) or regex.search(fname):
                         found = eid
                         break
@@ -559,10 +671,21 @@ class HomeAssistantClient:
         else:
             detected_connection = "nibegw"
 
+        suggested_model_id = str(model_id or "").strip().lower()
+        if not suggested_model_id or suggested_model_id == "custom":
+            suggested_model_id = ""
+            for e in ranked:
+                guess = infer_model_id(f"{e.get('entity_id', '')} {e.get('friendly_name', '')}")
+                if guess != "custom":
+                    suggested_model_id = guess
+                    break
+
         return {
             "matched_entities": matched,
             "suggested_pump_type": detected_type,
             "detected_connection": detected_connection,
+            "detected_series": effective_series,
+            "suggested_model_id": suggested_model_id,
             "total_ha_entities": len(entities),
         }
 
@@ -742,20 +865,21 @@ class HomeAssistantClient:
             tel[f"room_sensor_use_s{zone_idx}"] = None if use_state is None else str(use_state)
             tel[f"room_sensor_factor_s{zone_idx}"] = None if factor_state is None else str(factor_state)
 
-        # Optional House Power Meter (Tibber Pulse / HomeWizard P1 / Shelly 3EM) — normalized to kW
-        pwr_eid = ent_map.get("house_power_sensor", "")
-        if pwr_eid and pwr_eid in by_id:
-            raw_pwr = _parse_float(by_id[pwr_eid].get("state"))
-            unit_pwr = str((by_id[pwr_eid].get("attributes") or {}).get("unit_of_measurement", "")).strip().lower()
-            if raw_pwr is not None:
-                if unit_pwr == "w" or (unit_pwr != "kw" and abs(raw_pwr) > 60.0):
-                    tel["house_power_kw"] = round(raw_pwr / 1000.0, 2)
-                else:
-                    tel["house_power_kw"] = round(raw_pwr, 2)
-            else:
-                tel["house_power_kw"] = None
-        else:
-            tel["house_power_kw"] = None
+        def _read_power_kw(eid: str, non_negative: bool = False) -> Optional[float]:
+            if not eid or eid not in by_id:
+                return None
+            raw_pwr = _parse_float(by_id[eid].get("state"))
+            if raw_pwr is None:
+                return None
+            unit_pwr = str((by_id[eid].get("attributes") or {}).get("unit_of_measurement", "")).strip().lower()
+            kw = (raw_pwr / 1000.0) if (unit_pwr == "w" or (unit_pwr != "kw" and abs(raw_pwr) > 60.0)) else raw_pwr
+            if non_negative:
+                kw = max(0.0, kw)
+            return round(kw, 2)
+
+        # House total power (Tibber Pulse / HomeWizard P1 / Shelly 3EM) & dedicated heat pump power (Shelly 3EM / S-series EM)
+        tel["house_power_kw"] = _read_power_kw(ent_map.get("house_power_sensor", ""), non_negative=False)
+        tel["pump_power_kw"] = _read_power_kw(ent_map.get("pump_power_sensor", ""), non_negative=True)
 
         # Nibe Alarm status (F-series 45001, S-series 1975/31976, or myUplink binary_sensor.*_alarm)
         alarm_eid = ent_map.get("alarm_number", "")
@@ -764,6 +888,10 @@ class HomeAssistantClient:
         alarm_num = _parse_float(raw_alarm)
         tel["alarm_entity"] = alarm_eid
         tel["alarm_unknown"] = False
+        tel["alarm_acknowledged"] = False
+        tel["alarm_can_acknowledge"] = False
+        tel["acknowledged_alarm_code"] = ""
+        tel["acknowledged_alarm_text"] = ""
         if alarm_eid and (alarm_eid not in by_id or alarm_l in ("", "unknown", "unavailable", "null")):
             tel["alarm_active"] = False
             tel["alarm_unknown"] = True
@@ -785,6 +913,27 @@ class HomeAssistantClient:
             tel["alarm_active"] = True
             tel["alarm_code"] = raw_alarm
             tel["alarm_text"] = raw_alarm
+
+        if tel["alarm_active"]:
+            cur_code_l = str(tel.get("alarm_code") if tel.get("alarm_code") is not None else "").strip().lower()
+            cur_text_l = str(tel.get("alarm_text") or "").strip().lower()
+            can_ack = (
+                not str(alarm_eid).startswith("binary_sensor.")
+                and bool(cur_code_l)
+                and cur_code_l not in NON_ACKABLE_ALARM_CODES
+            )
+            if can_ack:
+                ack_codes = {
+                    str(x).strip().lower()
+                    for x in (config.get("safety", {}).get("acknowledged_alarm_codes") or [])
+                    if str(x).strip()
+                }
+                if cur_code_l in ack_codes or (cur_text_l and cur_text_l in ack_codes):
+                    tel["alarm_acknowledged"] = True
+                    tel["acknowledged_alarm_code"] = str(tel.get("alarm_code") or "")
+                    tel["acknowledged_alarm_text"] = str(tel.get("alarm_text") or "")
+                    tel["alarm_active"] = False
+            tel["alarm_can_acknowledge"] = bool(can_ack and not tel["alarm_acknowledged"])
 
         # Unified compressor running boolean for On/Off (43427: 60=Running) & Inverter (Hz > 5)
         cpr_st_eid = ent_map.get("compressor_state", "")
@@ -1352,10 +1501,10 @@ class HomeAssistantClient:
         options = (st or {}).get("attributes", {}).get("options", [])
         synonyms = {
             "off": ["off", "av", "från", "0"],
-            "one_time": ["one time", "engångs", "4", "3h", "on"],
-            "economy": ["economy", "ekonomi", "small", "low", "0"],
-            "normal": ["normal", "medium", "1"],
-            "luxury": ["luxury", "lyx", "large", "high", "2"],
+            "one_time": ["one time", "engångs", "3 timmar", "3 hours", "3h", "3", "4", "on"],
+            "economy": ["economy", "ekonomi", "small", "liten", "low", "0"],
+            "normal": ["normal", "medium", "medel", "1"],
+            "luxury": ["luxury", "lyx", "large", "stor", "high", "2"],
             "speed_1": ["1", "speed 1", "hastighet 1", "low"],
             "speed_3": ["3", "speed 3", "hastighet 3", "medium", "high"],
             "speed_4": ["4", "speed 4", "hastighet 4", "boost", "max"],
@@ -1477,9 +1626,14 @@ class HomeAssistantClient:
             "brine_pump_speed": gp2_speed,
             "heater_power": 0.0,
             "house_power_kw": round(3.4 + 1.2 * abs(wave), 2),
+            "pump_power_kw": round(1.78 + 0.12 * abs(wave), 2) if is_running else 0.06,
             "priority_mode": ("hotwater" if hw_active_demo else ("standby" if summer_active else "heating")),
             "alarm_entity": "",
             "alarm_active": False,
+            "alarm_acknowledged": False,
+            "alarm_can_acknowledge": False,
+            "acknowledged_alarm_code": "",
+            "acknowledged_alarm_text": "",
             "alarm_code": 0,
             "alarm_text": "",
             "current_offset_s1": offset_s1,

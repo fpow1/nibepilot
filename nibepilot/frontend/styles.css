@@ -939,8 +939,56 @@ body {
   padding: 11px 15px;
   border-radius: 12px;
   font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-main);
   border-left: 4px solid var(--amber);
   background: rgba(255, 159, 10, 0.12);
+}
+
+.alert-item.alert-danger {
+  border-left-color: var(--red);
+  background: rgba(255, 69, 58, 0.16);
+  color: #ffe5e3;
+}
+
+.alert-item.alert-warning {
+  border-left-color: var(--amber);
+  background: rgba(255, 159, 10, 0.14);
+}
+
+.alert-item.alert-info {
+  border-left-color: var(--accent);
+  background: rgba(10, 132, 255, 0.13);
+}
+
+[data-theme="light"] .alert-item.alert-danger {
+  background: rgba(255, 59, 48, 0.11);
+  color: #8b0d0d;
+}
+
+[data-theme="light"] .alert-item.alert-warning {
+  background: rgba(255, 149, 0, 0.13);
+  color: #6e3b00;
+}
+
+[data-theme="light"] .alert-item.alert-info {
+  background: rgba(0, 113, 227, 0.10);
+  color: #003e80;
+}
+
+.acked-codes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .log-table {
@@ -1954,16 +2002,55 @@ input[type="range"].apple-range::-moz-range-thumb {
 .alarm-banner {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 13px 18px;
   margin-bottom: 14px;
   border-radius: 14px;
-  background: rgba(255, 69, 58, 0.18);
-  border: 1.5px solid rgba(255, 69, 58, 0.72);
-  color: #ffd6d4;
+  background: rgba(255, 69, 58, 0.22);
+  border: 1.5px solid rgba(255, 69, 58, 0.78);
+  color: #fff0ef;
   font-size: 14px;
   font-weight: 700;
   box-shadow: 0 6px 24px rgba(255, 69, 58, 0.25);
+}
+
+.alarm-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.btn-ack-alarm {
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  font-weight: 600;
+}
+
+.btn-ack-alarm:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+[data-theme="light"] .alarm-banner {
+  background: rgba(255, 59, 48, 0.12);
+  border-color: rgba(215, 0, 21, 0.48);
+  color: #8b0d0d;
+  box-shadow: 0 4px 16px rgba(255, 59, 48, 0.14);
+}
+
+[data-theme="light"] .btn-ack-alarm {
+  background: #8b0d0d;
+  color: #fff;
+  border-color: transparent;
+}
+
+[data-theme="light"] .btn-ack-alarm:hover {
+  background: #6b0808;
 }
 
 .alarm-banner.hidden {

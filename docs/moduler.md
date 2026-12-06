@@ -4,14 +4,14 @@ Anslutning och vilka entiteter som ska vara på: [anslutning.md](anslutning.md).
 
 ## Pumpar som vyn anpassar sig efter
 
-Startguiden döljer fält som inte gäller anläggningen.
+Startguiden och *System & Entiteter* har en dynamisk modellväljare för 21 Nibe-modeller. När du väljer modell anpassas serie (`F`/`S`), pumptyp, kompressortyp, registertips, RMU-stöd och rekommendationer automatiskt:
 
-- **Bergvärme** (F1145, F1245, F1155, F1255, S1155, S1255, valfri FLM): borrhål, BT10/BT11 och GP2.
-- **Frånluft** (F370, F470, F730, F750, S735): frånluftskanal och fliken Ventilation.
-- **Luft/vatten** (F2040, F2120, S2125 + VVM/SMO): utedel och förångare BT16.
-- **On/Off** läser kompressorstatus `43427`. **Inverter** visar frekvens `43136` i Hz.
-- **1–4 klimatsystem** och valfri virtuell RMU-40 (`10060–10360` eller NibeGW UDP).
-- **Sommarläge** stänger värme via Allow heating `47371`. **Bortaläge** sänker kurvan.
+- **Bergvärme** (F-serie: `F1145`, `F1245`, `F1155`, `F1255`, `F1345`, `F1355`; S-serie: `S1155`, `S1156`, `S1255`, `S1256`; valfri FLM): 1–2 borrhål, BT10/BT11 och GP2.
+- **Frånluft** (`F370`, `F470`, `F730`, `F750`, `S735`): frånluftskanal, avluft och fliken Ventilation.
+- **Luft/vatten** (`F2040`, `F2120`, `S2125` + `VVM`, `SMO` eller `SMO S40`): utedel och förångare BT16 (samt notis om extern varmvattenberedare vid separat VVM/SMO).
+- **On/Off** läser kompressorstatus (`43427` m.fl.). **Inverter** visar frekvens (`43136` m.fl.) i Hz.
+- **1–4 klimatsystem** och valfri virtuell RMU-40 på F-serien (`10060–10360` eller NibeGW UDP; S-serien använder RMU S40).
+- **Sommarläge** stänger värme via Allow heating (`47371`). **Bortaläge** sänker kurvan.
 
 ## Inomhus och gradminuter
 
@@ -23,7 +23,7 @@ Dödzon är oftast `±0.2 °C`. Ligger rummet `+0.4 °C` över mål lyfts gradmi
 
 ## Väder
 
-Prognos kommer från SMHI/Open-Meteo (koordinater, ingen nyckel, inklusive sol i `W/m²`) eller från en `weather.*`-entitet. Prognosen kalibreras mot utegivaren BT1.
+Prognos kommer från SMHI/Open-Meteo (koordinater, ingen nyckel, inklusive sol i `W/m²`) eller från en `weather.*`-entitet. Saknar väderentiteten prognosattributet hämtas timmarna via `weather.get_forecasts`. Prognosen kalibreras mot utegivaren BT1. 36-timmarsgrafen räknar väderpåslaget mot prognosen för den timmen, inte mot temperaturen just nu. I Skarp drift ger ett avbrott påslag `0` när cachen har gått ut.
 
 Kurvfaktorn följer Nibes kurva (`47007`):
 
@@ -43,24 +43,28 @@ Kvartspris och timpris läses från Nord Pool, Tibber eller Energi Data Service 
 - **Egna gränser** är fasta `kr/kWh`.
 - **Hybrid** kör trading, och dina gränser vinner vid extrempris.
 
-Elnätets höglastavgift (till exempel vardagar 06–22) läggs på både värme och varmvatten. Effektvakt läser Tibber Pulse, HomeWizard P1, Shelly 3EM eller liknande, i W eller kW. När huset når taket sänks kurvan och varmvattenladdning pausas. Värme tittar 14 timmar framåt och varmvatten 7. Saknas färska priser blir pristillägget `0`.
+Elnätets höglastavgift (till exempel vardagar 06–22) läggs på både värme och varmvatten. **Dubbla elmätare:** du kan koppla både **Effektmätare hus** (Tibber Pulse, HomeWizard P1 — negativt värde = export) och **Elmätare värmepump** (Shelly 3EM / Shelly Pro 3EM på F-serie eller inbyggd EM på S-serie). Solöverskottet använder pumpens effekt som anti-ping-pong så en nystartad kompressor inte omedelbart dödar överskottssignalen. Effektvakten visar uppdelningen mellan hus och pump (och markerar när taket hindrar pumpstart), medan verklig pumpenergi lagras som `pump_kwh` och `pump_cost_sek`. Värme tittar 14 timmar framåt och varmvatten 7. Saknas färska priser blir pristillägget `0`. I Skarp drift fylls det hålet inte med en påhittad priskurva.
 
 ## Säkerhet, backup och rådgivare
 
-Varje skrivning går genom en gemensam kontroll: bara kända register, ett system åt gången (så NibePi och NibePilot inte skriver samtidigt), valfritt maxsteg per skrivning, block vid larm `45001`, och avvisning av Nibes felvärde `-3276.8`. Första steget in i **Skarp drift** sparar pumpens värden. Paus, simulering, omstart och knappen **Återställ pumpens ursprung** skriver tillbaka den backupen. Saknas backupen återställs grundkurva, normalt varmvatten, period 20 och värme på.
+Varje skrivning går genom en gemensam kontroll: bara kända register av rätt typ, ett system åt gången (så NibePi och NibePilot inte skriver samtidigt), valfritt maxsteg per skrivning, block vid aktivt larm (`45001`, S-seriens `31976`/`1975` eller myUplink `binary_sensor.*_alarm`), och avvisning av Nibes felvärde `-3276.8`. En kopplad larmgivare som är `unknown` eller `unavailable` pausar också skrivningarna. En aktiv numerisk larmkod kan kvitteras i gränssnittet för pågående händelse och nollställs automatiskt när givaren återgår till OK; nya/andra koder stoppar alltid driften och binära `binary_sensor`-larm kan inte kvitteras. Maxsteget gäller bara zoner där kurvan faktiskt ska skrivas. Första steget in i **Skarp drift** sparar pumpens värden. Paus, simulering, omstart och knappen **Återställ pumpens ursprung** skriver tillbaka den backupen, och fortsätter med resten om ett värde misslyckas. Saknas backupen återställs grundkurva, normalt varmvatten, period 20 och värme på. Solöverskott, effektvakt, bortaläge och sommarläge sparas inte tillbaka som nytt grundläge.
 
-Rådgivaren visar anläggningshälsa 0–100, kompressorcykler mot verklig start-GM `47206`, energiklass och en skala för vad en grad kostar. Elpatronvakten stoppar kurvhöjningar när gradminuterna närmar sig tillsatsstart och det inte är extremkyla.
+Rådgivaren visar anläggningshälsa 0–100, kompressorcykler mot verklig start-GM (`47206`), energiklass och en skala för vad en grad kostar. Med en kopplad **Elmätare värmepump** används verklig mätt pumpenergi (visas som *mätt* efter minst 18 h historik, *skalad* vid 2–18 h och annars beräknad schablon). Elpatronvakten stoppar kurvhöjningar när gradminuterna närmar sig tillsatsstart och det inte är extremkyla.
 
 ## Varmvatten
 
 Båda lägena har duschvakt och ett golv på BT7.
 
 1. **VV-AI** lär sig 168 timmar från tapp på BT6, ignorerar laddning och stilleståndsförlust, och lägger de två billigaste timmarna före varje dusch. Under komfortgolvet (till exempel 42 °C) laddas beredaren direkt.
-2. **Fem prisnivåer** sätter Ekonomi, Normal, Lyx eller vila direkt från elpriset.
+2. **Fem prisnivåer** sätter Ekonomi, Normal, Lyx eller vila direkt från elpriset. Vila skriver period `0`. Saknas periodregistret skrivs Ekonomi.
 
 ## Fläkt
 
 För frånluft och FLM. Hastighet följer CO₂, fuktökning vid dusch, och sänks vid sträng kyla och låg kompressorfrekvens.
+
+## Långtidshistorik & CSV-export
+
+NibePilot sparar dygnsstatistik i SQLite (`daily_summary`, ~100 KB/år) innan 7-dagars rådata rensas: utetemp (snitt/min/max), borrhål 1 & 2 (KB in/ut snitt och min under drift), ΔT på KB och VB, drifttimmar för värme/varmvatten/elpatron, kompressorstarter, snitt- vs driftviktat elpris samt mätt `pump_kwh` och `pump_cost_sek`. Under **Diagnostik & Logg** finns långtidsgrafer (30d / 90d / 1 år / Alla) och två CSV-knappar (dygnsdata och 7d rådata) med UTF-8 BOM för direkt öppning i Excel.
 
 ## Mot NibePi
 
@@ -74,10 +78,11 @@ För frånluft och FLM. Hastighet följer CO₂, fuktökning vid dusch, och sän
 
 ## Register som auto-upptäckt letar efter
 
-Temperaturer: ute `40004`, fram S1 `40008`, retur `40012`, beräknad fram `43009`, köldbärare `40015`/`40016`, frånluft `40025`/`40026`, förångare `40020`, varmvatten `40013`/`40014`.
+**F-serien (NibeGW / Modbus):**
+- Temperaturer: ute `40004`, fram S1 `40008`, retur `40012`, beräknad fram `43009`, köldbärare `40015`/`40016`, frånluft `40025`/`40026`, förångare `40020`, varmvatten `40013`/`40014`.
+- Drift: gradminuter `43005`, kompressor `43427` eller `43136`, GP1 `43437`, GP2 `43439`, tillsats `43084`, prio `43086`, larm `45001`.
+- Styrning: kurva `47007`, offset S1/S2 `47011`/`47010`, varmvattenläge `47041`, tillfällig lyx `48132`, period `47134`, sommarläge `47371`.
 
-Drift: gradminuter `43005`, kompressor `43427` eller `43136`, GP1 `43437`, GP2 `43439`, tillsats `43084`, prio `43086`.
-
-Styrning: kurva `47007`, offset S1/S2 `47011`/`47010`, varmvattenläge `47041`, tillfällig lyx `48132`, period `47134`, sommarläge `47371`.
+**S-serien (Modbus TCP):** ute `30001`, fram S1 `30005`, retur `30007`, varmvatten `30008`/`30009`, köldbärare `30010`/`30011`, frånluft/avluft/fläkt (S735) `30020`/`30021`/`32134`, prio `31029`, larm `31976`/`1975`, gradminuter `40018`, kurva `40026`, offset `40030`, VV-behov `40056`, extra VV `40697`. Via myUplink matchas entiteternas namn automatiskt.
 
 Den exakta listan med Home Assistant-namn för NibeGW står i [DOCS.md](../nibepilot/DOCS.md).

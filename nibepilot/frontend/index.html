@@ -119,8 +119,11 @@
       <main class="container">
     <!-- Active Nibe Alarm Banner (shown across all tabs whenever the configured alarm sensor reports an alarm) -->
     <section class="alarm-banner hidden" id="nibeAlarmBanner" role="alert">
-      <div class="alarm-banner-icon">🚨</div>
-      <div class="alarm-banner-text" id="nibeAlarmBannerText"></div>
+      <div class="alarm-banner-main">
+        <div class="alarm-banner-icon">🚨</div>
+        <div class="alarm-banner-text" id="nibeAlarmBannerText"></div>
+      </div>
+      <button type="button" class="btn btn-sm btn-ack-alarm" id="btnAckAlarm" data-i18n="btn_ack_alarm">Kvittera kod</button>
     </section>
 
     <!-- Compact Live Status Bar (shown ONLY on Overview) -->
@@ -739,6 +742,10 @@
           </select>
         </div>
         <div class="field">
+          <label data-i18n="lbl_model_select">Nibe-modell</label>
+          <select id="wizModelId"></select>
+        </div>
+        <div class="field" id="wizCustomModelRow" style="display: none;">
           <label data-i18n="lbl_model_name">Modellnamn</label>
           <input type="text" id="wizModelName" value="Nibe F1245" />
         </div>

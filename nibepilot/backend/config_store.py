@@ -7,7 +7,9 @@ import json
 import os
 import threading
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
+
+from backend.pump_models import get_model_spec, infer_model_id, infer_pump_series
 
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -16,6 +18,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "operation_mode": "simulation",  # "simulation", "active", "paused"
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
+        "model_id": "f1245",
+        "pump_series": "f_series",  # "f_series", "s_series", "auto"
         "pump_type": "ground",  # "ground", "exhaust", "air_water"
         "connection_type": "nibegw",  # "nibegw" (NibeGW/Modbus local), "myuplink" (HA myUplink cloud/remote), "auto" (any)
         "model_name": "Nibe F1245",
@@ -103,6 +107,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "extra_room_2": "",
         "price_sensor": "",
         "house_power_sensor": "",
+        "pump_power_sensor": "",
         "weather_entity": "",
         "co2_sensor": "",
         "humidity_sensor": "",
@@ -241,6 +246,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_offset_change_per_write": 0.0,  # 0 = unlimited; set e.g. 1.0 to clamp max ±1 K per write
         "external_controller_active": False,  # Single-writer protection (e.g. True while NibePi is active)
         "block_writes_on_stale_data": True,
+        "acknowledged_alarm_codes": [],  # Per-code alarm acknowledgements (new codes still trigger safety stop)
         "heater_guard_enabled": False,
         "heater_start_dm": -400.0,
         "heater_margin_dm": 90.0,
@@ -336,6 +342,48 @@ def enforce_parent_child_toggles(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return cfg
 
 
+def _normalize_pump_profile(
+    cfg: Dict[str, Any],
+    raw_override: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Keep pump_profile model_id and pump_series consistent across upgrades and edits."""
+    prof = cfg.setdefault("pump_profile", {})
+    raw_prof = (raw_override or {}).get("pump_profile")
+    if isinstance(raw_prof, dict) and "model_name" in raw_prof and "model_id" not in raw_prof:
+        inferred = infer_model_id(
+            str(raw_prof.get("model_name") or ""),
+            str(prof.get("pump_type") or ""),
+            str(prof.get("compressor_type") or ""),
+        )
+        prof["model_id"] = inferred
+        if "pump_series" not in raw_prof:
+            if inferred != "custom":
+                spec = get_model_spec(inferred)
+                prof["pump_series"] = str((spec or {}).get("series") or "auto")
+            else:
+                prof["pump_series"] = infer_pump_series("", str(raw_prof.get("model_name") or ""))
+
+    mid = str(prof.get("model_id") or "custom").strip().lower()
+    spec = get_model_spec(mid)
+    if not spec:
+        mid = infer_model_id(
+            str(prof.get("model_name") or ""),
+            str(prof.get("pump_type") or ""),
+            str(prof.get("compressor_type") or ""),
+        )
+        spec = get_model_spec(mid)
+    prof["model_id"] = mid
+
+    if spec and mid != "custom":
+        prof["pump_series"] = str(spec.get("series") or "auto")
+    else:
+        ps = str(prof.get("pump_series") or "auto").strip().lower()
+        if ps not in ("f_series", "s_series", "auto"):
+            ps = infer_pump_series("", str(prof.get("model_name") or ""))
+        prof["pump_series"] = ps if ps in ("f_series", "s_series", "auto") else "auto"
+    return cfg
+
+
 def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
     result = copy.deepcopy(base)
     for key, val in (override or {}).items():
@@ -361,7 +409,7 @@ class ConfigStore:
         if self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
-                return _deep_merge(DEFAULT_CONFIG, raw)
+                return _normalize_pump_profile(_deep_merge(DEFAULT_CONFIG, raw), raw_override=raw)
             except Exception:
                 return copy.deepcopy(DEFAULT_CONFIG)
         return copy.deepcopy(DEFAULT_CONFIG)
@@ -372,7 +420,9 @@ class ConfigStore:
 
     def update(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
-            self._config = enforce_parent_child_toggles(_deep_merge(self._config, patch))
+            self._config = _normalize_pump_profile(
+                enforce_parent_child_toggles(_deep_merge(self._config, patch))
+            )
             self._save_locked()
             return copy.deepcopy(self._config)
 

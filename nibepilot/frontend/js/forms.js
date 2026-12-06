@@ -90,87 +90,155 @@
     return `<div class="collapsed-hint">${escapeHtml(t("status_off_collapsed"))}</div>`;
   }
 
+  NP.buildModelSelectOptionsHtml = function buildModelSelectOptionsHtml(selectedId) {
+    const { state, t, escapeHtml } = NP;
+    const models = (state.pumpModels && state.pumpModels.models) || [];
+    const curId = String(selectedId || "f1245").trim().toLowerCase();
+    const groups = [
+      ["ground_f", t("grp_ground_f")],
+      ["ground_s", t("grp_ground_s")],
+      ["exhaust", t("grp_exhaust")],
+      ["air_water", t("grp_air_water")],
+      ["custom", t("grp_other")],
+    ];
+    if (!models.length) {
+      return `<option value="${escapeHtml(curId)}" selected>${escapeHtml(curId)}</option>`;
+    }
+    return groups
+      .map(([gKey, gLabel]) => {
+        const items = models.filter((m) => m.group === gKey);
+        if (!items.length) return "";
+        const opts = items
+          .map(
+            (m) =>
+              `<option value="${escapeHtml(m.id)}" ${m.id === curId ? "selected" : ""}>${escapeHtml(m.name)}</option>`
+          )
+          .join("");
+        return `<optgroup label="${escapeHtml(gLabel)}">${opts}</optgroup>`;
+      })
+      .join("");
+  };
+
+  NP.applyPumpModelPreset = function applyPumpModelPreset(modelId, cfgObj) {
+    if (!cfgObj) return;
+    cfgObj.pump_profile = cfgObj.pump_profile || {};
+    const prof = cfgObj.pump_profile;
+    const mid = String(modelId || "custom").trim().toLowerCase();
+    prof.model_id = mid;
+    const spec = NP.getPumpModelSpec(mid);
+    if (spec && spec.id !== "custom") {
+      prof.model_name = spec.name;
+      prof.pump_series = spec.series || "auto";
+      prof.pump_type = spec.pump_type || "ground";
+      prof.compressor_type = spec.compressor_type || "inverter";
+      if (prof.pump_type !== "ground") {
+        prof.has_flm = false;
+        prof.boreholes = 1;
+      }
+      cfgObj.house_profile = cfgObj.house_profile || {};
+      if (spec.typical_compressor_kw) {
+        cfgObj.house_profile.compressor_kw = spec.typical_compressor_kw;
+      }
+      if (!spec.supports_rmu40 && cfgObj.rmu40) {
+        cfgObj.rmu40.enabled = false;
+      }
+    } else if (!["f_series", "s_series", "auto"].includes(prof.pump_series)) {
+      prof.pump_series = "auto";
+    }
+  };
+
   NP.getActiveEntityDefs = function getActiveEntityDefs() {
     const c = NP.state.config;
     if (!c) return [];
+    const { t } = NP;
     const prof = c.pump_profile || {};
+    const spec = NP.getPumpModelSpec(prof.model_id);
+    const effSeries = NP.getEffectivePumpSeries(prof);
+    const connType = prof.connection_type || "nibegw";
     const ptype = prof.pump_type || "ground";
     const cprType = prof.compressor_type || "on_off";
     const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
     const boreholes = Math.max(1, Math.min(2, Number(prof.boreholes || 1)));
     const hasVent = ptype === "exhaust" || (ptype === "ground" && prof.has_flm);
     const hwStrategy = c.hotwater.strategy || "vv_ai";
-    const rmuEnabled = Boolean(c.rmu40 && c.rmu40.enabled);
+    const rmuEnabled = Boolean(c.rmu40 && c.rmu40.enabled) && effSeries !== "s_series";
+    const extHwNote = spec && spec.integrated_hw === false ? t("lbl_ext_hw_opt") : "";
+
+    function withHint(key, baseLabel, extraNote = "") {
+      const hint = NP.getRegisterHint(key, effSeries, connType);
+      const parts = [hint, extraNote].filter(Boolean);
+      return parts.length ? `${baseLabel} (${parts.join(" · ")})` : baseLabel;
+    }
 
     const defs = [
       // Category 1: Temperature Sensors
-      ["temps", "outdoor_temp", "BT1 Utetemperatur (40004)", true],
-      ["temps", "supply_temp_s1", "BT2 Framledning S1 (40008)", true],
-      ["temps", "return_temp", "BT3 Returledning (40012)", true],
-      ["temps", "calc_supply_s1", "Beräknad framledning S1 (43009)", true],
-      ["temps", "supply_temp_s2", "BT2 Framledning S2 (40007)", systemsCount >= 2],
-      ["temps", "calc_supply_s2", "Beräknad framledning S2 (43008)", systemsCount >= 2],
-      ["temps", "supply_temp_s3", "BT2 Framledning S3 (40006)", systemsCount >= 3],
-      ["temps", "calc_supply_s3", "Beräknad framledning S3 (43007)", systemsCount >= 3],
-      ["temps", "supply_temp_s4", "BT2 Framledning S4 (40005)", systemsCount >= 4],
-      ["temps", "calc_supply_s4", "Beräknad framledning S4 (43006)", systemsCount >= 4],
-      ["temps", "brine_in", boreholes >= 2 ? "Borrhål 1 in / BT10 (40015)" : "BT10 Köldbärare In (40015)", ptype === "ground"],
-      ["temps", "brine_out", boreholes >= 2 ? "Borrhål 1 ut / BT11 (40016)" : "BT11 Köldbärare Ut (40016)", ptype === "ground"],
+      ["temps", "outdoor_temp", withHint("outdoor_temp", "BT1 Utetemperatur"), true],
+      ["temps", "supply_temp_s1", withHint("supply_temp_s1", "BT2 Framledning S1"), true],
+      ["temps", "return_temp", withHint("return_temp", "BT3 Returledning"), true],
+      ["temps", "calc_supply_s1", withHint("calc_supply_s1", "Beräknad framledning S1"), true],
+      ["temps", "supply_temp_s2", withHint("supply_temp_s2", "BT2 Framledning S2"), systemsCount >= 2],
+      ["temps", "calc_supply_s2", withHint("calc_supply_s2", "Beräknad framledning S2"), systemsCount >= 2],
+      ["temps", "supply_temp_s3", withHint("supply_temp_s3", "BT2 Framledning S3"), systemsCount >= 3],
+      ["temps", "calc_supply_s3", withHint("calc_supply_s3", "Beräknad framledning S3"), systemsCount >= 3],
+      ["temps", "supply_temp_s4", withHint("supply_temp_s4", "BT2 Framledning S4"), systemsCount >= 4],
+      ["temps", "calc_supply_s4", withHint("calc_supply_s4", "Beräknad framledning S4"), systemsCount >= 4],
+      ["temps", "brine_in", withHint("brine_in", boreholes >= 2 ? "Borrhål 1 in / BT10" : "BT10 Köldbärare In"), ptype === "ground"],
+      ["temps", "brine_out", withHint("brine_out", boreholes >= 2 ? "Borrhål 1 ut / BT11" : "BT11 Köldbärare Ut"), ptype === "ground"],
       ["temps", "brine_in_2", "Borrhål 2 in", ptype === "ground" && boreholes >= 2],
       ["temps", "brine_out_2", "Borrhål 2 ut", ptype === "ground" && boreholes >= 2],
-      ["temps", "exhaust_temp", "BT20 Frånluft (40025)", hasVent],
-      ["temps", "extract_temp", "BT21 Avluft (40026)", hasVent],
-      ["temps", "evaporator_temp", "BT16 Förångare / Utedel (40020)", ptype === "air_water"],
+      ["temps", "exhaust_temp", withHint("exhaust_temp", "BT20 Frånluft"), hasVent],
+      ["temps", "extract_temp", withHint("extract_temp", "BT21 Avluft"), hasVent],
+      ["temps", "evaporator_temp", withHint("evaporator_temp", "BT16 Förångare / Utedel"), ptype === "air_water"],
 
       // Category 2: Writable Nibe Control Registers
-      ["writes", "curve_offset_s1", "Kurvjustering S1 (47011)", true],
-      ["writes", "curve_offset_s2", "Kurvjustering S2 (47010)", systemsCount >= 2],
-      ["writes", "curve_offset_s3", "Kurvjustering S3 (47009)", systemsCount >= 3],
-      ["writes", "curve_offset_s4", "Kurvjustering S4 (47008)", systemsCount >= 4],
-      ["writes", "heat_curve_write_s1", "Värmekurva S1 (47007)", true],
-      ["writes", "heat_curve_write_s2", "Värmekurva S2 (47006)", systemsCount >= 2],
-      ["writes", "heat_curve_write_s3", "Värmekurva S3 (47005)", systemsCount >= 3],
-      ["writes", "heat_curve_write_s4", "Värmekurva S4 (47004)", systemsCount >= 4],
-      ["writes", "stop_heating_write", "Stopp av värme / Sommargräns (47375)", true],
-      ["writes", "stop_additive_write", "Stopp av tillsats (47376)", true],
-      ["writes", "allow_heating_switch", "Tillåt värme / Sommarläge (47371)", true],
-      ["writes", "degree_minutes_write", "Gradminuter Skrivbar (43005)", true],
-      ["writes", "fan_speed_mode", "Fläkthastighet Select (47260)", hasVent],
-      ["writes", "rmu40_sensor_s1", "Virtuell RMU-40 S1 (10060)", rmuEnabled],
-      ["writes", "rmu40_sensor_s2", "Virtuell RMU-40 S2 (10160)", rmuEnabled && systemsCount >= 2],
-      ["writes", "rmu40_sensor_s3", "Virtuell RMU-40 S3 (10260)", rmuEnabled && systemsCount >= 3],
-      ["writes", "rmu40_sensor_s4", "Virtuell RMU-40 S4 (10360)", rmuEnabled && systemsCount >= 4],
+      ["writes", "curve_offset_s1", withHint("curve_offset_s1", "Kurvjustering S1"), true],
+      ["writes", "curve_offset_s2", withHint("curve_offset_s2", "Kurvjustering S2"), systemsCount >= 2],
+      ["writes", "curve_offset_s3", withHint("curve_offset_s3", "Kurvjustering S3"), systemsCount >= 3],
+      ["writes", "curve_offset_s4", withHint("curve_offset_s4", "Kurvjustering S4"), systemsCount >= 4],
+      ["writes", "heat_curve_write_s1", withHint("heat_curve_write_s1", "Värmekurva S1"), true],
+      ["writes", "heat_curve_write_s2", withHint("heat_curve_write_s2", "Värmekurva S2"), systemsCount >= 2],
+      ["writes", "heat_curve_write_s3", withHint("heat_curve_write_s3", "Värmekurva S3"), systemsCount >= 3],
+      ["writes", "heat_curve_write_s4", withHint("heat_curve_write_s4", "Värmekurva S4"), systemsCount >= 4],
+      ["writes", "stop_heating_write", withHint("stop_heating_write", "Stopp av värme / Sommargräns"), true],
+      ["writes", "stop_additive_write", withHint("stop_additive_write", "Stopp av tillsats"), true],
+      ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme / Sommarläge"), true],
+      ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter Skrivbar"), true],
+      ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläkthastighet Select"), hasVent],
+      ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1"), rmuEnabled],
+      ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2"), rmuEnabled && systemsCount >= 2],
+      ["writes", "rmu40_sensor_s3", withHint("rmu40_sensor_s3", "Virtuell RMU-40 S3"), rmuEnabled && systemsCount >= 3],
+      ["writes", "rmu40_sensor_s4", withHint("rmu40_sensor_s4", "Virtuell RMU-40 S4"), rmuEnabled && systemsCount >= 4],
 
       // Category 3: Pumps, Compressor & Runtime
-      ["pumps", "degree_minutes", "Gradminuter Sensor (43005)", true],
-      ["pumps", "dm_start_heating", "Start kompressor GM (47206)", true],
-      ["pumps", "supply_pump_speed", "GP1 Värmebärarpump % (43437)", true],
-      ["pumps", "brine_pump_speed", "GP2 Köldbärarpump % (43439)", ptype === "ground"],
-      ["pumps", "compressor_state", "Kompressorstatus PÅ/AV EP14 (43427)", cprType === "on_off"],
-      ["pumps", "compressor_freq", "Kompressorfrekvens Hz (43136)", cprType === "inverter"],
-      ["pumps", "heater_power", "Tillsatseffekt / Elpatron kW (43084)", true],
-      ["pumps", "priority_mode", "Prioritet / Växelventil (43086)", true],
-      ["pumps", "alarm_number", "Larmstatus / Alarm (45001 / 31976 / binary_sensor)", true],
+      ["pumps", "degree_minutes", withHint("degree_minutes", "Gradminuter Sensor"), true],
+      ["pumps", "dm_start_heating", withHint("dm_start_heating", "Start kompressor GM"), true],
+      ["pumps", "supply_pump_speed", withHint("supply_pump_speed", "GP1 Värmebärarpump %"), true],
+      ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %"), ptype === "ground"],
+      ["pumps", "compressor_state", withHint("compressor_state", "Kompressorstatus PÅ/AV EP14"), cprType === "on_off"],
+      ["pumps", "compressor_freq", withHint("compressor_freq", "Kompressorfrekvens Hz"), cprType === "inverter"],
+      ["pumps", "heater_power", withHint("heater_power", "Tillsatseffekt / Elpatron kW"), true],
+      ["pumps", "priority_mode", withHint("priority_mode", "Prioritet / Växelventil"), true],
+      ["pumps", "alarm_number", withHint("alarm_number", "Larmstatus / Alarm"), true],
 
       // Category 4: Hot Water
-      ["hw", "hotwater_top", "BT7 Varmvatten Topp (40013)", true],
-      ["hw", "hotwater_charging", "BT6 Varmvatten Laddning (40014)", true],
-      ["hw", "hotwater_demand_mode", "Varmvattenläge Select (47041)", true],
-      ["hw", "hotwater_temp_lux", "Tillfällig Lyx / Extra VV (48132)", true],
-      ["hw", "hotwater_period", "VV Periodtid / Blockering (47134)", hwStrategy === "vv_ai"],
-      ["hw", "hw_stop_eco", "VV Stopptemp Ekonomi (47049)", hwStrategy === "vv_ai"],
-      ["hw", "hw_stop_normal", "VV Stopptemp Normal (47048)", hwStrategy === "vv_ai"],
-      ["hw", "hw_stop_lux", "VV Stopptemp Lyx (47047)", hwStrategy === "vv_ai"],
+      ["hw", "hotwater_top", withHint("hotwater_top", "BT7 Varmvatten Topp", extHwNote), true],
+      ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
+      ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge Select"), true],
+      ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
+      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering"), hwStrategy === "vv_ai"],
+      ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi"), hwStrategy === "vv_ai"],
+      ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal"), hwStrategy === "vv_ai"],
+      ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx"), hwStrategy === "vv_ai"],
 
       // Category 5: Home Sensors (Indoor, Price, Weather, Air)
-      ["home", "room_sensor_use_s1", "Rumsgivare styr S1 (47394)", true],
-      ["home", "room_sensor_factor_s1", "Rumsgivarfaktor S1 (47402)", true],
-      ["home", "room_sensor_use_s2", "Rumsgivare styr S2 (47393)", systemsCount >= 2],
-      ["home", "room_sensor_factor_s2", "Rumsgivarfaktor S2 (47401)", systemsCount >= 2],
-      ["home", "room_sensor_use_s3", "Rumsgivare styr S3 (47392)", systemsCount >= 3],
-      ["home", "room_sensor_factor_s3", "Rumsgivarfaktor S3 (47400)", systemsCount >= 3],
-      ["home", "room_sensor_use_s4", "Rumsgivare styr S4 (47391)", systemsCount >= 4],
-      ["home", "room_sensor_factor_s4", "Rumsgivarfaktor S4 (47399)", systemsCount >= 4],
+      ["home", "room_sensor_use_s1", withHint("room_sensor_use_s1", "Rumsgivare styr S1"), true],
+      ["home", "room_sensor_factor_s1", withHint("room_sensor_factor_s1", "Rumsgivarfaktor S1"), true],
+      ["home", "room_sensor_use_s2", withHint("room_sensor_use_s2", "Rumsgivare styr S2"), systemsCount >= 2],
+      ["home", "room_sensor_factor_s2", withHint("room_sensor_factor_s2", "Rumsgivarfaktor S2"), systemsCount >= 2],
+      ["home", "room_sensor_use_s3", withHint("room_sensor_use_s3", "Rumsgivare styr S3"), systemsCount >= 3],
+      ["home", "room_sensor_factor_s3", withHint("room_sensor_factor_s3", "Rumsgivarfaktor S3"), systemsCount >= 3],
+      ["home", "room_sensor_use_s4", withHint("room_sensor_use_s4", "Rumsgivare styr S4"), systemsCount >= 4],
+      ["home", "room_sensor_factor_s4", withHint("room_sensor_factor_s4", "Rumsgivarfaktor S4"), systemsCount >= 4],
       ["home", "indoor_temp_s1", "Inomhusgivare S1 (sensor.*)", true],
       ["home", "indoor_temp_s2", "Inomhusgivare S2 (sensor.*)", systemsCount >= 2],
       ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.*)", systemsCount >= 3],
@@ -179,6 +247,7 @@
       ["home", "extra_room_2", "Extra rumsgivare / Källare (sensor.*)", true],
       ["home", "price_sensor", "Elprissensor (Nord Pool / Tibber)", true],
       ["home", "house_power_sensor", "Effektmätare hus (Tibber Pulse / P1, minus = export)", true],
+      ["home", "pump_power_sensor", "Elmätare värmepump (Shelly 3EM / S-serie EM, W/kW)", true],
       ["home", "weather_entity", "Väderentitet (weather.*)", true],
       ["home", "co2_sensor", "CO₂-givare (ppm)", hasVent],
       ["home", "humidity_sensor", "Fuktgivare badrum (% RH)", hasVent],
@@ -678,14 +747,48 @@
     }
 
     const connType = prof.connection_type || "nibegw";
+    const modelId = prof.model_id || "f1245";
+    const modelSpec = NP.getPumpModelSpec(modelId);
+    const effSeries = NP.getEffectivePumpSeries(prof);
     const myUplinkHint =
       connType === "myuplink"
         ? `<div class="helper-note" style="margin-top: 10px;">☁️ ${escapeHtml(t("myuplink_info_note"))}</div>`
+        : "";
+    const seriesLabel = effSeries === "s_series" ? "S-serie" : "F-serie";
+    const badgeParts = [
+      seriesLabel,
+      cprType === "inverter" ? "Inverter" : "On/Off",
+      modelSpec
+        ? modelSpec.integrated_hw
+          ? t("model_badge_integrated_hw")
+          : t("model_badge_external_hw")
+        : "",
+      modelSpec && modelSpec.dual_compressor ? t("model_badge_dual_cpr") : "",
+    ].filter(Boolean);
+    const modelMetaNote = badgeParts.length
+      ? `<div class="helper-note" style="margin-top: 10px;">🔧 <strong>${escapeHtml(prof.model_name || modelId)}</strong>: ${escapeHtml(badgeParts.join(" · "))}</div>`
+      : "";
+    const balanceTipNote =
+      modelSpec &&
+      modelSpec.recommended_heater_drop_block &&
+      modelSpec.recommended_balance_temp_c !== null &&
+      modelSpec.recommended_balance_temp_c !== undefined &&
+      !(c.price && c.price.block_price_drop_when_cold)
+        ? `<div class="helper-note" style="margin-top: 8px;">💡 ${escapeHtml(t("model_balance_tip").replace("{temp}", String(modelSpec.recommended_balance_temp_c)))}</div>`
         : "";
 
     document.getElementById("formProfile").innerHTML =
       (ptype === "ground" ? toggleField("pump_profile.has_flm", "lbl_has_flm", prof.has_flm) : "") +
       `<div class="form-grid">` +
+      `<div class="field"><label>${escapeHtml(t("lbl_model_select"))}</label><select data-cfg-str="pump_profile.model_id">${NP.buildModelSelectOptionsHtml(modelId)}</select></div>` +
+      (modelId === "custom"
+        ? `<div class="field"><label>${escapeHtml(t("lbl_model_name"))}</label><input type="text" data-cfg-str="pump_profile.model_name" value="${escapeHtml(prof.model_name || "")}" /></div>` +
+          selectField("pump_profile.pump_series", "lbl_pump_series", prof.pump_series || "auto", [
+            ["auto", t("opt_series_auto")],
+            ["f_series", t("opt_series_f")],
+            ["s_series", t("opt_series_s")],
+          ])
+        : "") +
       selectField("pump_profile.connection_type", "lbl_conn_type", connType, [
         ["nibegw", t("opt_conn_nibegw")],
         ["myuplink", t("opt_conn_myuplink")],
@@ -705,7 +808,6 @@
         ["floor", t("opt_emit_floor")],
         ["combo", t("opt_emit_combo")],
       ]) +
-      `<div class="field"><label>${escapeHtml(t("lbl_model_name"))}</label><input type="text" data-cfg-str="pump_profile.model_name" value="${escapeHtml(prof.model_name || "")}" /></div>` +
       (ptype === "ground"
         ? selectField("pump_profile.boreholes", "lbl_boreholes", Math.max(1, Math.min(2, Number(prof.boreholes || 1))), [
             [1, "1"],
@@ -721,40 +823,46 @@
       numField("location.latitude", "lbl_lat", c.location.latitude, "0.0001") +
       numField("location.longitude", "lbl_lon", c.location.longitude, "0.0001") +
       `</div>` +
+      modelMetaNote +
+      balanceTipNote +
       myUplinkHint;
 
     const rmu = c.rmu40 || {};
     const rmuEl = document.getElementById("formRmu40");
     if (rmuEl) {
-      let rmuBody = collapsedHint();
-      if (rmu.enabled) {
-        const isUdp = rmu.mode === "nibegw_udp";
-        let rmuToggles = "";
-        let rmuPorts = "";
-        for (let z = 1; z <= systemsCount; z++) {
-          rmuToggles += toggleField(`rmu40.s${z}_enabled`, `lbl_rmu_s${z}`, Boolean(rmu[`s${z}_enabled`]));
-          rmuPorts += numField(`rmu40.udp_port_s${z}`, `lbl_rmu_port_s${z}`, rmu[`udp_port_s${z}`] ?? (9998 + z), "1");
-        }
-        rmuBody =
-          `<div class="slider-stack">` +
-          selectField("rmu40.mode", "lbl_rmu_mode", rmu.mode || "ha_register", [
-            ["ha_register", t("opt_rmu_ha")],
-            ["nibegw_udp", t("opt_rmu_udp")],
-          ]) +
-          `</div>` +
-          rmuToggles +
-          (isUdp
-            ? `<div class="form-grid" style="margin-bottom: 10px;">
+      if (effSeries === "s_series") {
+        rmuEl.innerHTML = `<div class="helper-note">ℹ️ ${escapeHtml(t("rmu_s_series_note"))}</div>`;
+      } else {
+        let rmuBody = collapsedHint();
+        if (rmu.enabled) {
+          const isUdp = rmu.mode === "nibegw_udp";
+          let rmuToggles = "";
+          let rmuPorts = "";
+          for (let z = 1; z <= systemsCount; z++) {
+            rmuToggles += toggleField(`rmu40.s${z}_enabled`, `lbl_rmu_s${z}`, Boolean(rmu[`s${z}_enabled`]));
+            rmuPorts += numField(`rmu40.udp_port_s${z}`, `lbl_rmu_port_s${z}`, rmu[`udp_port_s${z}`] ?? (9998 + z), "1");
+          }
+          rmuBody =
+            `<div class="slider-stack">` +
+            selectField("rmu40.mode", "lbl_rmu_mode", rmu.mode || "ha_register", [
+              ["ha_register", t("opt_rmu_ha")],
+              ["nibegw_udp", t("opt_rmu_udp")],
+            ]) +
+            `</div>` +
+            rmuToggles +
+            (isUdp
+              ? `<div class="form-grid" style="margin-bottom: 10px;">
                  <div class="field"><label>${escapeHtml(t("lbl_rmu_host"))}</label><input type="text" data-cfg-str="rmu40.nibegw_host" value="${escapeHtml(rmu.nibegw_host || "")}" placeholder="192.168.1.50" /></div>
                  ${rmuPorts}
                </div>`
-            : "") +
-          `<div class="slider-stack">` +
-          sliderField("rmu40.sensor_timeout_min", "lbl_rmu_timeout", rmu.sensor_timeout_min ?? 30, 5, 120, 5, " min") +
-          `</div>`;
+              : "") +
+            `<div class="slider-stack">` +
+            sliderField("rmu40.sensor_timeout_min", "lbl_rmu_timeout", rmu.sensor_timeout_min ?? 30, 5, 120, 5, " min") +
+            `</div>`;
+        }
+        rmuEl.innerHTML =
+          toggleField("rmu40.enabled", "lbl_rmu_enable", Boolean(rmu.enabled), true, "desc_rmu_enable") + rmuBody;
       }
-      rmuEl.innerHTML =
-        toggleField("rmu40.enabled", "lbl_rmu_enable", Boolean(rmu.enabled), true, "desc_rmu_enable") + rmuBody;
     }
 
     // ----------------------------------------------------------------
@@ -820,10 +928,24 @@
   NP.renderWizardQuickEntities = function renderWizardQuickEntities() {
     const { state, escapeHtml } = NP;
     const ents = (state.config && state.config.entities) || {};
+    const prof = (state.config && state.config.pump_profile) || {};
+    const wizModelEl = document.getElementById("wizModelId");
+    const wizConnEl = document.getElementById("wizConnectionType");
+    const modelId = wizModelEl ? wizModelEl.value : prof.model_id || "f1245";
+    const connType = wizConnEl ? wizConnEl.value : prof.connection_type || "nibegw";
+    const effSeries = NP.getEffectivePumpSeries({
+      ...prof,
+      model_id: modelId,
+      connection_type: connType,
+    });
+    const hint = (k, lbl) => {
+      const h = NP.getRegisterHint(k, effSeries, connType);
+      return h ? `${lbl} (${h})` : lbl;
+    };
     const quickKeys = [
-      ["curve_offset_s1", "Kurvjustering S1 (47011)"],
+      ["curve_offset_s1", hint("curve_offset_s1", "Kurvjustering S1")],
       ["indoor_temp_s1", "Inomhusgivare S1 (sensor.*)"],
-      ["supply_pump_speed", "GP1 Pumphastighet % (43437)"],
+      ["supply_pump_speed", hint("supply_pump_speed", "GP1 Pumphastighet %")],
       ["price_sensor", "Elprissensor (valfri)"],
     ];
     document.getElementById("wizQuickEntities").innerHTML = quickKeys

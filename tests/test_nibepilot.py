@@ -1953,6 +1953,495 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_pump_model_catalog_config_migration_and_series_isolation(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+        from backend.pump_models import (
+            PUMP_MODELS,
+            export_catalog_for_client,
+            get_model_spec,
+            infer_model_id,
+            infer_pump_series,
+        )
+
+        # 1. Catalog completeness and helper accuracy
+        ids = {m["id"] for m in PUMP_MODELS}
+        for expected in (
+            "f1245", "f1145", "f1255", "f1155", "f1345", "f1355",
+            "s1255", "s1155", "s1256", "s1156",
+            "f370", "f470", "f730", "f750", "s735",
+            "f2040_vvm", "f2120_vvm", "f_smo", "s2125_vvm_s", "smo_s40", "custom",
+        ):
+            self.assertIn(expected, ids)
+
+        self.assertEqual(infer_model_id("Nibe S1256-8"), "s1256")
+        self.assertEqual(infer_model_id("Nibe SMO S40"), "smo_s40")
+        self.assertEqual(infer_model_id("Nibe VVM S320"), "s2125_vvm_s")
+        self.assertEqual(infer_model_id("Nibe SMO 40"), "f_smo")
+        self.assertEqual(infer_model_id("Nibe F750"), "f750")
+        self.assertEqual(infer_model_id("Okänd maskin"), "custom")
+        self.assertEqual(infer_pump_series("s735"), "s_series")
+        self.assertEqual(infer_pump_series("f1245"), "f_series")
+        self.assertEqual(get_model_spec("f1355")["dual_compressor"], True)
+
+        cat = export_catalog_for_client()
+        self.assertIn("f_series", cat["registers"])
+        self.assertIn("s_series", cat["registers"])
+        self.assertEqual(cat["registers"]["s_series"]["curve_offset_s1"], "40030")
+        self.assertEqual(cat["registers"]["f_series"]["curve_offset_s1"], "47011")
+
+        # 2. Legacy config migration infers model_id and pump_series cleanly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "config.json"
+            cfg_path.write_text(
+                json.dumps({
+                    "pump_profile": {
+                        "model_name": "Nibe S1256",
+                        "pump_type": "ground",
+                        "compressor_type": "inverter",
+                    }
+                }),
+                encoding="utf-8",
+            )
+            cs = ConfigStore(data_dir=tmpdir)
+            prof = cs.get()["pump_profile"]
+            self.assertEqual(prof["model_id"], "s1256")
+            self.assertEqual(prof["pump_series"], "s_series")
+
+        # 3. Series-isolated discovery prevents F/S register collisions (40018, 40026, 40030, 40056, 30020/30021)
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            mixed_fs_entities = [
+                {"entity_id": "sensor.nibe_40004", "friendly_name": "Nibe BT1 40004", "unit": "°C"},
+                {"entity_id": "sensor.nibe_30001", "friendly_name": "Nibe S BT1 30001", "unit": "°C"},
+                {"entity_id": "sensor.nibe_40018", "friendly_name": "Nibe BT14 Hot gas 40018", "unit": "°C"},
+                {"entity_id": "sensor.nibe_s_40018", "friendly_name": "Nibe S Degree minutes 40018", "unit": "DM"},
+                {"entity_id": "number.nibe_40018", "friendly_name": "Nibe S Degree minutes write 40018", "unit": "DM"},
+                {"entity_id": "sensor.nibe_40026", "friendly_name": "Nibe F Extract air 40026", "unit": "°C"},
+                {"entity_id": "number.nibe_40026", "friendly_name": "Nibe S Heating curve 40026", "unit": ""},
+                {"entity_id": "sensor.nibe_30020", "friendly_name": "Nibe S735 Exhaust BT20 30020", "unit": "°C"},
+                {"entity_id": "sensor.nibe_30021", "friendly_name": "Nibe S735 Extract BT21 30021", "unit": "°C"},
+                {"entity_id": "number.nibe_47011", "friendly_name": "Nibe F Curve offset 47011", "unit": ""},
+                {"entity_id": "number.nibe_40030", "friendly_name": "Nibe S Curve offset 40030", "unit": ""},
+                {"entity_id": "select.nibe_47041", "friendly_name": "Nibe F Hot water demand 47041", "unit": ""},
+                {"entity_id": "select.nibe_40056", "friendly_name": "Nibe S Hot water demand 40056", "unit": ""},
+                {"entity_id": "select.nibe_32134", "friendly_name": "Nibe S735 Fan GQ2 32134", "unit": ""},
+                {"entity_id": "number.nibe_rmu_10060", "friendly_name": "Nibe RMU40 S1 10060", "unit": "°C"},
+                {"entity_id": "sensor.nibe_43005", "friendly_name": "Nibe F Degree minutes 43005", "unit": "DM"},
+                {"entity_id": "sensor.nibe_45001", "friendly_name": "Nibe F Alarm 45001", "unit": ""},
+                {"entity_id": "sensor.nibe_31976", "friendly_name": "Nibe S Alarm 31976", "unit": ""},
+            ]
+
+            async def _fake_list():
+                return mixed_fs_entities
+
+            ha.list_entities = _fake_list  # type: ignore[method-assign]
+
+            disc_f = await ha.auto_discover(connection_type="nibegw", pump_series="f_series", model_id="f1245")
+            mf = disc_f["matched_entities"]
+            self.assertEqual(disc_f["detected_series"], "f_series")
+            self.assertEqual(mf.get("outdoor_temp"), "sensor.nibe_40004")
+            self.assertEqual(mf.get("curve_offset_s1"), "number.nibe_47011")
+            self.assertEqual(mf.get("degree_minutes"), "sensor.nibe_43005")
+            self.assertEqual(mf.get("alarm_number"), "sensor.nibe_45001")
+            self.assertEqual(mf.get("extract_temp"), "sensor.nibe_40026")
+            self.assertEqual(mf.get("rmu40_sensor_s1"), "number.nibe_rmu_10060")
+
+            disc_s = await ha.auto_discover(connection_type="nibegw", pump_series="s_series", model_id="s1256")
+            ms = disc_s["matched_entities"]
+            self.assertEqual(disc_s["detected_series"], "s_series")
+            self.assertEqual(ms.get("outdoor_temp"), "sensor.nibe_30001")
+            self.assertEqual(ms.get("curve_offset_s1"), "number.nibe_40030")
+            self.assertEqual(ms.get("heat_curve_write_s1"), "number.nibe_40026")
+            self.assertEqual(ms.get("hotwater_demand_mode"), "select.nibe_40056")
+            self.assertEqual(ms.get("alarm_number"), "sensor.nibe_31976")
+            self.assertNotIn("rmu40_sensor_s1", ms)
+
+            disc_s735 = await ha.auto_discover(connection_type="nibegw", pump_series="s_series", model_id="s735")
+            ms7 = disc_s735["matched_entities"]
+            self.assertEqual(ms7.get("exhaust_temp"), "sensor.nibe_30020")
+            self.assertEqual(ms7.get("extract_temp"), "sensor.nibe_30021")
+            self.assertEqual(ms7.get("fan_speed_mode"), "select.nibe_32134")
+
+            # 4. Swedish S-series hot-water select synonyms (Liten / Medel / Stor / 3 timmar)
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+            chosen_opts = []
+            ha._last_states_cache["select.s1256_hw_mode"] = {
+                "entity_id": "select.s1256_hw_mode",
+                "state": "Medel",
+                "attributes": {"options": ["Liten", "Medel", "Stor"]},
+            }
+            ha._last_states_cache["select.s1256_more_hw"] = {
+                "entity_id": "select.s1256_more_hw",
+                "state": "Av",
+                "attributes": {"options": ["Av", "3 timmar", "6 timmar"]},
+            }
+
+            async def fake_http(method: str, path: str, payload: Any = None):
+                if path == "/services/select/select_option":
+                    chosen_opts.append((payload["entity_id"], payload["option"]))
+                    ha._last_states_cache[payload["entity_id"]]["state"] = payload["option"]
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            self.assertTrue(await ha._select_option_fuzzy_if_changed("select.s1256_hw_mode", "luxury"))
+            self.assertTrue(await ha._select_option_fuzzy_if_changed("select.s1256_hw_mode", "economy"))
+            self.assertTrue(await ha._select_option_fuzzy_if_changed("select.s1256_more_hw", "one_time"))
+            self.assertEqual(
+                chosen_opts,
+                [
+                    ("select.s1256_hw_mode", "Stor"),
+                    ("select.s1256_hw_mode", "Liten"),
+                    ("select.s1256_more_hw", "3 timmar"),
+                ],
+            )
+
+            # 5. HTTP routes: /api/bootstrap exposes pump_models & /api/discover respects model_id/pump_series
+            with tempfile.TemporaryDirectory() as tmp2:
+                app = NibePilotApp(data_dir=tmp2)
+                app.ha = ha
+                await app.initialize()
+                raw_boot = await route_request(app, "GET", "/api/bootstrap", {}, b"")
+                _, body_b = raw_boot.split(b"\r\n\r\n", 1)
+                boot_json = json.loads(body_b.decode("utf-8"))
+                self.assertIn("pump_models", boot_json)
+                self.assertGreaterEqual(len(boot_json["pump_models"]["models"]), 20)
+
+                raw_disc = await route_request(
+                    app,
+                    "POST",
+                    "/api/discover",
+                    {},
+                    json.dumps({"connection_type": "nibegw", "model_id": "s1256", "pump_series": "s_series"}).encode("utf-8"),
+                )
+                _, body_d = raw_disc.split(b"\r\n\r\n", 1)
+                disc_json = json.loads(body_d.decode("utf-8"))
+                self.assertEqual(disc_json["detected_series"], "s_series")
+                self.assertEqual(disc_json["matched_entities"].get("curve_offset_s1"), "number.nibe_40030")
+
+        asyncio.run(_run())
+
+    def test_erik_s1256_myuplink_alarm_calc_supply_and_acknowledgement(self) -> None:
+        from backend.engine.safety_validator import SafetyValidator
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+
+            erik_entities = [
+                {
+                    "entity_id": "sensor.123456_nibe_s1256_18_cu_em_3x400v_alarm_number",
+                    "domain": "sensor",
+                    "friendly_name": "NIBE S1256-18 CU EM 3x400V Alarm number",
+                    "state": "688",
+                    "unit": "",
+                    "attributes": {},
+                },
+                {
+                    "entity_id": "binary_sensor.123456_nibe_s1256_18_cu_em_3x400v_alarm",
+                    "domain": "binary_sensor",
+                    "friendly_name": "NIBE S1256-18 CU EM 3x400V Alarm",
+                    "state": "off",
+                    "unit": "",
+                    "attributes": {},
+                },
+                {
+                    "entity_id": "sensor.123456_nibe_s1256_18_cu_em_3x400v_maximum_allowable_calculated_supply",
+                    "domain": "sensor",
+                    "friendly_name": "NIBE S1256-18 CU EM 3x400V Maximum allowable calculated supply",
+                    "state": "60",
+                    "unit": "°C",
+                    "attributes": {},
+                },
+                {
+                    "entity_id": "sensor.123456_nibe_s1256_18_cu_em_3x400v_calculated_supply_climate_system_1",
+                    "domain": "sensor",
+                    "friendly_name": "NIBE S1256-18 CU EM 3x400V Calculated supply climate system 1",
+                    "state": "34.5",
+                    "unit": "°C",
+                    "attributes": {},
+                },
+            ]
+
+            async def _fake_list():
+                return erik_entities
+
+            ha.list_entities = _fake_list  # type: ignore[method-assign]
+
+            # Both auto and myuplink modes must pick binary_sensor.*_alarm & calculated_supply_climate_system_1
+            for conn in ("auto", "myuplink"):
+                disc = await ha.auto_discover(connection_type=conn, pump_series="s_series", model_id="s1256")
+                matched = disc["matched_entities"]
+                self.assertEqual(matched.get("alarm_number"), "binary_sensor.123456_nibe_s1256_18_cu_em_3x400v_alarm")
+                self.assertEqual(
+                    matched.get("calc_supply_s1"),
+                    "sensor.123456_nibe_s1256_18_cu_em_3x400v_calculated_supply_climate_system_1",
+                )
+
+            # End-to-end per-code alarm acknowledgement test
+            alarm_val = "688"
+
+            async def _fake_fetch(eid: str):
+                if eid == "sensor.123456_nibe_s1256_18_cu_em_3x400v_alarm_number":
+                    return eid, {"entity_id": eid, "state": alarm_val, "attributes": {}}, None
+                return eid, None, "not_found"
+
+            ha._fetch_single_entity = _fake_fetch  # type: ignore[method-assign]
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                app.ha = ha
+                app.config_store.update({
+                    "operation_mode": "active",
+                    "entities": {"alarm_number": "sensor.123456_nibe_s1256_18_cu_em_3x400v_alarm_number"},
+                })
+                await app.run_cycle(force_write=False)
+
+                # Initially 688 triggers safety stop and can be acknowledged
+                self.assertTrue(app.latest_telemetry["alarm_active"])
+                self.assertTrue(app.latest_telemetry["alarm_can_acknowledge"])
+                self.assertFalse(app.latest_telemetry["alarm_acknowledged"])
+                ok0, _, _, _ = SafetyValidator.validate_cycle_writes(
+                    app.config_store.get(), app.latest_telemetry, app.latest_evaluation, now_ts=1000.0, last_write_ts=0.0
+                )
+                self.assertFalse(ok0)
+
+                # Generic binary "on" alarm cannot be acknowledged via API or config
+                raw_bin_ack = await route_request(
+                    app, "POST", "/api/alarm/acknowledge", {}, json.dumps({"code": "on"}).encode("utf-8")
+                )
+                self.assertIn(b"400 Bad Request", raw_bin_ack.split(b"\r\n\r\n", 1)[0])
+
+                # Mismatched code ("51" while "688" is active) must be rejected and NOT stored!
+                raw_wrong_ack = await route_request(
+                    app, "POST", "/api/alarm/acknowledge", {}, json.dumps({"code": "51"}).encode("utf-8")
+                )
+                self.assertIn(b"400 Bad Request", raw_wrong_ack.split(b"\r\n\r\n", 1)[0])
+                self.assertEqual(app.config_store.get()["safety"]["acknowledged_alarm_codes"], [])
+
+                # Acknowledge code 688 -> unblocked and emits info alert
+                raw_ack = await route_request(
+                    app, "POST", "/api/alarm/acknowledge", {}, json.dumps({"code": "688"}).encode("utf-8")
+                )
+                _, body_ack = raw_ack.split(b"\r\n\r\n", 1)
+                ack_json = json.loads(body_ack.decode("utf-8"))
+                self.assertTrue(ack_json["ok"])
+                self.assertFalse(ack_json["telemetry"]["alarm_active"])
+                self.assertTrue(ack_json["telemetry"]["alarm_acknowledged"])
+                self.assertTrue(
+                    any(a.get("level") == "info" and "688" in a.get("sv", "") for a in ack_json["evaluation"]["diagnostics"]["alerts"])
+                )
+                ok1, _, _, _ = SafetyValidator.validate_cycle_writes(
+                    app.config_store.get(), ack_json["telemetry"], ack_json["evaluation"], now_ts=1000.0, last_write_ts=0.0
+                )
+                self.assertTrue(ok1)
+
+                # Different alarm code ("51") immediately blocks again!
+                alarm_val = "51"
+                await app.run_cycle(force_write=False)
+                self.assertTrue(app.latest_telemetry["alarm_active"])
+                self.assertFalse(app.latest_telemetry["alarm_acknowledged"])
+                ok2, _, _, _ = SafetyValidator.validate_cycle_writes(
+                    app.config_store.get(), app.latest_telemetry, app.latest_evaluation, now_ts=1000.0, last_write_ts=0.0
+                )
+                self.assertFalse(ok2)
+
+                # When alarm returns to OK ("0"), acknowledgement auto-clears & acknowledging inactive alarm is rejected
+                alarm_val = "0"
+                await app.run_cycle(force_write=False)
+                self.assertFalse(app.latest_telemetry["alarm_active"])
+                self.assertEqual(app.config_store.get()["safety"]["acknowledged_alarm_codes"], [])
+                raw_inactive_ack = await route_request(
+                    app, "POST", "/api/alarm/acknowledge", {}, json.dumps({"code": "688"}).encode("utf-8")
+                )
+                self.assertIn(b"400 Bad Request", raw_inactive_ack.split(b"\r\n\r\n", 1)[0])
+
+                alarm_val = "688"
+                await app.run_cycle(force_write=False)
+                self.assertTrue(app.latest_telemetry["alarm_active"])
+                self.assertFalse(app.latest_telemetry["alarm_acknowledged"])
+
+                # Binary sensor alarm cannot be acknowledged even if acknowledged_alarm_codes contains "on"
+                app_bin_cfg = app.config_store.update({
+                    "entities": {"alarm_number": "binary_sensor.123456_nibe_s1256_18_cu_em_3x400v_alarm"},
+                    "safety": {"acknowledged_alarm_codes": ["on", "Aktivt larm"]},
+                })
+
+                async def _fake_fetch_bin(eid: str):
+                    if eid == "binary_sensor.123456_nibe_s1256_18_cu_em_3x400v_alarm":
+                        return eid, {"entity_id": eid, "state": "on", "attributes": {}}, None
+                    return eid, None, "not_found"
+
+                ha._fetch_single_entity = _fake_fetch_bin  # type: ignore[method-assign]
+                tel_bin, _ = await ha.read_telemetry(app_bin_cfg)
+                self.assertTrue(tel_bin["alarm_active"])
+                self.assertFalse(tel_bin["alarm_acknowledged"])
+                self.assertFalse(tel_bin["alarm_can_acknowledge"])
+                raw_bin_ent = await route_request(
+                    app, "POST", "/api/alarm/acknowledge", {}, json.dumps({"code": "688"}).encode("utf-8")
+                )
+                self.assertIn(b"400 Bad Request", raw_bin_ent.split(b"\r\n\r\n", 1)[0])
+
+        asyncio.run(_run())
+
+    def test_dual_power_meters_shelly_pump_and_house_pulse(self) -> None:
+        import time
+        from backend.engine.advisor import evaluate_advisor
+        from backend.ha_client import HomeAssistantClient
+        from backend.history_store import HistoryStore
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+
+            entities = [
+                {"entity_id": "sensor.tibber_pulse_power", "domain": "sensor", "friendly_name": "Tibber Pulse Power", "state": "-1500", "unit": "W", "attributes": {"unit_of_measurement": "W"}},
+                {"entity_id": "sensor.shelly_3em_nibe_total_active_energy", "domain": "sensor", "friendly_name": "Shelly Nibe Total Energy", "state": "1234", "unit": "kWh", "attributes": {"unit_of_measurement": "kWh"}},
+                {"entity_id": "sensor.shelly_3em_nibe_total_active_power", "domain": "sensor", "friendly_name": "Shelly Nibe Active Power", "state": "1850", "unit": "W", "attributes": {"unit_of_measurement": "W"}},
+                {"entity_id": "sensor.nibe_heater_power_43084", "domain": "sensor", "friendly_name": "Int el add Power 43084", "state": "0", "unit": "kW", "attributes": {"unit_of_measurement": "kW"}},
+            ]
+
+            async def _fake_list():
+                return entities
+
+            ha.list_entities = _fake_list  # type: ignore[method-assign]
+            disc = await ha.auto_discover()
+            m = disc["matched_entities"]
+            self.assertEqual(m.get("house_power_sensor"), "sensor.tibber_pulse_power")
+            self.assertEqual(m.get("pump_power_sensor"), "sensor.shelly_3em_nibe_total_active_power")
+            self.assertEqual(m.get("heater_power"), "sensor.nibe_heater_power_43084")
+
+            cfg = copy.deepcopy(DEFAULT_CONFIG)
+            cfg["entities"]["house_power_sensor"] = "sensor.tibber_pulse_power"
+            cfg["entities"]["pump_power_sensor"] = "sensor.shelly_3em_nibe_total_active_power"
+
+            async def _fake_fetch(eid: str):
+                if eid == "sensor.tibber_pulse_power":
+                    return eid, {"entity_id": eid, "state": "-1500", "attributes": {"unit_of_measurement": "W"}}, None
+                if eid == "sensor.shelly_3em_nibe_total_active_power":
+                    return eid, {"entity_id": eid, "state": "1850", "attributes": {"unit_of_measurement": "W"}}, None
+                return eid, None, "not_found"
+
+            ha._fetch_single_entity = _fake_fetch  # type: ignore[method-assign]
+            tel, _ = await ha.read_telemetry(cfg)
+            self.assertEqual(tel["house_power_kw"], -1.5)
+            self.assertEqual(tel["pump_power_kw"], 1.85)
+
+            # Solar surplus anti-ping-pong latch with dual meters
+            eng = ControlEngine(seed_demo=False)
+            cfg_sol = copy.deepcopy(DEFAULT_CONFIG)
+            cfg_sol["solar"]["enabled"] = True
+            cfg_sol["solar"]["start_w"] = 1000
+            cfg_sol["solar"]["release_w"] = 300
+            cfg_sol["solar"]["hold_on_min"] = 10
+            cfg_sol["solar"]["hold_off_min"] = 10
+
+            t0 = 1_768_500_000.0
+            ev0 = eng.evaluate(cfg_sol, {"outdoor_temp": 8.0, "house_power_kw": -1.5, "pump_power_kw": 0.06}, [], [], now_ts=t0)
+            self.assertFalse(ev0["solar"]["active"])
+            ev1 = eng.evaluate(cfg_sol, {"outdoor_temp": 8.0, "house_power_kw": -1.5, "pump_power_kw": 0.06}, [], [], now_ts=t0 + 600.0)
+            self.assertTrue(ev1["solar"]["active"])
+
+            # Pump starts drawing 1.8 kW -> net export drops to -0.1 kW (import +0.1 kW <= 300 W, solar_covered 1700 W >= 1000 W)
+            ev2 = eng.evaluate(cfg_sol, {"outdoor_temp": 8.0, "house_power_kw": 0.1, "pump_power_kw": 1.8}, [], [], now_ts=t0 + 1800.0)
+            self.assertTrue(ev2["solar"]["active"])
+            self.assertEqual(ev2["solar"]["phase"], "active")
+
+            # Clouds pass -> grid import jumps to +1.4 kW -> releases after hold_off_min
+            ev3 = eng.evaluate(cfg_sol, {"outdoor_temp": 8.0, "house_power_kw": 1.4, "pump_power_kw": 1.8}, [], [], now_ts=t0 + 1900.0)
+            self.assertTrue(ev3["solar"]["active"])
+            ev4 = eng.evaluate(cfg_sol, {"outdoor_temp": 8.0, "house_power_kw": 1.4, "pump_power_kw": 1.8}, [], [], now_ts=t0 + 2505.0)
+            self.assertFalse(ev4["solar"]["active"])
+
+            # Peak shaving message breaks down house kW and pump kW
+            cfg_pk = copy.deepcopy(DEFAULT_CONFIG)
+            cfg_pk["price"]["peak_shaving_enabled"] = True
+            cfg_pk["price"]["peak_limit_kw"] = 5.0
+            cfg_pk["price"]["peak_start_hour"] = 0
+            cfg_pk["price"]["peak_end_hour"] = 24
+            ev_pk = eng.evaluate(cfg_pk, {"outdoor_temp": 0.0, "house_power_kw": 6.2, "pump_power_kw": 0.06}, [], [], now_ts=t0)
+            self.assertTrue(ev_pk["combined"]["peak_shaving_active"])
+            self.assertIn("Hus 6.2 kW", ev_pk["combined"]["reason_sv"])
+            self.assertIn("Pump 0.1 kW", ev_pk["combined"]["reason_sv"])
+            self.assertIn("hindrar pumpstart", ev_pk["combined"]["reason_sv"])
+
+            # HistoryStore records pump_power_kw, rolls up pump_kwh & pump_cost_sek, and Advisor uses measured energy
+            with tempfile.TemporaryDirectory() as tmpdir:
+                hs = HistoryStore(data_dir=tmpdir)
+                now = time.time()
+                with hs._conn_ctx() as conn:
+                    conn.execute("DELETE FROM telemetry")
+                    conn.execute("DELETE FROM daily_summary")
+                    rows = []
+                    for i in range(6):  # 3 hours at 30-min intervals -> 2.5h span
+                        rows.append((now - (5 - i) * 1800.0, 2.0, 21.0, 35.0, 35.0, 29.0, 4.0, 1.0, None, None, 50.0, -100.0, 50.0, 0.0, 2.0, "heating", 0.0, 1.20, 0))
+                    conn.executemany(
+                        """
+                        INSERT INTO telemetry (
+                            ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
+                            brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes,
+                            compressor_freq, heater_power, pump_power_kw, priority_mode, offset_s1, price, cpr_start
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        rows,
+                    )
+
+                stats = hs.get_runtime_stats_24h()
+                self.assertIsNotNone(stats["measured_pump_kwh_24h"])
+                self.assertGreater(stats["measured_pump_kwh_24h"], 4.5)
+                self.assertEqual(stats["avg_pump_kw_running"], 2.0)
+
+                daily = hs.get_daily_history(days=30)
+                self.assertGreater(daily["summary"]["total_pump_kwh"], 4.5)
+                self.assertGreater(daily["summary"]["total_pump_cost_sek"], 5.0)
+                self.assertIn("pump_kwh", hs.export_daily_csv(days=30))
+                self.assertIn("pump_power_kw", hs.export_telemetry_csv(hours=24))
+
+                # 2.5h span (< 18h) must be labeled "extrapolated", not "measured"
+                adv_short = evaluate_advisor(
+                    copy.deepcopy(DEFAULT_CONFIG),
+                    {"outdoor_temp": 2.0, "pump_power_kw": 2.0},
+                    {"price": {"current_price": 1.2, "avg_price": 1.2}},
+                    hs.get_history(hours=24),
+                    stats,
+                )
+                self.assertEqual(adv_short["energy"]["energy_source"], "extrapolated")
+
+                # >= 18h span earns full "measured" label
+                with hs._conn_ctx() as conn:
+                    conn.execute("DELETE FROM telemetry")
+                    conn.execute("DELETE FROM daily_summary")
+                    rows_20h = [
+                        (now - (20 - i) * 3600.0, 2.0, 21.0, 35.0, 35.0, 29.0, 4.0, 1.0, None, None, 50.0, -100.0, 50.0, 0.0, 2.0, "heating", 0.0, 1.20, 0)
+                        for i in range(21)
+                    ]
+                    conn.executemany(
+                        """
+                        INSERT INTO telemetry (
+                            ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
+                            brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes,
+                            compressor_freq, heater_power, pump_power_kw, priority_mode, offset_s1, price, cpr_start
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        rows_20h,
+                    )
+                stats_20h = hs.get_runtime_stats_24h()
+                adv_long = evaluate_advisor(
+                    copy.deepcopy(DEFAULT_CONFIG),
+                    {"outdoor_temp": 2.0, "pump_power_kw": 2.0},
+                    {"price": {"current_price": 1.2, "avg_price": 1.2}},
+                    hs.get_history(hours=24),
+                    stats_20h,
+                )
+                self.assertEqual(adv_long["energy"]["energy_source"], "measured")
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

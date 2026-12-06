@@ -125,10 +125,18 @@ def evaluate_advisor(
 
     scale_24 = (24.0 / total_h) if total_h >= 2.0 else 1.0
     pump_aux_kw = 0.06  # GP1 + GP2 + controller standby average
-    if total_h >= 2.0 and run_h >= 0.2:
+    measured_kwh_24h = stats_24h.get("measured_pump_kwh_24h")
+    if measured_kwh_24h is not None and total_h >= 18.0:
+        kwh_24h = round(float(measured_kwh_24h) * scale_24, 1)
+        energy_source = "measured"
+    elif measured_kwh_24h is not None and total_h >= 2.0:
+        kwh_24h = round(float(measured_kwh_24h) * scale_24, 1)
+        energy_source = "extrapolated"
+    elif total_h >= 2.0 and run_h >= 0.2:
         est_run_24h = min(24.0, run_h * scale_24)
         est_aux_24h = aux_kwh_24h * scale_24
         kwh_24h = round(est_run_24h * cpr_kw + est_aux_24h + 24.0 * pump_aux_kw, 1)
+        energy_source = "estimated"
     else:
         # Before enough runtime history exists, estimate from House Profile (m² × Energy Class midpoint) + compressor kW
         ref_mid_kwh_m2 = 0.5 * (ref_kwh_m2_min + ref_kwh_m2_max)
@@ -136,16 +144,23 @@ def evaluate_advisor(
         est_run_24h = min(20.0, max(2.0, (profile_yr_kwh / 210.0) / max(0.5, cpr_kw)))
         est_aux_24h = 0.0
         kwh_24h = round(est_run_24h * cpr_kw + 24.0 * pump_aux_kw, 1)
+        energy_source = "estimated"
 
-    # Weighted average electricity price when compressor actually ran vs unweighted average price
+    # Weighted average electricity price when compressor actually ran (kWh-weighted when pump meter exists)
     run_prices: List[float] = []
     all_prices: List[float] = []
+    w_sum_p = 0.0
+    w_tot = 0.0
     for r in history_rows:
         p_val = r.get("price")
         if p_val is None:
             continue
         p_f = float(p_val)
         all_prices.append(p_f)
+        if r.get("pump_power_kw") is not None:
+            p_w = max(0.0, float(r["pump_power_kw"]))
+            w_sum_p += p_f * p_w
+            w_tot += p_w
         prio_r = str(r.get("priority_mode", "")).strip().lower()
         is_run = (float(r.get("compressor_freq") or 0.0) > 1.0) or any(
             w in prio_r for w in ("heat", "värme", "varme", "hot", "varm")
@@ -153,9 +168,9 @@ def evaluate_advisor(
         if is_run:
             run_prices.append(p_f)
 
-    if len(all_prices) >= 6 and len(run_prices) >= 3:
+    if len(all_prices) >= 6 and (w_tot > 0.5 or len(run_prices) >= 3):
         mean_all_p = sum(all_prices) / len(all_prices)
-        mean_run_p = sum(run_prices) / len(run_prices)
+        mean_run_p = (w_sum_p / w_tot) if w_tot > 0.5 else (sum(run_prices) / len(run_prices))
         eff_price = mean_run_p
         saved_pct = max(0.0, min(35.0, ((mean_all_p - mean_run_p) / max(0.1, mean_all_p)) * 100.0))
     else:
@@ -500,6 +515,8 @@ def evaluate_advisor(
         "ref_kwh_m2_max": ref_kwh_m2_max,
         "energy": {
             "kwh_24h": kwh_24h,
+            "energy_source": energy_source,
+            "measured_hours": round(total_h, 1) if measured_kwh_24h is not None else 0.0,
             "cost_24h_sek": cost_24h_sek,
             "kwh_month_est": kwh_month_est,
             "cost_month_sek": cost_month_sek,

@@ -89,6 +89,7 @@ class HistoryStore:
                     degree_minutes REAL,
                     compressor_freq REAL,
                     heater_power REAL,
+                    pump_power_kw REAL,
                     priority_mode TEXT,
                     offset_s1 REAL,
                     price REAL,
@@ -120,6 +121,8 @@ class HistoryStore:
                     compressor_starts INTEGER DEFAULT 0,
                     price_avg REAL,
                     price_run_avg REAL,
+                    pump_kwh REAL,
+                    pump_cost_sek REAL,
                     updated_ts REAL
                 );
 
@@ -135,9 +138,13 @@ class HistoryStore:
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(telemetry)").fetchall()}
-            for col_name in ("calc_supply_s1", "brine_in_2", "brine_out_2"):
+            for col_name in ("calc_supply_s1", "brine_in_2", "brine_out_2", "pump_power_kw"):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE telemetry ADD COLUMN {col_name} REAL")
+            d_cols = {r["name"] for r in conn.execute("PRAGMA table_info(daily_summary)").fetchall()}
+            for col_name in ("pump_kwh", "pump_cost_sek"):
+                if col_name not in d_cols:
+                    conn.execute(f"ALTER TABLE daily_summary ADD COLUMN {col_name} REAL")
             has_telemetry = conn.execute("SELECT COUNT(*) AS c FROM telemetry").fetchone()["c"] > 0
 
         if has_telemetry:
@@ -303,6 +310,11 @@ class HistoryStore:
                 flag_starts = 0
                 trans_starts = 0
                 prev_running = False
+                has_pump_pwr = False
+                pump_kwh = 0.0
+                pump_cost_sek = 0.0
+                kwh_price_num = 0.0
+                kwh_price_den = 0.0
 
                 for idx, r in enumerate(day_rows):
                     dt_sec = (float(day_rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(day_rows) else 60.0
@@ -358,6 +370,16 @@ class HistoryStore:
                     if float(r["heater_power"] or 0.0) > 0.1:
                         add_sec += dt_sec
 
+                    if r["pump_power_kw"] is not None:
+                        has_pump_pwr = True
+                        step_kwh = max(0.0, float(r["pump_power_kw"])) * (dt_sec / 3600.0)
+                        pump_kwh += step_kwh
+                        if r["price"] is not None:
+                            p_row = float(r["price"])
+                            pump_cost_sek += step_kwh * p_row
+                            kwh_price_num += step_kwh * p_row
+                            kwh_price_den += step_kwh
+
                     if r["price"] is not None:
                         pf = float(r["price"])
                         price_all.append(pf)
@@ -368,6 +390,7 @@ class HistoryStore:
                 bo = br_out_run or br_out_all
                 bi2 = br_in2_run or br_in2_all
                 bo2 = br_out2_run or br_out2_all
+                run_price_final = round(kwh_price_num / kwh_price_den, 3) if kwh_price_den > 0.05 else _safe_avg(price_run, 3)
 
                 upserts.append((
                     day_key,
@@ -392,7 +415,9 @@ class HistoryStore:
                     round(add_sec / 3600.0, 2),
                     max(flag_starts, trans_starts),
                     _safe_avg(price_all, 3),
-                    _safe_avg(price_run, 3),
+                    run_price_final,
+                    round(pump_kwh, 2) if has_pump_pwr else None,
+                    round(pump_cost_sek, 1) if (has_pump_pwr and kwh_price_den > 0.0) else None,
                     now,
                 ))
 
@@ -404,8 +429,8 @@ class HistoryStore:
                     brine_in_2_avg, brine_in_2_min, brine_out_2_avg, brine_out_2_min,
                     kb_dt_avg, vb_dt_avg, supply_avg,
                     heating_hours, hotwater_hours, heater_hours, compressor_starts,
-                    price_avg, price_run_avg, updated_ts
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    price_avg, price_run_avg, pump_kwh, pump_cost_sek, updated_ts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(day) DO UPDATE SET
                     samples=excluded.samples,
                     outdoor_avg=excluded.outdoor_avg,
@@ -429,6 +454,8 @@ class HistoryStore:
                     compressor_starts=excluded.compressor_starts,
                     price_avg=excluded.price_avg,
                     price_run_avg=excluded.price_run_avg,
+                    pump_kwh=excluded.pump_kwh,
+                    pump_cost_sek=excluded.pump_cost_sek,
                     updated_ts=excluded.updated_ts
                 """,
                 upserts,
@@ -463,8 +490,8 @@ class HistoryStore:
                 INSERT OR REPLACE INTO telemetry (
                     ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
                     brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
-                    heater_power, priority_mode, offset_s1, price, cpr_start
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    heater_power, pump_power_kw, priority_mode, offset_s1, price, cpr_start
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -481,6 +508,7 @@ class HistoryStore:
                     telemetry.get("degree_minutes"),
                     effective_cpr_val,
                     telemetry.get("heater_power"),
+                    telemetry.get("pump_power_kw"),
                     str(telemetry.get("priority_mode", "heating")),
                     evaluation.get("combined", {}).get("offset_s1"),
                     evaluation.get("price", {}).get("current_price"),
@@ -554,6 +582,8 @@ class HistoryStore:
 
         db_size_kb = round(self.db_path.stat().st_size / 1024.0, 1) if self.db_path.exists() else 0.0
 
+        pump_kwh_vals = [float(r["pump_kwh"]) for r in rows if r.get("pump_kwh") is not None]
+        pump_cost_vals = [float(r["pump_cost_sek"]) for r in rows if r.get("pump_cost_sek") is not None]
         summary = {
             "total_days": len(rows),
             "first_day": rows[0]["day"] if rows else None,
@@ -562,6 +592,8 @@ class HistoryStore:
             "total_hotwater_hours": round(sum(float(r.get("hotwater_hours") or 0.0) for r in rows), 1),
             "total_heater_hours": round(sum(float(r.get("heater_hours") or 0.0) for r in rows), 1),
             "total_starts": sum(int(r.get("compressor_starts") or 0) for r in rows),
+            "total_pump_kwh": round(sum(pump_kwh_vals), 1) if pump_kwh_vals else None,
+            "total_pump_cost_sek": round(sum(pump_cost_vals), 0) if pump_cost_vals else None,
             "min_brine_in": _safe_min(bi_mins, 1),
             "min_brine_out": _safe_min(bo_mins, 1),
             "min_brine_in_2": _safe_min(bi2_mins, 1),
@@ -585,7 +617,7 @@ class HistoryStore:
             "brine_in_2_avg", "brine_in_2_min", "brine_out_2_avg", "brine_out_2_min",
             "kb_dt_avg", "vb_dt_avg",
             "heating_hours", "hotwater_hours", "heater_hours", "compressor_starts",
-            "price_avg", "price_run_avg",
+            "price_avg", "price_run_avg", "pump_kwh", "pump_cost_sek",
         ]
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -599,7 +631,7 @@ class HistoryStore:
         cols = [
             "time_iso", "outdoor_temp", "indoor_temp_s1", "supply_temp_s1", "calc_supply_s1",
             "return_temp", "brine_in", "brine_out", "brine_in_2", "brine_out_2",
-            "hotwater_top", "degree_minutes", "compressor_freq", "heater_power",
+            "hotwater_top", "degree_minutes", "compressor_freq", "heater_power", "pump_power_kw",
             "priority_mode", "offset_s1", "price", "cpr_start",
         ]
         buf = io.StringIO()
@@ -626,7 +658,7 @@ class HistoryStore:
         cutoff = time.time() - 86400
         with self._conn_ctx() as conn:
             rows = conn.execute(
-                "SELECT ts, supply_temp_s1, return_temp, brine_in, brine_out, compressor_freq, heater_power, priority_mode, cpr_start FROM telemetry WHERE ts >= ? ORDER BY ts ASC",
+                "SELECT ts, supply_temp_s1, return_temp, brine_in, brine_out, compressor_freq, heater_power, pump_power_kw, priority_mode, cpr_start FROM telemetry WHERE ts >= ? ORDER BY ts ASC",
                 (cutoff,),
             ).fetchall()
 
@@ -639,6 +671,8 @@ class HistoryStore:
                 "heating_hours_24h": 0.0,
                 "hotwater_hours_24h": 0.0,
                 "heater_hours_24h": 0.0,
+                "measured_pump_kwh_24h": None,
+                "avg_pump_kw_running": None,
                 "avg_heating_cycle_min": None,
                 "median_heating_cycle_min": None,
                 "short_cycles_24h": 0,
@@ -653,6 +687,9 @@ class HistoryStore:
         add_sec = 0.0
         vb_dts: List[float] = []
         kb_dts: List[float] = []
+        pump_pwr_samples = 0
+        measured_kwh = 0.0
+        run_p_vals: List[float] = []
 
         # Reconstruct individual compressor ON->OFF cycles and separate heating vs hot water
         heat_cycle_mins: List[float] = []
@@ -666,6 +703,13 @@ class HistoryStore:
             dt_sec = (float(rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(rows) else 60.0
             dt_sec = min(max(dt_sec, 0.0), 1800.0)
             is_running, is_hw_prio = _is_row_running(r)
+            p_kw_raw = r["pump_power_kw"]
+            if p_kw_raw is not None:
+                pump_pwr_samples += 1
+                p_kw_f = max(0.0, float(p_kw_raw))
+                measured_kwh += p_kw_f * (dt_sec / 3600.0)
+                if is_running:
+                    run_p_vals.append(p_kw_f)
 
             if is_running:
                 if not in_cycle:
@@ -729,6 +773,8 @@ class HistoryStore:
             "heating_hours_24h": round(heat_sec / 3600.0, 1),
             "hotwater_hours_24h": round(hw_sec / 3600.0, 1),
             "heater_hours_24h": round(add_sec / 3600.0, 1),
+            "measured_pump_kwh_24h": round(measured_kwh, 2) if pump_pwr_samples >= 2 else None,
+            "avg_pump_kw_running": round(sum(run_p_vals) / len(run_p_vals), 2) if run_p_vals else None,
             "avg_heating_cycle_min": avg_cycle,
             "median_heating_cycle_min": med_cycle,
             "short_cycles_24h": short_cycles,
