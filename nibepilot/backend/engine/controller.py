@@ -963,8 +963,10 @@ class ControlEngine:
                 final_s4 = base_s4
             dm_override_final = None
             atext = str(tel.get("alarm_text") or tel.get("alarm_code") or "Larm")
-            guard_sv = f"Säkerhetspaus p.g.a. Nibe-larm ({atext}) — automatisk styrning pausad"
-            guard_en = f"Safety pause due to Nibe alarm ({atext}) — automatic writes paused"
+            aeid = str(tel.get("alarm_entity") or "").strip()
+            detail = f"{atext}, {aeid}" if aeid else atext
+            guard_sv = f"Säkerhetspaus p.g.a. Nibe-larm ({detail}) — automatisk styrning pausad"
+            guard_en = f"Safety pause due to Nibe alarm ({detail}) — automatic writes paused"
 
         return {
             "auto_heating_enabled": has_auto_mod or summer_mode,
@@ -1294,10 +1296,12 @@ class ControlEngine:
 
         if tel.get("alarm_active"):
             atext = str(tel.get("alarm_text") or tel.get("alarm_code") or "Aktivt larm")
+            aeid = str(tel.get("alarm_entity") or "").strip()
+            asrc = f" ({aeid})" if aeid else ""
             alerts.append({
                 "level": "danger",
-                "sv": f"🚨 AKTIVT NIBE-LARM (reg. 45001): {atext} — Kontrollera värmepumpen omgående!",
-                "en": f"🚨 ACTIVE NIBE ALARM (reg. 45001): {atext} — Check the heat pump immediately!",
+                "sv": f"🚨 AKTIVT NIBE-LARM{asrc}: {atext} — Kontrollera värmepumpen omgående!",
+                "en": f"🚨 ACTIVE NIBE ALARM{asrc}: {atext} — Check the heat pump immediately!",
             })
         ha_err = tel.get("_ha_error")
         if ha_err:

@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.7.1 (2026-12-06) — S-serie & myUplink: Larm- och givarupptäckt
+- **S-serie Modbus-register (`S1155` / `S1255` / `S1256`):** Auto-upptäckten känner nu igen S-seriens register för larm (`31976` / `1975`), framledning (`30005`), retur (`30007`), varmvatten topp/laddning (`30008` / `30009`), köldbärare in/ut (`30010` / `30011`), prioritet (`31029`) och extra varmvatten (`40697`), samtidigt som kylgradminuter filtreras bort.
+- **myUplink & binär larmgivare:** Stöd för `binary_sensor.*_alarm` (`off`/`on`) så både S-serien och myUplink visar riktigt larmstatus i stället för att falla tillbaka på fel sensor.
+- **Skarpare larmfilter & tydligare larmbanner:** `alarm_number` kräver nu en Nibe/myUplink-entitet (eller uttryckligt larmregister `45001`/`31976`) utan fysisk enhet, vilket hindrar att ovidkommande HA-givare råkar ge falska larmkoder (t.ex. `688`). Larmbannern, diagnostiken och skrivspärren visar den faktiska entitetens ID i stället för hårdkodade `(45001)`.
+
 ## 1.7.0 (2026-12-06) — Långtidshistorik, Borrhålstrend & CSV-export
 - **Permanent dygnsdatabas (`daily_summary` i SQLite WAL):** Sparar dygnsstatistik i flera år (~100 KB/år) innan 7-dagars rådata rensas: utetemp (snitt/min/max), borrhål 1 & 2 (KB in/ut snitt & min under drift), ΔT KB & VB, värme-, varmvatten- och elpatrontimmar, kompressorstarter samt snitt- vs driftelpris.
 - **Långtidsgraf & tabell under Diagnostik & Logg:** Nytt kort med periodval (**30d / 90d / 1 år / Alla**), sammanfattningskort (borrhålsmin, ΔT, drifttimmar, sparat elpris & databasstorlek), interaktiv trendgraf och hopfällbar dygnstabell.

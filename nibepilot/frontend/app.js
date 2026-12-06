@@ -1678,10 +1678,11 @@
     if (alarmBanner && alarmBannerText) {
       if (tel.alarm_active) {
         const atxt = tel.alarm_text || tel.alarm_code || "";
+        const asrc = tel.alarm_entity ? ` (${tel.alarm_entity})` : "";
         alarmBannerText.textContent =
           state.lang === "en"
-            ? `ACTIVE NIBE ALARM (45001): ${atxt} — Check your heat pump!`
-            : `AKTIVT NIBE-LARM (45001): ${atxt} — Kontrollera värmepumpen!`;
+            ? `ACTIVE NIBE ALARM${asrc}: ${atxt} — Check your heat pump!`
+            : `AKTIVT NIBE-LARM${asrc}: ${atxt} — Kontrollera värmepumpen!`;
         alarmBanner.classList.remove("hidden");
       } else {
         alarmBanner.classList.add("hidden");

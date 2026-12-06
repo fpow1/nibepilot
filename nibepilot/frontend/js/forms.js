@@ -150,7 +150,7 @@
       ["pumps", "compressor_freq", "Kompressorfrekvens Hz (43136)", cprType === "inverter"],
       ["pumps", "heater_power", "Tillsatseffekt / Elpatron kW (43084)", true],
       ["pumps", "priority_mode", "Prioritet / Växelventil (43086)", true],
-      ["pumps", "alarm_number", "Larmstatus / Alarm (45001)", true],
+      ["pumps", "alarm_number", "Larmstatus / Alarm (45001 / 31976 / binary_sensor)", true],
 
       // Category 4: Hot Water
       ["hw", "hotwater_top", "BT7 Varmvatten Topp (40013)", true],

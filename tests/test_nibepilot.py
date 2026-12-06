@@ -1034,14 +1034,21 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertNotEqual(room.get("room_sensor_use_s1"), "sensor.nibe_bt50_room_temp_s1_40033")
             self.assertEqual(len({m["outdoor_temp"], m["brine_in"], m["brine_out"], m["alarm_number"]}), 4)
 
-            # Verify diagnostics emits a danger alert when alarm_active is True
+            # Verify diagnostics emits a danger alert with the actual alarm entity when alarm_active is True
             ev = ControlEngine(seed_demo=False).evaluate(
                 copy.deepcopy(DEFAULT_CONFIG),
-                {"alarm_active": True, "alarm_code": 45, "alarm_text": "Larmkod 45"},
+                {"alarm_entity": "sensor.alarm_45001", "alarm_active": True, "alarm_code": 45, "alarm_text": "Larmkod 45"},
                 [],
                 [],
             )
-            self.assertTrue(any(a.get("level") == "danger" and "45001" in a.get("sv", "") for a in ev["diagnostics"]["alerts"]))
+            self.assertTrue(
+                any(
+                    a.get("level") == "danger"
+                    and "sensor.alarm_45001" in a.get("sv", "")
+                    and "Larmkod 45" in a.get("sv", "")
+                    for a in ev["diagnostics"]["alerts"]
+                )
+            )
             self.assertTrue(ev["combined"]["alarm_paused"])
 
         asyncio.run(_run_disc())
@@ -1849,6 +1856,100 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 self.assertIn(b"200 OK", hdr_t)
                 self.assertIn(b"Content-Disposition: attachment; filename=\"nibepilot_telemetry_7d.csv\"", hdr_t)
                 self.assertTrue(body_t.decode("utf-8").startswith("\ufefftime_iso,outdoor_temp,"))
+
+        asyncio.run(_run())
+
+    def test_s_series_and_myuplink_alarm_and_sensor_discovery(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+
+            # 1. S1256 with unrelated HA alarm sensors (state 688), S-series registers, and cooling degree minutes
+            s1256_entities = [
+                {"entity_id": "sensor.home_alarm_code", "domain": "sensor", "friendly_name": "Home Alarm Code", "state": "688", "unit": "", "attributes": {}},
+                {"entity_id": "sensor.smoke_alarm", "domain": "sensor", "friendly_name": "Smoke Alarm", "state": "688", "unit": "", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_alarm_action_lower_room_temp", "domain": "sensor", "friendly_name": "Nibe S1256 Alarm action, lower room temp", "state": "0", "unit": "", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_alarm_delay", "domain": "sensor", "friendly_name": "Nibe S1256 Alarm delay", "state": "688", "unit": "s", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_high_brine_in_alarm_temp", "domain": "sensor", "friendly_name": "Nibe S1256 High brine in alarm", "state": "30", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_outdoor_30001", "domain": "sensor", "friendly_name": "S1256 Outdoor (30001)", "state": "-2.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_supply_30005", "domain": "sensor", "friendly_name": "S1256 Supply (30005)", "state": "35.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_return_30007", "domain": "sensor", "friendly_name": "S1256 Return (30007)", "state": "29.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_hw_top_30008", "domain": "sensor", "friendly_name": "S1256 HW Top (30008)", "state": "52.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_hw_charge_30009", "domain": "sensor", "friendly_name": "S1256 HW Charging (30009)", "state": "49.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_brine_in_30010", "domain": "sensor", "friendly_name": "S1256 Brine in (30010)", "state": "3.5", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_brine_out_30011", "domain": "sensor", "friendly_name": "S1256 Brine out (30011)", "state": "0.4", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_priority_31029", "domain": "sensor", "friendly_name": "S1256 Priority (31029)", "state": "heating", "unit": "", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_degree_minutes_cooling", "domain": "sensor", "friendly_name": "Nibe S1256 Degree minutes cooling", "state": "0", "unit": "DM", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_degree_minutes", "domain": "sensor", "friendly_name": "Nibe S1256 Degree minutes", "state": "-120", "unit": "DM", "attributes": {}},
+            ]
+
+            async def fake_list_1():
+                return s1256_entities
+
+            ha.list_entities = fake_list_1  # type: ignore[method-assign]
+            res1 = await ha.auto_discover()
+            m1 = res1["matched_entities"]
+            self.assertNotIn("alarm_number", m1)
+            self.assertEqual(m1.get("outdoor_temp"), "sensor.nibe_s1256_outdoor_30001")
+            self.assertEqual(m1.get("supply_temp_s1"), "sensor.nibe_s1256_supply_30005")
+            self.assertEqual(m1.get("return_temp"), "sensor.nibe_s1256_return_30007")
+            self.assertEqual(m1.get("hotwater_top"), "sensor.nibe_s1256_hw_top_30008")
+            self.assertEqual(m1.get("hotwater_charging"), "sensor.nibe_s1256_hw_charge_30009")
+            self.assertEqual(m1.get("brine_in"), "sensor.nibe_s1256_brine_in_30010")
+            self.assertEqual(m1.get("brine_out"), "sensor.nibe_s1256_brine_out_30011")
+            self.assertEqual(m1.get("priority_mode"), "sensor.nibe_s1256_priority_31029")
+            self.assertEqual(m1.get("degree_minutes"), "sensor.nibe_s1256_degree_minutes")
+
+            # 2. S1256 Modbus with register 31976
+            s1256_entities.append(
+                {"entity_id": "sensor.nibe_s1256_alarm_number_31976", "domain": "sensor", "friendly_name": "Nibe S1256 Alarm number (31976)", "state": "0", "unit": "", "attributes": {}}
+            )
+            res2 = await ha.auto_discover()
+            self.assertEqual(res2["matched_entities"].get("alarm_number"), "sensor.nibe_s1256_alarm_number_31976")
+
+            # 3. S1256 myUplink with binary_sensor.*_alarm
+            myuplink_entities = [
+                {"entity_id": "sensor.home_alarm_code", "domain": "sensor", "friendly_name": "Home Alarm Code", "state": "688", "unit": "", "attributes": {}},
+                {"entity_id": "binary_sensor.s1256_alarm", "domain": "binary_sensor", "friendly_name": "Nibe S1256 Alarm", "state": "off", "unit": "", "attributes": {}},
+            ]
+
+            async def fake_list_3():
+                return myuplink_entities
+
+            ha.list_entities = fake_list_3  # type: ignore[method-assign]
+            res3 = await ha.auto_discover(connection_type="myuplink")
+            self.assertEqual(res3["matched_entities"].get("alarm_number"), "binary_sensor.s1256_alarm")
+
+            # 4. read_telemetry() handles binary_sensor off & on correctly (on -> "Aktivt larm", not "Larmkod 1")
+            cfg = copy.deepcopy(DEFAULT_CONFIG)
+            cfg["entities"]["alarm_number"] = "binary_sensor.s1256_alarm"
+
+            alarm_state = "off"
+
+            async def fake_fetch(eid: str):
+                return eid, {"entity_id": eid, "state": alarm_state, "attributes": {}}, None
+
+            ha._fetch_single_entity = fake_fetch  # type: ignore[method-assign]
+            tel_off, _ = await ha.read_telemetry(cfg)
+            self.assertFalse(tel_off["alarm_active"])
+            self.assertEqual(tel_off["alarm_entity"], "binary_sensor.s1256_alarm")
+
+            alarm_state = "on"
+            tel_on, _ = await ha.read_telemetry(cfg)
+            self.assertTrue(tel_on["alarm_active"])
+            self.assertEqual(tel_on["alarm_entity"], "binary_sensor.s1256_alarm")
+            self.assertEqual(tel_on["alarm_text"], "Aktivt larm")
+
+            # 5. ControlEngine.evaluate() reports actual alarm_entity and does not hardcode 45001
+            ev = ControlEngine(seed_demo=False).evaluate(copy.deepcopy(DEFAULT_CONFIG), tel_on, [], [])
+            danger_alerts = [a for a in ev["diagnostics"]["alerts"] if a.get("level") == "danger"]
+            self.assertEqual(len(danger_alerts), 1)
+            self.assertIn("binary_sensor.s1256_alarm", danger_alerts[0]["sv"])
+            self.assertNotIn("45001", danger_alerts[0]["sv"])
+            self.assertIn("binary_sensor.s1256_alarm", ev["combined"]["reason_sv"])
 
         asyncio.run(_run())
 

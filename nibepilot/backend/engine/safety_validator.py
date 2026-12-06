@@ -134,13 +134,15 @@ class SafetyValidator:
                 {},
             )
 
-        # 3. Active Nibe Alarm (register 45001)
+        # 3. Active Nibe Alarm
         if bool(telemetry.get("alarm_active")) or bool(comb.get("alarm_paused")):
-            atext = str(telemetry.get("alarm_text") or telemetry.get("alarm_code") or "45001")
+            atext = str(telemetry.get("alarm_text") or telemetry.get("alarm_code") or "alarm")
+            aeid = str(telemetry.get("alarm_entity") or "").strip()
+            detail = f"{atext}, {aeid}" if aeid else atext
             return (
                 False,
-                f"Blockerad p.g.a. aktivt Nibe-larm ({atext}).",
-                f"Blocked due to active Nibe alarm ({atext}).",
+                f"Blockerad p.g.a. aktivt Nibe-larm ({detail}).",
+                f"Blocked due to active Nibe alarm ({detail}).",
                 {},
             )
         if bool(telemetry.get("alarm_unknown")):
