@@ -1,49 +1,40 @@
+<div align="center">
+
 # NibePilot
 
-Fristående Home Assistant-tillägg för 21 Nibe-modeller i F- och S-serien (bergvärme, frånluft och luft/vatten). Elpris, väder, innetemperatur, dubbla elmätare, varmvatten och tidsstyrt bortaläge med automatisk förvärmning styrs i sidomenyn via Ingress, utan MQTT, Node-RED eller Plejd. Stöd för automatiskt ljust/mörkt tema samt flerårig borrhåls- och energihistorik med CSV-export.
+**Home Assistant-tillägg för Nibe-värmepumpar**
 
-Pumpen kopplas in med Home Assistants egna integrationer: [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) (NibeGW eller Modbus) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/). NibePilot pratar bara med de entiteterna.
+Övervaka och styr värme, varmvatten och energianvändning direkt i Home Assistant.
 
-Vid första start är alla moduler avstängda och läget är **Simulering**. Inget skrivs till pumpen förrän du själv slår på **Skarp drift**.
+[![MIT License](https://img.shields.io/github/license/fpow1/nibepilot?style=flat-square)](LICENSE)
+[![Senaste commit](https://img.shields.io/github/last-commit/fpow1/nibepilot?style=flat-square)](https://github.com/fpow1/nibepilot/commits/main)
 
-## Skärmdumpar
+</div>
 
-| Översikt | Värmekurva |
-| :---: | :---: |
-| ![Översikt](screenshots/01_oversikt.png) | ![Värmekurva](screenshots/02_varmekurva.png) |
+NibePilot ansluter via Home Assistants **Nibe Heat Pump**-integration (NibeGW/Modbus) eller **myUplink**. Tillägget startar i **Simulering** och skriver inget till pumpen förrän du aktiverar **Skarp drift**.
 
-| Inomhus | Elpris |
-| :---: | :---: |
-| ![Inomhusreglering](screenshots/03_inomhus.png) | ![Elpris](screenshots/04_elpris.png) |
-
-| Varmvatten / VV-AI | Rådgivare & Besparing |
-| :---: | :---: |
-| ![VV-AI](screenshots/05_varmvatten_vvai.png) | ![Rådgivare & Besparing](screenshots/06_radgivare.png) |
+<p align="center">
+  <img src="screenshots/01_oversikt.png" alt="NibePilot – översikt" width="900">
+</p>
 
 ## Installera
 
-1. **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Arkiv**.
+1. Öppna **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Arkiv**.
 2. Lägg till `https://github.com/fpow1/nibepilot`.
-3. Installera **NibePilot**, slå på **Visa i sidopanelen** och starta.
-4. Välj din Nibe-modell och anslutning i startguiden, lägg vid behov till husets elmätare och pumpens elmätare (t.ex. Tibber Pulse + Shelly 3EM / inbyggd EM), och håll simulering på tills loggen ser rätt ut.
+3. Installera och starta **NibePilot**.
 
 ## Dokumentation
 
-- [Manual: koppla in pumpen och husets enheter](docs/manual.md)
+- [Kom igång och manual](docs/manual.md)
 - [Anslutning: NibeGW, Modbus och myUplink](docs/anslutning.md)
-- [Moduler, beräkningar och skillnad mot NibePi](docs/moduler.md)
-- [Entitetslista i tillägget](nibepilot/DOCS.md) (samma text som under Dokumentation i Home Assistant)
+- [Moduler och funktioner](docs/moduler.md)
+- [Entitetsguide](nibepilot/DOCS.md)
 - [Versionshistorik](nibepilot/CHANGELOG.md)
 
-## Köra lokalt
+## Utveckling
 
-```bash
-cd nibepilot
-python3 -m backend.main
-```
-
-Öppna `http://localhost:8099`. Tester: `python3 -m unittest discover -s tests -v` från repo-roten.
+Kör lokalt från mappen `nibepilot` med `python3 -m backend.main`. Tester körs från repo-roten: `python3 -m unittest discover -s tests -v`.
 
 ## Stöd projektet
 
-NibePilot är helt gratis och öppen källkod. Om tillägget hjälper dig att spara pengar eller tid får du gärna [☕ bjuda på en kaffe](https://buymeacoffee.com/s9awgntjrj).
+NibePilot är gratis och öppen källkod. [Bjud gärna på en kaffe ☕](https://buymeacoffee.com/s9awgntjrj).
