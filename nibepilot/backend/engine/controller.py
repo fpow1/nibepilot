@@ -264,11 +264,15 @@ class ControlEngine:
         if raw_val is None:
             return None
         hist = self._indoor_history.setdefault(sys_idx, [])
-        # If time jumped backwards or repeated at the exact same timestamp, reset/replace cleanly
-        if hist and now_ts <= hist[-1][0]:
+        # A backwards clock jump starts over. The same timestamp is one sample, not a reset:
+        # price guard reads the average again in the same cycle.
+        if hist and now_ts < hist[-1][0]:
             hist = []
         hist = [(t, v) for (t, v) in hist if now_ts - t <= window_sec]
-        hist.append((now_ts, float(raw_val)))
+        if hist and now_ts == hist[-1][0]:
+            hist[-1] = (now_ts, float(raw_val))
+        else:
+            hist.append((now_ts, float(raw_val)))
         self._indoor_history[sys_idx] = hist
         return round(sum(v for _, v in hist) / len(hist), 2)
 
@@ -620,7 +624,7 @@ class ControlEngine:
         else:
             # 1. NibePi indoor comfort floor guard during expensive electricity (lib/price.js lines 114 & 225)
             if cfg.get("min_indoor_guard_enabled", False) and heat_level in ("EXPENSIVE", "VERY_EXPENSIVE") and offset < 0:
-                in_s1 = tel.get("indoor_temp_s1")
+                in_s1 = self._smooth_indoor(1, tel.get("indoor_temp_s1"), now_ts)
                 target_s1 = float(config.get("indoor", {}).get("target_s1", 21.0))
                 floor_c = target_s1 + float(cfg.get("min_indoor_offset_c", -0.5))
                 if in_s1 is not None and float(in_s1) <= floor_c:
@@ -630,9 +634,17 @@ class ControlEngine:
                     extra_notes_en.append(f"indoor {float(in_s1):.1f}°C ≤ floor {floor_c:.1f}°C → cut blocked")
 
             # 2. NibePi fast-start degree minutes in cheap hours (lib/price.js lines 192-195 & 210-213)
-            if cfg.get("fast_start_dm_enabled", False) and heat_level in ("VERY_CHEAP", "CHEAP") and offset > 0:
+            prio_l = str(tel.get("priority_mode", "")).strip().lower()
+            hw_charging = "hot" in prio_l or "varm" in prio_l or prio_l == "20"
+            if (
+                cfg.get("fast_start_dm_enabled", False)
+                and not hw_charging
+                and heat_level in ("VERY_CHEAP", "CHEAP")
+                and offset > 0
+            ):
                 dm_cur = tel.get("degree_minutes")
-                dm_start = float(config.get("indoor", {}).get("dm_slow_target", -60.0))
+                raw_start = tel.get("dm_start_heating")
+                dm_start = float(raw_start) if raw_start is not None else float(config.get("indoor", {}).get("dm_slow_target", -60.0))
                 if dm_cur is not None and float(dm_cur) > 0.0 and float(dm_cur) > (dm_start + 25.0):
                     dm_override = dm_start + 25.0
                     extra_notes_sv.append(f"snabbstart GM → {dm_override:.0f}")
@@ -1273,6 +1285,13 @@ class ControlEngine:
                 "en": f"The room sensor controls {zones}. The curve offset is not written there, because the pump cancels it.",
             })
 
+        if tel.get("alarm_unknown"):
+            alerts.append({
+                "level": "warning",
+                "sv": "Larmstatus är okänd. Skrivningar är pausade tills larmgivaren svarar.",
+                "en": "Alarm status is unknown. Writes are paused until the alarm sensor responds.",
+            })
+
         if tel.get("alarm_active"):
             atext = str(tel.get("alarm_text") or tel.get("alarm_code") or "Aktivt larm")
             alerts.append({
@@ -1386,7 +1405,12 @@ class ControlEngine:
             hw_lvl = str(slot.get("hw_level", "NORMAL"))
 
             p_off = self._heat_offset_for_level(p_cfg, heat_lvl) if p_cfg.get("enabled", True) else 0.0
-            w_eval = self._eval_weather(config, tel, forecast, ts)
+            w_now = min(forecast, key=lambda f: abs(float(f.get("ts", ts)) - ts)) if forecast else {}
+            tel_at = tel
+            if w_now.get("temp") is not None:
+                tel_at = dict(tel)
+                tel_at["outdoor_temp"] = w_now.get("temp")
+            w_eval = self._eval_weather(config, tel_at, forecast, ts)
             planned = _round_step(_clamp(base_s1 + in_off + w_eval["offset"] + p_off, min_off, max_off), step)
 
             how_idx = week_hour_index(ts)
@@ -1414,8 +1438,6 @@ class ControlEngine:
                 if heat_lvl in ("VERY_CHEAP", "CHEAP")
                 else ("expensive" if heat_lvl in ("EXPENSIVE", "VERY_EXPENSIVE") else "normal")
             )
-            w_now = min(forecast, key=lambda f: abs(float(f.get("ts", ts)) - ts)) if forecast else {}
-
             timeline.append({
                 "ts": ts,
                 "end_ts": float(slot.get("end_ts", ts + 3600)),

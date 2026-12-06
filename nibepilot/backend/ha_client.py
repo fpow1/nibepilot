@@ -251,6 +251,8 @@ _TEMPERATURE_TELEMETRY_KEYS = frozenset({
     "calc_supply_s4",
     "brine_in",
     "brine_out",
+    "brine_in_2",
+    "brine_out_2",
     "exhaust_temp",
     "extract_temp",
     "evaporator_temp",
@@ -336,6 +338,8 @@ class HomeAssistantClient:
         self._sim_hw_boost_until: float = 0.0
         self._sim_fan: str = "normal"
         self._last_states_cache: Dict[str, Dict[str, Any]] = {}
+        self._hw_period_forced_off = False
+        self.restore_failures: List[Dict[str, str]] = []
         self.last_error: Optional[str] = None
 
     @property
@@ -665,7 +669,14 @@ class HomeAssistantClient:
         stale_entities: List[str] = []
         for skey in ("indoor_temp_s1", "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4", "outdoor_temp"):
             eid = ent_map.get(skey, "")
-            if eid and eid in by_id and tel.get(skey) is not None:
+            if not eid:
+                continue
+            if eid not in by_id or tel.get(skey) is None:
+                stale_entities.append(f"{eid} (saknas eller ogiltig)")
+                if skey.startswith("indoor_temp_"):
+                    tel[skey] = None
+                continue
+            if eid in by_id and tel.get(skey) is not None:
                 lu_raw = str(by_id[eid].get("last_updated") or by_id[eid].get("last_changed") or "").strip()
                 if lu_raw:
                     try:
@@ -715,7 +726,13 @@ class HomeAssistantClient:
         raw_alarm = str(by_id[alarm_eid]["state"]).strip() if alarm_eid and alarm_eid in by_id else ""
         alarm_l = raw_alarm.lower()
         alarm_num = _parse_float(raw_alarm)
-        if not raw_alarm or alarm_l in ("unknown", "unavailable", "none", "null", "0", "0.0", "no alarm", "ok", "off", "inget larm"):
+        tel["alarm_unknown"] = False
+        if alarm_eid and (alarm_eid not in by_id or alarm_l in ("", "unknown", "unavailable", "null")):
+            tel["alarm_active"] = False
+            tel["alarm_unknown"] = True
+            tel["alarm_code"] = None
+            tel["alarm_text"] = "Larmstatus okänd"
+        elif not alarm_eid or alarm_l in ("none", "0", "0.0", "no alarm", "ok", "off", "inget larm"):
             tel["alarm_active"] = False
             tel["alarm_code"] = 0
             tel["alarm_text"] = ""
@@ -840,12 +857,28 @@ class HomeAssistantClient:
                 if await self._set_number_if_changed(ent["degree_minutes_write"], float(dm_override), tol=0.5):
                     actions.append({"target": ent["degree_minutes_write"], "value": str(dm_override)})
 
-            # 4. Hot water temporary luxury, VV-AI period block (47134) & demand mode (47041)
+            # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
             if hw.get("enabled"):
-                if hw.get("strategy") == "vv_ai" and SafetyValidator.entity_target_allowed("hotwater_period", ent.get("hotwater_period", "")):
-                    period_val = 0.0 if hw.get("block_hw") else 20.0
-                    if await self._set_number_if_changed(ent["hotwater_period"], period_val):
-                        actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
+                period_ok = SafetyValidator.entity_target_allowed("hotwater_period", ent.get("hotwater_period", ""))
+                if hw.get("block_hw") and period_ok:
+                    if await self._set_number_if_changed(ent["hotwater_period"], 0.0):
+                        actions.append({"target": ent["hotwater_period"], "value": "0.0"})
+                    self._hw_period_forced_off = True
+                elif period_ok and hw.get("strategy") == "vv_ai":
+                    if await self._set_number_if_changed(ent["hotwater_period"], 20.0):
+                        actions.append({"target": ent["hotwater_period"], "value": "20.0"})
+                    self._hw_period_forced_off = False
+                elif period_ok and self._hw_period_forced_off:
+                    snap = config.get("pump_backup_snapshot") or {}
+                    try:
+                        restore_period = float(snap.get("hotwater_period"))
+                    except (TypeError, ValueError):
+                        restore_period = 20.0
+                    if restore_period <= 0:
+                        restore_period = 20.0
+                    if await self._set_number_if_changed(ent["hotwater_period"], restore_period):
+                        actions.append({"target": ent["hotwater_period"], "value": str(restore_period)})
+                    self._hw_period_forced_off = False
                 if SafetyValidator.entity_target_allowed("hotwater_temp_lux", ent.get("hotwater_temp_lux", "")):
                     want_lux = bool(hw.get("trigger_temp_lux", False))
                     lux_eid = ent.get("hotwater_temp_lux", "")
@@ -860,11 +893,12 @@ class HomeAssistantClient:
                         changed_lux = await self._trigger_entity_if_changed(lux_eid, want_lux)
                     if changed_lux and want_lux:
                         actions.append({"target": lux_eid, "value": "startHW=4"})
-                if hw.get("demand_mode") != "blocked" and SafetyValidator.entity_target_allowed("hotwater_demand_mode", ent.get("hotwater_demand_mode", "")):
-                    if await self._select_option_fuzzy_if_changed(
-                        ent["hotwater_demand_mode"], hw.get("demand_mode", "normal")
-                    ):
-                        actions.append({"target": ent["hotwater_demand_mode"], "value": hw.get("demand_mode", "normal")})
+                demand_mode = str(hw.get("demand_mode", "normal"))
+                if demand_mode == "blocked" and not period_ok:
+                    demand_mode = "economy"
+                if demand_mode != "blocked" and SafetyValidator.entity_target_allowed("hotwater_demand_mode", ent.get("hotwater_demand_mode", "")):
+                    if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], demand_mode):
+                        actions.append({"target": ent["hotwater_demand_mode"], "value": demand_mode})
 
             # 5. Ventilation fan speed
             if fan.get("enabled") and SafetyValidator.entity_target_allowed("fan_speed_mode", ent.get("fan_speed_mode", "")):
@@ -992,7 +1026,18 @@ class HomeAssistantClient:
             elif not has_backup:
                 self._sim_hw_mode = "normal"
             self._sim_temp_lux = False
+            self.restore_failures = []
             return [{"target": "simulator", "value": f"restored_base={self._sim_offset_s1},hw={self._sim_hw_mode}"}]
+
+        self.restore_failures = []
+
+        async def _attempt(target: str, call: Any) -> bool:
+            try:
+                return bool(await call())
+            except Exception as exc:
+                self.restore_failures.append({"target": target, "error": str(exc)})
+                logger.warning("Restore step failed for %s: %s", target, exc)
+                return False
 
         try:
             for sys_idx in range(1, systems + 1):
@@ -1002,29 +1047,29 @@ class HomeAssistantClient:
                     continue
                 base_val = float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
                 if SafetyValidator.entity_target_allowed(e_key, ent.get(e_key, "")):
-                    if await self._set_number_if_changed(ent[e_key], base_val):
+                    if await _attempt(ent[e_key], lambda eid=ent[e_key], val=base_val: self._set_number_if_changed(eid, val)):
                         actions.append({"target": ent[e_key], "value": str(base_val)})
 
             if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed("hotwater_period", ent.get("hotwater_period", "")):
                 period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
-                if await self._set_number_if_changed(ent["hotwater_period"], period_val):
+                if await _attempt(ent["hotwater_period"], lambda val=period_val: self._set_number_if_changed(ent["hotwater_period"], val)):
                     actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
 
             if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed("hotwater_demand_mode", ent.get("hotwater_demand_mode", "")):
                 hw_target = str(snap["hotwater_demand_mode"] if "hotwater_demand_mode" in snap else "normal")
-                if await self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], hw_target):
+                if await _attempt(ent["hotwater_demand_mode"], lambda target=hw_target: self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], target)):
                     actions.append({"target": ent["hotwater_demand_mode"], "value": hw_target})
 
             allow_eid = ent.get("allow_heating_switch")
             if (not has_backup or "allow_heating" in snap) and SafetyValidator.entity_target_allowed("allow_heating_switch", allow_eid or ""):
                 if allow_eid.startswith("select."):
                     allow_opt = str(snap["allow_heating"] if "allow_heating" in snap else "auto")
-                    if await self._select_option_fuzzy_if_changed(allow_eid, allow_opt):
+                    if await _attempt(allow_eid, lambda opt=allow_opt: self._select_option_fuzzy_if_changed(allow_eid, opt)):
                         actions.append({"target": allow_eid, "value": allow_opt})
                 else:
                     allow_raw = str(snap["allow_heating"] if "allow_heating" in snap else "on").strip().lower()
                     allow_bool = allow_raw not in ("off", "false", "0")
-                    if await self._trigger_entity_if_changed(allow_eid, allow_bool):
+                    if await _attempt(allow_eid, lambda turn=allow_bool: self._trigger_entity_if_changed(allow_eid, turn)):
                         actions.append({"target": allow_eid, "value": "on" if allow_bool else "off"})
 
             # Also restore optional pump parameters if they were recorded in the original backup snapshot
@@ -1038,9 +1083,10 @@ class HomeAssistantClient:
             for snap_k, ent_k in optional_num_restores:
                 if snap_k in snap and SafetyValidator.entity_target_allowed(ent_k, ent.get(ent_k, "")):
                     v = float(snap[snap_k])
-                    if await self._set_number_if_changed(ent[ent_k], v):
+                    if await _attempt(ent[ent_k], lambda eid=ent[ent_k], val=v: self._set_number_if_changed(eid, val)):
                         actions.append({"target": ent[ent_k], "value": str(v)})
         except Exception as exc:
+            self.restore_failures.append({"target": "restore", "error": str(exc)})
             logger.warning("Failsafe restore_safe_defaults encountered an error: %s", exc)
 
         if actions:
@@ -1224,7 +1270,8 @@ class HomeAssistantClient:
             return False
         domain = entity_id.split(".")[0]
         service = "set_value" if domain in ("number", "input_number") else "set_temperature"
-        await self._http("POST", f"/services/{domain}/{service}", {"entity_id": entity_id, "value": value})
+        payload_key = "value" if service == "set_value" else "temperature"
+        await self._http("POST", f"/services/{domain}/{service}", {"entity_id": entity_id, payload_key: value})
         self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = str(value)
         logger.info("Wrote %s = %s (was %s)", entity_id, value, cur)
         return True
@@ -1271,6 +1318,8 @@ class HomeAssistantClient:
             "speed_1": ["1", "speed 1", "hastighet 1", "low"],
             "speed_3": ["3", "speed 3", "hastighet 3", "medium", "high"],
             "speed_4": ["4", "speed 4", "hastighet 4", "boost", "max"],
+            "auto": ["auto", "automatic", "automatik"],
+            "hot_water_only": ["hot water only", "endast varmvatten", "hot water", "varmvatten"],
         }
         canon_l = str(canonical).strip().lower()
         raw_candidates = synonyms.get(canon_l)
@@ -1280,13 +1329,27 @@ class HomeAssistantClient:
                 if canon_l in lowered:
                     raw_candidates = lowered
                     break
-        candidates = [str(c).lower() for c in (raw_candidates or [canon_l])]
+        candidates = [str(c).strip().lower() for c in (raw_candidates or [canon_l]) if str(c).strip()]
+        lowered = [(opt, str(opt).strip().lower()) for opt in options]
         chosen = None
-        for opt in options:
-            opt_l = str(opt).lower()
-            if any(c in opt_l for c in candidates):
-                chosen = opt
+        for cand in candidates:
+            for opt, opt_l in lowered:
+                if opt_l == cand:
+                    chosen = opt
+                    break
+            if chosen:
                 break
+        if not chosen:
+            for cand in candidates:
+                if len(cand) <= 2:
+                    continue
+                pattern = re.compile(r"(?<![0-9a-zåäö])" + re.escape(cand) + r"(?![0-9a-zåäö])")
+                for opt, opt_l in lowered:
+                    if pattern.search(opt_l):
+                        chosen = opt
+                        break
+                if chosen:
+                    break
         if not chosen:
             return False
         cur_str = (self._cached_state_str(entity_id) or "").lower()

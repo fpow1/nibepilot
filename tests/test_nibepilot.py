@@ -24,11 +24,13 @@ from backend.main import (  # noqa: E402
     HttpRequestError,
     NibePilotApp,
     _ingress_peer_allowed,
+    _listen_host,
     _normalize_ingress_path,
     _read_http_request,
     route_request,
 )
 from backend.providers.price_provider import PriceProvider  # noqa: E402
+from backend.providers.weather_provider import WeatherProvider  # noqa: E402
 
 
 class NibePilotEngineTests(unittest.TestCase):
@@ -412,6 +414,111 @@ class NibePilotEngineTests(unittest.TestCase):
             self.assertTrue(any("number/set_value" in path for _, path, _ in calls))
 
         asyncio.run(_run())
+
+    def test_active_mode_does_not_steer_on_fake_prices_or_ratchet_solar(self) -> None:
+        async def _sources() -> None:
+            prices = PriceProvider()
+            prices._fetch_elprisetjustnu_sync = lambda *args, **kwargs: []  # type: ignore[method-assign]
+            active = {"operation_mode": "active", "price": {"source": "spot_api", "tibber_api_token": ""}, "location": {"price_area": "SE3"}}
+            self.assertEqual(await prices.get_prices(active, None), [])
+            demo = dict(active)
+            demo["operation_mode"] = "simulation"
+            self.assertTrue(await prices.get_prices(demo, None))
+
+            weather = WeatherProvider()
+            weather._fetch_open_meteo_sync = lambda *args, **kwargs: []  # type: ignore[method-assign]
+            wcfg = {"operation_mode": "active", "weather": {"source": "coordinates"}, "location": {"latitude": 59.3, "longitude": 18.0}}
+            self.assertEqual(await weather.get_forecast(wcfg, current_outdoor=-5.0), [])
+            wdemo = dict(wcfg)
+            wdemo["operation_mode"] = "simulation"
+            self.assertTrue(await weather.get_forecast(wdemo, current_outdoor=-5.0))
+
+        asyncio.run(_sources())
+
+        async def _no_ratchet() -> None:
+            app = NibePilotApp(data_dir=self.tmpdir.name)
+            app.ha.token = "tok"
+            app.ha.base_url = "http://ha/api"
+            app.config_store.update({
+                "solar": {"enabled": True},
+                "indoor": {"enabled": False},
+                "weather": {"enabled": False},
+                "price": {"enabled": False},
+                "pump_settings": {"base_offset_s1": 0.0},
+            })
+            synced = app._sync_pump_readbacks_into_config(app.config_store.get(), {"current_offset_s1": 1.0})
+            self.assertEqual(synced["pump_settings"]["base_offset_s1"], 0.0)
+
+        asyncio.run(_no_ratchet())
+
+        cfg = copy.deepcopy(self.cfg)
+        cfg["weather"]["enabled"] = True
+        cfg["price"]["enabled"] = False
+        cfg["indoor"]["enabled"] = False
+        forecast = [
+            {"ts": self.now, "temp": 0.0, "wind_ms": 1.0, "solar_wm2": 0.0},
+            {"ts": self.now + 24 * 3600, "temp": 0.0, "wind_ms": 1.0, "solar_wm2": 0.0},
+        ]
+        res = self.engine.evaluate(cfg, {"outdoor_temp": -15.0, "heat_curve_s1": 7.0}, forecast, [], now_ts=self.now)
+        far = [row for row in res["schedule"] if row["ts"] >= self.now + 20 * 3600]
+        self.assertTrue(far)
+        self.assertLess(abs(far[0]["weather_offset"]), 0.5)
+
+        async def _blocked_hw() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://ha/api"
+            ha.token = "tok"
+            calls = []
+
+            async def fake_http(method, path, payload=None):
+                calls.append(payload or {})
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            live = copy.deepcopy(DEFAULT_CONFIG)
+            live["operation_mode"] = "active"
+            live["entities"]["hotwater_period"] = "number.period_hw"
+            live["entities"]["hotwater_demand_mode"] = "select.hw_mode"
+            ha._last_states_cache["number.period_hw"] = {"entity_id": "number.period_hw", "state": "20"}
+            ha._last_states_cache["select.hw_mode"] = {
+                "entity_id": "select.hw_mode",
+                "state": "Lyx",
+                "attributes": {"options": ["Ekonomi", "Normal", "Lyx"]},
+            }
+            await ha.apply_controls(live, {
+                "combined": {},
+                "hotwater": {"enabled": True, "strategy": "price_levels", "block_hw": True, "demand_mode": "blocked", "trigger_temp_lux": False},
+                "fan": {},
+            })
+            self.assertTrue(any(c.get("entity_id") == "number.period_hw" and c.get("value") == 0.0 for c in calls))
+            self.assertFalse(any(c.get("entity_id") == "select.hw_mode" for c in calls))
+
+            calls.clear()
+            live["entities"]["hotwater_period"] = ""
+            await ha.apply_controls(live, {
+                "combined": {},
+                "hotwater": {"enabled": True, "strategy": "price_levels", "block_hw": True, "demand_mode": "blocked", "trigger_temp_lux": False},
+                "fan": {},
+            })
+            self.assertTrue(any(c.get("option") == "Ekonomi" for c in calls))
+
+            chosen = []
+
+            async def capture_select(method, path, payload=None):
+                chosen.append((payload or {}).get("option"))
+                return {}
+
+            ha._http = capture_select  # type: ignore[method-assign]
+            ha._last_states_cache["select.allow"] = {
+                "entity_id": "select.allow",
+                "state": "Auto",
+                "attributes": {"options": ["Auto", "Endast varmvatten", "12 hours"]},
+            }
+            self.assertTrue(await ha._select_option_fuzzy_if_changed("select.allow", "hot_water_only"))
+            self.assertEqual(chosen, ["Endast varmvatten"])
+            self.assertFalse(await ha._select_option_fuzzy_if_changed("select.allow", "off"))
+
+        asyncio.run(_blocked_hw())
 
     def test_vv_ai_learning_standby_rejection_and_charging_blocker(self) -> None:
         vv = VvAiEngine(data_dir=self.tmpdir.name, seed_demo=False)
@@ -1150,11 +1257,75 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertFalse(ok_al)
 
         cfg["safety"]["max_offset_change_per_write"] = 1.0
+        cfg["entities"]["curve_offset_s1"] = "number.offset_s1"
         ok_cl, _, _, ov = SafetyValidator.validate_cycle_writes(
-            cfg, {"current_offset_s1": 0.0}, {"combined": {"offset_s1": 3.0}}, 1000.0, 0.0, force_write=True
+            cfg,
+            {"current_offset_s1": 0.0},
+            {"combined": {"auto_heating_enabled": True, "offset_s1": 3.0}},
+            1000.0,
+            0.0,
+            force_write=True,
         )
         self.assertTrue(ok_cl)
         self.assertEqual(ov.get("offset_s1"), 1.0)
+
+        ok_missing, reason_missing, _, _ = SafetyValidator.validate_cycle_writes(
+            cfg, {}, {"combined": {"auto_heating_enabled": True, "offset_s1": 3.0}}, 1000.0, 0.0, force_write=True
+        )
+        self.assertFalse(ok_missing)
+        self.assertIn("kan inte läsa", reason_missing)
+        ok_hw_only, _, _, _ = SafetyValidator.validate_cycle_writes(
+            cfg, {}, {"combined": {"auto_heating_enabled": False, "offset_s1": 3.0}}, 1000.0, 0.0, force_write=True
+        )
+        self.assertTrue(ok_hw_only)
+        ok_room, _, _, _ = SafetyValidator.validate_cycle_writes(
+            cfg,
+            {},
+            {"combined": {"auto_heating_enabled": True, "offset_s1": 3.0, "curve_blocked_zones": [1]}},
+            1000.0,
+            0.0,
+            force_write=True,
+        )
+        self.assertTrue(ok_room)
+
+        ok_unknown, _, _, _ = SafetyValidator.validate_cycle_writes(
+            cfg, {"alarm_unknown": True, "current_offset_s1": 0.0}, {"combined": {"offset_s1": 0.5}}, 1000.0, 0.0, force_write=True
+        )
+        self.assertFalse(ok_unknown)
+        self.assertTrue(SafetyValidator.manual_write_block_reason(cfg, {"alarm_unknown": True}))
+        self.assertEqual(_listen_host("external", None), "127.0.0.1")
+        self.assertEqual(_listen_host("external", "0.0.0.0"), "0.0.0.0")
+        self.assertEqual(_listen_host("supervisor", None), "0.0.0.0")
+
+        smooth = ControlEngine(seed_demo=False)
+        same_ts = 1_760_000_000.0
+        smooth._smooth_indoor(1, 20.0, same_ts - 600)
+        self.assertEqual(smooth._smooth_indoor(1, 21.0, same_ts), 20.5)
+        self.assertEqual(smooth._smooth_indoor(1, 21.0, same_ts), 20.5)
+        self.assertEqual(len(smooth._indoor_history[1]), 2)
+
+        async def _partial_restore() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://ha/api"
+            ha.token = "tok"
+            live = copy.deepcopy(DEFAULT_CONFIG)
+            live["entities"]["curve_offset_s1"] = "number.offset_s1"
+            live["entities"]["hotwater_period"] = "number.period_hw"
+            live["pump_backup_snapshot"] = {"base_offset_s1": 1.0, "hotwater_period": 14.0}
+
+            async def flaky(method, path, payload=None):
+                if payload and payload.get("entity_id") == "number.offset_s1":
+                    raise RuntimeError("offset write failed")
+                return {}
+
+            ha._http = flaky  # type: ignore[method-assign]
+            restored = await ha.restore_safe_defaults(live)
+            targets = [item.get("target") for item in restored]
+            self.assertNotIn("number.offset_s1", targets)
+            self.assertIn("number.period_hw", targets)
+            self.assertTrue(any(item.get("target") == "number.offset_s1" for item in ha.restore_failures))
+
+        asyncio.run(_partial_restore())
 
         # 3. GM reset (+100) must NOT fire during hot water priority
         cfg_dm = copy.deepcopy(DEFAULT_CONFIG)
@@ -1308,6 +1479,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         )
         self.assertLessEqual(res_s2["combined"]["offset_s2"], -2.0)
         cfg_s2["operation_mode"] = "active"
+        cfg_s2["entities"]["curve_offset_s2"] = "number.offset_s2"
         ok_s2, _, _, ov_s2 = SafetyValidator.validate_cycle_writes(
             cfg_s2, {"current_offset_s1": 0.0, "current_offset_s2": 0.0}, res_s2, now_ts=t0, last_write_ts=0.0, force_write=True
         )

@@ -213,7 +213,7 @@
     const { state } = NP;
     if (!state.config) return;
     state.config.entities = state.config.entities || {};
-    const validIds = new Set((state.entities || []).map((e) => e.entity_id));
+    const validIds = new Set((state.entitiesCatalog || []).map((e) => e.entity_id));
     Object.entries(matched).forEach(([k, v]) => {
       const cur = state.config.entities[k];
       if (v && (!cur || (validIds.size > 0 && !validIds.has(cur)))) {
@@ -533,7 +533,12 @@
         if (res && res.logs) state.logs = res.logs;
         NP.renderFormsFromConfig();
         NP.renderAll();
-        showToast(t("backup_restored_toast"));
+        if (res && res.ok === false) {
+          const missed = (res.failed || []).map((item) => item.target).filter(Boolean).join(", ");
+          showToast(t("backup_restore_incomplete") + (missed ? " " + missed : ""));
+        } else {
+          showToast(t("backup_restored_toast"));
+        }
       });
     }
 

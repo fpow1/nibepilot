@@ -30,6 +30,23 @@ def _iso_to_ts(iso_str: str) -> Optional[float]:
         return None
 
 
+def _extract_service_forecast(data: Any, entity_id: str) -> List[Dict[str, Any]]:
+    """Pull the hourly list out of a weather.get_forecasts response."""
+    if not isinstance(data, dict):
+        return []
+    body = data.get("service_response", data)
+    if not isinstance(body, dict):
+        return []
+    node = body.get(entity_id) or next(iter(body.values()), None)
+    if isinstance(node, dict):
+        raw = node.get("forecast")
+        if isinstance(raw, list):
+            return raw
+    if isinstance(node, list):
+        return node
+    return []
+
+
 def _estimate_solar_from_condition(cond: str, ts: float, tz_name: Optional[str] = None) -> float:
     """Estimate solar irradiance (W/m²) using local solar hour when HA lacks explicit radiation."""
     hour = local_dt(ts, tz_name).hour
@@ -61,6 +78,7 @@ class WeatherProvider:
         config: Dict[str, Any],
         ha_weather_state: Optional[Dict[str, Any]] = None,
         current_outdoor: Optional[float] = None,
+        ha_client: Any = None,
     ) -> List[Dict[str, Any]]:
         w_cfg = config.get("weather", {})
         loc = config.get("location", {})
@@ -72,6 +90,10 @@ class WeatherProvider:
         # 1. Try HA weather entity forecast attribute if explicitly requested
         if source in ("ha_entity", "auto") and ha_weather_state:
             parsed = self._parse_ha_weather(ha_weather_state, tz_name=tz_name)
+            if not parsed and source == "ha_entity":
+                parsed = await self._forecast_via_ha_service(
+                    ha_client, str(ha_weather_state.get("entity_id") or ""), tz_name
+                )
             if parsed and source == "ha_entity":
                 return parsed
 
@@ -92,11 +114,41 @@ class WeatherProvider:
         # 3. Fallback to HA weather state if Open-Meteo was unreachable (e.g. offline LAN)
         if ha_weather_state:
             parsed = self._parse_ha_weather(ha_weather_state, tz_name=tz_name)
+            if not parsed:
+                parsed = await self._forecast_via_ha_service(
+                    ha_client, str(ha_weather_state.get("entity_id") or ""), tz_name
+                )
             if parsed:
                 return parsed
 
-        # 4. Deterministic local synthetic forecast (offline / demo mode)
-        return self._synthetic_forecast(current_outdoor, tz_name=tz_name)
+        # 4. Demo forecast only. In Skarp drift a failed fetch must not invent a cold front.
+        if str(config.get("operation_mode", "simulation")) != "active":
+            return self._synthetic_forecast(current_outdoor, tz_name=tz_name)
+        logger.warning("Weather sources unavailable in active mode — weather offset stays at 0")
+        return []
+
+    async def _forecast_via_ha_service(
+        self, ha_client: Any, entity_id: str, tz_name: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """HA 2024.3 removed the forecast attribute. The weather.get_forecasts service replaces it."""
+        if ha_client is None or not getattr(ha_client, "is_connected_to_ha", False) or not entity_id:
+            return []
+        try:
+            data = await ha_client._http(
+                "POST",
+                "/services/weather/get_forecasts?return_response",
+                {"entity_id": entity_id, "type": "hourly"},
+            )
+        except Exception as exc:
+            logger.warning("HA weather.get_forecasts failed for %s: %s", entity_id, exc)
+            return []
+        forecast = _extract_service_forecast(data, entity_id)
+        if not forecast:
+            return []
+        return self._parse_ha_weather(
+            {"entity_id": entity_id, "attributes": {"forecast": forecast}},
+            tz_name=tz_name,
+        )
 
     def _parse_ha_weather(
         self, state_obj: Dict[str, Any], tz_name: Optional[str] = None

@@ -97,10 +97,15 @@ class NibePilotApp:
             return cfg
 
         ps = cfg.get("pump_settings", {})
+        qm = cfg.get("quick_modes", {})
         auto_heat_on = (
             bool(cfg.get("indoor", {}).get("enabled"))
             or bool(cfg.get("weather", {}).get("enabled"))
             or bool(cfg.get("price", {}).get("enabled"))
+            or bool(cfg.get("solar", {}).get("enabled"))
+            or bool(cfg.get("price", {}).get("peak_shaving_enabled"))
+            or bool(qm.get("away_mode_enabled"))
+            or bool(qm.get("summer_mode_enabled"))
         )
         ps_patch: Dict[str, Any] = {}
 
@@ -147,6 +152,7 @@ class NibePilotApp:
                 cfg,
                 ha_weather_state=extras.get("weather_state"),
                 current_outdoor=telemetry.get("outdoor_temp"),
+                ha_client=self.ha,
             )
             price_slots = await self.price_provider.get_prices(
                 cfg,
@@ -290,6 +296,14 @@ def _ingress_peer_allowed(peer_ip: str) -> bool:
     return bool(peer_ip) and peer_ip in _INGRESS_ALLOWED_HOSTS
 
 
+def _listen_host(mode: str, requested_host: Optional[str]) -> str:
+    """Supervisor and demo listen on all interfaces. External HA mode stays on localhost unless asked."""
+    chosen = (requested_host or "").strip()
+    if mode == "external" and not chosen:
+        return "127.0.0.1"
+    return chosen or "0.0.0.0"
+
+
 # ----------------------------------------------------------------------
 # Minimal, hardened HTTP/1.1 Server with Home Assistant Ingress support
 # ----------------------------------------------------------------------
@@ -297,6 +311,7 @@ STATUS_TEXT = {
     200: "OK",
     204: "No Content",
     400: "Bad Request",
+    401: "Unauthorized",
     403: "Forbidden",
     404: "Not Found",
     405: "Method Not Allowed",
@@ -404,6 +419,12 @@ async def handle_http_client(
             peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
             if not _ingress_peer_allowed(peer_ip):
                 raise HttpRequestError(403, "Forbidden: Home Assistant Ingress required")
+        elif app.ha.mode == "external" and path != "/api/health":
+            peer = writer.get_extra_info("peername")
+            peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
+            if not _ingress_peer_allowed(peer_ip):
+                if headers.get("authorization", "") != f"Bearer {app.ha.token}":
+                    raise HttpRequestError(401, "Unauthorized")
 
         response_bytes = await route_request(app, method, path, query, body)
         writer.write(response_bytes)
@@ -461,6 +482,9 @@ async def route_request(
         updated = app.config_store.update(patch)
         if prev_mode != "active" and updated.get("operation_mode") == "active":
             updated = await _capture_backup_if_needed(app, updated)
+        if prev_mode == "active" and updated.get("operation_mode") != "active":
+            if not bool(prev_cfg.get("safety", {}).get("external_controller_active", False)):
+                await app.ha.restore_safe_defaults(updated)
         if isinstance(patch.get("pump_settings"), dict):
             await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
         eval_res = await app.run_cycle(force_write=True)
@@ -597,17 +621,28 @@ async def route_request(
         if not cfg_now.get("pump_backup_snapshot"):
             return _json_response({"ok": False, "error": "No pump backup snapshot saved yet."}, status=400)
         restored = await app.ha.restore_safe_defaults(cfg_now)
+        failed = list(app.ha.restore_failures)
         updated = app.config_store.update({"operation_mode": "simulation"})
-        app.history_store.log_decision(
-            "simulation",
-            "safety",
-            f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
-            f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
-        )
+        if failed:
+            missed = ", ".join(str(item.get("target")) for item in failed)
+            app.history_store.log_decision(
+                "simulation",
+                "safety",
+                f"Återställningen blev ofullständig. Inte återställda: {missed}.",
+                f"Restore was incomplete. Not restored: {missed}.",
+            )
+        else:
+            app.history_store.log_decision(
+                "simulation",
+                "safety",
+                f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
+                f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
+            )
         eval_res = await app.run_cycle(force_write=False)
         return _json_response({
-            "ok": True,
+            "ok": not failed,
             "restored": restored,
+            "failed": failed,
             "config": _sanitize_config_for_client(updated),
             "evaluation": eval_res,
             "logs": app.history_store.get_logs(limit=35),
@@ -705,9 +740,10 @@ async def _background_loop(app: NibePilotApp, stop_event: asyncio.Event) -> None
                 logger.exception("Error during scheduled 60s control cycle: %s", exc)
 
 
-async def serve(host: str = "0.0.0.0", port: int = 8099, data_dir: Optional[str] = None) -> None:
+async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional[str] = None) -> None:
     app = NibePilotApp(data_dir=data_dir)
     await app.initialize()
+    bind_host = _listen_host(app.ha.mode, host if host is not None else os.environ.get("NIBEPILOT_HOST"))
 
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -719,11 +755,11 @@ async def serve(host: str = "0.0.0.0", port: int = 8099, data_dir: Optional[str]
 
     server = await asyncio.start_server(
         lambda r, w: handle_http_client(app, r, w),
-        host=host,
+        host=bind_host,
         port=port,
     )
     bg_task = asyncio.create_task(_background_loop(app, stop_event))
-    logger.info("Listening on http://%s:%d (HA connection mode: %s)", host, port, app.ha.mode)
+    logger.info("Listening on http://%s:%d (HA connection mode: %s)", bind_host, port, app.ha.mode)
 
     async with server:
         await stop_event.wait()
@@ -731,18 +767,19 @@ async def serve(host: str = "0.0.0.0", port: int = 8099, data_dir: Optional[str]
     bg_task.cancel()
     # Failsafe on graceful shutdown (add-on stop / update / HA restart): restore pump to safe base defaults
     cfg_exit = app.config_store.get()
-    if cfg_exit.get("operation_mode") == "active":
+    if cfg_exit.get("operation_mode") == "active" and not bool(cfg_exit.get("safety", {}).get("external_controller_active", False)):
         logger.info("Graceful shutdown in Active mode — restoring safe pump defaults...")
         try:
-            await asyncio.wait_for(app.ha.restore_safe_defaults(cfg_exit), timeout=5.0)
+            await asyncio.wait_for(app.ha.restore_safe_defaults(cfg_exit), timeout=12.0)
+            if app.ha.restore_failures:
+                logger.warning("Shutdown restore incomplete: %s", app.ha.restore_failures)
         except Exception as exc:
             logger.warning("Shutdown failsafe restore skipped/timed out: %s", exc)
 
 
 def main() -> None:
     port = int(os.environ.get("NIBEPILOT_PORT", "8099"))
-    host = os.environ.get("NIBEPILOT_HOST", "0.0.0.0")
-    asyncio.run(serve(host=host, port=port))
+    asyncio.run(serve(host=os.environ.get("NIBEPILOT_HOST"), port=port))
 
 
 if __name__ == "__main__":

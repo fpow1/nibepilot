@@ -84,8 +84,11 @@ class PriceProvider:
                 self._cache_area = area
                 return fetched
 
-        # 4. Realistic synthetic 15-minute spot price curve for demo / offline testing
-        return self._synthetic_prices(tz_name=tz_name)
+        # 4. Demo curve only. In Skarp drift a failed fetch must not invent prices for the pump.
+        if str(config.get("operation_mode", "simulation")) != "active":
+            return self._synthetic_prices(tz_name=tz_name)
+        logger.warning("Price sources unavailable in active mode — price control stays neutral")
+        return []
 
     def _fetch_tibber_api_sync(self, token: str) -> List[Dict[str, Any]]:
         """Fetch today & tomorrow total electricity prices directly from Tibber GraphQL API."""

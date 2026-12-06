@@ -1,5 +1,17 @@
 # Changelog – NibePilot
 
+## 1.6.0 (2026-12-06) — Inga påhittade priser i skarp drift
+- **Pris och väder** i Skarp drift använder bara riktig data eller den cache som fortfarande gäller. Ett avbrott mot Tibber, elprisetjustnu.se eller Open-Meteo styr inte pumpen på en påhittad kurva.
+- **Solöverskott, effektvakt, bortaläge och sommarläge** räknas som automatisk styrning, så pumpens tillbakalästa kurvjustering sparas inte som nytt grundläge.
+- **Stopp/Blockerad** på varmvatten skriver period 0. Saknas det registret skrivs Ekonomi i stället, så pumpen inte ligger kvar i Lyx under den dyraste timmen.
+- **36-timmarsgrafen** räknar väderpåslaget mot prognosen för den timmen. Sommarläge på en lista matchar Endast varmvatten utan att en kort siffra träffar fel alternativ.
+- HA-väder utan prognosattribut hämtas via `weather.get_forecasts`. Avstängning och sparade inställningar återställer inte pumpen när en annan styrning är markerad aktiv.
+- **Okänd larmstatus** (saknad, unknown eller unavailable på en kopplad larmgivare) pausar skrivningar. Ingen kopplad larmgivare räknas fortfarande som inget larm.
+- **Återställning** fortsätter med övriga värden om ett skrivfel inträffar och talar om vilka som inte kom tillbaka.
+- En satt gräns för kurvändring per skrivning blockerar kurvskrivningen när den aktuella offseten inte går att läsa. Varmvatten, fläkt och zoner utan kurvmappning eller med rumsgivare påverkas inte. En kopplad utegivare som saknas eller är unavailable räknas som föråldrad.
+- Körning med `HA_TOKEN` utanför tillägget lyssnar bara på localhost. Ett öppet gränssnitt kräver då HA-tokenen. Tillägget i Home Assistant är oförändrat.
+- **Innetemperaturens 15-minutersutjämning** nollställs inte när prisvakten läser samma tidpunkt en gång till.
+
 ## 1.5.9 (2026-12-06) — Samma skrivskydd på knappar och direktreglage
 - **Manuell varmvattenboost, direktreglage och sommarläge** går inte längre förbi single-writer-skyddet eller ett aktivt Nibe-larm. Målentiteten måste vara rätt typ av Home Assistant-entitet.
 - **Ingress** släpper bara igenom anrop från Home Assistants proxy. En klient kan inte längre ta sig in genom att skicka headern `X-Ingress-Path`.

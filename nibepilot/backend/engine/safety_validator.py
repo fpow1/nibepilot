@@ -94,6 +94,8 @@ class SafetyValidator:
             return "single-writer-skydd"
         if bool((telemetry or {}).get("alarm_active")):
             return "aktivt Nibe-larm"
+        if bool((telemetry or {}).get("alarm_unknown")):
+            return "larmstatus okänd"
         return ""
 
     @staticmethod
@@ -141,6 +143,13 @@ class SafetyValidator:
                 f"Blocked due to active Nibe alarm ({atext}).",
                 {},
             )
+        if bool(telemetry.get("alarm_unknown")):
+            return (
+                False,
+                "Blockerad: larmstatus är okänd (givaren saknas, unknown eller unavailable).",
+                "Blocked: alarm status is unknown (sensor missing, unknown or unavailable).",
+                {},
+            )
 
         # 4. Block on stale/invalid critical sensors if configured
         stale_list = telemetry.get("_stale_entities") or []
@@ -182,10 +191,21 @@ class SafetyValidator:
         # 6. Per-write max offset step clamping across ALL climate systems S1..S4
         overrides: Dict[str, Any] = {}
         max_step = float(saf.get("max_offset_change_per_write", 0.0))
-        if max_step > 0.0:
+        if max_step > 0.0 and bool(comb.get("auto_heating_enabled")):
+            ent = config.get("entities", {})
+            blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
             for sys_idx in (1, 2, 3, 4):
                 cur_v = telemetry.get(f"current_offset_s{sys_idx}")
                 prop_v = comb.get(f"offset_s{sys_idx}")
+                if prop_v is None or sys_idx in blocked_zones or not str(ent.get(f"curve_offset_s{sys_idx}") or "").strip():
+                    continue
+                if cur_v is None:
+                    return (
+                        False,
+                        f"Blockerad: kan inte läsa aktuell kurvjustering S{sys_idx}, så steggränsen kan inte kontrolleras.",
+                        f"Blocked: current curve offset S{sys_idx} is unreadable, so the step limit cannot be checked.",
+                        {},
+                    )
                 if cur_v is not None and prop_v is not None:
                     delta = float(prop_v) - float(cur_v)
                     if abs(delta) > max_step:
