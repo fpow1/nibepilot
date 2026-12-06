@@ -759,4 +759,181 @@
     };
     canvas.onmouseleave = () => { tip.style.display = "none"; };
   };
+
+  // ==================================================================
+  // 6. Long-Term Daily History & Borehole Trend Chart (Multi-Year SQLite)
+  // ==================================================================
+  NP.drawDailyHistoryChart = function drawDailyHistoryChart() {
+    const { state, fmt, escapeHtml } = NP;
+    const canvas = document.getElementById("dailyHistoryCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+
+    const days = (state.dailyHistory && state.dailyHistory.days) || [];
+    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
+    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+
+    if (!days.length) {
+      ctx.fillStyle = muted;
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        state.lang === "en" ? "Collecting daily history..." : "Samlar in dygnsdata...",
+        w / 2,
+        h / 2
+      );
+      ctx.textAlign = "left";
+      return;
+    }
+
+    const prof = (state.config && state.config.pump_profile) || {};
+    const ptype = prof.pump_type || "ground";
+    const boreholes = Number(prof.boreholes || 1);
+    const hasHole2 =
+      ptype === "ground" &&
+      boreholes >= 2 &&
+      days.some((d) => d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined);
+
+    const pad = { l: 48, r: 44, t: 18, b: 28 };
+    const cw = w - pad.l - pad.r;
+    const ch = h - pad.t - pad.b;
+
+    const tempVals = [];
+    days.forEach((d) => {
+      if (d.outdoor_avg !== null && d.outdoor_avg !== undefined) tempVals.push(Number(d.outdoor_avg));
+      if (ptype === "ground") {
+        if (d.brine_in_avg !== null && d.brine_in_avg !== undefined) tempVals.push(Number(d.brine_in_avg));
+        if (d.brine_out_avg !== null && d.brine_out_avg !== undefined) tempVals.push(Number(d.brine_out_avg));
+        if (hasHole2 && d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined) {
+          tempVals.push(Number(d.brine_in_2_avg));
+        }
+      } else if (d.supply_avg !== null && d.supply_avg !== undefined) {
+        tempVals.push(Number(d.supply_avg));
+      }
+    });
+    const minT = tempVals.length ? Math.min(-5, ...tempVals) - 2 : -10;
+    const maxT = tempVals.length ? Math.max(10, ...tempVals) + 2 : 15;
+    const maxH = 24;
+
+    ctx.strokeStyle = gridCol;
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + (ch * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+
+      const tVal = maxT - ((maxT - minT) * i) / 4;
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      ctx.fillText(`${tVal.toFixed(0)}°C`, 6, y + 4);
+
+      const hVal = maxH * (1 - i / 4);
+      ctx.fillText(`${hVal.toFixed(0)}h`, w - pad.r + 6, y + 4);
+    }
+
+    const barW = Math.max(2, cw / Math.max(1, days.length) - 2);
+    days.forEach((d, idx) => {
+      const x = pad.l + (idx / days.length) * cw;
+      const runH = Math.min(24, Number(d.heating_hours || 0) + Number(d.hotwater_hours || 0));
+      const auxH = Math.min(runH > 0 ? runH : 24, Number(d.heater_hours || 0));
+      const barH = (runH / maxH) * ch;
+      ctx.fillStyle = "rgba(48, 209, 88, 0.25)";
+      ctx.fillRect(x, pad.t + ch - barH, barW, barH);
+      if (auxH > 0.05) {
+        const auxPx = (auxH / maxH) * ch;
+        ctx.fillStyle = "rgba(255, 69, 58, 0.65)";
+        ctx.fillRect(x, pad.t + ch - auxPx, barW, auxPx);
+      }
+
+      const labelEvery = Math.max(1, Math.ceil(days.length / 7));
+      if (idx % labelEvery === 0 || idx === days.length - 1) {
+        ctx.fillStyle = muted;
+        ctx.font = "10.5px sans-serif";
+        ctx.fillText(String(d.day || "").slice(5), x, h - 8);
+      }
+    });
+
+    const xAt = (idx) => pad.l + ((idx + 0.5) / Math.max(1, days.length)) * cw;
+    const yT = (v) => pad.t + ((maxT - v) / Math.max(1e-6, maxT - minT)) * ch;
+
+    const drawLine = (key, color, width = 2.2, dashed = false) => {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dashed ? [5, 4] : []);
+      ctx.beginPath();
+      let started = false;
+      days.forEach((d, idx) => {
+        const v = d[key];
+        if (v === null || v === undefined) {
+          started = false;
+          return;
+        }
+        const x = xAt(idx);
+        const y = yT(Number(v));
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawLine("outdoor_avg", "#bf5af2", 1.8, true);
+    if (ptype === "ground") {
+      drawLine("brine_in_avg", "#38bdf8", 2.4, false);
+      drawLine("brine_out_avg", "#60a5fa", 2.0, false);
+      if (hasHole2) {
+        drawLine("brine_in_2_avg", "#2dd4bf", 2.0, true);
+      }
+    } else {
+      drawLine("supply_avg", "#ff9f0a", 2.4, false);
+    }
+
+    const tip = document.getElementById("dailyHistoryTooltip");
+    if (!tip) return;
+    canvas.onmousemove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > w - pad.r) {
+        tip.style.display = "none";
+        return;
+      }
+      const idx = Math.min(days.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * days.length)));
+      const d = days[idx];
+      const isEn = state.lang === "en";
+      let html = `<strong>${escapeHtml(d.day)}</strong><br/>`;
+      html += `${isEn ? "Outdoor" : "Ute"}: ${fmt(d.outdoor_avg, 1)} °C (min ${fmt(d.outdoor_min, 1)} °C)<br/>`;
+      if (ptype === "ground") {
+        html += `KB 1: ${fmt(d.brine_in_avg, 1)} / ${fmt(d.brine_out_avg, 1)} °C (min ${fmt(d.brine_in_min, 1)} / ${fmt(d.brine_out_min, 1)})<br/>`;
+        if (hasHole2 && d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined) {
+          html += `KB 2: ${fmt(d.brine_in_2_avg, 1)} / ${fmt(d.brine_out_2_avg, 1)} °C<br/>`;
+        }
+        html += `ΔT: KB ${fmt(d.kb_dt_avg, 1)} K • VB ${fmt(d.vb_dt_avg, 1)} K<br/>`;
+      } else {
+        html += `${isEn ? "Supply avg" : "Framledn."}: ${fmt(d.supply_avg, 1)} °C • VB ΔT ${fmt(d.vb_dt_avg, 1)} K<br/>`;
+      }
+      html += `${isEn ? "Heat" : "Värme"} ${fmt(d.heating_hours, 1)}h · VV ${fmt(d.hotwater_hours, 1)}h`;
+      if (Number(d.heater_hours || 0) > 0.05) {
+        html += ` · ⚡ ${fmt(d.heater_hours, 1)}h`;
+      }
+      html += ` · ${Number(d.compressor_starts || 0)} ${isEn ? "starts" : "starter"}`;
+      if (d.price_avg !== null && d.price_avg !== undefined) {
+        html += `<br/>${isEn ? "Price avg / run" : "Elpris snitt / drift"}: ${fmt(d.price_avg, 2)} / ${fmt(d.price_run_avg, 2)} kr`;
+      }
+      tip.innerHTML = html;
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(w - 255, Math.max(8, mx + 12))}px`;
+      tip.style.top = "14px";
+    };
+    canvas.onmouseleave = () => {
+      tip.style.display = "none";
+    };
+  };
 })();

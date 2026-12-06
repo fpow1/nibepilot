@@ -1752,6 +1752,106 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         asyncio.run(_partial_restore())
         asyncio.run(_hollow_then_fill())
 
+    def test_long_term_daily_history_rollup_boreholes_and_csv_export(self) -> None:
+        import time
+        from backend.history_store import HistoryStore
+        from backend.main import NibePilotApp, route_request
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                hs: HistoryStore = app.history_store
+                # Verify fresh demo instance seeded 30+ days of daily history automatically
+                self.assertGreaterEqual(len(hs.get_daily_history(days=365)["days"]), 30)
+
+                # Reset tables for deterministic multi-day rollup + 7d retention verification
+                with hs._conn_ctx() as conn:
+                    conn.execute("DELETE FROM telemetry")
+                    conn.execute("DELETE FROM daily_summary")
+
+                now = time.time()
+                day_9_ago = now - 9 * 86400.0
+                today_ts = now - 600.0
+
+                # Insert raw telemetry across 2 days: 9 days ago (beyond 7d retention) & today
+                with hs._conn_ctx() as conn:
+                    conn.executemany(
+                        """
+                        INSERT OR REPLACE INTO telemetry (
+                            ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
+                            brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
+                            heater_power, priority_mode, offset_s1, price, cpr_start
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        [
+                            (day_9_ago, -6.0, 21.0, 38.0, 37.5, 32.0, 3.4, 0.2, 2.8, -0.3, 50.0, -180.0, 50.0, 0.0, "heating", 0.0, 0.45, 1),
+                            (day_9_ago + 1800.0, -6.2, 21.1, 39.0, 38.0, 33.0, 3.0, -0.2, 2.4, -0.7, 50.2, -140.0, 50.0, 1.5, "heating", 0.0, 0.55, 0),
+                            (today_ts, 1.0, 21.2, 34.0, 34.0, 28.5, 4.1, 0.9, 3.6, 0.5, 51.0, -110.0, 50.0, 0.0, "heating", 0.0, 0.80, 1),
+                            (today_ts + 300.0, 1.2, 21.2, 33.5, 33.8, 28.5, 4.3, 1.1, 3.8, 0.7, 51.2, -90.0, 0.0, 0.0, "standby", 0.0, 2.10, 0),
+                        ],
+                    )
+
+                # Roll up all days, then trigger 7-day prune via record_sample
+                hs.rollup_daily_summaries(days_back=0)
+                hs._last_sample_ts = 0.0
+                hs.record_sample(
+                    {
+                        "outdoor_temp": 1.3,
+                        "indoor_temp_s1": 21.2,
+                        "supply_temp_s1": 34.0,
+                        "return_temp": 28.5,
+                        "brine_in": 4.2,
+                        "brine_out": 1.0,
+                        "brine_in_2": 3.7,
+                        "brine_out_2": 0.6,
+                        "compressor_freq": 50.0,
+                        "compressor_running": True,
+                        "priority_mode": "heating",
+                    },
+                    {"combined": {"offset_s1": 0.0}, "price": {"current_price": 0.75}},
+                    min_interval_sec=0.0,
+                )
+
+                # Verify 9-day-old raw telemetry was pruned, while daily_summary preserved BOTH days
+                raw_recent = hs.get_history(hours=168)
+                self.assertTrue(all(r["ts"] >= now - 7 * 86400.0 for r in raw_recent))
+
+                daily = hs.get_daily_history(days=365)
+                days_list = daily["days"]
+                self.assertGreaterEqual(len(days_list), 2)
+                old_day = days_list[0]
+                self.assertEqual(old_day["brine_in_min"], 3.0)
+                self.assertEqual(old_day["brine_in_2_min"], 2.4)
+                self.assertEqual(old_day["kb_dt_avg"], 3.2)
+                self.assertEqual(old_day["vb_dt_avg"], 6.0)
+                self.assertGreater(old_day["heating_hours"], 0.4)
+                self.assertEqual(old_day["compressor_starts"], 1)
+                self.assertEqual(old_day["price_run_avg"], 0.5)
+
+                # Verify HTTP routes for daily JSON + daily CSV + telemetry CSV
+                raw_json = await route_request(app, "GET", "/api/history/daily", {"days": ["365"]}, b"")
+                hdr_j, body_j = raw_json.split(b"\r\n\r\n", 1)
+                self.assertIn(b"200 OK", hdr_j)
+                parsed = json.loads(body_j.decode("utf-8"))
+                self.assertGreaterEqual(parsed["summary"]["total_days"], 2)
+                self.assertEqual(parsed["summary"]["min_brine_in"], 3.0)
+
+                raw_dcsv = await route_request(app, "GET", "/api/export/daily.csv", {"days": ["365"]}, b"")
+                hdr_d, body_d = raw_dcsv.split(b"\r\n\r\n", 1)
+                self.assertIn(b"200 OK", hdr_d)
+                self.assertIn(b"Content-Disposition: attachment; filename=\"nibepilot_daily_history.csv\"", hdr_d)
+                text_d = body_d.decode("utf-8")
+                self.assertTrue(text_d.startswith("\ufeffday,samples,"))
+                self.assertIn("brine_in_2_min", text_d)
+
+                raw_tcsv = await route_request(app, "GET", "/api/export/telemetry.csv", {"hours": ["168"]}, b"")
+                hdr_t, body_t = raw_tcsv.split(b"\r\n\r\n", 1)
+                self.assertIn(b"200 OK", hdr_t)
+                self.assertIn(b"Content-Disposition: attachment; filename=\"nibepilot_telemetry_7d.csv\"", hdr_t)
+                self.assertTrue(body_t.decode("utf-8").startswith("\ufefftime_iso,outdoor_temp,"))
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

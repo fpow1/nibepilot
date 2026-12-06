@@ -164,7 +164,11 @@ class NibePilotApp:
             self.latest_evaluation = evaluation
             self._last_cycle_ts = time.time()
 
-            self.history_store.record_sample(telemetry, evaluation)
+            self.history_store.record_sample(
+                telemetry,
+                evaluation,
+                tz_name=cfg.get("location", {}).get("time_zone"),
+            )
             op_mode = cfg.get("operation_mode", "simulation")
 
             now = time.time()
@@ -324,6 +328,7 @@ def _build_http_response(
     status: int,
     body: bytes,
     content_type: str = "application/json; charset=utf-8",
+    extra_headers: Optional[List[str]] = None,
 ) -> bytes:
     reason = STATUS_TEXT.get(status, "OK")
     headers = [
@@ -333,9 +338,10 @@ def _build_http_response(
         "Cache-Control: no-store",
         "X-Content-Type-Options: nosniff",
         "Connection: close",
-        "",
-        "",
     ]
+    if extra_headers:
+        headers.extend(extra_headers)
+    headers.extend(["", ""])
     return "\r\n".join(headers).encode("utf-8") + body
 
 
@@ -658,11 +664,50 @@ async def route_request(
         return _json_response(await app.ha.auto_discover(connection_type=str(conn_type)))
 
     if path == "/api/history" and method == "GET":
-        hours = int((query.get("hours") or ["24"])[0])
+        try:
+            hours = int((query.get("hours") or ["24"])[0])
+        except ValueError:
+            return _json_response({"error": "Invalid hours parameter"}, status=400)
         return _json_response({
             "history": app.history_store.get_history(hours=hours),
             "stats_24h": app.history_store.get_runtime_stats_24h(),
         })
+
+    if path == "/api/history/daily" and method == "GET":
+        try:
+            days = int((query.get("days") or ["365"])[0])
+        except ValueError:
+            return _json_response({"error": "Invalid days parameter"}, status=400)
+        tz_name = app.config_store.get().get("location", {}).get("time_zone")
+        return _json_response(app.history_store.get_daily_history(days=days, tz_name=tz_name))
+
+    if path == "/api/export/daily.csv" and method == "GET":
+        try:
+            days = int((query.get("days") or ["3650"])[0])
+        except ValueError:
+            return _json_response({"error": "Invalid days parameter"}, status=400)
+        tz_name = app.config_store.get().get("location", {}).get("time_zone")
+        csv_text = app.history_store.export_daily_csv(days=days, tz_name=tz_name)
+        return _build_http_response(
+            200,
+            csv_text.encode("utf-8"),
+            "text/csv; charset=utf-8",
+            extra_headers=['Content-Disposition: attachment; filename="nibepilot_daily_history.csv"'],
+        )
+
+    if path == "/api/export/telemetry.csv" and method == "GET":
+        try:
+            hours = int((query.get("hours") or ["168"])[0])
+        except ValueError:
+            return _json_response({"error": "Invalid hours parameter"}, status=400)
+        tz_name = app.config_store.get().get("location", {}).get("time_zone")
+        csv_text = app.history_store.export_telemetry_csv(hours=hours, tz_name=tz_name)
+        return _build_http_response(
+            200,
+            csv_text.encode("utf-8"),
+            "text/csv; charset=utf-8",
+            extra_headers=['Content-Disposition: attachment; filename="nibepilot_telemetry_7d.csv"'],
+        )
 
     if path == "/api/logs" and method == "GET":
         limit = int((query.get("limit") or ["60"])[0])

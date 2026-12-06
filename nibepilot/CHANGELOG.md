@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.7.0 (2026-12-06) — Långtidshistorik, Borrhålstrend & CSV-export
+- **Permanent dygnsdatabas (`daily_summary` i SQLite WAL):** Sparar dygnsstatistik i flera år (~100 KB/år) innan 7-dagars rådata rensas: utetemp (snitt/min/max), borrhål 1 & 2 (KB in/ut snitt & min under drift), ΔT KB & VB, värme-, varmvatten- och elpatrontimmar, kompressorstarter samt snitt- vs driftelpris.
+- **Långtidsgraf & tabell under Diagnostik & Logg:** Nytt kort med periodval (**30d / 90d / 1 år / Alla**), sammanfattningskort (borrhålsmin, ΔT, drifttimmar, sparat elpris & databasstorlek), interaktiv trendgraf och hopfällbar dygnstabell.
+- **CSV-export:** Två nya nedladdningsknappar (**⬇ Dygnsdata (CSV)** och **⬇ 7d Rådata (CSV)**) med UTF-8 BOM så filerna öppnas snyggt direkt i Excel.
+
 ## 1.6.0 (2026-12-06) — Inga påhittade priser i skarp drift
 - **Pris och väder** i Skarp drift använder bara riktig data eller den cache som fortfarande gäller. Ett avbrott mot Tibber, elprisetjustnu.se eller Open-Meteo styr inte pumpen på en påhittad kurva.
 - **Solöverskott, effektvakt, bortaläge och sommarläge** räknas som automatisk styrning, så pumpens tillbakalästa kurvjustering sparas inte som nytt grundläge.

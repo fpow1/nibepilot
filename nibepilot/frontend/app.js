@@ -70,12 +70,14 @@
     applyBootstrapData(boot);
     state.savedConfigSnapshot = deepClone(state.config);
 
-    const [entResp, histResp] = await Promise.all([
+    const [entResp, histResp, dailyResp] = await Promise.all([
       api("entities"),
       api(`history?hours=${state.historyHours}`),
+      api(`history/daily?days=${state.dailyHistoryDays}`),
     ]);
     state.entitiesCatalog = entResp.entities || [];
     state.history = histResp.history || [];
+    state.dailyHistory = dailyResp || { days: [], summary: {} };
     populateEntitiesDatalist();
 
     NP.renderFormsFromConfig();
@@ -96,6 +98,7 @@
     NP.drawHistoryChart();
     if (NP.drawIndoorChart) NP.drawIndoorChart();
     if (NP.drawWeatherChart) NP.drawWeatherChart();
+    if (NP.drawDailyHistoryChart) NP.drawDailyHistoryChart();
   }
 
   function closeMobileSidebar() {
@@ -168,13 +171,28 @@
     }
   }
 
+  async function fetchDailyHistory(days) {
+    const { state, api } = NP;
+    try {
+      const res = await api(`history/daily?days=${days}`);
+      if (res && Array.isArray(res.days)) {
+        state.dailyHistory = res;
+        renderDailyHistorySection();
+        if (NP.drawDailyHistoryChart) NP.drawDailyHistoryChart();
+      }
+    } catch (e) {
+      console.warn("Daily history fetch warning:", e);
+    }
+  }
+
   async function forceRefreshNow() {
     const { state, api, deepClone } = NP;
     try {
-      const [res, entResp, hist] = await Promise.all([
+      const [res, entResp, hist, daily] = await Promise.all([
         api("evaluate", "POST"),
         api("entities"),
         api(`history?hours=${state.historyHours}`),
+        api(`history/daily?days=${state.dailyHistoryDays}`),
       ]);
       if (res.config && state.config && !state.hasUnsavedFormEdits) {
         state.config = res.config;
@@ -187,6 +205,9 @@
       state.stats24h = res.stats_24h || state.stats24h;
       state.logs = res.logs || state.logs;
       state.history = hist.history || state.history;
+      if (daily && Array.isArray(daily.days)) {
+        state.dailyHistory = daily;
+      }
       if (!state.hasUnsavedFormEdits) {
         NP.renderEntitiesListOnly();
       }
@@ -291,6 +312,15 @@
         state.logFilter = btn.dataset.lfilter;
         document.querySelectorAll("#logFilterSegmented .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
         renderDiagnostics();
+      });
+    });
+
+    document.querySelectorAll("#dailyRangeSegmented .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const days = Number(btn.dataset.days || 90);
+        state.dailyHistoryDays = days;
+        document.querySelectorAll("#dailyRangeSegmented .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        fetchDailyHistory(days);
       });
     });
 
@@ -1470,6 +1500,142 @@
         return `<tr><td style="white-space: nowrap;">${escapeHtml(dateStr + " " + timeStr)}</td><td><span class="chip">${escapeHtml(row.mode)}</span></td><td>${escapeHtml(msg)}</td></tr>`;
       })
       .join("");
+    renderDailyHistorySection();
+  }
+
+  function renderDailyHistorySection() {
+    const { state, fmt, escapeHtml } = NP;
+    const data = state.dailyHistory || { days: [], summary: {} };
+    const days = data.days || [];
+    const sum = data.summary || {};
+    const prof = (state.config && state.config.pump_profile) || {};
+    const ptype = prof.pump_type || "ground";
+    const boreholes = Number(prof.boreholes || 1);
+    const hasHole2 =
+      ptype === "ground" &&
+      boreholes >= 2 &&
+      days.some((d) => d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined);
+    const isEn = state.lang === "en";
+
+    const kpiEl = document.getElementById("dailySummaryKpis");
+    if (kpiEl) {
+      const kpis = [];
+      if (ptype === "ground") {
+        const hole2Str =
+          hasHole2 && sum.min_brine_in_2 !== null && sum.min_brine_in_2 !== undefined
+            ? ` · ${isEn ? "Hole 2" : "Hål 2"}: ${fmt(sum.min_brine_in_2, 1)}°`
+            : "";
+        kpis.push({
+          label: isEn ? "Borehole Min (In / Out)" : "Borrhål Min (In / Ut)",
+          val: `${fmt(sum.min_brine_in, 1)} / ${fmt(sum.min_brine_out, 1)} °C`,
+          sub: `${isEn ? "Period" : "Period"}: ${sum.total_days || 0} ${isEn ? "days" : "dygn"}${hole2Str}`,
+        });
+        kpis.push({
+          label: isEn ? "Mean ΔT (Brine / Heating)" : "Snitt ΔT (KB / VB)",
+          val: `${fmt(sum.avg_kb_dt, 1)} / ${fmt(sum.avg_vb_dt, 1)} K`,
+          sub: isEn
+            ? `Outdoor avg ${fmt(sum.avg_outdoor, 1)} °C (min ${fmt(sum.min_outdoor, 1)} °C)`
+            : `Utesnitt ${fmt(sum.avg_outdoor, 1)} °C (min ${fmt(sum.min_outdoor, 1)} °C)`,
+        });
+      } else {
+        kpis.push({
+          label: isEn ? "Outdoor (Avg / Min)" : "Utetemp (Snitt / Min)",
+          val: `${fmt(sum.avg_outdoor, 1)} / ${fmt(sum.min_outdoor, 1)} °C`,
+          sub: `${isEn ? "Period" : "Period"}: ${sum.total_days || 0} ${isEn ? "days" : "dygn"}`,
+        });
+        kpis.push({
+          label: isEn ? "Mean Heating ΔT" : "Snitt ΔT Värmebärare",
+          val: `${fmt(sum.avg_vb_dt, 1)} K`,
+          sub: isEn ? "During heating cycles" : "Under värmedrift",
+        });
+      }
+      kpis.push({
+        label: isEn ? "Runtime (Heat / HW / Aux)" : "Drifttid (Värme / VV / El)",
+        val: `${fmt(sum.total_heating_hours, 0)}h / ${fmt(sum.total_hotwater_hours, 0)}h`,
+        sub: isEn
+          ? `Aux heater: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starts`
+          : `Elpatron: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starter`,
+      });
+      const savTxt =
+        sum.price_saving_pct !== null && sum.price_saving_pct !== undefined && sum.price_saving_pct > 0
+          ? `${isEn ? "Run price" : "Körpris"} −${fmt(sum.price_saving_pct, 1)}% (${fmt(sum.avg_price_run, 2)} vs ${fmt(sum.avg_price, 2)} kr)`
+          : `${isEn ? "Avg spot" : "Snitt elpris"}: ${fmt(sum.avg_price, 2)} kr/kWh`;
+      kpis.push({
+        label: isEn ? "Price & Database" : "Elpris & Databas",
+        val: `${fmt(sum.db_size_kb, 1)} KB`,
+        sub: savTxt,
+      });
+      kpiEl.innerHTML = kpis
+        .map(
+          (k) => `
+          <div class="kpi-box">
+            <div class="kpi-label">${escapeHtml(k.label)}</div>
+            <div class="kpi-value" style="font-size: 17px;">${escapeHtml(k.val)}</div>
+            <div class="kpi-sub">${escapeHtml(k.sub)}</div>
+          </div>`
+        )
+        .join("");
+    }
+
+    const legEl = document.getElementById("dailyChartLegend");
+    if (legEl) {
+      const legItems = [];
+      if (ptype === "ground") {
+        legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #38bdf8;"></span>${escapeHtml(isEn ? "Brine In" : "KB In")}</span>`);
+        legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #60a5fa;"></span>${escapeHtml(isEn ? "Brine Out" : "KB Ut")}</span>`);
+        if (hasHole2) {
+          legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #2dd4bf;"></span>${escapeHtml(isEn ? "Hole 2 In" : "Hål 2 In")}</span>`);
+        }
+      } else {
+        legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span>${escapeHtml(isEn ? "Supply Avg" : "Framledning")}</span>`);
+      }
+      legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #bf5af2;"></span>${escapeHtml(isEn ? "Outdoor Avg" : "Utetemp snitt")}</span>`);
+      legItems.push(`<span class="legend-item"><span class="legend-swatch" style="background: rgba(48,209,88,0.4);"></span>${escapeHtml(isEn ? "Compressor h" : "Kompressor h")}</span>`);
+      legItems.push(`<span class="legend-item"><span class="legend-swatch" style="background: rgba(255,69,58,0.65);"></span>${escapeHtml(isEn ? "Aux heater h" : "Elpatron h")}</span>`);
+      legEl.innerHTML = legItems.join("");
+    }
+
+    const tblEl = document.getElementById("dailyHistoryTable");
+    if (tblEl) {
+      const thDay = escapeHtml(isEn ? "Date" : "Datum");
+      const thOut = escapeHtml(isEn ? "Out (Avg/Min)" : "Ute (Snitt/Min)");
+      const thSource = escapeHtml(ptype === "ground" ? (isEn ? "Brine (In/Out/Min)" : "KB (In/Ut/Min)") : (isEn ? "Supply Avg" : "Framledning"));
+      const thDt = escapeHtml(ptype === "ground" ? "ΔT KB / VB" : "ΔT VB");
+      const thRun = escapeHtml(isEn ? "Heat / HW / Aux" : "Värme / VV / El");
+      const thStarts = escapeHtml(isEn ? "Starts" : "Starter");
+      const thPrice = escapeHtml(isEn ? "Price (Avg/Run)" : "Elpris (Snitt/Drift)");
+
+      const recent = days.slice(-60).reverse();
+      const rowsHtml = recent
+        .map((d) => {
+          const srcCell =
+            ptype === "ground"
+              ? `${fmt(d.brine_in_avg, 1)} / ${fmt(d.brine_out_avg, 1)}° (${fmt(d.brine_in_min, 1)}°)${
+                  hasHole2 && d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined
+                    ? ` · #2: ${fmt(d.brine_in_2_avg, 1)}°`
+                    : ""
+                }`
+              : `${fmt(d.supply_avg, 1)} °C`;
+          const dtCell =
+            ptype === "ground" ? `${fmt(d.kb_dt_avg, 1)} / ${fmt(d.vb_dt_avg, 1)} K` : `${fmt(d.vb_dt_avg, 1)} K`;
+          return `<tr>
+            <td style="white-space: nowrap;">${escapeHtml(d.day)}</td>
+            <td>${escapeHtml(`${fmt(d.outdoor_avg, 1)} / ${fmt(d.outdoor_min, 1)} °C`)}</td>
+            <td>${escapeHtml(srcCell)}</td>
+            <td>${escapeHtml(dtCell)}</td>
+            <td>${escapeHtml(`${fmt(d.heating_hours, 1)}h / ${fmt(d.hotwater_hours, 1)}h / ${fmt(d.heater_hours, 1)}h`)}</td>
+            <td>${escapeHtml(String(d.compressor_starts || 0))}</td>
+            <td>${escapeHtml(`${fmt(d.price_avg, 2)} / ${fmt(d.price_run_avg, 2)} kr`)}</td>
+          </tr>`;
+        })
+        .join("");
+
+      tblEl.innerHTML = `
+        <thead>
+          <tr><th>${thDay}</th><th>${thOut}</th><th>${thSource}</th><th>${thDt}</th><th>${thRun}</th><th>${thStarts}</th><th>${thPrice}</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>`;
+    }
   }
 
   NP.renderAll = function renderAll() {

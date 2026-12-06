@@ -33,6 +33,8 @@
     activeTab: "overview",
     chartView: "36h",
     historyHours: 24,
+    dailyHistoryDays: 90,
+    dailyHistory: { days: [], summary: {} },
     historySeries: {
       supply_temp_s1: true,
       calc_supply_s1: true,

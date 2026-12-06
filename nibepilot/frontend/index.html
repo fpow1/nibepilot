@@ -581,6 +581,37 @@
         <div class="alert-list" id="diagAlertsList"></div>
       </div>
 
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="sec_longterm_title">Långtidshistorik, Borrhålstrend & Export</h2>
+            <div class="card-subtitle" data-i18n="sub_longterm_card">Sparas permanent per dygn (flera år) för att följa borrhål, drifttimmar, elpatron och sparat elpris — med CSV-export för Excel & analys.</div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <div class="segmented" id="dailyRangeSegmented">
+              <button type="button" class="seg-btn" data-days="30">30d</button>
+              <button type="button" class="seg-btn active" data-days="90">90d</button>
+              <button type="button" class="seg-btn" data-days="365" data-i18n="rng_1y">1 år</button>
+              <button type="button" class="seg-btn" data-days="3650" data-i18n="rng_all">Alla</button>
+            </div>
+            <a class="btn" href="./api/export/daily.csv?days=3650" download="nibepilot_daily_history.csv" data-i18n="btn_export_daily_csv">⬇ Dygnsdata (CSV)</a>
+            <a class="btn" href="./api/export/telemetry.csv?hours=168" download="nibepilot_telemetry_7d.csv" data-i18n="btn_export_raw_csv">⬇ 7d Rådata (CSV)</a>
+          </div>
+        </div>
+        <div class="kpi-grid health-grid-4" id="dailySummaryKpis" style="margin-bottom: 14px;"></div>
+        <div class="chart-legend" id="dailyChartLegend"></div>
+        <div class="chart-container" style="height: 270px;">
+          <canvas id="dailyHistoryCanvas"></canvas>
+          <div class="chart-tooltip" id="dailyHistoryTooltip"></div>
+        </div>
+        <details class="vvai-chart-details" style="margin-top: 12px;">
+          <summary data-i18n="btn_show_daily_table">Visa dygnsöversikt i tabell</summary>
+          <div style="overflow-x: auto; margin-top: 10px;">
+            <table class="log-table" id="dailyHistoryTable"></table>
+          </div>
+        </details>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h2 class="card-title" data-i18n="sec_diag_logs">Beslutslogg i realtid</h2>
