@@ -1302,6 +1302,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertTrue(SafetyValidator.manual_write_block_reason(cfg, {"alarm_unknown": True}))
         self.assertEqual(_listen_host("external", None), "127.0.0.1")
         self.assertEqual(_listen_host("external", "0.0.0.0"), "0.0.0.0")
+        self.assertEqual(_listen_host("demo_simulator", None), "127.0.0.1")
+        self.assertEqual(_listen_host("demo_simulator", "0.0.0.0"), "127.0.0.1")
+        self.assertEqual(_listen_host("demo_simulator", "localhost"), "localhost")
         self.assertEqual(_listen_host("supervisor", None), "0.0.0.0")
 
         smooth = ControlEngine(seed_demo=False)
