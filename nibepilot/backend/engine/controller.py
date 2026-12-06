@@ -1507,22 +1507,22 @@ class ControlEngine:
             if vb_dt > float(saf.get("vb_dt_warn_high", 10.0)):
                 alerts.append({
                     "level": "warning",
-                    "sv": f"Högt ΔT värmebärare ({vb_dt:.1f} K) – kontrollera GP1 cirkulationsflöde/smutsfilter.",
-                    "en": f"High heating medium ΔT ({vb_dt:.1f} K) – check GP1 circulation flow/strainer.",
+                    "sv": f"Högt ΔT värmebärare just nu ({vb_dt:.1f} K, ögonblicksvärde) – kontrollera GP1 cirkulationsflöde/smutsfilter om det kvarstår efter uppstart.",
+                    "en": f"High heating medium ΔT right now ({vb_dt:.1f} K, live snapshot) – check GP1 circulation flow/strainer if it persists past startup.",
                 })
             elif vb_dt < float(saf.get("vb_dt_warn_low", 2.5)):
                 alerts.append({
                     "level": "info",
-                    "sv": f"Lågt ΔT värmebärare ({vb_dt:.1f} K) under drift.",
-                    "en": f"Low heating medium ΔT ({vb_dt:.1f} K) while running.",
+                    "sv": f"Lågt ΔT värmebärare just nu ({vb_dt:.1f} K, ögonblicksvärde).",
+                    "en": f"Low heating medium ΔT right now ({vb_dt:.1f} K, live snapshot).",
                 })
 
         if pump_type == "ground" and is_running and kb_dt is not None:
             if kb_dt > float(saf.get("kb_dt_warn_high", 5.5)):
                 alerts.append({
                     "level": "warning",
-                    "sv": f"Högt ΔT köldbärare ({kb_dt:.1f} K) – kontrollera GP2 KB-pumphastighet/kollektorflöde.",
-                    "en": f"High brine ΔT ({kb_dt:.1f} K) – check GP2 brine pump speed/collector flow.",
+                    "sv": f"Högt ΔT köldbärare just nu ({kb_dt:.1f} K, ögonblicksvärde) – kontrollera GP2 KB-pumphastighet/kollektorflöde om det kvarstår.",
+                    "en": f"High brine ΔT right now ({kb_dt:.1f} K, live snapshot) – check GP2 brine pump speed/collector flow if it persists.",
                 })
 
         return {
@@ -1563,7 +1563,12 @@ class ControlEngine:
         profile_168 = vv_ai_res.get("profile_168", [0.0] * 168)
         use_vv_price = bool(hw_cfg.get("vv_ai_use_price", True))
 
-        future_slots = [s for s in prepared_slots if float(s.get("end_ts", 0)) >= now_ts - 1800][:112]
+        future_slots = [
+            s
+            for s in prepared_slots
+            if float(s.get("end_ts", 0)) >= now_ts - 3600
+            and float(s.get("start_ts", 0)) < now_ts + 36 * 3600
+        ][:160]
         if not future_slots and forecast:
             future_slots = [
                 {
@@ -1573,7 +1578,7 @@ class ControlEngine:
                     "heat_level": "NORMAL",
                     "hw_level": "NORMAL",
                 }
-                for p in forecast[:30]
+                for p in forecast[:37]
             ]
 
         code_to_name = {0: "blocked", 1: "economy", 2: "normal", 3: "luxury"}

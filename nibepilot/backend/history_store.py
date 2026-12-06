@@ -672,6 +672,7 @@ class HistoryStore:
                 "hotwater_hours_24h": 0.0,
                 "heater_hours_24h": 0.0,
                 "measured_pump_kwh_24h": None,
+                "pump_power_hours_24h": 0.0,
                 "avg_pump_kw_running": None,
                 "avg_heating_cycle_min": None,
                 "median_heating_cycle_min": None,
@@ -688,6 +689,7 @@ class HistoryStore:
         vb_dts: List[float] = []
         kb_dts: List[float] = []
         pump_pwr_samples = 0
+        pump_pwr_sec = 0.0
         measured_kwh = 0.0
         run_p_vals: List[float] = []
 
@@ -706,6 +708,7 @@ class HistoryStore:
             p_kw_raw = r["pump_power_kw"]
             if p_kw_raw is not None:
                 pump_pwr_samples += 1
+                pump_pwr_sec += dt_sec
                 p_kw_f = max(0.0, float(p_kw_raw))
                 measured_kwh += p_kw_f * (dt_sec / 3600.0)
                 if is_running:
@@ -774,6 +777,7 @@ class HistoryStore:
             "hotwater_hours_24h": round(hw_sec / 3600.0, 1),
             "heater_hours_24h": round(add_sec / 3600.0, 1),
             "measured_pump_kwh_24h": round(measured_kwh, 2) if pump_pwr_samples >= 2 else None,
+            "pump_power_hours_24h": round(pump_pwr_sec / 3600.0, 2),
             "avg_pump_kw_running": round(sum(run_p_vals) / len(run_p_vals), 2) if run_p_vals else None,
             "avg_heating_cycle_min": avg_cycle,
             "median_heating_cycle_min": med_cycle,

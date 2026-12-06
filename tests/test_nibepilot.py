@@ -2378,8 +2378,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     conn.execute("DELETE FROM telemetry")
                     conn.execute("DELETE FROM daily_summary")
                     rows = []
-                    for i in range(6):  # 3 hours at 30-min intervals -> 2.5h span
-                        rows.append((now - (5 - i) * 1800.0, 2.0, 21.0, 35.0, 35.0, 29.0, 4.0, 1.0, None, None, 50.0, -100.0, 50.0, 0.0, 2.0, "heating", 0.0, 1.20, 0))
+                    for i in range(14):  # ~6.5h at 30-min intervals -> qualifies for "extrapolated" (6-18h)
+                        rows.append((now - (13 - i) * 1800.0, 2.0, 21.0, 35.0, 35.0, 29.0, 4.0, 1.0, None, None, 50.0, -100.0, 50.0, 0.0, 2.0, "heating", 0.0, 1.20, 0))
                     conn.executemany(
                         """
                         INSERT INTO telemetry (
@@ -2402,7 +2402,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 self.assertIn("pump_kwh", hs.export_daily_csv(days=30))
                 self.assertIn("pump_power_kw", hs.export_telemetry_csv(hours=24))
 
-                # 2.5h span (< 18h) must be labeled "extrapolated", not "measured"
+                # ~6.5h span (6-18h) must be labeled "extrapolated", not "measured"
                 adv_short = evaluate_advisor(
                     copy.deepcopy(DEFAULT_CONFIG),
                     {"outdoor_temp": 2.0, "pump_power_kw": 2.0},
@@ -2412,13 +2412,13 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(adv_short["energy"]["energy_source"], "extrapolated")
 
-                # >= 18h span earns full "measured" label
+                # >= 18h actual pump meter coverage earns full "measured" label
                 with hs._conn_ctx() as conn:
                     conn.execute("DELETE FROM telemetry")
                     conn.execute("DELETE FROM daily_summary")
                     rows_20h = [
-                        (now - (20 - i) * 3600.0, 2.0, 21.0, 35.0, 35.0, 29.0, 4.0, 1.0, None, None, 50.0, -100.0, 50.0, 0.0, 2.0, "heating", 0.0, 1.20, 0)
-                        for i in range(21)
+                        (now - (40 - i) * 1800.0, 2.0, 21.0, 35.0, 35.0, 29.0, 4.0, 1.0, None, None, 50.0, -100.0, 50.0, 0.0, 2.0, "heating", 0.0, 1.20, 0)
+                        for i in range(41)
                     ]
                     conn.executemany(
                         """
@@ -2620,6 +2620,86 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 self.assertEqual(sync_calls, [{"away_mode_enabled": False}])
 
         asyncio.run(_run_api())
+
+    def test_schedule_preserves_full_36h_with_15min_slots_and_1h_lookback(self) -> None:
+        now_ts = 1_768_400_000.0
+        # 40 hours of 15-min slots starting 2 hours before now_ts (160 slots total)
+        slots_15m = [
+            {
+                "start_ts": (now_ts - 7200.0) + i * 900.0,
+                "end_ts": (now_ts - 7200.0) + (i + 1) * 900.0,
+                "price": 0.80 + 0.01 * (i % 8),
+            }
+            for i in range(160)
+        ]
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["price"]["enabled"] = True
+        ev = ControlEngine(seed_demo=False).evaluate(cfg, {"outdoor_temp": 1.0}, [], slots_15m, now_ts=now_ts)
+        sched = ev["schedule"]
+        self.assertGreaterEqual(len(sched), 146)
+        self.assertLessEqual(float(sched[0]["ts"]), now_ts - 2700.0)
+        self.assertGreaterEqual(float(sched[-1]["end_ts"]), now_ts + 35.5 * 3600.0)
+
+    def test_advisor_meter_coverage_ignores_unmeasured_telemetry_span(self) -> None:
+        import time
+        from backend.engine.advisor import evaluate_advisor
+        from backend.history_store import HistoryStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hs = HistoryStore(data_dir=tmpdir)
+            now = time.time()
+
+            def _insert_rows(total_slots_30m: int, meter_slots_30m: int) -> None:
+                with hs._conn_ctx() as conn:
+                    conn.execute("DELETE FROM telemetry")
+                    conn.execute("DELETE FROM daily_summary")
+                    rows = []
+                    for i in range(total_slots_30m):
+                        has_meter = i >= (total_slots_30m - meter_slots_30m)
+                        rows.append((
+                            now - (total_slots_30m - 1 - i) * 1800.0,
+                            2.0, 21.0, 35.0, 35.0, 29.0, 4.0, 1.0, None, None, 50.0, -100.0,
+                            50.0, 0.0, 2.0 if has_meter else None, "heating", 0.0, 1.20, 0,
+                        ))
+                    conn.executemany(
+                        """
+                        INSERT INTO telemetry (
+                            ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
+                            brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes,
+                            compressor_freq, heater_power, pump_power_kw, priority_mode, offset_s1, price, cpr_start
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        rows,
+                    )
+
+            # 1. 24h telemetry span with only ~2.5h (< 6h) of pump meter data -> falls back to "estimated", NOT "extrapolated" or "measured"
+            _insert_rows(49, 6)  # 5*1800s + 60s ≈ 2.52h
+            stats_sparse = hs.get_runtime_stats_24h()
+            self.assertGreater(stats_sparse["total_hours_24h"], 23.0)
+            self.assertLess(stats_sparse["pump_power_hours_24h"], 6.0)
+            adv_sparse = evaluate_advisor(
+                copy.deepcopy(DEFAULT_CONFIG),
+                {"outdoor_temp": 2.0, "pump_power_kw": 2.0},
+                {"price": {"current_price": 1.2, "avg_price": 1.2}},
+                hs.get_history(hours=24),
+                stats_sparse,
+            )
+            self.assertEqual(adv_sparse["energy"]["energy_source"], "estimated")
+
+            # 2. 24h telemetry span with ~7.5h (6-18h) of pump meter at 2.0 kW -> "extrapolated" AND scales by 24/meter_h (~48 kWh)
+            _insert_rows(49, 16)  # 15*1800 + 60 = 7.52h
+            stats_partial = hs.get_runtime_stats_24h()
+            self.assertGreaterEqual(stats_partial["pump_power_hours_24h"], 6.0)
+            self.assertLess(stats_partial["pump_power_hours_24h"], 18.0)
+            adv_partial = evaluate_advisor(
+                copy.deepcopy(DEFAULT_CONFIG),
+                {"outdoor_temp": 2.0, "pump_power_kw": 2.0},
+                {"price": {"current_price": 1.2, "avg_price": 1.2}},
+                hs.get_history(hours=24),
+                stats_partial,
+            )
+            self.assertEqual(adv_partial["energy"]["energy_source"], "extrapolated")
+            self.assertGreater(adv_partial["energy"]["kwh_24h"], 40.0)
 
 
 if __name__ == "__main__":

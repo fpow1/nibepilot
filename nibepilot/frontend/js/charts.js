@@ -162,6 +162,89 @@
     };
   };
 
+  function drawScheduleNowLine(ctx, sched, pad, cw, ch, theme, lang) {
+    if (!sched || !sched.length) return;
+    const nowSec = Date.now() / 1000;
+    const slotBounds = sched.map((s, idx) => {
+      const start = Number(s.ts || 0);
+      let end = Number(s.end_ts || 0);
+      if (end <= start) {
+        if (idx + 1 < sched.length && Number(sched[idx + 1].ts || 0) > start) {
+          end = Number(sched[idx + 1].ts);
+        } else if (idx > 0 && Number(sched[idx - 1].ts || 0) < start) {
+          end = start + (start - Number(sched[idx - 1].ts));
+        } else {
+          end = start + 3600;
+        }
+      }
+      return { start, end };
+    });
+    const firstStart = slotBounds[0].start;
+    const lastEnd = slotBounds[slotBounds.length - 1].end;
+    if (nowSec < firstStart || nowSec > lastEnd) return;
+
+    let hitIdx = slotBounds.length - 1;
+    let frac = 1;
+    for (let i = 0; i < slotBounds.length; i++) {
+      const b = slotBounds[i];
+      if (nowSec <= b.end) {
+        hitIdx = i;
+        frac = Math.max(0, Math.min(1, (nowSec - b.start) / Math.max(1, b.end - b.start)));
+        break;
+      }
+    }
+    const xNow = pad.l + ((hitIdx + frac) / sched.length) * cw;
+    const isLight = theme === "light";
+
+    // Subtle past tint left of current time
+    if (xNow > pad.l + 1) {
+      ctx.fillStyle = isLight ? "rgba(0, 0, 0, 0.035)" : "rgba(0, 0, 0, 0.14)";
+      ctx.fillRect(pad.l, pad.t, xNow - pad.l, ch);
+    }
+
+    // Crisp vertical dashed marker line
+    ctx.save();
+    ctx.strokeStyle = isLight ? "#0a84ff" : "rgba(255, 255, 255, 0.88)";
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(xNow, pad.t);
+    ctx.lineTo(xNow, pad.t + ch);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Small rounded "Nu HH:MM" badge clamped inside chart bounds
+    const timeStr = new Date(nowSec * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const label = `${lang === "en" ? "Now" : "Nu"} ${timeStr}`;
+    ctx.font = "600 10.5px sans-serif";
+    const textW = ctx.measureText(label).width;
+    const badgeW = Math.ceil(textW + 12);
+    const badgeH = 17;
+    const badgeX = Math.max(pad.l + 2, Math.min(pad.l + cw - badgeW - 2, xNow - badgeW / 2));
+    const badgeY = Math.max(2, pad.t - badgeH - 2);
+    const r = 5;
+
+    ctx.beginPath();
+    ctx.moveTo(badgeX + r, badgeY);
+    ctx.lineTo(badgeX + badgeW - r, badgeY);
+    ctx.arcTo(badgeX + badgeW, badgeY, badgeX + badgeW, badgeY + r, r);
+    ctx.lineTo(badgeX + badgeW, badgeY + badgeH - r);
+    ctx.arcTo(badgeX + badgeW, badgeY + badgeH, badgeX + badgeW - r, badgeY + badgeH, r);
+    ctx.lineTo(badgeX + r, badgeY + badgeH);
+    ctx.arcTo(badgeX, badgeY + badgeH, badgeX, badgeY + badgeH - r, r);
+    ctx.lineTo(badgeX, badgeY + r);
+    ctx.arcTo(badgeX, badgeY, badgeX + r, badgeY, r);
+    ctx.closePath();
+    ctx.fillStyle = isLight ? "#0a84ff" : "rgba(255, 255, 255, 0.92)";
+    ctx.fill();
+
+    ctx.fillStyle = isLight ? "#ffffff" : "#111318";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, badgeX + badgeW / 2, badgeY + badgeH / 2 + 0.5);
+    ctx.restore();
+  }
+
   NP.drawScheduleChart = function drawScheduleChart() {
     const { state, fmt, hwModeName, escapeHtml } = NP;
     const canvas = document.getElementById("scheduleCanvas");
@@ -171,7 +254,7 @@
     ctx.clearRect(0, 0, w, h);
     if (!sched.length) return;
 
-    const pad = { l: 52, r: 58, t: 20, b: 30 };
+    const pad = { l: 52, r: 58, t: 24, b: 30 };
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
 
@@ -237,6 +320,8 @@
       ctx.lineTo(xNext, y);
     });
     ctx.stroke();
+
+    drawScheduleNowLine(ctx, sched, pad, cw, ch, state.theme, state.lang);
 
     const tip = document.getElementById("scheduleTooltip");
     canvas.onmousemove = (ev) => {
@@ -577,7 +662,7 @@
     if (hist.length < 2) return;
 
     const target = Number((state.evaluation && state.evaluation.indoor && state.evaluation.indoor.target_s1) ?? (state.config && state.config.indoor && state.config.indoor.target_s1) ?? 21.0);
-    const pad = { l: 44, r: 44, t: 20, b: 30 };
+    const pad = { l: 44, r: 44, t: 24, b: 30 };
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
 
@@ -673,7 +758,7 @@
     ctx.clearRect(0, 0, w, h);
     if (!sched.length) return;
 
-    const pad = { l: 44, r: 44, t: 20, b: 30 };
+    const pad = { l: 44, r: 44, t: 24, b: 30 };
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
 
@@ -740,6 +825,8 @@
       if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
     ctx.stroke();
+
+    drawScheduleNowLine(ctx, sched, pad, cw, ch, state.theme, state.lang);
 
     const tip = document.getElementById("weatherChartTooltip");
     canvas.onmousemove = (ev) => {

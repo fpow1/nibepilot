@@ -126,11 +126,17 @@ def evaluate_advisor(
     scale_24 = (24.0 / total_h) if total_h >= 2.0 else 1.0
     pump_aux_kw = 0.06  # GP1 + GP2 + controller standby average
     measured_kwh_24h = stats_24h.get("measured_pump_kwh_24h")
-    if measured_kwh_24h is not None and total_h >= 18.0:
-        kwh_24h = round(float(measured_kwh_24h) * scale_24, 1)
+    meter_h = max(
+        0.0,
+        float(stats_24h["pump_power_hours_24h"])
+        if stats_24h.get("pump_power_hours_24h") is not None
+        else total_h,
+    )
+    if measured_kwh_24h is not None and meter_h >= 18.0:
+        kwh_24h = round(float(measured_kwh_24h) * (24.0 / meter_h), 1)
         energy_source = "measured"
-    elif measured_kwh_24h is not None and total_h >= 2.0:
-        kwh_24h = round(float(measured_kwh_24h) * scale_24, 1)
+    elif measured_kwh_24h is not None and meter_h >= 6.0:
+        kwh_24h = round(float(measured_kwh_24h) * (24.0 / meter_h), 1)
         energy_source = "extrapolated"
     elif total_h >= 2.0 and run_h >= 0.2:
         est_run_24h = min(24.0, run_h * scale_24)
@@ -172,11 +178,13 @@ def evaluate_advisor(
         mean_all_p = sum(all_prices) / len(all_prices)
         mean_run_p = (w_sum_p / w_tot) if w_tot > 0.5 else (sum(run_prices) / len(run_prices))
         eff_price = mean_run_p
+        price_vs_avg_pct = round(((mean_run_p - mean_all_p) / max(0.1, mean_all_p)) * 100.0, 1)
         saved_pct = max(0.0, min(35.0, ((mean_all_p - mean_run_p) / max(0.1, mean_all_p)) * 100.0))
     else:
         mean_all_p = avg_day_price
         mean_run_p = avg_day_price
         eff_price = avg_day_price
+        price_vs_avg_pct = 0.0
         saved_pct = 0.0
 
     # Nordic seasonal projection (~210 equivalent heating days/year)
@@ -503,6 +511,7 @@ def evaluate_advisor(
         })
 
     score = max(35, min(100, score))
+    capped_extra_potential_yr = min(extra_potential_yr, round(cost_year_sek * 0.25, 0)) if cost_year_sek > 0 else extra_potential_yr
 
     return {
         "health_score": score,
@@ -516,7 +525,7 @@ def evaluate_advisor(
         "energy": {
             "kwh_24h": kwh_24h,
             "energy_source": energy_source,
-            "measured_hours": round(total_h, 1) if measured_kwh_24h is not None else 0.0,
+            "measured_hours": round(meter_h, 1) if measured_kwh_24h is not None else 0.0,
             "cost_24h_sek": cost_24h_sek,
             "kwh_month_est": kwh_month_est,
             "cost_month_sek": cost_month_sek,
@@ -525,10 +534,11 @@ def evaluate_advisor(
             "kwh_per_m2_yr": kwh_per_m2_yr,
             "avg_day_price": round(mean_all_p, 2),
             "avg_run_price": round(mean_run_p, 2),
+            "price_vs_avg_pct": price_vs_avg_pct,
             "saved_pct": round(saved_pct, 1),
             "saved_sek_month": saved_sek_month,
             "saved_sek_year": saved_sek_year,
-            "extra_potential_kr_yr": round(extra_potential_yr, 0),
+            "extra_potential_kr_yr": round(capped_extra_potential_yr, 0),
         },
         "temp_scale": {
             "current_target_c": target_indoor,

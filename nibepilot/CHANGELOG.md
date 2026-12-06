@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.1 (2026-12-06) — Live "Nu"-linje i 36h-grafer, skarpare elmätartäckning & ärligare rådgivare
+
+- **36-timmarsgrafer & tidsfönster:** Ny vertikal **"Nu HH:MM"**-markör och skuggad förfluten tid i både elpris- och vädergrafen (hanterar både 15-minuters- och timslots). Schemats fönster utökas från max 120 slots till `now - 1 h` .. `now + 36 h` (upp till 160 slots) så hela 36-timmarsprognosen syns även med kvartspriser.
+- **Verklig elmätartäckning i Rådgivaren:** `get_runtime_stats_24h()` mäter nu antalet timmar som pumpens elmätare faktiskt levererat data (`pump_power_hours_24h`), skilt från övrig telemetri. Minst 18 h mätdata märks som *24h mätning*, 6–18 h som *skalad* och under 6 h faller tillbaka till beräknad schablon.
+- **Ärligare besparings- & ΔT-etiketter:** Kostnadskorten visar tydligt att månadskostnad är *uppskattad*, priskortet jämför *Pumpens pris vs snitt* med motsvarande prisskillnad (utan att hävda orsakssamband), och summerad extra sparpotential har ett tak på 25 % med förtydligande om överlappning. Live-varningar för ΔT anger uttryckligen att de bygger på ett ögonblicksvärde.
+- **Responsiv Diagnostik:** Tidszons- och KPI-värden i Diagnostik använder `.health-kpi-val` med flytande textstorlek, radbrytning och övergång från 5 till 3 kolumner under 1240 px.
+
 ## 1.9.0 (2026-12-06) — Bortaläge med hemkomsttid & smart förvärmning, förbättrad Auto-Discover & °C-skydd
 - **Bortaläge med planerad hemkomst & smart förvärmning:** Valfri hemkomsttid (datum + klockslag) och brytare för **Automatisk förvärmning före hemkomst** under *Värmekurva & Läge → Sommarläge & Bortaläge*. Räknar ut förvärmningstid (`2–36 h`) utifrån golvvärme, kombination (`combo`) eller radiatorer, husets tröghet, temperatursänkning och utetemp (med Elpatronvakten fortsatt aktiv). Varmvattnet släpper ca `3 h` före hemkomst. Vid hemkomsttiden avslutas Bortaläget automatiskt och slår även av en kopplad HA-entitet (`input_boolean`/`switch`).
 - **Förbättrad Auto-Discover vid byte av anslutning (t.ex. myUplink → Modbus):** Hämtar en färsk entitetslista från Home Assistant i samband med sökningen, ersätter gamla Nibe-entiteter med nya träffar (medan husets egna givare skyddas) och visar en tydlig notis om `0` aktiva Nibe-entiteter hittas i HA.

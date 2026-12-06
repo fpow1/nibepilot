@@ -1347,7 +1347,24 @@ details.adv-disclosure .adv-body {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-@media (max-width: 1120px) {
+.health-grid-4 .kpi-box,
+.health-grid-5 .kpi-box {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.health-kpi-val {
+  font-size: clamp(14.5px, 1.35vw, 18px);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.health-grid-5 .health-kpi-val {
+  font-size: clamp(13.5px, 1.2vw, 16.5px);
+}
+
+@media (max-width: 1240px) {
   .health-grid-5 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

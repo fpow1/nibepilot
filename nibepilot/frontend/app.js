@@ -1679,7 +1679,7 @@
           (h) => `
           <div class="kpi-box">
             <div class="kpi-label">${escapeHtml(h.label)}</div>
-            <div class="kpi-value" style="font-size: 18px;">${escapeHtml(h.val)}</div>
+            <div class="kpi-value health-kpi-val">${escapeHtml(h.val)}</div>
             <div class="kpi-sub">${escapeHtml(h.sub)}</div>
           </div>`
         )
@@ -2040,6 +2040,16 @@
       ? `${isEn ? "Class" : "Klass"} ${adv.energy_class} (${adv.ref_kwh_m2_min}–${adv.ref_kwh_m2_max} kWh/m²)`
       : `${adv.ref_kwh_m2_min}–${adv.ref_kwh_m2_max} kWh/m²`;
 
+    const pDiffPct =
+      en.price_vs_avg_pct !== undefined && en.price_vs_avg_pct !== null
+        ? Number(en.price_vs_avg_pct)
+        : en.saved_pct > 0
+        ? -Number(en.saved_pct)
+        : 0;
+    const pDiffCol = pDiffPct < -0.5 ? "var(--green)" : pDiffPct > 0.5 ? "var(--amber)" : "var(--text-main)";
+    const pDiffTxt = pDiffPct > 0.5 ? `+${fmt(pDiffPct, 1)}%` : pDiffPct < -0.5 ? `${fmt(pDiffPct, 1)}%` : "0%";
+    const hasPriceCmp = en.avg_day_price > 0 && (Math.abs(pDiffPct) >= 0.5 || en.avg_run_price !== en.avg_day_price);
+
     kpiEl.innerHTML = [
       {
         label: isEn ? "System Health" : "Anläggningshälsa",
@@ -2051,31 +2061,39 @@
       {
         label:
           en.energy_source === "measured"
-            ? (isEn ? "Measured Pump Cost" : "Mätt pumpkostnad")
-            : (isEn ? "Estimated Monthly Cost" : "Beräknad driftkostnad"),
-        val: `${fmt(en.cost_month_sek, 0)} kr/mån`,
-        sub:
-          `${fmt(en.kwh_per_m2_yr, 0)} kWh/m²/år • ${ecLabel}` +
-          (en.energy_source === "measured"
-            ? (isEn ? " · Measured via meter" : " · Mätt via elmätare")
+            ? (isEn ? "Est. Monthly (24h Meter)" : "Uppskattad månad (24h mätning)")
             : en.energy_source === "extrapolated"
-            ? (isEn ? ` · Scaled from ${fmt(en.measured_hours, 0)}h meter` : ` · Skalad från ${fmt(en.measured_hours, 0)} h elmätare`)
-            : ""),
-      },
-      {
-        label: isEn ? "Saved by NibePilot" : "Redan sparat med NibePilot",
-        val: `<span style="color:var(--green)">${en.saved_pct > 0 ? `−${fmt(en.saved_pct, 0)}%` : "0%"}</span>`,
+            ? (isEn ? "Est. Monthly (Scaled)" : "Uppskattad månad (skalad)")
+            : (isEn ? "Estimated Operating Cost" : "Uppskattad driftkostnad"),
+        val: `~${fmt(en.cost_month_sek, 0)} kr/mån`,
         sub:
-          en.saved_sek_month > 0
-            ? `~${fmt(en.saved_sek_month, 0)} kr/mån (${fmt(en.avg_run_price, 2)} vs ${fmt(en.avg_day_price, 2)} kr/kWh)`
+          en.energy_source === "measured"
+            ? isEn
+              ? `${fmt(en.kwh_24h, 1)} kWh/day (${fmt(en.measured_hours, 0)}h meter) • ${ecLabel}`
+              : `${fmt(en.kwh_24h, 1)} kWh/dygn (${fmt(en.measured_hours, 0)} h mätning) • ${ecLabel}`
+            : en.energy_source === "extrapolated"
+            ? isEn
+              ? `From ${fmt(en.measured_hours, 1)}h meter (${fmt(en.kwh_24h, 1)} kWh/day) • ${ecLabel}`
+              : `Skalad från ${fmt(en.measured_hours, 1)} h elmätare (${fmt(en.kwh_24h, 1)} kWh/dygn) • ${ecLabel}`
             : isEn
-            ? "Collecting price-shift history..."
-            : "Samlar in pris- & drifthistorik...",
+            ? `24h rough projection • ${fmt(en.kwh_per_m2_yr, 0)} kWh/m²/yr • ${ecLabel}`
+            : `Grov 24h-projektion • ${fmt(en.kwh_per_m2_yr, 0)} kWh/m²/år • ${ecLabel}`,
       },
       {
-        label: isEn ? "Further Saving Potential" : "Ytterligare sparpotential",
-        val: en.extra_potential_kr_yr > 0 ? `~${fmt(en.extra_potential_kr_yr, 0)} kr/år` : (isEn ? "Optimized!" : "Optimerad!"),
-        sub: isEn ? "Based on active advice below" : "Utifrån aktiva rådkort nedan",
+        label: isEn ? "Pump Price vs Period Avg" : "Pumpens pris vs snitt",
+        val: `<span style="color:${pDiffCol}">${pDiffTxt}</span>`,
+        sub: hasPriceCmp
+          ? isEn
+            ? `Run ${fmt(en.avg_run_price, 2)} vs avg ${fmt(en.avg_day_price, 2)} SEK/kWh${en.saved_sek_month > 0 ? ` (~${fmt(en.saved_sek_month, 0)} SEK/mo price diff)` : ""}`
+            : `Drift ${fmt(en.avg_run_price, 2)} vs snitt ${fmt(en.avg_day_price, 2)} kr/kWh${en.saved_sek_month > 0 ? ` (~${fmt(en.saved_sek_month, 0)} kr/mån prisskillnad)` : ""}`
+          : isEn
+          ? "Collecting price & runtime history..."
+          : "Samlar in pris- & drifthistorik...",
+      },
+      {
+        label: isEn ? "Rough Saving Potential" : "Möjlig sparpotential (grov)",
+        val: en.extra_potential_kr_yr > 0 ? `${isEn ? "up to " : "upp till "}~${fmt(en.extra_potential_kr_yr, 0)} kr/år` : (isEn ? "Optimized!" : "Optimerad!"),
+        sub: isEn ? "Rule-of-thumb from cards below — effects may overlap" : "Schablon från rådkorten — effekter kan överlappa",
       },
     ]
       .map(
