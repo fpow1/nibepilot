@@ -526,6 +526,15 @@ async def handle_http_client(
             pass
 
 
+def _parse_json_object(body: bytes) -> Dict[str, Any]:
+    if not body:
+        return {}
+    raw = json.loads(body.decode("utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("JSON body must be an object")
+    return raw
+
+
 async def route_request(
     app: NibePilotApp,
     method: str,
@@ -544,20 +553,26 @@ async def route_request(
         return _json_response(await app.get_bootstrap())
 
     if path == "/api/state" and method == "GET":
-        hours = int((query.get("hours") or ["24"])[0])
+        try:
+            hours = int((query.get("hours") or ["24"])[0])
+        except ValueError:
+            return _json_response({"error": "Invalid hours parameter"}, status=400)
         return _json_response(await app.get_live_state_readonly(history_hours=hours))
 
     if path == "/api/config" and method == "GET":
         return _json_response(_sanitize_config_for_client(app.config_store.get()))
 
     if path == "/api/config" and method in ("POST", "PUT", "PATCH"):
-        patch = json.loads(body.decode("utf-8") or "{}")
-        prev_cfg = app.config_store.get()
-        prev_mode = prev_cfg.get("operation_mode", "simulation")
-        # Preserve stored Tibber API token when the client submits the masked placeholder
-        if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
-            patch["price"].pop("tibber_api_token", None)
-        updated = app.config_store.update(patch)
+        try:
+            patch = _parse_json_object(body)
+            prev_cfg = app.config_store.get()
+            prev_mode = prev_cfg.get("operation_mode", "simulation")
+            # Preserve stored Tibber API token when the client submits the masked placeholder
+            if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
+                patch["price"].pop("tibber_api_token", None)
+            updated = app.config_store.update(patch)
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return _json_response({"error": str(exc)}, status=400)
         app.ha.clear_write_backoff()
         if prev_mode != "active" and updated.get("operation_mode") == "active":
             updated = await _capture_backup_if_needed(app, updated)
@@ -608,7 +623,10 @@ async def route_request(
         })
 
     if path == "/api/mode" and method == "POST":
-        payload = json.loads(body.decode("utf-8") or "{}")
+        try:
+            payload = _parse_json_object(body)
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return _json_response({"error": str(exc)}, status=400)
         new_mode = str(payload.get("operation_mode", "simulation"))
         if new_mode not in ("simulation", "active", "paused"):
             return _json_response({"error": "Invalid operation_mode"}, status=400)
@@ -647,28 +665,31 @@ async def route_request(
         return _json_response({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
 
     if path == "/api/quick_modes" and method == "POST":
-        payload = json.loads(body.decode("utf-8") or "{}")
-        cfg_cur = app.config_store.get()
-        tz_name = cfg_cur.get("location", {}).get("time_zone")
-        clean_patch: Dict[str, Any] = {}
-        if "summer_mode_enabled" in payload:
-            clean_patch["summer_mode_enabled"] = bool(payload["summer_mode_enabled"])
-        if "away_mode_enabled" in payload:
-            clean_patch["away_mode_enabled"] = bool(payload["away_mode_enabled"])
-        if "away_curve_drop_k" in payload:
-            clean_patch["away_curve_drop_k"] = float(payload["away_curve_drop_k"])
-        if "away_hw_mode" in payload and str(payload["away_hw_mode"]) in ("economy", "blocked", "unchanged"):
-            clean_patch["away_hw_mode"] = str(payload["away_hw_mode"])
-        if "away_preheat_enabled" in payload:
-            clean_patch["away_preheat_enabled"] = bool(payload["away_preheat_enabled"])
-        if "away_return_at" in payload:
-            ret_str = str(payload.get("away_return_at") or "").strip()
-            if ret_str and parse_local_return_ts(ret_str, tz_name) is None:
-                return _json_response({"ok": False, "error": "Invalid away_return_at datetime format."}, status=400)
-            clean_patch["away_return_at"] = ret_str
-        elif "away_mode_enabled" in clean_patch and not clean_patch["away_mode_enabled"]:
-            clean_patch["away_return_at"] = ""
-        updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else cfg_cur
+        try:
+            payload = _parse_json_object(body)
+            cfg_cur = app.config_store.get()
+            tz_name = cfg_cur.get("location", {}).get("time_zone")
+            clean_patch: Dict[str, Any] = {}
+            if "summer_mode_enabled" in payload:
+                clean_patch["summer_mode_enabled"] = bool(payload["summer_mode_enabled"])
+            if "away_mode_enabled" in payload:
+                clean_patch["away_mode_enabled"] = bool(payload["away_mode_enabled"])
+            if "away_curve_drop_k" in payload:
+                clean_patch["away_curve_drop_k"] = float(payload["away_curve_drop_k"])
+            if "away_hw_mode" in payload and str(payload["away_hw_mode"]) in ("economy", "blocked", "unchanged"):
+                clean_patch["away_hw_mode"] = str(payload["away_hw_mode"])
+            if "away_preheat_enabled" in payload:
+                clean_patch["away_preheat_enabled"] = bool(payload["away_preheat_enabled"])
+            if "away_return_at" in payload:
+                ret_str = str(payload.get("away_return_at") or "").strip()
+                if ret_str and parse_local_return_ts(ret_str, tz_name) is None:
+                    return _json_response({"ok": False, "error": "Invalid away_return_at datetime format."}, status=400)
+                clean_patch["away_return_at"] = ret_str
+            elif "away_mode_enabled" in clean_patch and not clean_patch["away_mode_enabled"]:
+                clean_patch["away_return_at"] = ""
+            updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else cfg_cur
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return _json_response({"error": str(exc)}, status=400)
         if clean_patch:
             await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
             op_mode = updated.get("operation_mode", "simulation")
@@ -742,7 +763,10 @@ async def route_request(
         })
 
     if path == "/api/alarm/acknowledge" and method == "POST":
-        payload = json.loads(body.decode("utf-8")) if body else {}
+        try:
+            payload = _parse_json_object(body)
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return _json_response({"error": str(exc)}, status=400)
         cfg_now = app.config_store.get()
         tel_now = app.latest_telemetry or {}
         alarm_eid = str(cfg_now.get("entities", {}).get("alarm_number") or "").strip()
@@ -788,7 +812,10 @@ async def route_request(
         })
 
     if path == "/api/alarm/clear_ack" and method == "POST":
-        payload = json.loads(body.decode("utf-8")) if body else {}
+        try:
+            payload = _parse_json_object(body)
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return _json_response({"error": str(exc)}, status=400)
         cfg_now = app.config_store.get()
         code_filter = str(payload.get("code") or "").strip().lower()
         cur_codes = list(cfg_now.get("safety", {}).get("acknowledged_alarm_codes") or [])
@@ -816,7 +843,10 @@ async def route_request(
         return _json_response({"entities": await app.ha.list_entities()})
 
     if path == "/api/discover" and method == "POST":
-        payload = json.loads(body.decode("utf-8")) if body else {}
+        try:
+            payload = _parse_json_object(body)
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return _json_response({"error": str(exc)}, status=400)
         cfg_now = app.config_store.get()
         prof = cfg_now.get("pump_profile", {})
         conn_type = payload.get("connection_type") or prof.get("connection_type", "auto")
@@ -877,7 +907,10 @@ async def route_request(
         )
 
     if path == "/api/logs" and method == "GET":
-        limit = int((query.get("limit") or ["60"])[0])
+        try:
+            limit = int((query.get("limit") or ["60"])[0])
+        except ValueError:
+            return _json_response({"error": "Invalid limit parameter"}, status=400)
         return _json_response({"logs": app.history_store.get_logs(limit=limit)})
 
     if path == "/api/evaluate" and method == "POST":

@@ -1328,6 +1328,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     raise RuntimeError("offset write failed")
                 return {}
 
+            ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "0.0", "attributes": {}}
+            ha._last_states_cache["number.period_hw"] = {"entity_id": "number.period_hw", "state": "0.0", "attributes": {}}
             ha._http = flaky  # type: ignore[method-assign]
             restored = await ha.restore_safe_defaults(live)
             targets = [item.get("target") for item in restored]
@@ -3136,6 +3138,286 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertNotIn("curve_offset_s1", disc_s735_no_heat["matched_entities"])
 
         asyncio.run(_run())
+
+    def test_v194_degree_minutes_write_fallback_and_price_sensor_timestamp_guard(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+
+            entities = [
+                {
+                    "entity_id": "number.nibe_vvm_s325_degree_minutes",
+                    "domain": "number",
+                    "friendly_name": "Degree minutes",
+                    "state": "-23.0",
+                    "unit": "DM",
+                    "device_class": "",
+                    "attributes": {"friendly_name": "Degree minutes", "unit_of_measurement": "DM"},
+                },
+                {
+                    "entity_id": "sensor.elpriser_se3",
+                    "domain": "sensor",
+                    "friendly_name": "Elpriser SE3",
+                    "state": "2026-12-07T21:00:01.844026+01:00",
+                    "unit": "",
+                    "device_class": "timestamp",
+                    "attributes": {"friendly_name": "Elpriser SE3", "device_class": "timestamp"},
+                },
+                {
+                    "entity_id": "sensor.nordpool_kwh_se3_sek",
+                    "domain": "sensor",
+                    "friendly_name": "Nordpool kWh SE3 SEK",
+                    "state": "0.84",
+                    "unit": "SEK/kWh",
+                    "device_class": "monetary",
+                    "attributes": {"friendly_name": "Nordpool kWh SE3 SEK", "unit_of_measurement": "SEK/kWh", "device_class": "monetary"},
+                },
+            ]
+
+            state_by_id = {e["entity_id"]: e for e in entities}
+            ha.list_entities = lambda: asyncio.sleep(0, result=entities)  # type: ignore[method-assign,assignment]
+
+            async def _fake_http(method: str, path: str, payload=None, timeout: float = 8.0):
+                if path.startswith("/states/"):
+                    eid = path.split("/states/", 1)[1]
+                    st = state_by_id[eid]
+                    return {"entity_id": st["entity_id"], "state": st["state"], "attributes": st["attributes"]}
+                return {}
+
+            ha._http = _fake_http  # type: ignore[method-assign]
+
+            # 1. degree_minutes falls back to degree_minutes_write, and timestamp elpriser_se3 is skipped for real nordpool sensor
+            disc = await ha.auto_discover(connection_type="myuplink", pump_series="s_series", model_id="s2125_vvm_s")
+            matched = disc["matched_entities"]
+            self.assertEqual(matched.get("degree_minutes_write"), "number.nibe_vvm_s325_degree_minutes")
+            self.assertEqual(matched.get("degree_minutes"), "number.nibe_vvm_s325_degree_minutes")
+            self.assertEqual(matched.get("price_sensor"), "sensor.nordpool_kwh_se3_sek")
+
+            # 2. When only timestamp sensor exists without price attributes, price_sensor stays empty
+            ha.list_entities = lambda: asyncio.sleep(0, result=entities[:2])  # type: ignore[method-assign,assignment]
+            disc_ts_only = await ha.auto_discover(connection_type="myuplink", pump_series="s_series", model_id="s2125_vvm_s")
+            self.assertNotIn("price_sensor", disc_ts_only["matched_entities"])
+
+            # 3. A sensor whose state is a timestamp WITH a non-empty raw_today price list IS allowed
+            ts_with_list = [
+                {
+                    "entity_id": "sensor.elpris_tibber_se3",
+                    "domain": "sensor",
+                    "friendly_name": "Elpris Tibber SE3",
+                    "state": "2026-12-07T21:00:00+01:00",
+                    "unit": "SEK/kWh",
+                    "device_class": "timestamp",
+                    "attributes": {
+                        "raw_today": [{"start": "2026-12-07T21:00:00+01:00", "value": 0.92}],
+                    },
+                }
+            ]
+            ha.list_entities = lambda: asyncio.sleep(0, result=ts_with_list)  # type: ignore[method-assign,assignment]
+            disc_list = await ha.auto_discover(connection_type="myuplink", pump_series="s_series", model_id="s2125_vvm_s")
+            self.assertEqual(disc_list["matched_entities"].get("price_sensor"), "sensor.elpris_tibber_se3")
+
+            # 4. read_telemetry reads degree_minutes from degree_minutes_write when degree_minutes is empty
+            tel, _ = await ha.read_telemetry({
+                "entities": {
+                    "degree_minutes": "",
+                    "degree_minutes_write": "number.nibe_vvm_s325_degree_minutes",
+                },
+                "safety": {},
+            })
+            self.assertEqual(tel["degree_minutes"], -23.0)
+
+        asyncio.run(_run())
+
+    def test_v194_config_validation_corrupt_backup_cache_miss_and_hardening(self) -> None:
+        import time
+        from unittest import mock
+        from backend.config_store import ConfigStore
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+        from backend.providers.price_provider import PriceProvider
+
+        async def _run() -> None:
+            # 1. Corrupt config.json is backed up to config.corrupt.*.json instead of being silently lost
+            with tempfile.TemporaryDirectory() as tmpdir:
+                cfg_path = Path(tmpdir) / "config.json"
+                corrupt_raw = "{not valid json!!!"
+                cfg_path.write_text(corrupt_raw, encoding="utf-8")
+                cs = ConfigStore(data_dir=tmpdir)
+                self.assertIsNotNone(cs.corrupt_backup_path)
+                backup_p = Path(cs.corrupt_backup_path or "")
+                self.assertTrue(backup_p.exists())
+                self.assertIn("config.corrupt.", backup_p.name)
+                self.assertEqual(backup_p.read_text(encoding="utf-8"), corrupt_raw)
+
+            # 2. Config validation + 400 Bad Request on invalid patches, malformed JSON, and invalid query params
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+                orig_target = app.config_store.get()["indoor"]["target_s1"]
+
+                bad_patches = [
+                    json.dumps({"indoor": {"target_s1": "hot"}}).encode("utf-8"),
+                    b'{"indoor": {"target_s1": NaN}}',
+                    json.dumps({"pump_profile": {"climate_systems": 99}}).encode("utf-8"),
+                    json.dumps({"operation_mode": "turbo"}).encode("utf-8"),
+                    json.dumps({"rmu40": {"nibegw_host": "bad host/path"}}).encode("utf-8"),
+                    b"{malformed json",
+                    b"[1, 2, 3]",
+                ]
+                for payload in bad_patches:
+                    res = await route_request(app, "POST", "/api/config", {}, payload)
+                    self.assertTrue(res.startswith(b"HTTP/1.1 400"), f"Expected 400 for {payload!r}, got {res[:40]!r}")
+
+                # Stored config must remain untouched after invalid updates
+                self.assertEqual(app.config_store.get()["indoor"]["target_s1"], orig_target)
+
+                # Invalid query param returns 400 instead of 500
+                res_q = await route_request(app, "GET", "/api/state", {"hours": ["abc"]}, b"")
+                self.assertTrue(res_q.startswith(b"HTTP/1.1 400"))
+
+            # 3. _set_number_if_changed fetches from HA on cache miss, clamps/snaps, and skips unavailable
+            ha = HomeAssistantClient()
+            ha.base_url = "http://supervisor/core/api"
+            ha.token = "fake_token"
+            ha.mode = "supervisor"
+            calls = []
+
+            async def fake_http(method: str, path: str, payload=None):
+                calls.append((method, path, payload))
+                if method == "GET" and path == "/states/number.offset_uncached":
+                    return {
+                        "entity_id": "number.offset_uncached",
+                        "state": "0",
+                        "attributes": {"min": -4, "max": 4, "step": 1},
+                    }
+                if method == "GET" and path == "/states/number.dead_uncached":
+                    return {
+                        "entity_id": "number.dead_uncached",
+                        "state": "unavailable",
+                        "attributes": {"min": -4, "max": 4, "step": 1},
+                    }
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            ha._last_states_cache = {}  # Explicitly empty cache
+
+            changed = await ha._set_number_if_changed("number.offset_uncached", 99.0)
+            self.assertTrue(changed)
+            write_calls = [c for c in calls if c[0] == "POST"]
+            self.assertEqual(len(write_calls), 1)
+            self.assertEqual(write_calls[0][2]["value"], 4.0)
+
+            calls.clear()
+            changed_dead = await ha._set_number_if_changed("number.dead_uncached", 2.0)
+            self.assertFalse(changed_dead)
+            self.assertFalse(any(c[0] == "POST" for c in calls))
+
+            # Unreadable/404 entities while connected must abort writes fail-closed (no POST without state/attributes)
+            calls.clear()
+            self.assertFalse(await ha._set_number_if_changed("number.unreachable", 5.0))
+            self.assertFalse(await ha._trigger_entity_if_changed("switch.unreachable", True))
+            self.assertFalse(await ha._select_option_fuzzy_if_changed("select.unreachable", "normal"))
+            self.assertFalse(any(c[0] == "POST" for c in calls))
+
+            # 4. PriceProvider Tibber cache key distinguishes tokens sharing the same last 8 chars
+            pp = PriceProvider()
+            fetch_calls = []
+
+            def fake_tibber(tok: str):
+                fetch_calls.append(tok)
+                base_ts = int(time.time() // 3600) * 3600
+                return [{"start_ts": float(base_ts), "end_ts": float(base_ts + 3600), "price": 1.1 if tok.startswith("a_") else 2.2}]
+
+            pp._fetch_tibber_api_sync = fake_tibber  # type: ignore[method-assign]
+            cfg_tb1 = {"operation_mode": "simulation", "price": {"source": "tibber_api", "tibber_api_token": "a_secret_12345678"}, "location": {"price_area": "SE3"}}
+            cfg_tb2 = {"operation_mode": "simulation", "price": {"source": "tibber_api", "tibber_api_token": "b_secret_12345678"}, "location": {"price_area": "SE3"}}
+            r1 = await pp.get_prices(cfg_tb1)
+            r2 = await pp.get_prices(cfg_tb2)
+            self.assertEqual(len(fetch_calls), 2)
+            self.assertEqual(r1[0]["price"], 1.1)
+            self.assertEqual(r2[0]["price"], 2.2)
+
+            # 5. _send_rmu40_nibegw_udp rejects invalid host / out-of-range port without opening UDP socket
+            with mock.patch("socket.socket") as sock_cls:
+                ha._send_rmu40_nibegw_udp("bad host/path", 9999, 21.0)
+                ha._send_rmu40_nibegw_udp("192.168.1.50", 70000, 21.0)
+                ha._send_rmu40_nibegw_udp("192.168.1.50", 9999, 120.0)
+                sock_cls.assert_not_called()
+
+        asyncio.run(_run())
+
+    def test_v194_vv_ai_normal_fallback_and_second_peak_valley_detection(self) -> None:
+        import time
+        from backend.tz_util import local_dt
+
+        now = float(local_dt(time.time()).replace(hour=12, minute=0, second=0, microsecond=0).timestamp())
+        # 1. Empty/unlearned VV-AI profile falls back to Normal without blocking Period HW
+        eng = ControlEngine(data_dir=tempfile.mkdtemp(), seed_demo=False)
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["hotwater"]["enabled"] = True
+        cfg["hotwater"]["strategy"] = "vv_ai"
+        cfg["hotwater"]["vv_ai_use_price"] = False
+
+        slots = [
+            {
+                "start_ts": now + h * 3600,
+                "end_ts": now + (h + 1) * 3600,
+                "price": 0.95,
+            }
+            for h in range(24)
+        ]
+        res_empty = eng.evaluate(cfg, {"hotwater_top": 49.0}, [], slots, now_ts=now)
+        self.assertFalse(res_empty["vv_ai"]["has_learned_plan"])
+        self.assertEqual(res_empty["vv_ai"]["demand_mode"], "normal")
+        self.assertFalse(res_empty["vv_ai"]["want_heat"])
+        self.assertEqual(res_empty["hotwater"]["demand_mode"], "normal")
+        self.assertFalse(res_empty["hotwater"]["block_hw"])
+        self.assertFalse(res_empty["hotwater"]["trigger_temp_lux"])
+        self.assertEqual(res_empty["schedule"][0]["hw_mode"], "normal")
+        self.assertEqual(res_empty["schedule"][0]["hw_mode_code"], 2)
+
+        # A learned peak on a different weekday (+48h) must NOT block today's unlearned weekday
+        cur_idx = week_hour_index(now)
+        eng.vv_ai.store["profile"][(cur_idx + 48) % 168] = 6.5
+        res_other_day = eng.evaluate(cfg, {"hotwater_top": 49.0}, [], slots, now_ts=now)
+        self.assertFalse(res_other_day["vv_ai"]["has_learned_plan"])
+        self.assertEqual(res_other_day["vv_ai"]["demand_mode"], "normal")
+        self.assertFalse(res_other_day["hotwater"]["block_hw"])
+        self.assertEqual(res_other_day["schedule"][0]["hw_mode"], "normal")
+
+        # Once the CURRENT weekday has a learned peak (hour 21:00 vs now 12:00), non-planned hours rest as "blocked"
+        eng.vv_ai.store["profile"][(cur_idx + 9) % 168] = 6.5
+        res_learned = eng.evaluate(cfg, {"hotwater_top": 49.0}, [], slots, now_ts=now)
+        self.assertTrue(res_learned["vv_ai"]["has_learned_plan"])
+        self.assertEqual(res_learned["vv_ai"]["demand_mode"], "blocked")
+        self.assertTrue(res_learned["hotwater"]["block_hw"])
+
+        # 2A. Broad plateau / declining shoulder (08:00..16:00) with no valley -> only 1 charge window
+        vv_plateau = VvAiEngine(data_dir=tempfile.mkdtemp(), seed_demo=False)
+        for h, drop in zip(range(8, 17), [5.0, 4.6, 4.3, 4.1, 3.9, 3.7, 3.6, 3.5, 3.5]):
+            vv_plateau.store["profile"][h] = drop
+        hw_cfg = copy.deepcopy(cfg["hotwater"])
+        hw_cfg["enabled"] = True
+        hw_cfg["vv_ai_learning_enabled"] = False
+        hw_cfg["vv_ai_use_price"] = False
+        hw_cfg["vv_ai_preheat_hours"] = 2
+        res_plateau = vv_plateau.build_plan_and_evaluate(hw_cfg, {"hotwater_top": 50.0}, [], now_ts=now)
+        planned_plateau = [m for m in res_plateau["mode_plan_168"][:24] if m > 0]
+        self.assertEqual(len(planned_plateau), 2)
+
+        # 2B. Two distinct local peaks (07:00 and 19:00) with a clear valley in between -> 2 windows, capped at Normal (2)
+        vv_dual = VvAiEngine(data_dir=tempfile.mkdtemp(), seed_demo=False)
+        vv_dual.store["profile"][7] = 5.5
+        for h in range(8, 19):
+            vv_dual.store["profile"][h] = 0.4
+        vv_dual.store["profile"][19] = 4.5
+        res_dual = vv_dual.build_plan_and_evaluate(hw_cfg, {"hotwater_top": 50.0}, [], now_ts=now)
+        planned_dual = [m for m in res_dual["mode_plan_168"][:24] if m > 0]
+        self.assertEqual(len(planned_dual), 4)
+        self.assertTrue(all(m == 2 for m in planned_dual))
 
 
 if __name__ == "__main__":

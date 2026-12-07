@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -57,7 +58,7 @@ class PriceProvider:
         # 1. Direct Tibber GraphQL API (when source is "tibber_api", or in "auto" when token is set & no HA sensor)
         now = time.time()
         if tibber_token and (source == "tibber_api" or (source == "auto" and not ha_price_state)):
-            tok_key = tibber_token[-8:]
+            tok_key = hashlib.sha256(tibber_token.encode("utf-8")).hexdigest()[:16]
             if self._tibber_cache and now < self._tibber_cache_until and self._tibber_token_hash == tok_key:
                 return self._tibber_cache
             fetched_tb = await asyncio.to_thread(self._fetch_tibber_api_sync, tibber_token)

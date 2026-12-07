@@ -1,5 +1,17 @@
 # Changelog – NibePilot
 
+## 1.9.4 (2026-12-07) — Gradminuter-fallback, VV-AI-förbättringar & robustare config/HA-skrivningar
+
+- **Gradminuter-fallback (`degree_minutes_write` → `degree_minutes`):** När S-serien via myUplink bara exponerar gradminuter som skrivbar `number.*`-entitet fylls både *Gradminuter Skrivbar* och *Gradminuter Sensor* automatiskt (och `read_telemetry()` läser från `degree_minutes_write` om `degree_minutes` lämnats tom).
+- **Skydd mot tidsstämpel- och icke-numeriska sensorer som `Elprissensor`:** Både auto-upptäckten och den sökbara entitetsväljaren filtrerar bort tidsstämplar (t.ex. `sensor.elpriser_se3` med ISO-tid utan prislista) och icke-numeriska sensorer, men släpper fortsatt igenom prisgivare som har `raw_today`/`today`/`prices`-attribut.
+- **Snyggare statusbrickor (`.ent-live-pill`):** Långa entitetstillstånd klipps med ellipsis (`...`) i stället för att sticka ut utanför kortet, med fulltext i hover-tooltip.
+- **Strikt config-validering & `400 Bad Request`:** `/api/config`, `ConfigStore.update()` och API-anrop med trasig JSON/ogiltiga query-parametrar validerar typer, enum-värden, `NaN`/`inf` och intervall och returnerar `400 Bad Request` utan att spara trasig konfiguration.
+- **Säkerhetskopia av korrupt `config.json`:** Vid läsfel loggas felet tydligt och den trasiga filen sparas undan som `config.corrupt.<tidsstämpel>.json` innan fallback till standardvärden.
+- **Fail-closed cache-miss-hämtning före skrivning:** `_set_number_if_changed()`, `_trigger_entity_if_changed()` och `_select_option_fuzzy_if_changed()` hämtar entiteten från HA via `_ensure_entity_cached()` vid cache-miss och avbryter skrivningen helt om entiteten inte går att läsa (när HA är ansluten) så `min`/`max`/`step`-klämning och `unavailable`-spärr aldrig kringgås.
+- **Härdad Tibber-cache & RMU-40 UDP:** Tibber API-cache använder SHA-256-hashad nyckel, och `_send_rmu40_nibegw_udp()` validerar mål-IP/värdnamn, port (`1–65535`) och temperaturintervall innan paket skickas.
+- **VV-AI Normal-reservläge per veckodag:** Tills en given veckodag når dagtröskeln och får en planerad laddningstopp faller VV-AI tillbaka till Nibes vanliga Normal-läge (utan blockering av `Period HW`) i stället för `blocked`, även i 24h-schemat. En enstaka planerad dag blockerar alltså inte övriga veckodagar.
+- **Skarpare andra-topp-detektion i VV-AI:** Andra dagliga laddningstoppen kräver nu både en verklig lokal topp och en tydlig dal emellan mot huvudtoppen så utdragen förbrukning inte delas i två onödiga laddfönster.
+
 ## 1.9.3 (2026-12-07) — Två elmätare för luft/vatten, sökbar entitetsväljare & S-serie/myUplink-fixar
 
 - **Två pump-elmätare för luft/vatten (`pump_power_sensor` + `pump_power_sensor_2`):** Separat stöd för **Innedel** och **Utedel** (t.ex. två Shelly 3EM) som summeras till `pump_power_kw` och visas uppdelat (`M1` + `M2`) under *Diagnostik → Effekt just nu*. Skyddar mot dubbelräkning och räknar fail-closed (`None`) om någon av två konfigurerade mätare blir `unavailable` så historik/kostnad aldrig snedvrids. Auto-upptäckten skiljer på innedel/utedel, ignorerar fas-/skeneffekt och undviker att husmätaren fångar pumpens Shelly.

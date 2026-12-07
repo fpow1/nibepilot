@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import json
+import logging
+import math
 import os
+import re
+import shutil
 import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from backend.pump_models import get_model_spec, infer_model_id, infer_pump_series
+
+logger = logging.getLogger("nibepilot.config")
 
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -397,6 +405,151 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
+_SAFE_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
+
+_ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
+    ("operation_mode",): frozenset({"simulation", "active", "paused"}),
+    ("language",): frozenset({"auto", "sv", "en"}),
+    ("pump_profile", "pump_series"): frozenset({"f_series", "s_series", "auto"}),
+    ("pump_profile", "pump_type"): frozenset({"ground", "exhaust", "air_water"}),
+    ("pump_profile", "connection_type"): frozenset({"nibegw", "myuplink", "auto"}),
+    ("pump_profile", "compressor_type"): frozenset({"on_off", "inverter"}),
+    ("pump_profile", "emitter_type"): frozenset({"radiators", "floor", "combo"}),
+    ("quick_modes", "away_hw_mode"): frozenset({"economy", "blocked", "unchanged"}),
+    ("rmu40", "mode"): frozenset({"ha_register", "nibegw_udp"}),
+    ("weather", "source"): frozenset({"auto", "ha_entity", "coordinates"}),
+    ("price", "source"): frozenset({"auto", "ha_sensor", "tibber_api", "spot_api"}),
+    ("price", "pricing_mode"): frozenset({"trading", "fixed", "hybrid"}),
+    ("hotwater", "strategy"): frozenset({"vv_ai", "price_levels"}),
+    ("hotwater", "hw_mode_very_cheap"): frozenset({"blocked", "economy", "normal", "luxury"}),
+    ("hotwater", "hw_mode_cheap"): frozenset({"blocked", "economy", "normal", "luxury"}),
+    ("hotwater", "hw_mode_normal"): frozenset({"blocked", "economy", "normal", "luxury"}),
+    ("hotwater", "hw_mode_expensive"): frozenset({"blocked", "economy", "normal", "luxury"}),
+    ("hotwater", "hw_mode_very_expensive"): frozenset({"blocked", "economy", "normal", "luxury"}),
+}
+
+_RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
+    ("pump_profile", "climate_systems"): (1, 4),
+    ("pump_profile", "boreholes"): (1, 2),
+    ("location", "latitude"): (-90.0, 90.0),
+    ("location", "longitude"): (-180.0, 180.0),
+    ("rmu40", "udp_port_s1"): (1, 65535),
+    ("rmu40", "udp_port_s2"): (1, 65535),
+    ("rmu40", "udp_port_s3"): (1, 65535),
+    ("rmu40", "udp_port_s4"): (1, 65535),
+    ("rmu40", "sensor_timeout_min"): (1, 1440),
+    ("indoor", "target_s1"): (5.0, 35.0),
+    ("indoor", "target_s2"): (5.0, 35.0),
+    ("indoor", "target_s3"): (5.0, 35.0),
+    ("indoor", "target_s4"): (5.0, 35.0),
+    ("safety", "min_total_offset"): (-10.0, 0.0),
+    ("safety", "max_total_offset"): (0.0, 10.0),
+    ("safety", "offset_step"): (0.1, 5.0),
+    ("safety", "min_write_interval_min"): (1, 1440),
+    ("safety", "max_offset_change_per_write"): (0.0, 10.0),
+    ("price", "cheap_percentile"): (0, 100),
+    ("price", "expensive_percentile"): (0, 100),
+    ("price", "window_hours"): (1, 48),
+    ("price", "window_hours_hw"): (1, 48),
+    ("price", "grid_high_start_hour"): (0, 24),
+    ("price", "grid_high_end_hour"): (0, 24),
+    ("price", "peak_start_hour"): (0, 24),
+    ("price", "peak_end_hour"): (0, 24),
+    ("solar", "start_w"): (0.0, 50000.0),
+    ("solar", "release_w"): (0.0, 50000.0),
+    ("solar", "hold_on_min"): (0, 240),
+    ("solar", "hold_off_min"): (0, 240),
+}
+
+
+def _is_valid_host(host: str) -> bool:
+    if not host:
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return bool(_SAFE_HOSTNAME_RE.match(host))
+
+
+def _validate_against_schema(patch: Any, schema: Any, path_prefix: Tuple[str, ...] = ()) -> None:
+    if not isinstance(patch, dict):
+        raise ValueError(f"Expected object at '{'.'.join(path_prefix) or 'root'}'")
+    for key, val in patch.items():
+        cur_path = path_prefix + (str(key),)
+        if cur_path == ("pump_backup_snapshot",):
+            if not isinstance(val, dict):
+                raise ValueError("Invalid type for 'pump_backup_snapshot': expected object")
+            continue
+        if key not in schema:
+            continue
+        expected = schema[key]
+        path_str = ".".join(cur_path)
+        if isinstance(expected, dict):
+            if not isinstance(val, dict):
+                raise ValueError(f"Invalid type for '{path_str}': expected object")
+            _validate_against_schema(val, expected, cur_path)
+        elif isinstance(expected, bool):
+            if not isinstance(val, bool):
+                raise ValueError(f"Invalid type for '{path_str}': expected boolean")
+        elif isinstance(expected, int):
+            if (
+                isinstance(val, bool)
+                or not isinstance(val, (int, float))
+                or not math.isfinite(float(val))
+                or float(val) != int(val)
+            ):
+                raise ValueError(f"Invalid type for '{path_str}': expected integer")
+        elif isinstance(expected, float):
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+                raise ValueError(f"Invalid type for '{path_str}': expected finite number")
+        elif isinstance(expected, str):
+            if not isinstance(val, str):
+                raise ValueError(f"Invalid type for '{path_str}': expected string")
+        elif isinstance(expected, list):
+            if not isinstance(val, list):
+                raise ValueError(f"Invalid type for '{path_str}': expected list")
+            if cur_path == ("safety", "acknowledged_alarm_codes") and any(not isinstance(item, str) for item in val):
+                raise ValueError(f"Invalid item type in '{path_str}': expected strings")
+
+
+def _get_nested(cfg: Dict[str, Any], path: Tuple[str, ...]) -> Any:
+    cur: Any = cfg
+    for part in path:
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def validate_config_patch(patch: Dict[str, Any], merged_cfg: Dict[str, Any]) -> None:
+    """Validate config patch types and merged config enums/ranges; raise ValueError on invalid input."""
+    if not isinstance(patch, dict):
+        raise ValueError("Config patch must be a JSON object")
+    _validate_against_schema(patch, DEFAULT_CONFIG)
+
+    for path, allowed in _ENUM_RULES.items():
+        val = _get_nested(merged_cfg, path)
+        if val not in allowed:
+            raise ValueError(f"Invalid value for '{'.'.join(path)}': {val!r}")
+
+    for path, (lo, hi) in _RANGE_RULES.items():
+        val = _get_nested(merged_cfg, path)
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            raise ValueError(f"Invalid number for '{'.'.join(path)}'")
+        if float(val) < lo or float(val) > hi:
+            raise ValueError(f"Value out of range for '{'.'.join(path)}': {val} (expected {lo}..{hi})")
+
+    min_off = float(merged_cfg.get("safety", {}).get("min_total_offset", -4.0))
+    max_off = float(merged_cfg.get("safety", {}).get("max_total_offset", 4.0))
+    if min_off > max_off:
+        raise ValueError("Invalid safety offsets: min_total_offset must be <= max_total_offset")
+
+    rmu_host = str(merged_cfg.get("rmu40", {}).get("nibegw_host") or "").strip()
+    if rmu_host and not _is_valid_host(rmu_host):
+        raise ValueError("Invalid rmu40.nibegw_host: expected IP address or hostname")
+
+
 class ConfigStore:
     """Thread-safe JSON configuration store."""
 
@@ -405,15 +558,34 @@ class ConfigStore:
         base_dir = Path(data_dir or os.environ.get("NIBEPILOT_DATA_DIR", default_dir))
         base_dir.mkdir(parents=True, exist_ok=True)
         self.path = base_dir / "config.json"
+        self.corrupt_backup_path: Optional[str] = None
         self._lock = threading.RLock()
         self._config = self._load()
+
+    def _backup_corrupt_file(self) -> None:
+        ts = int(time.time())
+        backup = self.path.with_name(f"config.corrupt.{ts}.json")
+        suffix = 1
+        while backup.exists():
+            backup = self.path.with_name(f"config.corrupt.{ts}.{suffix}.json")
+            suffix += 1
+        try:
+            shutil.copy2(self.path, backup)
+            self.corrupt_backup_path = str(backup)
+            logger.error("Backed up corrupt config.json to %s", backup)
+        except Exception as exc:
+            logger.error("Failed to back up corrupt config.json at %s: %s", self.path, exc)
 
     def _load(self) -> Dict[str, Any]:
         if self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raise ValueError("config.json root must be a JSON object")
                 return _normalize_pump_profile(_deep_merge(DEFAULT_CONFIG, raw), raw_override=raw)
-            except Exception:
+            except Exception as exc:
+                logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
+                self._backup_corrupt_file()
                 return copy.deepcopy(DEFAULT_CONFIG)
         return copy.deepcopy(DEFAULT_CONFIG)
 
@@ -423,9 +595,13 @@ class ConfigStore:
 
     def update(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
-            self._config = _normalize_pump_profile(
+            if not isinstance(patch, dict):
+                raise ValueError("Config patch must be a JSON object")
+            candidate = _normalize_pump_profile(
                 enforce_parent_child_toggles(_deep_merge(self._config, patch))
             )
+            validate_config_patch(patch, candidate)
+            self._config = candidate
             self._save_locked()
             return copy.deepcopy(self._config)
 
