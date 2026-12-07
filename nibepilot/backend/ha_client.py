@@ -136,10 +136,23 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
         r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
         r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
     ],
-    "curve_offset_s1": [r"^number\..*(47011|40030|offset.*climate.*system.*1|offset.*s1|offset.*1|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)"],
-    "curve_offset_s2": [r"^number\..*(47010|offset.*climate.*system.*2|offset.*s2|offset.*2|kurv.*justering.*2)"],
-    "curve_offset_s3": [r"^number\..*(47009|offset.*climate.*system.*3|offset.*s3|offset.*3|kurv.*justering.*3)"],
-    "curve_offset_s4": [r"^number\..*(47008|offset.*climate.*system.*4|offset.*s4|offset.*4|kurv.*justering.*4)"],
+    "curve_offset_s1": [
+        r"^number\..*(?<![0-9])(47011|40030)(?![0-9])",
+        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
+    ],
+    "curve_offset_s2": [
+        r"^number\..*(?<![0-9])47010(?![0-9])",
+        r"^number\..*(?:offset.*climate.*system.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])s2(?![a-z0-9])|kurv.*justering.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])2(?![0-9]))",
+    ],
+    "curve_offset_s3": [
+        r"^number\..*(?<![0-9])47009(?![0-9])",
+        r"^number\..*(?:offset.*climate.*system.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])s3(?![a-z0-9])|kurv.*justering.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])3(?![0-9]))",
+    ],
+    "curve_offset_s4": [
+        r"^number\..*(?<![0-9])47008(?![0-9])",
+        r"^number\..*(?:offset.*climate.*system.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])s4(?![a-z0-9])|kurv.*justering.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])4(?![0-9]))",
+    ],
     "heat_curve_write_s1": [r"^number\..*(47007|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
     "heat_curve_write_s2": [r"^number\..*(47006|heating.*curve.*climate.*system.*2|heat.*curve.*s2|v.rmekurva.*2)"],
     "heat_curve_write_s3": [r"^number\..*(47005|heating.*curve.*climate.*system.*3|heat.*curve.*s3|v.rmekurva.*3)"],
@@ -159,9 +172,14 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
         r"^sensor\..*(power_consumption|total.*power|hus.*effekt|momentan.*effekt)",
     ],
     "pump_power_sensor": [
-        r"^sensor\..*shelly.*(?:nibe|vp|pump|varmepump|v.rmepump|heat).*power",
+        r"^sensor\..*shelly.*(?:nibe|vp|pump|varmepump|v.rmepump|heat|innedel|indoor).*(?:total.*active_power|total.*power|active_power)",
+        r"^sensor\..*shelly.*(?:nibe|vp|pump|varmepump|v.rmepump|heat|innedel|indoor).*power",
         r"^sensor\..*(?:nibe|s1[12]\d\d|s735|s2125|vvm|smo).*(?:total.*active.*power|active.*power|current.*power|momentan.*effekt|el.*effekt)",
-        r"^sensor\..*shelly.*3em.*total.*active_power",
+        r"^sensor\..*shelly.*(?:3em|em).*(?:total.*active_power|total_power)",
+    ],
+    "pump_power_sensor_2": [
+        r"^sensor\..*(?:utedel|outdoor_?unit|(?:shelly|3em|em|nibe|vp|pump|varmepump|v.rmepump|heat).*outdoor|outdoor.*(?:nibe|vp|pump|varmepump|v.rmepump|heat)).*(?:total.*active_power|total.*power|active_power|power|effekt)",
+        r"^sensor\..*(?:shelly|nibe|vp|varmepump|v.rmepump|heat_?pump).*(?:meter|m.tare|pump|vp)[_ -]?2.*(?:total.*active_power|total.*power|active_power|power|effekt)",
     ],
     "weather_entity": [r"^weather\..*(smhi|home|hem|forecast|met)"],
     "co2_sensor": [r"^sensor\..*(co2|carbon_dioxide|koldioxid)"],
@@ -210,18 +228,32 @@ _SENSOR_ONLY_DISCOVERY_KEYS = {
     "priority_mode",
     "house_power_sensor",
     "pump_power_sensor",
+    "pump_power_sensor_2",
 }
+
+_CURVE_OFFSET_EXCLUDE_RE = re.compile(
+    r"(?<![a-z0-9])bt\d+(?![a-z0-9])|cooling|kyl|sensor|givare|outdoor|utetemp|utomhus|supply|framledning|return|retur"
+    r"|brine|k.ldb.rare|condenser|kondensor|hot.?water|varmvatten|exhaust|fr.nluft|extract|avluft|evaporator|f.r.ngare",
+    re.IGNORECASE,
+)
 
 # Exclusion filters for specific keys to avoid false positives (e.g. average outdoor temp 40067)
 _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
-    "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor|temp.*point|maximum|minimum|allowable|limit|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
+    "outdoor_temp": re.compile(r"average|medel|(?<![0-9])40067(?![0-9])|brine|k.ldb.rare|condenser|kondensor|temp.*point|maximum|minimum|allowable|limit|(?<![a-z0-9])(max|min)(?![a-z0-9])|(?<![a-z0-9])bt28(?![a-z0-9])|eb101", re.IGNORECASE),
     "supply_temp_s1": re.compile(r"bt61|bt62|bt63|eb101|cooling|kyl|maximum|minimum|allowable|limit|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
     "calc_supply_s1": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])|climate system [234]|system [234]|(?<![a-z0-9])s[234](?![a-z0-9])", re.IGNORECASE),
     "calc_supply_s2": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
     "calc_supply_s3": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
     "calc_supply_s4": re.compile(r"cooling|kyl|maximum|minimum|allowable|limit|gr.ns|till.ten|(?<![a-z0-9])(max|min)(?![a-z0-9])", re.IGNORECASE),
-    "heat_curve_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve", re.IGNORECASE),
-    "heat_curve_write_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve", re.IGNORECASE),
+    "heat_curve_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve|cooling|kyl", re.IGNORECASE),
+    "heat_curve_write_s1": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve|cooling|kyl", re.IGNORECASE),
+    "heat_curve_write_s2": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve|cooling|kyl", re.IGNORECASE),
+    "heat_curve_write_s3": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve|cooling|kyl", re.IGNORECASE),
+    "heat_curve_write_s4": re.compile(r"offset|f.rskjutning|kurvjustering|change in curve|cooling|kyl", re.IGNORECASE),
+    "curve_offset_s1": _CURVE_OFFSET_EXCLUDE_RE,
+    "curve_offset_s2": _CURVE_OFFSET_EXCLUDE_RE,
+    "curve_offset_s3": _CURVE_OFFSET_EXCLUDE_RE,
+    "curve_offset_s4": _CURVE_OFFSET_EXCLUDE_RE,
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![0-9])30011(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![0-9])30010(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus|ut.?2|out.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "degree_minutes": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff", re.IGNORECASE),
@@ -240,9 +272,22 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
         r"|smoke|battery|clock|next|phone|mobile|siren|burglar|security|panel|zone|armed",
         re.IGNORECASE,
     ),
-    "heater_power": re.compile(r"including|includ|kwh|of which|varav", re.IGNORECASE),
-    "house_power_sensor": re.compile(r"(?<![a-z0-9])(nibe|varmepump|v.rmepump|heat_?pump|heatpump|pump|kompressor|compressor|elpatron|43084)(?![a-z0-9])|kwh|energy|energi", re.IGNORECASE),
-    "pump_power_sensor": re.compile(r"additional|tillsats|elpatron|43084|kwh|energy|energi|tibber|pulse|homewizard|p1|hus|house|grid", re.IGNORECASE),
+    "heater_power": re.compile(r"including|includ|kwh|of which|varav|(?<![a-z0-9])bt63(?![a-z0-9])", re.IGNORECASE),
+    "priority_mode": re.compile(r"sub.?unit|all.?sub", re.IGNORECASE),
+    "house_power_sensor": re.compile(r"(?<![a-z0-9])(nibe|varmepump|v.rmepump|heat_?pump|heatpump|pump|kompressor|compressor|elpatron|43084|utedel|innedel|outdoor|indoor)(?![a-z0-9])|kwh|energy|energi", re.IGNORECASE),
+    "pump_power_sensor": re.compile(
+        r"additional|tillsats|elpatron|43084|kwh|energy|energi|tibber|pulse|homewizard|p1|hus|house|grid"
+        r"|apparent|reactive|power_factor|power factor|channel[_ ]?[abc123]|phase[_ ]?[abc123]"
+        r"|(?<![a-z0-9])[abc]_active_power(?![a-z0-9])|(?<![a-z0-9])l[123][_ ]?(?:active_)?power(?![a-z0-9])",
+        re.IGNORECASE,
+    ),
+    "pump_power_sensor_2": re.compile(
+        r"additional|tillsats|elpatron|43084|kwh|energy|energi|tibber|pulse|homewizard|p1|hus|house|grid"
+        r"|apparent|reactive|power_factor|power factor|channel[_ ]?[abc123]|phase[_ ]?[abc123]"
+        r"|(?<![a-z0-9])[abc]_active_power(?![a-z0-9])|(?<![a-z0-9])l[123][_ ]?(?:active_)?power(?![a-z0-9])"
+        r"|innedel|indoor",
+        re.IGNORECASE,
+    ),
 }
 
 # Series-specific pattern overrides prevent F-series vs S-series register collisions
@@ -262,7 +307,11 @@ _S_SERIES_DISCOVERY_OVERRIDES: Dict[str, List[str]] = {
     "degree_minutes_write": [r"^number\..*(40018|40940|degree.*minute|gradminut)"],
     "heat_curve_s1": [r"(?<![0-9])40026(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
     "heat_curve_write_s1": [r"^number\..*(40026|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
-    "curve_offset_s1": [r"^number\..*(40030|offset.*climate.*system.*1|offset.*s1|offset.*1|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)"],
+    "curve_offset_s1": [
+        r"^number\..*(?<![0-9])40030(?![0-9])",
+        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
+    ],
     "hotwater_demand_mode": [r"^select\..*(40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
     "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40697|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
     "hw_stop_normal": [r"^(number|sensor)\..*(40063|stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
@@ -290,7 +339,11 @@ _F_SERIES_DISCOVERY_OVERRIDES: Dict[str, List[str]] = {
     "brine_out": [r"(?<![0-9])40016(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
     "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
     "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
-    "curve_offset_s1": [r"^number\..*(47011|offset.*climate.*system.*1|offset.*s1|offset.*1|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)"],
+    "curve_offset_s1": [
+        r"^number\..*(?<![0-9])47011(?![0-9])",
+        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
+    ],
     "priority_mode": [r"(?<![0-9])43086(?![0-9])", r"prio", r"prioritet"],
     "alarm_number": [
         r"(?<![0-9])45001(?![0-9])",
@@ -437,14 +490,14 @@ class HomeAssistantClient:
     def is_connected_to_ha(self) -> bool:
         return bool(self.token and self.base_url)
 
-    def _http_sync(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
+    def _http_sync(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 8.0) -> Any:
         url = f"{self.base_url}/{path.lstrip('/')}"
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Authorization", f"Bearer {self.token}")
         req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8")
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as hexc:
@@ -463,8 +516,8 @@ class HomeAssistantClient:
                     pass
             raise
 
-    async def _http(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
-        return await asyncio.to_thread(self._http_sync, method, path, payload)
+    async def _http(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 8.0) -> Any:
+        return await asyncio.to_thread(self._http_sync, method, path, payload, timeout)
 
     async def fetch_ha_config(self) -> Dict[str, Any]:
         if not self.is_connected_to_ha:
@@ -509,7 +562,7 @@ class HomeAssistantClient:
         if not self.is_connected_to_ha:
             return self._demo_entity_catalog()
         try:
-            states = await self._http("GET", "/states")
+            states = await self._http("GET", "/states", timeout=20.0)
             self._last_states_cache = {s["entity_id"]: s for s in states if "entity_id" in s}
             out = []
             for s in states:
@@ -521,6 +574,7 @@ class HomeAssistantClient:
                     "friendly_name": attrs.get("friendly_name", eid),
                     "state": s.get("state"),
                     "unit": attrs.get("unit_of_measurement", ""),
+                    "device_class": attrs.get("device_class", ""),
                     "attributes": attrs,
                 })
             out.sort(key=lambda item: item["entity_id"])
@@ -649,12 +703,25 @@ class HomeAssistantClient:
                             continue
                     if excl and (excl.search(eid) or excl.search(fname)):
                         continue
-                    if key in ("heater_power", "house_power_sensor", "pump_power_sensor"):
+                    if key in ("heater_power", "house_power_sensor", "pump_power_sensor", "pump_power_sensor_2"):
                         unit = str(e.get("unit") or "").lower()
                         if "wh" in unit or "°" in unit or unit in {"h", "hrs", "hours"}:
                             continue
-                    if key == "pump_power_sensor" and eid == matched.get("house_power_sensor"):
+                    if key in ("pump_power_sensor", "pump_power_sensor_2") and eid == matched.get("house_power_sensor"):
                         continue
+                    if key == "pump_power_sensor_2" and matched.get("pump_power_sensor"):
+                        p1_stem = re.sub(
+                            r"_(?:total_active_power|total_power|active_power|power|effekt)$",
+                            "",
+                            matched["pump_power_sensor"].lower().removeprefix("sensor."),
+                        )
+                        cand_stem = re.sub(
+                            r"_(?:total_active_power|total_power|active_power|power|effekt)$",
+                            "",
+                            eid.lower().removeprefix("sensor."),
+                        )
+                        if p1_stem and p1_stem == cand_stem:
+                            continue
                     if regex.search(eid) or regex.search(fname):
                         found = eid
                         break
@@ -923,9 +990,25 @@ class HomeAssistantClient:
                 kw = max(0.0, kw)
             return round(kw, 2)
 
-        # House total power (Tibber Pulse / HomeWizard P1 / Shelly 3EM) & dedicated heat pump power (Shelly 3EM / S-series EM)
+        # House total power (Tibber Pulse / HomeWizard P1 / Shelly 3EM) & dedicated heat pump power (Shelly 3EM / S-series EM, 1 or 2 meters)
         tel["house_power_kw"] = _read_power_kw(ent_map.get("house_power_sensor", ""), non_negative=False)
-        tel["pump_power_kw"] = _read_power_kw(ent_map.get("pump_power_sensor", ""), non_negative=True)
+        p1_eid = str(ent_map.get("pump_power_sensor", "") or "").strip()
+        p2_eid = str(ent_map.get("pump_power_sensor_2", "") or "").strip()
+        p1_kw = _read_power_kw(p1_eid, non_negative=True)
+        p2_kw = _read_power_kw(p2_eid, non_negative=True) if (p2_eid and p2_eid != p1_eid) else None
+        tel["pump_power_1_kw"] = p1_kw
+        tel["pump_power_2_kw"] = p2_kw
+        dual_configured = bool(p1_eid and p2_eid and p1_eid != p2_eid)
+        if dual_configured:
+            # Fail closed when two pump meters are configured and either is unavailable,
+            # so a partial reading is never logged as the heat pump's total power.
+            tel["pump_power_kw"] = round(p1_kw + p2_kw, 2) if (p1_kw is not None and p2_kw is not None) else None
+        elif p1_kw is not None:
+            tel["pump_power_kw"] = p1_kw
+        elif p2_kw is not None:
+            tel["pump_power_kw"] = p2_kw
+        else:
+            tel["pump_power_kw"] = None
 
         # Nibe Alarm status (F-series 45001, S-series 1975/31976, or myUplink binary_sensor.*_alarm)
         alarm_eid = ent_map.get("alarm_number", "")
@@ -1830,21 +1913,38 @@ class HomeAssistantClient:
             ("number.nibe_rmu40_s1_10060", "RMU-40 Rumsgivare S1 (10060)", "21.2", "°C"),
             ("select.nibe_fan_speed_47260", "Fläkthastighet (47260)", "normal", ""),
             ("sensor.vardagsrum_temperatur", "Vardagsrum Temperatur", "21.2", "°C"),
+            ("sensor.aqara_vardagsrum_temperature", "Aqara Vardagsrum Temperatur", "21.4", "°C"),
             ("sensor.overvaning_temperatur", "Övervåning Temperatur", "20.6", "°C"),
+            ("sensor.shelly_3em_vp_innedel_total_active_power", "Shelly 3EM VP Innedel Total Active Power", "1250", "W"),
+            ("sensor.shelly_3em_vp_utedel_total_active_power", "Shelly 3EM VP Utedel Total Active Power", "680", "W"),
             ("sensor.nordpool_kwh_se3_sek", "Nord Pool SE3 (SEK/kWh)", "0.84", "SEK/kWh"),
             ("weather.smhi_hem", "SMHI Hem", "cloudy", ""),
             ("sensor.vardagsrum_co2", "Vardagsrum CO2", "720", "ppm"),
             ("sensor.badrum_luftfuktighet", "Badrum Luftfuktighet", "48", "%"),
             ("input_boolean.bortalage", "Bortaläge / Semester", "off", ""),
         ]
-        return [
-            {
+        out = []
+        for eid, name, val, unit in demo_items:
+            dc = ""
+            if unit == "°C":
+                dc = "temperature"
+            elif unit in ("W", "kW"):
+                dc = "power"
+            elif unit == "ppm":
+                dc = "carbon_dioxide"
+            elif unit == "%":
+                dc = "humidity"
+            out.append({
                 "entity_id": eid,
                 "domain": eid.split(".")[0],
                 "friendly_name": name,
                 "state": val,
                 "unit": unit,
-                "attributes": {"friendly_name": name, "unit_of_measurement": unit},
-            }
-            for eid, name, val, unit in demo_items
-        ]
+                "device_class": dc,
+                "attributes": {
+                    "friendly_name": name,
+                    "unit_of_measurement": unit,
+                    **({"device_class": dc} if dc else {}),
+                },
+            })
+        return out

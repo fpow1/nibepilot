@@ -1973,12 +1973,23 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             "f1245", "f1145", "f1255", "f1155", "f1345", "f1355",
             "s1255", "s1155", "s1256", "s1156",
             "f370", "f470", "f730", "f750", "s735",
-            "f2040_vvm", "f2120_vvm", "f_smo", "s2125_vvm_s", "smo_s40", "custom",
+            "f2040_vvm", "f2050_vvm", "f2120_vvm", "f_smo", "f2050_vvm_s", "s2125_vvm_s", "smo_s40", "custom",
         ):
             self.assertIn(expected, ids)
 
         self.assertEqual(infer_model_id("Nibe S1256-8"), "s1256")
         self.assertEqual(infer_model_id("Nibe SMO S40"), "smo_s40")
+        self.assertEqual(infer_model_id("Nibe F2050 + SMO S40"), "smo_s40")
+        self.assertEqual(infer_model_id("Nibe F2050 + VVM S325"), "f2050_vvm_s")
+        self.assertEqual(infer_model_id("Nibe F2050 + VVM S320"), "f2050_vvm_s")
+        self.assertEqual(infer_model_id("Nibe F2050 + S325"), "f2050_vvm_s")
+        self.assertEqual(infer_pump_series("f2050_vvm_s"), "s_series")
+        self.assertEqual(infer_model_id("Nibe F2050 + VVM 320"), "f2050_vvm")
+        self.assertEqual(infer_pump_series("f2050_vvm"), "f_series")
+        self.assertEqual(infer_pump_series(model_name="Nibe F2050 + VVM 320"), "f_series")
+        self.assertEqual(infer_model_id("Nibe F2050 + SMO 40"), "f_smo")
+        self.assertEqual(infer_model_id("Nibe F2050"), "custom")
+        self.assertEqual(infer_pump_series(model_name="Nibe F2050"), "auto")
         self.assertEqual(infer_model_id("Nibe VVM S320"), "s2125_vvm_s")
         self.assertEqual(infer_model_id("Nibe SMO 40"), "f_smo")
         self.assertEqual(infer_model_id("Nibe F750"), "f750")
@@ -2894,6 +2905,235 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     app, "GET", "/index.html", {}, b"", ingress_prefix="/api/hassio_ingress/abc123"
                 )
                 self.assertIn(b'<base href="/api/hassio_ingress/abc123/" />', raw_html)
+
+        asyncio.run(_run())
+
+    def test_dual_pump_power_meters_sum_dedup_discovery_and_bt28_guard(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+
+        async def _run() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+
+            entities = [
+                {
+                    "entity_id": "sensor.tibber_pulse_power",
+                    "domain": "sensor",
+                    "friendly_name": "Tibber Pulse Power",
+                    "state": "3200",
+                    "unit": "W",
+                    "device_class": "power",
+                    "attributes": {"friendly_name": "Tibber Pulse Power", "unit_of_measurement": "W", "device_class": "power"},
+                },
+                {
+                    "entity_id": "sensor.shelly_3em_innedel_total_active_power",
+                    "domain": "sensor",
+                    "friendly_name": "Shelly 3EM Innedel Total Active Power",
+                    "state": "1240",
+                    "unit": "W",
+                    "device_class": "power",
+                    "attributes": {"friendly_name": "Shelly 3EM Innedel Total Active Power", "unit_of_measurement": "W", "device_class": "power"},
+                },
+                {
+                    "entity_id": "sensor.shelly_3em_utedel_total_active_power",
+                    "domain": "sensor",
+                    "friendly_name": "Shelly 3EM Utedel Total Active Power",
+                    "state": "0.86",
+                    "unit": "kW",
+                    "device_class": "power",
+                    "attributes": {"friendly_name": "Shelly 3EM Utedel Total Active Power", "unit_of_measurement": "kW", "device_class": "power"},
+                },
+                {
+                    "entity_id": "sensor.nibe_vvm_s325_outdoor_temperature_eb101_bt28",
+                    "domain": "sensor",
+                    "friendly_name": "Outdoor temperature (EB101-BT28)",
+                    "state": "-3.5",
+                    "unit": "°C",
+                    "device_class": "temperature",
+                    "attributes": {"friendly_name": "Outdoor temperature (EB101-BT28)", "unit_of_measurement": "°C", "device_class": "temperature"},
+                },
+                {
+                    "entity_id": "sensor.nibe_vvm_s325_current_outdoor_temperature_bt1",
+                    "domain": "sensor",
+                    "friendly_name": "Current outdoor temperature (BT1)",
+                    "state": "-4.1",
+                    "unit": "°C",
+                    "device_class": "temperature",
+                    "attributes": {"friendly_name": "Current outdoor temperature (BT1)", "unit_of_measurement": "°C", "device_class": "temperature"},
+                },
+                {
+                    "entity_id": "sensor.nibe_vvm_s325_all_sub_units_operating_prio",
+                    "domain": "sensor",
+                    "friendly_name": "All sub units operating prio",
+                    "state": "heating",
+                    "unit": "",
+                    "device_class": "",
+                    "attributes": {"friendly_name": "All sub units operating prio"},
+                },
+                {
+                    "entity_id": "sensor.nibe_vvm_s325_operating_prio",
+                    "domain": "sensor",
+                    "friendly_name": "Operating prio",
+                    "state": "heating",
+                    "unit": "",
+                    "device_class": "",
+                    "attributes": {"friendly_name": "Operating prio"},
+                },
+                {
+                    "entity_id": "sensor.nibe_vvm_s325_additional_heat_bt63",
+                    "domain": "sensor",
+                    "friendly_name": "Additional heat (BT63)",
+                    "state": "32.5",
+                    "unit": "",
+                    "device_class": "",
+                    "attributes": {"friendly_name": "Additional heat (BT63)"},
+                },
+            ]
+
+            state_by_id = {e["entity_id"]: e for e in entities}
+
+            async def _fake_list():
+                return entities
+
+            async def _fake_http(method: str, path: str, payload=None, timeout: float = 8.0):
+                if path == "/states":
+                    return [
+                        {
+                            "entity_id": e["entity_id"],
+                            "state": e["state"],
+                            "attributes": e["attributes"],
+                        }
+                        for e in entities
+                    ]
+                if path.startswith("/states/"):
+                    eid = path.split("/states/", 1)[1]
+                    st = state_by_id[eid]
+                    return {
+                        "entity_id": st["entity_id"],
+                        "state": st["state"],
+                        "attributes": st["attributes"],
+                    }
+                return {}
+
+            ha._http = _fake_http  # type: ignore[method-assign]
+
+            # 1. list_entities includes device_class
+            listed = await ha.list_entities()
+            by_eid = {item["entity_id"]: item for item in listed}
+            self.assertEqual(by_eid["sensor.shelly_3em_innedel_total_active_power"].get("device_class"), "power")
+            self.assertEqual(by_eid["sensor.nibe_vvm_s325_current_outdoor_temperature_bt1"].get("device_class"), "temperature")
+
+            # 2. auto_discover finds both Shelly 3EM meters without colliding with house_power_sensor or each other,
+            #    and picks BT1 over EB101-BT28
+            disc = await ha.auto_discover(connection_type="myuplink", pump_series="s_series", model_id="s2125_vvm_s")
+            matched = disc["matched_entities"]
+            self.assertEqual(matched.get("house_power_sensor"), "sensor.tibber_pulse_power")
+            self.assertEqual(matched.get("pump_power_sensor"), "sensor.shelly_3em_innedel_total_active_power")
+            self.assertEqual(matched.get("pump_power_sensor_2"), "sensor.shelly_3em_utedel_total_active_power")
+            self.assertNotEqual(matched.get("pump_power_sensor"), matched.get("pump_power_sensor_2"))
+            self.assertEqual(matched.get("outdoor_temp"), "sensor.nibe_vvm_s325_current_outdoor_temperature_bt1")
+            self.assertEqual(matched.get("priority_mode"), "sensor.nibe_vvm_s325_operating_prio")
+            self.assertNotIn("heater_power", matched)
+
+            # 3. Even if BT1 is missing, EB101-BT28 is excluded from outdoor_temp
+            ha.list_entities = lambda: asyncio.sleep(  # type: ignore[method-assign,assignment]
+                0, result=[e for e in entities if "bt1" not in e["entity_id"]]
+            )
+            disc_no_bt1 = await ha.auto_discover(connection_type="myuplink", pump_series="s_series", model_id="s2125_vvm_s")
+            self.assertNotIn("outdoor_temp", disc_no_bt1["matched_entities"])
+
+            # 4. read_telemetry sums pump_power_sensor (1240 W -> 1.24 kW) + pump_power_sensor_2 (0.86 kW) = 2.10 kW
+            cfg_dual = {
+                "entities": {
+                    "house_power_sensor": "sensor.tibber_pulse_power",
+                    "pump_power_sensor": "sensor.shelly_3em_innedel_total_active_power",
+                    "pump_power_sensor_2": "sensor.shelly_3em_utedel_total_active_power",
+                },
+                "safety": {},
+            }
+            tel_dual, _ = await ha.read_telemetry(cfg_dual)
+            self.assertEqual(tel_dual["pump_power_1_kw"], 1.24)
+            self.assertEqual(tel_dual["pump_power_2_kw"], 0.86)
+            self.assertEqual(tel_dual["pump_power_kw"], 2.1)
+
+            # 5. Same entity mapped in both slots does NOT double-count
+            cfg_dup = {
+                "entities": {
+                    "pump_power_sensor": "sensor.shelly_3em_innedel_total_active_power",
+                    "pump_power_sensor_2": "sensor.shelly_3em_innedel_total_active_power",
+                },
+                "safety": {},
+            }
+            tel_dup, _ = await ha.read_telemetry(cfg_dup)
+            self.assertEqual(tel_dup["pump_power_1_kw"], 1.24)
+            self.assertIsNone(tel_dup["pump_power_2_kw"])
+            self.assertEqual(tel_dup["pump_power_kw"], 1.24)
+
+            # 6. Only pump_power_sensor_2 mapped still populates pump_power_kw
+            cfg_only2 = {
+                "entities": {
+                    "pump_power_sensor": "",
+                    "pump_power_sensor_2": "sensor.shelly_3em_utedel_total_active_power",
+                },
+                "safety": {},
+            }
+            tel_only2, _ = await ha.read_telemetry(cfg_only2)
+            self.assertIsNone(tel_only2["pump_power_1_kw"])
+            self.assertEqual(tel_only2["pump_power_2_kw"], 0.86)
+            self.assertEqual(tel_only2["pump_power_kw"], 0.86)
+
+            # 6b. Partial outage when two pump meters are configured fails closed (pump_power_kw = None)
+            state_by_id["sensor.shelly_3em_utedel_total_active_power"]["state"] = "unavailable"
+            tel_partial, _ = await ha.read_telemetry(cfg_dual)
+            self.assertEqual(tel_partial["pump_power_1_kw"], 1.24)
+            self.assertIsNone(tel_partial["pump_power_2_kw"])
+            self.assertIsNone(tel_partial["pump_power_kw"])
+            state_by_id["sensor.shelly_3em_utedel_total_active_power"]["state"] = "0.86"
+
+            # 7. Single Shelly Pro 3EM with per-phase/apparent/reactive entities + unrelated garage meter
+            #    must ONLY match total_active_power for pump_power_sensor and leave pump_power_sensor_2 empty
+            single_shelly_entities = [
+                {"entity_id": "sensor.shelly_3em_nibe_a_active_power", "domain": "sensor", "friendly_name": "Shelly Nibe Phase A Active Power", "state": "610", "unit": "W", "device_class": "power", "attributes": {}},
+                {"entity_id": "sensor.shelly_3em_nibe_b_active_power", "domain": "sensor", "friendly_name": "Shelly Nibe Phase B Active Power", "state": "620", "unit": "W", "device_class": "power", "attributes": {}},
+                {"entity_id": "sensor.shelly_3em_nibe_channel_a_power", "domain": "sensor", "friendly_name": "Shelly Nibe Channel A Power", "state": "610", "unit": "W", "device_class": "power", "attributes": {}},
+                {"entity_id": "sensor.shelly_3em_nibe_total_apparent_power", "domain": "sensor", "friendly_name": "Shelly Nibe Total Apparent Power", "state": "1900", "unit": "VA", "device_class": "apparent_power", "attributes": {}},
+                {"entity_id": "sensor.shelly_3em_nibe_total_active_power", "domain": "sensor", "friendly_name": "Shelly Nibe Total Active Power", "state": "1850", "unit": "W", "device_class": "power", "attributes": {}},
+                {"entity_id": "sensor.shelly_3em_garage_total_active_power", "domain": "sensor", "friendly_name": "Shelly Garage Total Active Power", "state": "150", "unit": "W", "device_class": "power", "attributes": {}},
+            ]
+            ha.list_entities = lambda: asyncio.sleep(0, result=single_shelly_entities)  # type: ignore[method-assign,assignment]
+            disc_single = await ha.auto_discover(connection_type="nibegw", pump_series="f_series", model_id="f2120_vvm")
+            m_single = disc_single["matched_entities"]
+            self.assertEqual(m_single.get("pump_power_sensor"), "sensor.shelly_3em_nibe_total_active_power")
+            self.assertNotIn("pump_power_sensor_2", m_single)
+
+            # 8. Two sensors sharing the exact same outdoor device stem do not populate both slots
+            same_stem_outdoor = [
+                {"entity_id": "sensor.shelly_3em_utedel_total_active_power", "domain": "sensor", "friendly_name": "Shelly 3EM Utedel Total Active Power", "state": "860", "unit": "W", "device_class": "power", "attributes": {}},
+                {"entity_id": "sensor.shelly_3em_utedel_total_power", "domain": "sensor", "friendly_name": "Shelly 3EM Utedel Total Power", "state": "860", "unit": "W", "device_class": "power", "attributes": {}},
+            ]
+            ha.list_entities = lambda: asyncio.sleep(0, result=same_stem_outdoor)  # type: ignore[method-assign,assignment]
+            disc_stem = await ha.auto_discover(connection_type="nibegw", pump_series="f_series", model_id="f2120_vvm")
+            m_stem = disc_stem["matched_entities"]
+            self.assertEqual(m_stem.get("pump_power_sensor"), "sensor.shelly_3em_utedel_total_active_power")
+            self.assertNotIn("pump_power_sensor_2", m_stem)
+
+            # 9. S735 myUplink: sensor calibration offset (BT12) and cooling offset must NEVER be picked for curve_offset_s1
+            s735_offset_entities = [
+                {"entity_id": "number.nibe_s735_offset_bt12", "domain": "number", "friendly_name": "Offset BT12", "state": "0", "unit": "°C", "attributes": {}},
+                {"entity_id": "number.nibe_s735_cooling_offset_climate_system_1", "domain": "number", "friendly_name": "Cooling offset climate system 1", "state": "0", "unit": "", "attributes": {}},
+                {"entity_id": "number.nibe_s735_heating_offset", "domain": "number", "friendly_name": "Heating offset", "state": "0", "unit": "", "attributes": {}},
+            ]
+            ha.list_entities = lambda: asyncio.sleep(0, result=s735_offset_entities)  # type: ignore[method-assign,assignment]
+            disc_s735 = await ha.auto_discover(connection_type="myuplink", pump_series="s_series", model_id="s735")
+            self.assertEqual(disc_s735["matched_entities"].get("curve_offset_s1"), "number.nibe_s735_heating_offset")
+
+            # Even when heating_offset is absent, curve_offset_s1 stays empty rather than picking BT12 or cooling offset
+            ha.list_entities = lambda: asyncio.sleep(  # type: ignore[method-assign,assignment]
+                0, result=s735_offset_entities[:2]
+            )
+            disc_s735_no_heat = await ha.auto_discover(connection_type="myuplink", pump_series="s_series", model_id="s735")
+            self.assertNotIn("curve_offset_s1", disc_s735_no_heat["matched_entities"])
 
         asyncio.run(_run())
 

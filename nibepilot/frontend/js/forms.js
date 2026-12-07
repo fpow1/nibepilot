@@ -247,7 +247,22 @@
       ["home", "extra_room_2", "Extra rumsgivare / Källare (sensor.*)", true],
       ["home", "price_sensor", "Elprissensor (Nord Pool / Tibber)", true],
       ["home", "house_power_sensor", "Effektmätare hus (Tibber Pulse / P1, minus = export)", true],
-      ["home", "pump_power_sensor", "Elmätare värmepump (Shelly 3EM / S-serie EM, W/kW)", true],
+      [
+        "home",
+        "pump_power_sensor",
+        ptype === "air_water"
+          ? "Elmätare värmepump 1 – Innedel (Shelly 3EM / S-serie EM, W/kW)"
+          : "Elmätare värmepump (Shelly 3EM / S-serie EM, W/kW)",
+        true,
+      ],
+      [
+        "home",
+        "pump_power_sensor_2",
+        ptype === "air_water"
+          ? "Elmätare värmepump 2 – Utedel (Shelly 3EM, W/kW)"
+          : "Elmätare värmepump 2 (valfri, W/kW)",
+        ptype === "air_water" || Boolean(((c.entities && c.entities.pump_power_sensor_2) || "").trim()),
+      ],
       ["home", "weather_entity", "Väderentitet (weather.*)", true],
       ["home", "co2_sensor", "CO₂-givare (ppm)", hasVent],
       ["home", "humidity_sensor", "Fuktgivare badrum (% RH)", hasVent],
@@ -279,6 +294,7 @@
     const { state, t, escapeHtml } = NP;
     const c = state.config;
     if (!c) return;
+    if (NP.closeEntityPicker) NP.closeEntityPicker();
 
     const activeDefs = NP.getActiveEntityDefs();
     const mappedCount = activeDefs.filter(([, ek]) => Boolean((c.entities[ek] || "").trim())).length;
@@ -319,7 +335,11 @@
                       <label>${escapeHtml(label)}</label>
                       ${entityStatusBadgeHtml(curVal)}
                     </div>
-                    <input type="text" list="haEntitiesDatalist" data-cfg-str="entities.${escapeHtml(ek)}" value="${escapeHtml(curVal)}" placeholder="entity_id..." />
+                    <div class="ent-picker" data-ent-key="${escapeHtml(ek)}">
+                      <input type="text" class="ent-picker-input" autocomplete="off" spellcheck="false" data-cfg-str="entities.${escapeHtml(ek)}" value="${escapeHtml(curVal)}" placeholder="Sök eller klistra in entity_id..." />
+                      <button type="button" class="ent-picker-clear" aria-label="Rensa" title="Rensa" style="${curVal ? "" : "display:none;"}">×</button>
+                      <button type="button" class="ent-picker-toggle" aria-label="Visa entiteter" title="Visa entiteter">▾</button>
+                    </div>
                   </div>`;
               })
               .join("")}
@@ -985,13 +1005,18 @@
       ["price_sensor", "Elprissensor (valfri)"],
     ];
     document.getElementById("wizQuickEntities").innerHTML = quickKeys
-      .map(
-        ([k, lbl]) => `
+      .map(([k, lbl]) => {
+        const curVal = ents[k] || "";
+        return `
         <div class="field">
           <label>${escapeHtml(lbl)}</label>
-          <input type="text" list="haEntitiesDatalist" data-wiz-ent="${escapeHtml(k)}" value="${escapeHtml(ents[k] || "")}" placeholder="Auto / entity_id" />
-        </div>`
-      )
+          <div class="ent-picker" data-ent-key="${escapeHtml(k)}">
+            <input type="text" class="ent-picker-input" autocomplete="off" spellcheck="false" data-wiz-ent="${escapeHtml(k)}" value="${escapeHtml(curVal)}" placeholder="Auto / sök entity_id..." />
+            <button type="button" class="ent-picker-clear" aria-label="Rensa" title="Rensa" style="${curVal ? "" : "display:none;"}">×</button>
+            <button type="button" class="ent-picker-toggle" aria-label="Visa entiteter" title="Visa entiteter">▾</button>
+          </div>
+        </div>`;
+      })
       .join("");
   };
 })();
