@@ -1561,6 +1561,8 @@ class ControlEngine:
         temp_plan_168 = vv_ai_res.get("temp_plan_168", [0.0] * 168)
         cheap_mask_168 = vv_ai_res.get("cheap_mask_168", [False] * 168)
         profile_168 = vv_ai_res.get("profile_168", [0.0] * 168)
+        day_has_plan_7 = vv_ai_res.get("day_has_plan_7")
+        has_learned_vv_plan = bool(vv_ai_res.get("has_learned_plan", True))
         use_vv_price = bool(hw_cfg.get("vv_ai_use_price", True))
 
         future_slots = [
@@ -1600,14 +1602,25 @@ class ControlEngine:
 
             how_idx = week_hour_index(ts)
             if strategy == "vv_ai":
+                slot_day = ((how_idx // 24 + 6) % 7) if (how_idx % 24) < 2 else (how_idx // 24)
+                slot_day_learned = (
+                    bool(day_has_plan_7[slot_day])
+                    if isinstance(day_has_plan_7, list) and len(day_has_plan_7) == 7
+                    else has_learned_vv_plan
+                )
                 raw_m = int(mode_plan_168[how_idx])
-                if use_vv_price and raw_m > 0 and not cheap_mask_168[how_idx]:
-                    # Window exists, highlight cheapest selected charging hours as active mode
-                    hw_code = raw_m if not any(cheap_mask_168) else 0
+                if not slot_day_learned and raw_m == 0:
+                    hw_code = 2
+                    hw_name = "normal"
+                    hw_target_t = float(hw_cfg.get("stop_temp_normal_c", 52.0))
                 else:
-                    hw_code = raw_m
-                hw_name = code_to_name.get(hw_code, "blocked")
-                hw_target_t = float(temp_plan_168[how_idx]) if hw_code > 0 else 0.0
+                    if use_vv_price and raw_m > 0 and not cheap_mask_168[how_idx]:
+                        # Window exists, highlight cheapest selected charging hours as active mode
+                        hw_code = raw_m if not any(cheap_mask_168) else 0
+                    else:
+                        hw_code = raw_m
+                    hw_name = code_to_name.get(hw_code, "blocked")
+                    hw_target_t = float(temp_plan_168[how_idx]) if hw_code > 0 else 0.0
             else:
                 hw_name = self._hw_mode_from_price_level(hw_cfg, hw_lvl)
                 hw_code = HW_MODE_TO_CODE.get(hw_name, 2)

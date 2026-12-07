@@ -287,7 +287,8 @@
       return `<span class="ent-live-pill ent-live-err">⚠ ${escapeHtml(st || t("ent_missing"))}</span>`;
     }
     const unit = found.unit ? ` ${found.unit}` : "";
-    return `<span class="ent-live-pill ent-live-ok">● ${escapeHtml(st + unit)}</span>`;
+    const fullVal = st + unit;
+    return `<span class="ent-live-pill ent-live-ok" title="${escapeHtml(fullVal)}">● ${escapeHtml(fullVal)}</span>`;
   }
 
   NP.renderEntitiesListOnly = function renderEntitiesListOnly() {

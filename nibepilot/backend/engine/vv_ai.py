@@ -446,6 +446,7 @@ class VvAiEngine:
             temp_plan = [0.0] * 168
             mode_plan = [0] * 168  # 0=Blocked/Idle, 1=Eco, 2=Normal, 3=Luxury
             heat_blocks: List[Dict[str, Any]] = []
+            day_has_plan = [False] * 7
 
             for day in range(7):
                 total_d = day_sum[day]
@@ -467,13 +468,22 @@ class VvAiEngine:
 
                 if main_h < 0:
                     continue
+                day_has_plan[day] = True
 
                 second_h = -1
                 second_v = -1.0
                 for ch, cv in candidates:
                     if ch != main_h and abs(ch - main_h) >= 6 and cv > second_v:
-                        second_v = cv
-                        second_h = ch
+                        prev_v = profile[vv_wrap(base + ch - 1)]
+                        next_v = profile[vv_wrap(base + ch + 1)]
+                        if not (cv >= prev_v and cv >= next_v and (cv > prev_v or cv > next_v)):
+                            continue
+                        lo = min(main_h, ch)
+                        hi = max(main_h, ch)
+                        valley_v = min(profile[vv_wrap(base + h)] for h in range(lo + 1, hi))
+                        if valley_v <= min(max_v, cv) * 0.5 and valley_v < peak_thr:
+                            second_v = cv
+                            second_h = ch
 
                 if second_h >= 0 and day_mode == 3:
                     day_mode = 2  # Two daily charge cycles -> cap at Normal instead of Luxury
@@ -531,8 +541,10 @@ class VvAiEngine:
             self.store["mode_plan"] = mode_plan
             cheap_mask = self._cheap_heat_mask(heat_blocks)
 
-            # Evaluate current hour decision
+            # Evaluate current hour decision (per VV-AI 02:00..02:00 weekday)
             cur_idx = week_hour_index(now_ts)
+            cur_day = ((cur_idx // 24 + 6) % 7) if (cur_idx % 24) < 2 else (cur_idx // 24)
+            has_learned_plan = bool(day_has_plan[cur_day])
             cur_plan_mode = mode_plan[cur_idx]
             cur_plan_temp = temp_plan[cur_idx]
             min_temp_c = float(hw_cfg.get("min_comfort_temp_c", 42.0))
@@ -593,8 +605,13 @@ class VvAiEngine:
                     reason_sv = "VV-AI Fönster redan färdigladdat – vilar"
                     reason_en = "VV-AI Window already charged – resting"
             elif not want_heat:
-                reason_sv = f"VV-AI Vilar (inväntar planerat billigt fönster, golv {min_temp_c:.0f}°C)"
-                reason_en = f"VV-AI Resting (awaiting planned cheap window, floor {min_temp_c:.0f}°C)"
+                if not has_learned_plan:
+                    active_mode_name = "normal"
+                    reason_sv = "VV-AI saknar inlärd profil för denna veckodag – kör Nibes vanliga Normalläge"
+                    reason_en = "VV-AI has no learned profile for this weekday yet – running Nibe Normal mode fallback"
+                else:
+                    reason_sv = f"VV-AI Vilar (inväntar planerat billigt fönster, golv {min_temp_c:.0f}°C)"
+                    reason_en = f"VV-AI Resting (awaiting planned cheap window, floor {min_temp_c:.0f}°C)"
 
             # Build 168h weekly chart data for frontend
             valid_prices = [float(p) for p in price_by_idx if p is not None]
@@ -622,6 +639,8 @@ class VvAiEngine:
             return {
                 "want_heat": want_heat,
                 "demand_mode": active_mode_name,
+                "has_learned_plan": has_learned_plan,
+                "day_has_plan_7": day_has_plan,
                 "target_temp_c": target_temp,
                 "current_hour_of_week": cur_idx,
                 "mode_plan_168": mode_plan,

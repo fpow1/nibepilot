@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import ipaddress
 import json
 import logging
 import math
@@ -722,6 +723,24 @@ class HomeAssistantClient:
                         )
                         if p1_stem and p1_stem == cand_stem:
                             continue
+                    if key == "price_sensor":
+                        attrs = e.get("attributes") or {}
+                        has_price_list = any(
+                            isinstance(attrs.get(ak), list) and len(attrs.get(ak)) > 0
+                            for ak in ("raw_today", "today", "prices")
+                        )
+                        if not has_price_list:
+                            dc = str(e.get("device_class") or attrs.get("device_class") or "").strip().lower()
+                            if dc and dc != "monetary":
+                                continue
+                            st_val = str(e.get("state") or "").strip()
+                            if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", st_val):
+                                continue
+                            if st_val and st_val.lower() not in ("unknown", "unavailable") and _parse_float(st_val) is None:
+                                continue
+                            p_unit = str(e.get("unit") or "").strip().lower()
+                            if p_unit and not re.search(r"kr|sek|eur|nok|dkk|öre|ore|cent|kwh|mwh", p_unit):
+                                continue
                     if regex.search(eid) or regex.search(fname):
                         found = eid
                         break
@@ -744,6 +763,9 @@ class HomeAssistantClient:
                 if dm_value_name.match(fname) and unit in {"dm", "gm"}:
                     matched["degree_minutes_write"] = eid
                     break
+
+        if "degree_minutes" not in matched and matched.get("degree_minutes_write"):
+            matched["degree_minutes"] = matched["degree_minutes_write"]
 
         if matched.get("exhaust_temp") or matched.get("extract_temp"):
             detected_type = "exhaust" if not matched.get("brine_in") else "ground"
@@ -866,6 +888,7 @@ class HomeAssistantClient:
             "hw_stop_normal",
             "hw_stop_lux",
             "degree_minutes",
+            "degree_minutes_write",
             "dm_start_heating",
             "compressor_freq",
             "supply_pump_speed",
@@ -903,6 +926,10 @@ class HomeAssistantClient:
             if k == "heat_curve_write_s1":
                 if tel.get("heat_curve_s1") is None and eid and eid in by_id:
                     tel["heat_curve_s1"] = _parse_float(by_id[eid].get("state"))
+                continue
+            if k == "degree_minutes_write":
+                if tel.get("degree_minutes") is None and eid and eid in by_id:
+                    tel["degree_minutes"] = _parse_float(by_id[eid].get("state"))
                 continue
             out_key = alias_out.get(k, k)
             raw_val = by_id[eid].get("state") if eid and eid in by_id else None
@@ -1536,13 +1563,31 @@ class HomeAssistantClient:
 
     def _send_rmu40_nibegw_udp(self, host: str, port: int, temp_c: float) -> None:
         """Send RMU-40 temperature reading to NibeGW UDP listener (signed 16-bit tenths of °C)."""
+        host_clean = str(host or "").strip()
         try:
-            raw_val = int(round(temp_c * 10.0))
+            port_int = int(port)
+            temp_val = float(temp_c)
+        except (TypeError, ValueError):
+            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
+            return
+        if not host_clean:
+            return
+        host_ok = False
+        try:
+            ipaddress.ip_address(host_clean)
+            host_ok = True
+        except ValueError:
+            host_ok = bool(re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", host_clean))
+        if not host_ok or not (1 <= port_int <= 65535) or not (-20.0 <= temp_val <= 50.0):
+            logger.warning("Invalid RMU-40 UDP target or temperature (%s:%s, %s) — skipping", host_clean, port_int, temp_val)
+            return
+        try:
+            raw_val = int(round(temp_val * 10.0))
             payload = raw_val.to_bytes(2, byteorder="big", signed=True)
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.sendto(payload, (host, int(port)))
+                sock.sendto(payload, (host_clean, port_int))
         except Exception as exc:
-            logger.warning("Failed sending RMU-40 UDP frame to %s:%s: %s", host, port, exc)
+            logger.warning("Failed sending RMU-40 UDP frame to %s:%s: %s", host_clean, port_int, exc)
 
     async def sync_quick_modes_to_ha(
         self,
@@ -1657,6 +1702,17 @@ class HomeAssistantClient:
             except Exception as exc:
                 logger.debug("Status sensor publish failed for %s: %s", eid, exc)
 
+    async def _ensure_entity_cached(self, entity_id: str) -> Optional[Dict[str, Any]]:
+        if entity_id in self._last_states_cache:
+            return self._last_states_cache[entity_id]
+        if not self.is_connected_to_ha:
+            return None
+        _, fetched, _ = await self._fetch_single_entity(entity_id)
+        if fetched is not None:
+            self._last_states_cache[entity_id] = fetched
+            return fetched
+        return None
+
     def _is_entity_unavailable(self, entity_id: str) -> bool:
         st = self._last_states_cache.get(entity_id)
         if not st:
@@ -1664,6 +1720,10 @@ class HomeAssistantClient:
         return str(st.get("state", "")).strip().lower() == "unavailable"
 
     async def _set_number_if_changed(self, entity_id: str, value: float, tol: float = 0.05) -> bool:
+        st = await self._ensure_entity_cached(entity_id)
+        if self.is_connected_to_ha and st is None:
+            logger.warning("Skipping write to %s: entity state could not be fetched from HA", entity_id)
+            return False
         if self._is_entity_unavailable(entity_id):
             return False
         attrs = (self._last_states_cache.get(entity_id) or {}).get("attributes") or {}
@@ -1698,6 +1758,10 @@ class HomeAssistantClient:
     async def _trigger_entity_if_changed(
         self, entity_id: str, turn_on: bool, force_button: bool = False
     ) -> bool:
+        st = await self._ensure_entity_cached(entity_id)
+        if self.is_connected_to_ha and st is None:
+            logger.warning("Skipping write to %s: entity state could not be fetched from HA", entity_id)
+            return False
         if self._is_entity_unavailable(entity_id):
             return False
         domain = entity_id.split(".")[0]
@@ -1720,12 +1784,15 @@ class HomeAssistantClient:
         return False
 
     async def _select_option_fuzzy_if_changed(self, entity_id: str, canonical: str) -> bool:
+        st = await self._ensure_entity_cached(entity_id)
+        if self.is_connected_to_ha and st is None:
+            logger.warning("Skipping write to %s: entity state could not be fetched from HA", entity_id)
+            return False
         if self._is_entity_unavailable(entity_id):
             return False
         domain = entity_id.split(".")[0]
         if domain not in ("select", "input_select"):
             return False
-        st = self._last_states_cache.get(entity_id)
         if not st or not st.get("attributes", {}).get("options"):
             _, fetched, _ = await self._fetch_single_entity(entity_id)
             if fetched:

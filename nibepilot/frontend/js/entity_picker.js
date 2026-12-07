@@ -138,9 +138,30 @@
     if (entKey === "price_sensor") {
       return (e) => {
         if (!e || e.domain !== "sensor") return false;
-        const unit = String(e.unit || "").toLowerCase();
+        const attrs = e.attributes || {};
+        const hasPriceList =
+          (Array.isArray(attrs.raw_today) && attrs.raw_today.length > 0) ||
+          (Array.isArray(attrs.today) && attrs.today.length > 0) ||
+          (Array.isArray(attrs.prices) && attrs.prices.length > 0);
+        const unit = String(e.unit || "").trim().toLowerCase();
         const dc = getEntityDeviceClass(e);
-        if (dc === "monetary" || /kr|sek|eur|öre|kwh/.test(unit)) return true;
+        if (!hasPriceList) {
+          if (dc && dc !== "monetary") return false;
+          const stStr = String(e.state ?? "").trim();
+          if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(stStr)) return false;
+          if (unit && !/kr|sek|eur|nok|dkk|öre|ore|cent|kwh|mwh/.test(unit)) return false;
+          if (
+            stStr &&
+            stStr.toLowerCase() !== "unknown" &&
+            stStr.toLowerCase() !== "unavailable" &&
+            Number.isNaN(Number(stStr.replace(",", ".")))
+          ) {
+            return false;
+          }
+        }
+        if (hasPriceList || dc === "monetary" || /kr|sek|eur|nok|dkk|öre|ore|cent|kwh|mwh/.test(unit)) {
+          return true;
+        }
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
         return /nordpool|tibber|elpris|spot|price|energi/.test(txt);
       };

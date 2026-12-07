@@ -1264,6 +1264,11 @@ details.adv-disclosure .adv-body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+}
+
+.field-label-row label {
+  min-width: 0;
 }
 
 .ent-live-pill {
@@ -1272,6 +1277,10 @@ details.adv-disclosure .adv-body {
   padding: 2px 8px;
   border-radius: 999px;
   white-space: nowrap;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
 }
 
 .ent-live-ok {
