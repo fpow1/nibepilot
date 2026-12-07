@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.3 (2026-12-07) — Två elmätare för luft/vatten, sökbar entitetsväljare & S-serie/myUplink-fixar
+
+- **Två pump-elmätare för luft/vatten (`pump_power_sensor` + `pump_power_sensor_2`):** Separat stöd för **Innedel** och **Utedel** (t.ex. två Shelly 3EM) som summeras till `pump_power_kw` och visas uppdelat (`M1` + `M2`) under *Diagnostik → Effekt just nu*. Skyddar mot dubbelräkning och räknar fail-closed (`None`) om någon av två konfigurerade mätare blir `unavailable` så historik/kostnad aldrig snedvrids. Auto-upptäckten skiljer på innedel/utedel, ignorerar fas-/skeneffekt och undviker att husmätaren fångar pumpens Shelly.
+- **Ny sökbar & filtrerad entitetsväljare:** Ersätter webbläsarens inbyggda `<datalist>` med en egen sökbar lista (flikarna *Rekommenderade* / *Alla*, fleroordssökning, `×`-knapp, automatisk fallback och `20 s` `/states`-timeout). Rekommendationerna filtrerar strikt på domän, `device_class` och enhet (effektfält visar bara `W`/`kW`, rumsgivare bara temperaturer osv.).
+- **S-serie & myUplink-auto-upptäckt:** Spärrar givarkalibreringar som `BT12` och kyl-offsets från `Kurvjustering S1–S4`, exkluderar `EB101-BT28` från `BT1 Utetemperatur`, `BT63` från elpatroneffekt och `All sub units operating prio` från huvudprioritet.
+- **Uppdaterad modellkatalog (23 modeller):** Lade till **Nibe F2050 + VVM 310/320/325/500** (`f_series`) och **Nibe F2050 + VVM S320/S325/S500** (`s_series`), samt `F2050` i **SMO 20/40** / **SMO S40** och `VVM 310` i **Nibe F2120 + VVM 310/320/325/500**.
+
 ## 1.9.2 (2026-12-06) — Ingress-sparningsfix (405), säkrare HA-skrivningar (HTTP 500-skydd) & Buy Me a Coffee
 
 - **Ingress-sparningsfix (`405 Method Not Allowed`):** Injicerar `<base href="<x-ingress-path>/" />` i `index.html`, upplöser `./api/*` säkert via `resolveApiUrl()` även utan avslutande `/`, tillåter `POST`/`PUT`/`PATCH` samt avslutande `/` på `/api/config`, avkodar `Transfer-Encoding: chunked` och visar tydlig feltoast om sparning skulle misslyckas.

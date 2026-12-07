@@ -65,6 +65,7 @@
     applyTheme(false);
     bindSystemThemeListener();
     bindStaticEvents();
+    if (NP.initEntityPicker) NP.initEntityPicker();
 
     const boot = await api("bootstrap");
     applyBootstrapData(boot);
@@ -110,6 +111,7 @@
 
   function activateTab(tabName) {
     const { state, t } = NP;
+    if (NP.closeEntityPicker) NP.closeEntityPicker();
     state.activeTab = tabName;
     document.querySelectorAll("#navTabs .nav-tab").forEach((b) => {
       b.classList.toggle("active", b.dataset.tab === tabName);
@@ -219,16 +221,7 @@
   }
 
   function populateEntitiesDatalist() {
-    const { state, escapeHtml } = NP;
-    const dl = document.getElementById("haEntitiesDatalist");
-    dl.innerHTML = state.entitiesCatalog
-      .map(
-        (e) =>
-          `<option value="${escapeHtml(e.entity_id)}">${escapeHtml(e.friendly_name)} (${escapeHtml(e.state)}${
-            e.unit ? " " + escapeHtml(e.unit) : ""
-          })</option>`
-      )
-      .join("");
+    if (NP.refreshEntityPickerIfOpen) NP.refreshEntityPickerIfOpen();
   }
 
   const HOME_ENTITY_KEYS = new Set([
@@ -241,6 +234,7 @@
     "price_sensor",
     "house_power_sensor",
     "pump_power_sensor",
+    "pump_power_sensor_2",
     "weather_entity",
     "co2_sensor",
     "humidity_sensor",
@@ -1679,15 +1673,27 @@
         const isEn = state.lang === "en";
         let pVal = "";
         let pSub = "";
+        const hasDualPumpMeters =
+          telNow.pump_power_1_kw !== null &&
+          telNow.pump_power_1_kw !== undefined &&
+          telNow.pump_power_2_kw !== null &&
+          telNow.pump_power_2_kw !== undefined;
+        const meterSplit = hasDualPumpMeters
+          ? `M1: ${NP.fmt(telNow.pump_power_1_kw, 2)} + M2: ${NP.fmt(telNow.pump_power_2_kw, 2)} kW`
+          : "";
         if (hasPumpPwr && hasHousePwr) {
           const otherKw = Math.max(0, Number(telNow.house_power_kw) - Number(telNow.pump_power_kw));
           pVal = `Pump: ${NP.fmt(telNow.pump_power_kw, 2)} kW`;
           pSub = isEn
-            ? `House net: ${NP.fmt(telNow.house_power_kw, 1)} kW · Other: ${NP.fmt(otherKw, 1)} kW`
-            : `Hus netto: ${NP.fmt(telNow.house_power_kw, 1)} kW · Övrigt: ${NP.fmt(otherKw, 1)} kW`;
+            ? `House net: ${NP.fmt(telNow.house_power_kw, 1)} kW · Other: ${NP.fmt(otherKw, 1)} kW${meterSplit ? " · " + meterSplit : ""}`
+            : `Hus netto: ${NP.fmt(telNow.house_power_kw, 1)} kW · Övrigt: ${NP.fmt(otherKw, 1)} kW${meterSplit ? " · " + meterSplit : ""}`;
         } else if (hasPumpPwr) {
           pVal = `Pump: ${NP.fmt(telNow.pump_power_kw, 2)} kW`;
-          pSub = isEn ? "Dedicated heat pump meter" : "Separat pump-elmätare (Shelly / EM)";
+          pSub = hasDualPumpMeters
+            ? meterSplit
+            : isEn
+            ? "Dedicated heat pump meter"
+            : "Separat pump-elmätare (Shelly / EM)";
         } else {
           pVal = `${NP.fmt(telNow.house_power_kw, 2)} kW`;
           pSub = isEn ? "Total house meter (Pulse / P1)" : "Husets totalmätare (Pulse / P1)";

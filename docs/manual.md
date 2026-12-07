@@ -129,7 +129,7 @@ På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink
 
 Öppna NibePilot i sidomenyn. Första gången kommer startguiden.
 
-1. Välj din **Nibe-modell** i den grupperade modellväljaren (21 modeller i F- och S-serien) samt anslutningen från steg 1. Pumptyp, kompressortyp och rätt registerkarta (F-serie vs S-serie) fylls i automatiskt.
+1. Välj din **Nibe-modell** i den grupperade modellväljaren (23 modeller i F- och S-serien) samt anslutningen från steg 1. Pumptyp, kompressortyp och rätt registerkarta (F-serie vs S-serie) fylls i automatiskt.
 2. Kontrollera eller finjustera radiatorsystem eller golvvärme, antal klimatsystem, antal borrhål och elområde.
 3. Klicka **Sök & fyll i automatiskt**.
 4. Kontrollera att rutorna fått ett `sensor.`- eller `number.`-id, och klicka **Slutför**.
@@ -144,7 +144,7 @@ Varje rad har en prick:
 
 ## 4. Husets egna enheter
 
-De här finns inte i pumpen. Auto-upptäckt hittar dem bara om namnet liknar Nord Pool, Tibber, väder eller CO₂. Annars klistrar du in `entity_id` själv under **System & Entiteter → Husets givare** och sparar.
+De här finns inte i pumpen. Auto-upptäckt hittar dem bara om namnet liknar Nord Pool, Tibber, Shelly 3EM, väder eller CO₂. Övriga (t.ex. en Aqara-termometer för inomhus) väljer du enkelt via den sökbara entitetsväljaren (*Rekommenderade* / *Alla*) eller klistrar in `entity_id` under **System & Entiteter → Husets givare** och sparar.
 
 | I NibePilot | Vad du pekar på | Behövs för |
 | :--- | :--- | :--- |
@@ -152,7 +152,7 @@ De här finns inte i pumpen. Auto-upptäckt hittar dem bara om namnet liknar Nor
 | Elprissensor | Nord Pool, Tibber eller Energi Data Service, enhet `kr/kWh` | Elpris och VV-AI |
 | Väderentitet | En `weather`-entitet, om du inte vill använda SMHI via koordinater | Väderprognos |
 | Effektmätare hus | Tibber Pulse, HomeWizard P1 eller annan huvudsäkring/P1-mätare, i W eller kW. Minus betyder att el går ut på nätet | Effektvakt och solöverskott |
-| Elmätare värmepump | Shelly 3EM / Shelly Pro 3EM (F-serie) eller S-seriens inbyggda EM (`pump_power_sensor`), i W eller kW | Uppskattad pumpkostnad (24h mätning vid ≥ 18 h, skalad vid 6–18 h) i historik & Rådgivare, prisjämförelse mot periodsnitt, smartare effektvakt och anti-ping-pong vid solöverskott |
+| Elmätare värmepump | Shelly 3EM / Shelly Pro 3EM (F-serie) eller S-seriens inbyggda EM (`pump_power_sensor`), i W eller kW. För luft/vatten finns även **Elmätare värmepump 2 – Utedel** (`pump_power_sensor_2`) som summeras automatiskt (pausar pump-kW-värdet om en av två mätare tappar kontakt) | Uppskattad pumpkostnad (24h mätning vid ≥ 18 h, skalad vid 6–18 h) i historik & Rådgivare, prisjämförelse mot periodsnitt, smartare effektvakt och anti-ping-pong vid solöverskott |
 | CO₂ och fukt | Givare i frånluftshus eller hus med FLM | Fläkt |
 | Bortaläge | En `input_boolean` eller switch som är på när ni är bortresta (kan kombineras med **Planerad hemkomst** för automatisk förvärmning & auto-avstängning) | Bortaläge |
 

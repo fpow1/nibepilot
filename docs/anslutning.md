@@ -22,7 +22,7 @@ På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676) och lägger
 
 ## myUplink
 
-Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens namn (`Supply line (BT2)`, `comfort mode` inkl. svenska `Liten`/`Medel`/`Stor`/`3 timmar`, `Allow heating`, `current value` med enhet DM, `calculated_supply_climate_system_1` utan `maximum_allowable_*`), och prioriterar `binary_sensor.*_alarm` framför `sensor.*_alarm_number`.
+Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens namn (`Supply line (BT2)`, `comfort mode` inkl. svenska `Liten`/`Medel`/`Stor`/`3 timmar`, `Allow heating`, `current value` med enhet DM, `calculated_supply_climate_system_1` utan `maximum_allowable_*`), prioriterar `binary_sensor.*_alarm` framför `sensor.*_alarm_number`, och spärrar givarkalibreringar (som `BT12`) och kyl-offsets från kurvjustering, `EB101-BT28` från utetemp, `BT63` från elpatron samt `All sub units operating prio` från huvudprioritet.
 
 Byter du mellan myUplink och NibeGW/Modbus senare räcker det att aktivera de nya entiteterna i Home Assistant och klicka **Sök & fyll i Nibe-entiteter automatiskt** i NibePilot — listan från HA hämtas om på nytt och pumpentiteterna byts ut automatiskt utan att röra husets givare.
 

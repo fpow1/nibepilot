@@ -269,8 +269,24 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "dual_compressor": False,
     },
     {
+        "id": "f2050_vvm",
+        "name": "Nibe F2050 + VVM 310/320/325/500",
+        "group": "air_water",
+        "series": "f_series",
+        "pump_type": "air_water",
+        "compressor_type": "inverter",
+        "integrated_hw": True,
+        "has_ventilation": False,
+        "supports_rmu40": True,
+        "default_connection": "nibegw",
+        "typical_compressor_kw": 2.4,
+        "recommended_heater_drop_block": True,
+        "recommended_balance_temp_c": -10.0,
+        "dual_compressor": False,
+    },
+    {
         "id": "f2120_vvm",
-        "name": "Nibe F2120 + VVM 320/325/500",
+        "name": "Nibe F2120 + VVM 310/320/325/500",
         "group": "air_water",
         "series": "f_series",
         "pump_type": "air_water",
@@ -286,7 +302,7 @@ PUMP_MODELS: List[Dict[str, Any]] = [
     },
     {
         "id": "f_smo",
-        "name": "Nibe SMO 20/40 (+ F2040/F2120)",
+        "name": "Nibe SMO 20/40 (+ F2040/F2050/F2120)",
         "group": "air_water",
         "series": "f_series",
         "pump_type": "air_water",
@@ -298,6 +314,22 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "typical_compressor_kw": 2.8,
         "recommended_heater_drop_block": True,
         "recommended_balance_temp_c": -12.0,
+        "dual_compressor": False,
+    },
+    {
+        "id": "f2050_vvm_s",
+        "name": "Nibe F2050 + VVM S320/S325/S500",
+        "group": "air_water",
+        "series": "s_series",
+        "pump_type": "air_water",
+        "compressor_type": "inverter",
+        "integrated_hw": True,
+        "has_ventilation": False,
+        "supports_rmu40": False,
+        "default_connection": "auto",
+        "typical_compressor_kw": 2.4,
+        "recommended_heater_drop_block": True,
+        "recommended_balance_temp_c": -10.0,
         "dual_compressor": False,
     },
     {
@@ -318,7 +350,7 @@ PUMP_MODELS: List[Dict[str, Any]] = [
     },
     {
         "id": "smo_s40",
-        "name": "Nibe SMO S40 (+ S2125/F2120)",
+        "name": "Nibe SMO S40 (+ S2125/F2120/F2050)",
         "group": "air_water",
         "series": "s_series",
         "pump_type": "air_water",
@@ -455,6 +487,22 @@ REGISTER_HINTS: Dict[str, Dict[str, str]] = {
 # or "vvm s320" matching generic F-series "vvm".
 _INFER_PATTERNS: List[tuple[re.Pattern[str], str]] = [
     (re.compile(r"smo\s*[-_]?\s*s\s*40", re.IGNORECASE), "smo_s40"),
+    (
+        re.compile(
+            r"(?:f\s*2050.*(?:vvm\s*[-_]?\s*s|(?<![a-z0-9])s\s*(?:320|325|500)(?![0-9]))"
+            r"|(?:vvm\s*[-_]?\s*s|(?<![a-z0-9])s\s*(?:320|325|500)(?![0-9])).*f\s*2050)",
+            re.IGNORECASE,
+        ),
+        "f2050_vvm_s",
+    ),
+    (
+        re.compile(
+            r"(?:f\s*2050.*(?<![a-z0-9])vvm(?:\s*[-_]?\s*(?:310|320|325|500))?(?!\s*[-_]?\s*s)(?![a-z0-9])"
+            r"|(?<![a-z0-9])vvm(?:\s*[-_]?\s*(?:310|320|325|500))?(?!\s*[-_]?\s*s)(?![a-z0-9]).*f\s*2050)",
+            re.IGNORECASE,
+        ),
+        "f2050_vvm",
+    ),
     (re.compile(r"(?<![a-z0-9])s\s*2125(?![0-9])", re.IGNORECASE), "s2125_vvm_s"),
     (re.compile(r"vvm\s*[-_]?\s*s\s*(?:320|325|500)?(?![0-9])", re.IGNORECASE), "s2125_vvm_s"),
     (re.compile(r"(?<![a-z0-9])s\s*1256(?![0-9])", re.IGNORECASE), "s1256"),
