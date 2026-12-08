@@ -505,7 +505,7 @@ class HistoryStore:
                     telemetry.get("brine_in_2"),
                     telemetry.get("brine_out_2"),
                     telemetry.get("hotwater_top"),
-                    telemetry.get("degree_minutes"),
+                    telemetry.get("degree_minutes") if telemetry.get("degree_minutes_is_measured", True) else None,
                     effective_cpr_val,
                     telemetry.get("heater_power"),
                     telemetry.get("pump_power_kw"),

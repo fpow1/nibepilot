@@ -477,6 +477,7 @@ class HomeAssistantClient:
         self._sim_hw_boost_until: float = 0.0
         self._sim_fan: str = "normal"
         self._last_states_cache: Dict[str, Dict[str, Any]] = {}
+        self._cache_fetched_at: Dict[str, float] = {}
         self._hw_period_forced_off = False
         self.restore_failures: List[Dict[str, str]] = []
         self.last_error: Optional[str] = None
@@ -564,7 +565,9 @@ class HomeAssistantClient:
             return self._demo_entity_catalog()
         try:
             states = await self._http("GET", "/states", timeout=20.0)
+            now_mono = time.monotonic()
             self._last_states_cache = {s["entity_id"]: s for s in states if "entity_id" in s}
+            self._cache_fetched_at = {eid: now_mono for eid in self._last_states_cache}
             out = []
             for s in states:
                 eid = s.get("entity_id", "")
@@ -831,18 +834,23 @@ class HomeAssistantClient:
         conn_errors: List[str] = []
 
         if mapped_eids:
+            now_mono = time.monotonic()
             results = await asyncio.gather(*(self._fetch_single_entity(eid) for eid in mapped_eids))
             for eid, st_obj, err in results:
                 if st_obj is not None:
                     by_id[eid] = st_obj
                     self._last_states_cache[eid] = st_obj
+                    self._cache_fetched_at[eid] = now_mono
                     st_str = str(st_obj.get("state", "")).strip().lower()
                     if st_str in ("unavailable", "unknown"):
                         missing_entities.append(f"{eid} ({st_str})")
-                elif err == "not_found":
-                    missing_entities.append(eid)
-                elif err:
-                    conn_errors.append(f"{eid}: {err}")
+                else:
+                    self._last_states_cache.pop(eid, None)
+                    self._cache_fetched_at.pop(eid, None)
+                    if err == "not_found":
+                        missing_entities.append(eid)
+                    elif err:
+                        conn_errors.append(f"{eid}: {err}")
 
         if conn_errors:
             self.last_error = conn_errors[0]
@@ -921,15 +929,25 @@ class HomeAssistantClient:
             "heat_curve_write_s4": "heat_curve_s4",
         }
 
+        dm_eid = str(ent_map.get("degree_minutes", "") or "").strip()
         for k in numeric_keys:
             eid = ent_map.get(k, "")
             if k == "heat_curve_write_s1":
                 if tel.get("heat_curve_s1") is None and eid and eid in by_id:
                     tel["heat_curve_s1"] = _parse_float(by_id[eid].get("state"))
                 continue
+            if k == "degree_minutes":
+                raw_dm = by_id[eid].get("state") if eid and eid in by_id else None
+                dm_val = _parse_float(raw_dm)
+                tel["degree_minutes"] = dm_val
+                tel["degree_minutes_is_measured"] = bool(dm_eid.startswith("sensor.") and dm_val is not None)
+                continue
             if k == "degree_minutes_write":
-                if tel.get("degree_minutes") is None and eid and eid in by_id:
-                    tel["degree_minutes"] = _parse_float(by_id[eid].get("state"))
+                if not dm_eid and tel.get("degree_minutes") is None and eid and eid in by_id:
+                    dm_fb = _parse_float(by_id[eid].get("state"))
+                    tel["degree_minutes"] = dm_fb
+                    if dm_fb is not None:
+                        tel["degree_minutes_is_measured"] = False
                 continue
             out_key = alias_out.get(k, k)
             raw_val = by_id[eid].get("state") if eid and eid in by_id else None
@@ -1095,7 +1113,7 @@ class HomeAssistantClient:
         cpr_st_eid = ent_map.get("compressor_state", "")
         raw_cpr_st = str(by_id[cpr_st_eid]["state"]).strip().lower() if cpr_st_eid and cpr_st_eid in by_id else ""
         cpr_hz_val = float(tel.get("compressor_freq") or 0.0)
-        if raw_cpr_st:
+        if raw_cpr_st and raw_cpr_st not in ("unknown", "unavailable", "none", "null"):
             num_st = _parse_float(raw_cpr_st)
             is_run = (
                 (num_st is not None and num_st in (1.0, 40.0, 60.0))
@@ -1348,8 +1366,8 @@ class HomeAssistantClient:
                     for sys_idx in (1, 2, 3, 4):
                         t_rmu = rmu_res.get(f"s{sys_idx}_temp")
                         if rmu_res.get(f"s{sys_idx}_enabled") and t_rmu is not None:
-                            port = int(rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx]))
-                            self._send_rmu40_nibegw_udp(host, port, float(t_rmu))
+                            raw_port = rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx])
+                            self._send_rmu40_nibegw_udp(host, raw_port, t_rmu)
             else:
                 for sys_idx in (1, 2, 3, 4):
                     e_key = f"rmu40_sensor_s{sys_idx}"
@@ -1561,9 +1579,15 @@ class HomeAssistantClient:
                     logger.error("Failed direct write %s -> %s: %s", ps_key, ent[ent_key], exc)
         return written
 
-    def _send_rmu40_nibegw_udp(self, host: str, port: int, temp_c: float) -> None:
+    def _send_rmu40_nibegw_udp(self, host: str, port: Any, temp_c: Any) -> None:
         """Send RMU-40 temperature reading to NibeGW UDP listener (signed 16-bit tenths of °C)."""
         host_clean = str(host or "").strip()
+        if isinstance(port, bool) or isinstance(temp_c, bool):
+            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
+            return
+        if isinstance(port, float) and (not math.isfinite(port) or not port.is_integer()):
+            logger.warning("Invalid non-integer RMU-40 UDP port (%r) — skipping", port)
+            return
         try:
             port_int = int(port)
             temp_val = float(temp_c)
@@ -1578,7 +1602,7 @@ class HomeAssistantClient:
             host_ok = True
         except ValueError:
             host_ok = bool(re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", host_clean))
-        if not host_ok or not (1 <= port_int <= 65535) or not (-20.0 <= temp_val <= 50.0):
+        if not host_ok or not math.isfinite(temp_val) or not (1 <= port_int <= 65535) or not (-20.0 <= temp_val <= 50.0):
             logger.warning("Invalid RMU-40 UDP target or temperature (%s:%s, %s) — skipping", host_clean, port_int, temp_val)
             return
         try:
@@ -1702,22 +1726,27 @@ class HomeAssistantClient:
             except Exception as exc:
                 logger.debug("Status sensor publish failed for %s: %s", eid, exc)
 
-    async def _ensure_entity_cached(self, entity_id: str) -> Optional[Dict[str, Any]]:
+    async def _ensure_entity_cached(self, entity_id: str, max_age_sec: float = 300.0) -> Optional[Dict[str, Any]]:
         if entity_id in self._last_states_cache:
-            return self._last_states_cache[entity_id]
+            fetched_at = self._cache_fetched_at.get(entity_id)
+            if fetched_at is None or (time.monotonic() - fetched_at) <= max_age_sec:
+                return self._last_states_cache[entity_id]
         if not self.is_connected_to_ha:
             return None
         _, fetched, _ = await self._fetch_single_entity(entity_id)
         if fetched is not None:
             self._last_states_cache[entity_id] = fetched
+            self._cache_fetched_at[entity_id] = time.monotonic()
             return fetched
+        self._last_states_cache.pop(entity_id, None)
+        self._cache_fetched_at.pop(entity_id, None)
         return None
 
     def _is_entity_unavailable(self, entity_id: str) -> bool:
         st = self._last_states_cache.get(entity_id)
         if not st:
             return False
-        return str(st.get("state", "")).strip().lower() == "unavailable"
+        return str(st.get("state", "")).strip().lower() in ("unavailable", "unknown")
 
     async def _set_number_if_changed(self, entity_id: str, value: float, tol: float = 0.05) -> bool:
         st = await self._ensure_entity_cached(entity_id)
@@ -1752,6 +1781,7 @@ class HomeAssistantClient:
         payload_key = "value" if service == "set_value" else "temperature"
         await self._http("POST", f"/services/{domain}/{service}", {"entity_id": entity_id, payload_key: value})
         self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = str(value)
+        self._cache_fetched_at[entity_id] = time.monotonic()
         logger.info("Wrote %s = %s (was %s)", entity_id, value, cur)
         return True
 
@@ -1779,6 +1809,7 @@ class HomeAssistantClient:
             svc = "turn_on" if turn_on else "turn_off"
             await self._http("POST", f"/services/{domain}/{svc}", {"entity_id": entity_id})
             self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = want_str
+            self._cache_fetched_at[entity_id] = time.monotonic()
             logger.info("Switched %s -> %s (was %s)", entity_id, want_str, cur_str)
             return True
         return False
@@ -1798,6 +1829,7 @@ class HomeAssistantClient:
             if fetched:
                 st = fetched
                 self._last_states_cache[entity_id] = fetched
+                self._cache_fetched_at[entity_id] = time.monotonic()
         options = (st or {}).get("attributes", {}).get("options", [])
         synonyms = {
             "off": ["off", "av", "från", "0"],
@@ -1849,6 +1881,7 @@ class HomeAssistantClient:
         self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {"options": options}})[
             "state"
         ] = str(chosen)
+        self._cache_fetched_at[entity_id] = time.monotonic()
         logger.info("Selected %s = '%s' (was '%s')", entity_id, chosen, cur_str)
         return True
 
@@ -1917,6 +1950,7 @@ class HomeAssistantClient:
             "hotwater_top": round(50.8 + 2.2 * slow_wave, 1),
             "hotwater_charging": round(47.4 + 2.0 * slow_wave, 1),
             "degree_minutes": round(self._sim_dm + 35.0 * wave, 0),
+            "degree_minutes_is_measured": True,
             "dm_start_heating": -90.0,
             "compressor_freq": cpr_freq,
             "compressor_running": is_running,

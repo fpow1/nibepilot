@@ -3419,6 +3419,351 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertEqual(len(planned_dual), 4)
         self.assertTrue(all(m == 2 for m in planned_dual))
 
+    def test_v195_p1_rmu40_bad_port_vvai_price_fallback_and_unmeasured_dm_guard(self) -> None:
+        import time
+        from unittest import mock
+        from backend.ha_client import HomeAssistantClient
+        from backend.tz_util import local_dt
+
+        # 1. P1 #1: apply_controls with non-numeric / bool RMU-40 UDP port must NOT crash cycle
+        async def _run_ha() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+            ha.mode = "supervisor"
+
+            cfg_rmu = copy.deepcopy(DEFAULT_CONFIG)
+            cfg_rmu["operation_mode"] = "active"
+            cfg_rmu["rmu40"] = {
+                "enabled": True,
+                "mode": "nibegw_udp",
+                "s1_enabled": True,
+                "s2_enabled": True,
+                "s3_enabled": True,
+                "nibegw_host": "192.168.1.50",
+                "udp_port_s1": "not-a-port",
+                "udp_port_s2": True,
+                "udp_port_s3": 9999.5,
+            }
+            ev_rmu = {
+                "combined": {"auto_heating_enabled": False, "allow_heating": True},
+                "hotwater": {"enabled": False},
+                "fan": {"enabled": False},
+                "rmu40": {
+                    "enabled": True,
+                    "mode": "nibegw_udp",
+                    "s1_enabled": True,
+                    "s1_temp": 21.0,
+                    "s2_enabled": True,
+                    "s2_temp": 20.5,
+                    "s3_enabled": True,
+                    "s3_temp": 20.0,
+                },
+            }
+            with mock.patch("socket.socket") as sock_cls:
+                actions = await ha.apply_controls(cfg_rmu, ev_rmu)
+                self.assertEqual(actions, [])
+                sock_cls.assert_not_called()
+
+            # P1 #3 provenance in read_telemetry:
+            # A) mapped sensor.* that is unavailable must NOT fall back to degree_minutes_write
+            # B) only degree_minutes_write (number.*) sets degree_minutes_is_measured=False
+            async def fake_http_dm(method: str, path: str, payload=None):
+                if path == "/states/sensor.nibe_dm_40018":
+                    return {"entity_id": "sensor.nibe_dm_40018", "state": "unavailable", "attributes": {}}
+                if path == "/states/number.nibe_dm_40940":
+                    return {"entity_id": "number.nibe_dm_40940", "state": "120.0", "attributes": {}}
+                return {}
+
+            ha._http = fake_http_dm  # type: ignore[method-assign]
+            tel_sensor_unavail, _ = await ha.read_telemetry({
+                "entities": {
+                    "degree_minutes": "sensor.nibe_dm_40018",
+                    "degree_minutes_write": "number.nibe_dm_40940",
+                },
+                "safety": {},
+            })
+            self.assertIsNone(tel_sensor_unavail["degree_minutes"])
+            self.assertFalse(tel_sensor_unavail["degree_minutes_is_measured"])
+
+            tel_write_only, _ = await ha.read_telemetry({
+                "entities": {
+                    "degree_minutes": "",
+                    "degree_minutes_write": "number.nibe_dm_40940",
+                },
+                "safety": {},
+            })
+            self.assertEqual(tel_write_only["degree_minutes"], 120.0)
+            self.assertFalse(tel_write_only["degree_minutes_is_measured"])
+
+            tel_write_mapped_as_dm, _ = await ha.read_telemetry({
+                "entities": {
+                    "degree_minutes": "number.nibe_dm_40940",
+                    "degree_minutes_write": "number.nibe_dm_40940",
+                },
+                "safety": {},
+            })
+            self.assertEqual(tel_write_mapped_as_dm["degree_minutes"], 120.0)
+            self.assertFalse(tel_write_mapped_as_dm["degree_minutes_is_measured"])
+
+        asyncio.run(_run_ha())
+
+        # 2. P1 #2: VV-AI unlearned weekday fallback respects spot price when vv_ai_use_price=True
+        now = float(local_dt(time.time()).replace(hour=12, minute=0, second=0, microsecond=0).timestamp())
+        eng_vv = ControlEngine(data_dir=tempfile.mkdtemp(), seed_demo=False)
+        cfg_vv = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_vv["hotwater"]["enabled"] = True
+        cfg_vv["hotwater"]["strategy"] = "vv_ai"
+        cfg_vv["hotwater"]["vv_ai_use_price"] = True
+        cfg_vv["price"]["enabled"] = True
+        cfg_vv["price"]["pricing_mode"] = "fixed"
+        cfg_vv["price"]["fixed_expensive_sek"] = 1.80
+        cfg_vv["price"]["fixed_very_expensive_sek"] = 2.80
+
+        exp_slots = [
+            {"start_ts": now + h * 3600, "end_ts": now + (h + 1) * 3600, "price": 2.20}
+            for h in range(24)
+        ]
+        res_exp = eng_vv.evaluate(cfg_vv, {"hotwater_top": 49.0}, [], exp_slots, now_ts=now)
+        self.assertEqual(res_exp["hotwater"]["demand_mode"], "economy")
+        self.assertFalse(res_exp["hotwater"]["block_hw"])
+        self.assertEqual(res_exp["schedule"][0]["hw_mode"], "economy")
+
+        vexp_slots = [
+            {"start_ts": now + h * 3600, "end_ts": now + (h + 1) * 3600, "price": 3.50}
+            for h in range(24)
+        ]
+        res_vexp = eng_vv.evaluate(cfg_vv, {"hotwater_top": 49.0}, [], vexp_slots, now_ts=now)
+        self.assertEqual(res_vexp["hotwater"]["demand_mode"], "blocked")
+        self.assertTrue(res_vexp["hotwater"]["block_hw"])
+        self.assertEqual(res_vexp["schedule"][0]["hw_mode"], "blocked")
+
+        # Comfort floor still overrides blocked/economy on unlearned weekday when hotwater_top < min_comfort_temp_c
+        res_cold_hw = eng_vv.evaluate(cfg_vv, {"hotwater_top": 40.0}, [], vexp_slots, now_ts=now)
+        self.assertEqual(res_cold_hw["hotwater"]["demand_mode"], "normal")
+        self.assertFalse(res_cold_hw["hotwater"]["block_hw"])
+
+        # Also when heating price steering (price.enabled=False) is OFF while vv_ai_use_price=True,
+        # unlearned weekday fallback STILL follows spot price via prepared_slots!
+        cfg_vv_heat_off = copy.deepcopy(cfg_vv)
+        cfg_vv_heat_off["price"]["enabled"] = False
+        res_vexp_heat_off = eng_vv.evaluate(cfg_vv_heat_off, {"hotwater_top": 49.0}, [], vexp_slots, now_ts=now)
+        self.assertEqual(res_vexp_heat_off["hotwater"]["demand_mode"], "blocked")
+        self.assertTrue(res_vexp_heat_off["hotwater"]["block_hw"])
+        self.assertEqual(res_vexp_heat_off["schedule"][0]["hw_mode"], "blocked")
+
+        # 3. P1 #3: Unmeasured DM fallback (degree_minutes_is_measured=False) must NOT trigger fast_start_dm,
+        #           heater_guard DM floor, or indoor DM brake/reset
+        eng_dm = ControlEngine(data_dir=tempfile.mkdtemp(), seed_demo=False)
+        cfg_dm = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_dm["indoor"].update({
+            "enabled": True,
+            "target_s1": 21.0,
+            "dm_brake_enabled": True,
+            "dm_reset_enabled": True,
+            "dm_slow_diff_c": 0.4,
+            "dm_stop_diff_c": 0.8,
+        })
+        cfg_dm["price"].update({
+            "enabled": True,
+            "pricing_mode": "fixed",
+            "fixed_very_cheap_sek": 0.30,
+            "fixed_cheap_sek": 0.70,
+            "fast_start_dm_enabled": True,
+        })
+        cfg_dm["safety"].update({
+            "heater_guard_enabled": True,
+            "heater_start_dm": -400.0,
+            "heater_margin_dm": 90.0,
+        })
+        cheap_slots = [
+            {"start_ts": now + h * 3600, "end_ts": now + (h + 1) * 3600, "price": 0.15}
+            for h in range(14)
+        ]
+        tel_unmeasured_pos = {
+            "outdoor_temp": 2.0,
+            "indoor_temp_s1": 22.5,
+            "degree_minutes": 40.0,
+            "degree_minutes_is_measured": False,
+            "dm_start_heating": -60.0,
+            "heater_power": 0.0,
+            "priority_mode": "heating",
+        }
+        ev_pos = eng_dm.evaluate(cfg_dm, tel_unmeasured_pos, [], cheap_slots, now_ts=now)
+        self.assertEqual(ev_pos["indoor"]["dm_action"], "none")
+        self.assertIsNone(ev_pos["price"]["dm_override"])
+        self.assertIsNone(ev_pos["combined"]["dm_override"])
+
+        tel_unmeasured_neg = {
+            "outdoor_temp": 2.0,
+            "indoor_temp_s1": 20.5,
+            "degree_minutes": -500.0,
+            "degree_minutes_is_measured": False,
+            "heater_power": 0.0,
+            "priority_mode": "heating",
+        }
+        ev_neg = eng_dm.evaluate(cfg_dm, tel_unmeasured_neg, [], cheap_slots, now_ts=now)
+        self.assertFalse(ev_neg["combined"]["heater_guard_active"])
+
+        # 4. HistoryStore.record_sample stores None for degree_minutes when degree_minutes_is_measured=False,
+        #    and stores the measured value when degree_minutes_is_measured=True
+        from backend.history_store import HistoryStore
+
+        with tempfile.TemporaryDirectory() as hs_dir:
+            hs = HistoryStore(data_dir=hs_dir)
+            hs.record_sample(
+                {"outdoor_temp": 1.0, "degree_minutes": -120.0, "degree_minutes_is_measured": False},
+                {"combined": {}, "price": {}},
+                min_interval_sec=0.0,
+            )
+            time.sleep(0.005)
+            hs.record_sample(
+                {"outdoor_temp": 1.0, "degree_minutes": -145.0, "degree_minutes_is_measured": True},
+                {"combined": {}, "price": {}},
+                min_interval_sec=0.0,
+            )
+            rows = hs.get_history(hours=2)
+            self.assertEqual(len(rows), 2)
+            self.assertIsNone(rows[0]["degree_minutes"])
+            self.assertEqual(rows[1]["degree_minutes"], -145.0)
+
+    def test_v195_partial_review_gaps_config_cache_unknown_and_400s(self) -> None:
+        import time
+        from backend.config_store import ConfigStore
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+
+        # 1. Valid JSON config.json containing invalid field value triggers backup + reset to defaults
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = Path(tmpdir) / "config.json"
+            bad_valid_json = json.dumps({"operation_mode": "turbo"})
+            cfg_path.write_text(bad_valid_json, encoding="utf-8")
+            cs = ConfigStore(data_dir=tmpdir)
+            self.assertIsNotNone(cs.corrupt_backup_path)
+            self.assertTrue(Path(cs.corrupt_backup_path or "").exists())
+            self.assertEqual(cs.get()["operation_mode"], "simulation")
+
+        # 2. /api/config rejects unknown keys & newly bounded out-of-range fields with 400;
+        #    routes reject non-positive query params, invalid /api/quick_modes, and invalid /api/discover with 400
+        async def _run_http() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+
+                for bad_cfg in (
+                    {"bogus_key": 1},
+                    {"indoor": {"bogus_nested": 2}},
+                    {"pump_settings": {"heat_curve_s1": 99}},
+                    {"hotwater": {"shower_drop_c": 99}},
+                    {"safety": {"vb_dt_warn_high": 0.1}},
+                ):
+                    res = await route_request(app, "POST", "/api/config", {}, json.dumps(bad_cfg).encode("utf-8"))
+                    self.assertTrue(res.startswith(b"HTTP/1.1 400"), f"Expected 400 for {bad_cfg!r}, got {res[:60]!r}")
+
+                for path, q in (
+                    ("/api/state", {"hours": ["0"]}),
+                    ("/api/history", {"hours": ["-5"]}),
+                    ("/api/history/daily", {"days": ["0"]}),
+                    ("/api/export/daily.csv", {"days": ["999999"]}),
+                    ("/api/export/telemetry.csv", {"hours": ["0"]}),
+                    ("/api/logs", {"limit": ["-1"]}),
+                ):
+                    res = await route_request(app, "GET", path, q, b"")
+                    self.assertTrue(res.startswith(b"HTTP/1.1 400"), f"Expected 400 for {path} {q!r}")
+
+                for ep, body_obj in (
+                    ("/api/quick_modes", {"away_hw_mode": "bogus"}),
+                    ("/api/quick_modes", {"away_curve_drop_k": True}),
+                    ("/api/discover", {"connection_type": 123}),
+                    ("/api/discover", {"connection_type": "invalid_conn"}),
+                    ("/api/discover", {"pump_series": "x_series"}),
+                ):
+                    res = await route_request(app, "POST", ep, {}, json.dumps(body_obj).encode("utf-8"))
+                    self.assertTrue(res.startswith(b"HTTP/1.1 400"), f"Expected 400 for {ep} {body_obj!r}")
+
+            # 3. ha_client blocks "unknown" entities and evicts/re-fetches stale cache entries (>300s) fail-closed
+            ha = HomeAssistantClient()
+            ha.base_url = "http://supervisor/core/api"
+            ha.token = "fake_token"
+            ha.mode = "supervisor"
+            calls = []
+
+            async def fake_http(method: str, path: str, payload=None):
+                calls.append((method, path, payload))
+                if method == "GET" and path == "/states/number.unknown_ent":
+                    return {"entity_id": "number.unknown_ent", "state": "unknown", "attributes": {"min": -5, "max": 5}}
+                if method == "GET" and path == "/states/switch.unknown_ent":
+                    return {"entity_id": "switch.unknown_ent", "state": "unknown", "attributes": {}}
+                if method == "GET" and path == "/states/select.unknown_ent":
+                    return {"entity_id": "select.unknown_ent", "state": "unknown", "attributes": {"options": ["normal", "economy"]}}
+                if method == "GET" and path == "/states/number.stale_ent":
+                    raise RuntimeError("HA transient error")
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            self.assertFalse(await ha._set_number_if_changed("number.unknown_ent", 1.0))
+            self.assertFalse(await ha._trigger_entity_if_changed("switch.unknown_ent", True))
+            self.assertFalse(await ha._select_option_fuzzy_if_changed("select.unknown_ent", "normal"))
+            self.assertFalse(any(c[0] == "POST" for c in calls))
+
+            # Seed stale cache (>300s old) -> must try refetch, fail closed, and evict stale cache entry
+            calls.clear()
+            ha._last_states_cache["number.stale_ent"] = {
+                "entity_id": "number.stale_ent",
+                "state": "0",
+                "attributes": {"min": -5, "max": 5, "step": 1},
+            }
+            ha._cache_fetched_at["number.stale_ent"] = time.monotonic() - 400.0
+            self.assertFalse(await ha._set_number_if_changed("number.stale_ent", 2.0))
+            self.assertNotIn("number.stale_ent", ha._last_states_cache)
+            self.assertFalse(any(c[0] == "POST" for c in calls))
+
+            # list_entities() also populates _cache_fetched_at so entries from list_entities expire properly
+            async def fake_http_states(method: str, path: str, payload=None, timeout: float = 8.0):
+                if path == "/states":
+                    return [{"entity_id": "number.listed_ent", "state": "0", "attributes": {"min": -5, "max": 5}}]
+                if path == "/states/number.listed_ent":
+                    raise RuntimeError("HA transient error")
+                return {}
+
+            ha._http = fake_http_states  # type: ignore[method-assign]
+            await ha.list_entities()
+            self.assertIn("number.listed_ent", ha._cache_fetched_at)
+            ha._cache_fetched_at["number.listed_ent"] = time.monotonic() - 400.0
+            self.assertFalse(await ha._set_number_if_changed("number.listed_ent", 2.0))
+            self.assertNotIn("number.listed_ent", ha._last_states_cache)
+
+            # 4. compressor_state = "unknown" / "unavailable" must fall back to compressor_freq > 5.0
+            async def fake_http_cpr(method: str, path: str, payload=None):
+                if path == "/states/sensor.cpr_st":
+                    return {"entity_id": "sensor.cpr_st", "state": "unknown", "attributes": {}}
+                if path == "/states/sensor.cpr_hz":
+                    return {"entity_id": "sensor.cpr_hz", "state": "45.0", "attributes": {}}
+                return {}
+
+            ha._http = fake_http_cpr  # type: ignore[method-assign]
+            tel_cpr, _ = await ha.read_telemetry({
+                "entities": {"compressor_state": "sensor.cpr_st", "compressor_freq": "sensor.cpr_hz"},
+                "safety": {},
+            })
+            self.assertTrue(tel_cpr["compressor_running"])
+
+            # 5. _sync_pump_readbacks_into_config isolates out-of-range HA readbacks without crashing run_cycle
+            with tempfile.TemporaryDirectory() as sync_dir:
+                app_sync = NibePilotApp(data_dir=sync_dir)
+                await app_sync.initialize()
+                app_sync.ha.base_url = "http://mock-ha"
+                app_sync.ha.token = "mock-token"
+                cfg0 = app_sync.config_store.get()
+                synced_cfg = app_sync._sync_pump_readbacks_into_config(
+                    cfg0,
+                    {"heat_curve_s1": 99.0, "stop_heating_outdoor_c": 18.0},
+                )
+                self.assertEqual(synced_cfg["pump_settings"]["heat_curve_s1"], cfg0["pump_settings"]["heat_curve_s1"])
+                self.assertEqual(synced_cfg["pump_settings"]["stop_heating_outdoor_c"], 18.0)
+
+        asyncio.run(_run_http())
+
 
 if __name__ == "__main__":
     unittest.main()

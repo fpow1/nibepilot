@@ -41,6 +41,13 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def _measured_degree_minutes(tel: Dict[str, Any]) -> Optional[float]:
+    if not tel.get("degree_minutes_is_measured", True):
+        return None
+    val = tel.get("degree_minutes")
+    return float(val) if val is not None else None
+
+
 def parse_local_return_ts(raw_val: Any, tz_name: Optional[str] = None) -> Optional[float]:
     """Parse an ISO local datetime string (from `<input type='datetime-local'>`) into UTC epoch seconds."""
     text = str(raw_val or "").strip()
@@ -154,7 +161,16 @@ class ControlEngine:
         vv_ai_res = self.vv_ai.build_plan_and_evaluate(
             config.get("hotwater", {}), telemetry, prepared_slots, now
         )
-        hotwater_res = self._eval_hotwater(config, telemetry, price_res, vv_ai_res, now, combined, away_state=away_state)
+        hotwater_res = self._eval_hotwater(
+            config,
+            telemetry,
+            price_res,
+            vv_ai_res,
+            now,
+            combined,
+            away_state=away_state,
+            prepared_slots=prepared_slots,
+        )
         fan_res = self._eval_fan(config, telemetry, now)
         rmu40_res = self._eval_rmu40(config, telemetry)
         diagnostics = self._eval_diagnostics(config, telemetry)
@@ -429,7 +445,7 @@ class ControlEngine:
         deadband = float(cfg.get("deadband_c", 0.2))
         max_off = float(cfg.get("max_indoor_offset", 3.0))
 
-        dm_cur = tel.get("degree_minutes")
+        dm_cur = _measured_degree_minutes(tel)
         targets = {1: target_s1, 2: target_s2, 3: target_s3, 4: target_s4}
         offsets = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.0}
         notes_sv: List[str] = []
@@ -756,7 +772,7 @@ class ControlEngine:
                 and heat_level in ("VERY_CHEAP", "CHEAP")
                 and offset > 0
             ):
-                dm_cur = tel.get("degree_minutes")
+                dm_cur = _measured_degree_minutes(tel)
                 raw_start = tel.get("dm_start_heating")
                 dm_start = float(raw_start) if raw_start is not None else float(config.get("indoor", {}).get("dm_slow_target", -60.0))
                 if dm_cur is not None and float(dm_cur) > 0.0 and float(dm_cur) > (dm_start + 25.0):
@@ -944,7 +960,7 @@ class ControlEngine:
         heating_stopped_by_outdoor = outdoor is not None and float(outdoor) >= stop_heat_c
 
         if saf.get("heater_guard_enabled", False):
-            dm = tel.get("degree_minutes")
+            dm = _measured_degree_minutes(tel)
             heater_kw = float(tel.get("heater_power") or 0.0)
             allow_below = float(saf.get("allow_heater_below_outdoor_c", -10.0))
             dm_floor = float(saf.get("heater_start_dm", -400.0)) + float(saf.get("heater_margin_dm", 90.0))
@@ -1180,6 +1196,7 @@ class ControlEngine:
         now_ts: float,
         combined_res: Optional[Dict[str, Any]] = None,
         away_state: Optional[Dict[str, Any]] = None,
+        prepared_slots: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         cfg = config.get("hotwater", {})
         if not cfg.get("enabled", True):
@@ -1230,12 +1247,60 @@ class ControlEngine:
 
         # 2. VV-AI 168h Learning + Pre-Peak Price Strategy
         if not temp_lux and strategy == "vv_ai":
-            demand_mode = vv_ai_res.get("demand_mode", "blocked")
-            temp_lux = bool(vv_ai_res.get("want_heat", False))
-            block_hw = demand_mode == "blocked" and not temp_lux
-            target_temp_c = vv_ai_res.get("target_temp_c")
-            reason_sv = vv_ai_res.get("reason_sv", "")
-            reason_en = vv_ai_res.get("reason_en", "")
+            fallback_hw_level: Optional[str] = None
+            if (
+                not vv_ai_res.get("has_learned_plan", True)
+                and not vv_ai_res.get("want_heat", False)
+                and bool(cfg.get("vv_ai_use_price", True))
+            ):
+                if price_res.get("current_price") is not None:
+                    fallback_hw_level = str(price_res.get("hw_level", "NORMAL"))
+                elif prepared_slots:
+                    active_slot = None
+                    for s in prepared_slots:
+                        st = float(s.get("start_ts", 0))
+                        et = float(s.get("end_ts", st + 3600))
+                        if st <= now_ts < et:
+                            active_slot = s
+                            break
+                    if active_slot is None:
+                        latest_end = max(
+                            float(s.get("end_ts", float(s.get("start_ts", 0)) + 3600))
+                            for s in prepared_slots
+                        )
+                        earliest_start = min(float(s.get("start_ts", 0)) for s in prepared_slots)
+                        if now_ts <= latest_end + 3600.0 and now_ts >= earliest_start - 86400.0:
+                            active_slot = min(
+                                prepared_slots,
+                                key=lambda s: abs(float(s.get("start_ts", 0)) - now_ts),
+                            )
+                    if active_slot is not None:
+                        fallback_hw_level = str(active_slot.get("hw_level", "NORMAL"))
+
+            if fallback_hw_level is not None:
+                hw_level = fallback_hw_level
+                chosen = self._hw_mode_from_price_level(cfg, hw_level)
+                min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+                if chosen in ("blocked", "economy") and hw_temp is not None and float(hw_temp) < min_comfort:
+                    demand_mode = "normal"
+                    block_hw = False
+                    temp_lux = False
+                    reason_sv = f"VV-AI saknar profil – komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                    reason_en = f"VV-AI unlearned weekday – comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                else:
+                    demand_mode = chosen
+                    block_hw = chosen == "blocked"
+                    temp_lux = False
+                    sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                    reason_sv = f"VV-AI saknar profil för dagen – prisstyrd fallback: {sv_names.get(chosen, chosen)} ({hw_level})"
+                    reason_en = f"VV-AI unlearned weekday – price-aware fallback: {chosen.capitalize()} ({hw_level})"
+            else:
+                demand_mode = vv_ai_res.get("demand_mode", "blocked")
+                temp_lux = bool(vv_ai_res.get("want_heat", False))
+                block_hw = demand_mode == "blocked" and not temp_lux
+                target_temp_c = vv_ai_res.get("target_temp_c")
+                reason_sv = vv_ai_res.get("reason_sv", "")
+                reason_en = vv_ai_res.get("reason_en", "")
 
         # 3. NibePi 5-Level Electricity Price Mode Strategy (Economy / Normal / Luxury / Blocked)
         elif not temp_lux:
@@ -1565,6 +1630,7 @@ class ControlEngine:
         has_learned_vv_plan = bool(vv_ai_res.get("has_learned_plan", True))
         use_vv_price = bool(hw_cfg.get("vv_ai_use_price", True))
 
+        has_real_prices = bool(prepared_slots)
         future_slots = [
             s
             for s in prepared_slots
@@ -1584,6 +1650,11 @@ class ControlEngine:
             ]
 
         code_to_name = {0: "blocked", 1: "economy", 2: "normal", 3: "luxury"}
+        stop_lookup = {
+            1: float(hw_cfg.get("stop_temp_eco_c", 48.0)),
+            2: float(hw_cfg.get("stop_temp_normal_c", 52.0)),
+            3: float(hw_cfg.get("stop_temp_lux_c", 58.0)),
+        }
         timeline: List[Dict[str, Any]] = []
 
         for slot in future_slots:
@@ -1610,9 +1681,14 @@ class ControlEngine:
                 )
                 raw_m = int(mode_plan_168[how_idx])
                 if not slot_day_learned and raw_m == 0:
-                    hw_code = 2
-                    hw_name = "normal"
-                    hw_target_t = float(hw_cfg.get("stop_temp_normal_c", 52.0))
+                    if use_vv_price and has_real_prices:
+                        hw_name = self._hw_mode_from_price_level(hw_cfg, hw_lvl)
+                        hw_code = HW_MODE_TO_CODE.get(hw_name, 2)
+                        hw_target_t = stop_lookup.get(hw_code, 0.0)
+                    else:
+                        hw_code = 2
+                        hw_name = "normal"
+                        hw_target_t = float(hw_cfg.get("stop_temp_normal_c", 52.0))
                 else:
                     if use_vv_price and raw_m > 0 and not cheap_mask_168[how_idx]:
                         # Window exists, highlight cheapest selected charging hours as active mode
@@ -1624,11 +1700,6 @@ class ControlEngine:
             else:
                 hw_name = self._hw_mode_from_price_level(hw_cfg, hw_lvl)
                 hw_code = HW_MODE_TO_CODE.get(hw_name, 2)
-                stop_lookup = {
-                    1: float(hw_cfg.get("stop_temp_eco_c", 48.0)),
-                    2: float(hw_cfg.get("stop_temp_normal_c", 52.0)),
-                    3: float(hw_cfg.get("stop_temp_lux_c", 58.0)),
-                }
                 hw_target_t = stop_lookup.get(hw_code, 0.0)
 
             ui_lvl = (

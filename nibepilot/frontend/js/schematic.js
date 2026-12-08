@@ -373,7 +373,7 @@
           <rect x="18" y="34" width="140" height="66" rx="9" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
           <rect x="24" y="40" width="96" height="54" rx="5" fill="#091322" stroke="#0ea5e9" stroke-width="1" />
           <text x="72" y="64" text-anchor="middle" fill="var(--sch-accent)" font-size="19" font-weight="800">${escapeHtml(fmt(tel.indoor_temp_s1 ?? tel.supply_temp_s1, 1, "°C"))}</text>
-          <text x="72" y="85" text-anchor="middle" fill="#cbd5e1" font-size="13.5" font-weight="700">${escapeHtml(fmt(tel.degree_minutes, 0, " GM"))}</text>
+          <text x="72" y="85" text-anchor="middle" fill="${(tel.degree_minutes !== null && tel.degree_minutes !== undefined && tel.degree_minutes_is_measured === false) ? "#94a3b8" : "#cbd5e1"}" font-size="13.5" font-weight="700">${escapeHtml((tel.degree_minutes !== null && tel.degree_minutes !== undefined && tel.degree_minutes_is_measured === false) ? `~${fmt(tel.degree_minutes, 0, " GM")}` : fmt(tel.degree_minutes, 0, " GM"))}</text>
           <!-- Rotary Dial -->
           <circle cx="139" cy="67" r="11.5" fill="#cbd5e1" stroke="#64748b" stroke-width="1.3" />
           <circle cx="139" cy="67" r="5" fill="#f8fafc" />

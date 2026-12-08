@@ -550,13 +550,17 @@
     const minT = temps.length ? Math.floor(Math.min(...temps) - 2) : -5;
     const maxT = temps.length ? Math.ceil(Math.max(...temps) + 3) : 50;
 
-    const dms = hist.map((p) => Number(p.degree_minutes || 0));
-    const minDm = Math.min(-450, ...dms) - 30;
-    const maxDm = Math.max(50, ...dms) + 20;
+    const dms = hist
+      .filter((p) => p.degree_minutes !== null && p.degree_minutes !== undefined && Number.isFinite(Number(p.degree_minutes)))
+      .map((p) => Number(p.degree_minutes));
+    const minDm = (dms.length ? Math.min(-450, ...dms) : -450) - 30;
+    const maxDm = (dms.length ? Math.max(50, ...dms) : 50) + 20;
 
-    const offs = hist.map((p) => Number(p.offset_s1 || 0));
-    const minOff = Math.min(-4, ...offs) - 0.5;
-    const maxOff = Math.max(4, ...offs) + 0.5;
+    const offs = hist
+      .filter((p) => p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1)))
+      .map((p) => Number(p.offset_s1));
+    const minOff = (offs.length ? Math.min(-4, ...offs) : -4) - 0.5;
+    const maxOff = (offs.length ? Math.max(4, ...offs) : 4) + 0.5;
 
     const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
     const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
@@ -590,7 +594,10 @@
       ctx.beginPath();
       let started = false;
       hist.forEach((p, idx) => {
-        if (p[key] === null || p[key] === undefined) return;
+        if (p[key] === null || p[key] === undefined || !Number.isFinite(Number(p[key]))) {
+          started = false;
+          return;
+        }
         const x = pad.l + (idx / (hist.length - 1)) * cw;
         const y = pad.t + ((maxV - Number(p[key])) / Math.max(1e-6, maxV - minV)) * ch;
         if (!started) {
@@ -675,9 +682,11 @@
     temps.push(target);
     const minT = Math.floor(Math.min(...temps) - 2);
     const maxT = Math.ceil(Math.max(...temps) + 2);
-    const offs = hist.map((p) => Number(p.offset_s1 || 0));
-    const minOff = Math.min(-4, ...offs) - 0.5;
-    const maxOff = Math.max(4, ...offs) + 0.5;
+    const offs = hist
+      .filter((p) => p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1)))
+      .map((p) => Number(p.offset_s1));
+    const minOff = (offs.length ? Math.min(-4, ...offs) : -4) - 0.5;
+    const maxOff = (offs.length ? Math.max(4, ...offs) : 4) + 0.5;
 
     const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
     const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
@@ -705,7 +714,10 @@
       let started = false;
       hist.forEach((p, idx) => {
         const yVal = fn(p);
-        if (yVal === null || yVal === undefined) return;
+        if (yVal === null || yVal === undefined || !Number.isFinite(yVal)) {
+          started = false;
+          return;
+        }
         const x = pad.l + (idx / (hist.length - 1)) * cw;
         if (!started) { ctx.moveTo(x, yVal); started = true; } else ctx.lineTo(x, yVal);
       });
@@ -717,7 +729,7 @@
     const yO = (v) => pad.t + ((maxOff - v) / Math.max(1e-6, maxOff - minOff)) * ch;
 
     drawLine((p) => (p.outdoor_temp !== null && p.outdoor_temp !== undefined ? yT(Number(p.outdoor_temp)) : null), "#64d2ff", 1.7, true);
-    drawLine((p) => yO(Number(p.offset_s1 || 0)), "#bf5af2", 2.0, false);
+    drawLine((p) => (p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1)) ? yO(Number(p.offset_s1)) : null), "#bf5af2", 2.0, false);
     drawLine(() => yT(target), "#ff9f0a", 1.8, true);
     drawLine((p) => (p.indoor_temp_s1 !== null && p.indoor_temp_s1 !== undefined ? yT(Number(p.indoor_temp_s1)) : null), "#30d158", 2.6, false);
 
@@ -738,10 +750,13 @@
       const idx = Math.min(hist.length - 1, Math.max(0, Math.round(((mx - pad.l) / cw) * (hist.length - 1))));
       const p = hist[idx];
       const tm = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1))
+        ? `${Number(p.offset_s1) >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K`
+        : "—";
       tip.innerHTML =
         `<strong>${escapeHtml(tm)}</strong><br/>` +
         `🟢 Inne: ${fmt(p.indoor_temp_s1, 1)} °C (Mål ${fmt(target, 1)} °C)<br/>` +
-        `🟣 Kurva: ${p.offset_s1 >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K • ❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C`;
+        `🟣 Kurva: ${escapeHtml(offStr)} • ❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C`;
       tip.style.display = "block";
       tip.style.left = `${Math.min(w - 220, mx + 12)}px`;
       tip.style.top = "18px";

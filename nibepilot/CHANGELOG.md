@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.5 (2026-12-08) — Säkrare RMU-40 UDP, prismedveten VV-AI-fallback, omätt GM-skydd & skarpare validering
+
+- **RMU-40 UDP-skydd:** `apply_controls()` konverterar inte längre icke-numeriska eller feltypade UDP-portar utanför `try/except`, och `_send_rmu40_nibegw_udp()` avvisar `bool`, decimaltal och `NaN`/`Inf` utan att krascha styrcykeln.
+- **Prismedveten VV-AI-fallback:** När en oinlärd veckodag saknar profil och `vv_ai_use_price` är aktivt följer både realtidsstyrningen (`_eval_hotwater()`) och 36h-schemat elprisläget (i stället för fast *Normal*), med bevarat komfortgolv (`min_comfort_temp_c`).
+- **Omätt gradminut-skydd & graf-luckor:** Gradminuter hämtade via skrivbar `number.*`-entitet märks nu med `degree_minutes_is_measured = False` (och en `unavailable` mätgivare ersätts inte av skrivregistret). Omätt värde triggar inte snabbstart GM, GM-broms eller Elpatronvaktens GM-gräns, sparas inte som mätt värde i historiken och visas tydligt som omätt (`~... GM`) i gränssnittet. Historik- och inomhusgraferna lämnar nu riktiga luckor för saknade värden i stället för att rita `0`.
+- **Skärpt validering, cache-utgång & HTTP 400:** `ConfigStore._load()` validerar även giltig JSON mot schemat/intervall och säkerhetskopierar trasigt innehåll; `ConfigStore.update()` avvisar okända nycklar (`400 Bad Request`) och täcker samtliga numeriska fält i `_RANGE_RULES`. `_ensure_entity_cached()` och `list_entities()` spårar cacheålder (`300 s`, fail-closed), `"unknown"` blockeras vid skrivning (och `compressor_state = unknown/unavailable` faller tillbaka till frekvens/prio), `_sync_pump_readbacks_into_config()` isolerar ogiltiga HA-återläsningar utan att krascha cykeln, och ogiltiga query/API-värden ger `400` i stället för `500`.
+
 ## 1.9.4 (2026-12-07) — Gradminuter-fallback, VV-AI-förbättringar & robustare config/HA-skrivningar
 
 - **Gradminuter-fallback (`degree_minutes_write` → `degree_minutes`):** När S-serien via myUplink bara exponerar gradminuter som skrivbar `number.*`-entitet fylls både *Gradminuter Skrivbar* och *Gradminuter Sensor* automatiskt (och `read_telemetry()` läser från `degree_minutes_write` om `degree_minutes` lämnats tom).
