@@ -1302,12 +1302,17 @@
 
     const indRes = ev.indoor || {};
     const devPct = indRes.deviation_pct;
+    const dmUnmeasured = tel.degree_minutes !== null && tel.degree_minutes !== undefined && tel.degree_minutes_is_measured === false;
+    const dmDisplayVal = dmUnmeasured ? `~${fmt(tel.degree_minutes, 0, " GM")}` : fmt(tel.degree_minutes, 0, " GM");
+    const dmUnmeasuredSub = dmUnmeasured
+      ? (state.lang === "en" ? "Write register (unmeasured)" : "Skrivregister (omätt)")
+      : "";
     renderStrip("indoorLiveStrip", [
       { label: state.lang === "en" ? "Indoor Temp S1" : "Inomhustemperatur", val: fmt(tel.indoor_temp_s1, 2, " °C"), sub: `${t("lbl_target_short")}: ${fmt(indRes.target_s1 ?? (c.indoor && c.indoor.target_s1), 1, " °C")}`, cls: "accent" },
       { label: state.lang === "en" ? "Deviation" : "Avvikelse", val: devPct !== null && devPct !== undefined ? `${devPct >= 0 ? "+" : ""}${fmt(devPct, 1)} %` : "—", cls: devPct !== null && Math.abs(devPct) > 2 ? "amber" : "" },
       { label: state.lang === "en" ? "Curve Offset" : "Kurvjustering", val: `${indOff >= 0 ? "+" : ""}${fmt(indOff, 2)} K`, cls: indOff > 0 ? "amber" : indOff < 0 ? "green" : "" },
       { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
-      { label: t("kpi_degree_min"), val: fmt(tel.degree_minutes, 0, " GM") },
+      { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
     ]);
     const blockedZones = (ev.combined && ev.combined.curve_blocked_zones) || [];
     if (blockedZones.length) {
@@ -1327,7 +1332,7 @@
     const combRes = ev.combined || {};
     renderStrip("safetyLiveStrip", [
       { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },
-      { label: t("kpi_degree_min"), val: fmt(tel.degree_minutes, 0, " GM") },
+      { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
       { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
     ]);
 
@@ -1574,8 +1579,13 @@
       },
       {
         label: t("kpi_degree_min"),
-        val: fmt(tel.degree_minutes, 0, " GM"),
-        sub: `${t("lbl_curve_now_short")}: ${fmt(tel.current_offset_s1, 1, " K")}`,
+        val: (tel.degree_minutes !== null && tel.degree_minutes !== undefined && tel.degree_minutes_is_measured === false)
+          ? `~${fmt(tel.degree_minutes, 0, " GM")}`
+          : fmt(tel.degree_minutes, 0, " GM"),
+        sub:
+          ((tel.degree_minutes !== null && tel.degree_minutes !== undefined && tel.degree_minutes_is_measured === false)
+            ? `${state.lang === "en" ? "Write reg. (unmeasured)" : "Skrivreg. (omätt)"} • `
+            : "") + `${t("lbl_curve_now_short")}: ${fmt(tel.current_offset_s1, 1, " K")}`,
       },
       { label: t("kpi_pumps_now"), val: pumpVal, sub: pumpSub },
       {

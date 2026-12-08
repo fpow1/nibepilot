@@ -431,8 +431,23 @@ _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
 _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("pump_profile", "climate_systems"): (1, 4),
     ("pump_profile", "boreholes"): (1, 2),
+    ("pump_settings", "heat_curve_s1"): (0.0, 15.0),
+    ("pump_settings", "heat_curve_s2"): (0.0, 15.0),
+    ("pump_settings", "heat_curve_s3"): (0.0, 15.0),
+    ("pump_settings", "heat_curve_s4"): (0.0, 15.0),
+    ("pump_settings", "base_offset_s1"): (-10.0, 10.0),
+    ("pump_settings", "base_offset_s2"): (-10.0, 10.0),
+    ("pump_settings", "base_offset_s3"): (-10.0, 10.0),
+    ("pump_settings", "base_offset_s4"): (-10.0, 10.0),
+    ("pump_settings", "stop_heating_outdoor_c"): (-10.0, 40.0),
+    ("pump_settings", "stop_additive_outdoor_c"): (-30.0, 30.0),
+    ("pump_settings", "min_supply_s1_c"): (10.0, 50.0),
+    ("pump_settings", "max_supply_s1_c"): (25.0, 80.0),
     ("location", "latitude"): (-90.0, 90.0),
     ("location", "longitude"): (-180.0, 180.0),
+    ("quick_modes", "away_curve_drop_k"): (0.0, 10.0),
+    ("house_profile", "heated_area_m2"): (10, 2000),
+    ("house_profile", "compressor_kw"): (0.2, 30.0),
     ("rmu40", "udp_port_s1"): (1, 65535),
     ("rmu40", "udp_port_s2"): (1, 65535),
     ("rmu40", "udp_port_s3"): (1, 65535),
@@ -442,23 +457,89 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("indoor", "target_s2"): (5.0, 35.0),
     ("indoor", "target_s3"): (5.0, 35.0),
     ("indoor", "target_s4"): (5.0, 35.0),
+    ("indoor", "gain_s1"): (0.0, 10.0),
+    ("indoor", "gain_s2"): (0.0, 10.0),
+    ("indoor", "gain_s3"): (0.0, 10.0),
+    ("indoor", "gain_s4"): (0.0, 10.0),
+    ("indoor", "deadband_c"): (0.0, 5.0),
+    ("indoor", "max_indoor_offset"): (0.0, 10.0),
+    ("indoor", "away_drop_c"): (0.0, 10.0),
+    ("indoor", "dm_slow_diff_c"): (0.0, 5.0),
+    ("indoor", "dm_slow_target"): (-1000.0, 0.0),
+    ("indoor", "dm_reset_value"): (-2000.0, 0.0),
+    ("indoor", "dm_stop_diff_c"): (0.0, 5.0),
+    ("indoor", "dm_stop_target"): (0.0, 1000.0),
+    ("weather", "lookahead_hours"): (1, 36),
+    ("weather", "heat_curve_fallback"): (0.0, 15.0),
+    ("weather", "temp_factor"): (0.0, 5.0),
+    ("weather", "wind_threshold_ms"): (0.0, 50.0),
+    ("weather", "wind_factor"): (0.0, 5.0),
+    ("weather", "wind_max_outdoor_c"): (-30.0, 30.0),
+    ("weather", "solar_threshold_wm2"): (0.0, 1500.0),
+    ("weather", "sun_factor"): (0.0, 0.1),
+    ("weather", "max_sun_reduction"): (0.0, 10.0),
+    ("weather", "max_weather_offset"): (0.0, 10.0),
     ("safety", "min_total_offset"): (-10.0, 0.0),
     ("safety", "max_total_offset"): (0.0, 10.0),
     ("safety", "offset_step"): (0.1, 5.0),
     ("safety", "min_write_interval_min"): (1, 1440),
     ("safety", "max_offset_change_per_write"): (0.0, 10.0),
+    ("safety", "heater_start_dm"): (-2000.0, -50.0),
+    ("safety", "heater_margin_dm"): (0.0, 500.0),
+    ("safety", "allow_heater_below_outdoor_c"): (-40.0, 20.0),
+    ("safety", "heater_guard_no_drop_below_c"): (-40.0, 20.0),
+    ("safety", "vb_dt_warn_high"): (0.5, 30.0),
+    ("safety", "vb_dt_warn_low"): (0.5, 30.0),
+    ("safety", "kb_dt_warn_high"): (0.5, 30.0),
+    ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
+    ("price", "fixed_cheap_sek"): (-10.0, 50.0),
+    ("price", "fixed_expensive_sek"): (-10.0, 50.0),
+    ("price", "fixed_very_expensive_sek"): (-10.0, 50.0),
+    ("price", "min_spread_sek"): (0.0, 20.0),
+    ("price", "max_boost_offset"): (0.0, 10.0),
+    ("price", "max_cut_offset"): (0.0, 10.0),
     ("price", "cheap_percentile"): (0, 100),
     ("price", "expensive_percentile"): (0, 100),
     ("price", "window_hours"): (1, 48),
     ("price", "window_hours_hw"): (1, 48),
+    ("price", "extra_fee_sek_kwh"): (-5.0, 20.0),
+    ("price", "grid_high_fee_sek_kwh"): (-5.0, 20.0),
     ("price", "grid_high_start_hour"): (0, 24),
     ("price", "grid_high_end_hour"): (0, 24),
+    ("price", "peak_limit_kw"): (0.5, 100.0),
     ("price", "peak_start_hour"): (0, 24),
     ("price", "peak_end_hour"): (0, 24),
+    ("price", "peak_curve_drop_k"): (0.0, 10.0),
+    ("price", "min_indoor_offset_c"): (-10.0, 5.0),
     ("solar", "start_w"): (0.0, 50000.0),
     ("solar", "release_w"): (0.0, 50000.0),
     ("solar", "hold_on_min"): (0, 240),
     ("solar", "hold_off_min"): (0, 240),
+    ("solar", "boost_k"): (0.0, 10.0),
+    ("hotwater", "shower_drop_c"): (0.5, 30.0),
+    ("hotwater", "shower_window_min"): (1, 120),
+    ("hotwater", "emergency_lux_below_c"): (20.0, 60.0),
+    ("hotwater", "min_comfort_temp_c"): (25.0, 65.0),
+    ("hotwater", "vv_ai_learning_rate"): (1, 100),
+    ("hotwater", "vv_ai_min_drop_c"): (0.5, 25.0),
+    ("hotwater", "vv_ai_price_window_hours"): (1, 48),
+    ("hotwater", "vv_ai_preheat_hours"): (1, 12),
+    ("hotwater", "vv_ai_day_small_c"): (0.1, 20.0),
+    ("hotwater", "vv_ai_day_medium_c"): (0.1, 20.0),
+    ("hotwater", "vv_ai_day_large_c"): (0.1, 30.0),
+    ("hotwater", "vv_ai_peak_threshold_c"): (0.1, 20.0),
+    ("hotwater", "stop_temp_eco_c"): (30.0, 70.0),
+    ("hotwater", "stop_temp_normal_c"): (30.0, 70.0),
+    ("hotwater", "stop_temp_lux_c"): (35.0, 75.0),
+    ("hotwater", "boost_cheapest_hours"): (1, 24),
+    ("hotwater", "boost_target_c"): (30.0, 75.0),
+    ("fan", "co2_med_ppm"): (300, 5000),
+    ("fan", "co2_high_ppm"): (300, 5000),
+    ("fan", "humidity_high_rh"): (20, 100),
+    ("fan", "humidity_spike_rh"): (1.0, 50.0),
+    ("fan", "humidity_hold_min"): (0, 240),
+    ("fan", "low_cpr_freq_hz"): (0.0, 150.0),
+    ("fan", "cold_outdoor_limit_c"): (-40.0, 20.0),
 }
 
 
@@ -472,7 +553,12 @@ def _is_valid_host(host: str) -> bool:
         return bool(_SAFE_HOSTNAME_RE.match(host))
 
 
-def _validate_against_schema(patch: Any, schema: Any, path_prefix: Tuple[str, ...] = ()) -> None:
+def _validate_against_schema(
+    patch: Any,
+    schema: Any,
+    path_prefix: Tuple[str, ...] = (),
+    reject_unknown: bool = False,
+) -> None:
     if not isinstance(patch, dict):
         raise ValueError(f"Expected object at '{'.'.join(path_prefix) or 'root'}'")
     for key, val in patch.items():
@@ -482,13 +568,15 @@ def _validate_against_schema(patch: Any, schema: Any, path_prefix: Tuple[str, ..
                 raise ValueError("Invalid type for 'pump_backup_snapshot': expected object")
             continue
         if key not in schema:
+            if reject_unknown:
+                raise ValueError(f"Unknown configuration key: '{'.'.join(cur_path)}'")
             continue
         expected = schema[key]
         path_str = ".".join(cur_path)
         if isinstance(expected, dict):
             if not isinstance(val, dict):
                 raise ValueError(f"Invalid type for '{path_str}': expected object")
-            _validate_against_schema(val, expected, cur_path)
+            _validate_against_schema(val, expected, cur_path, reject_unknown=reject_unknown)
         elif isinstance(expected, bool):
             if not isinstance(val, bool):
                 raise ValueError(f"Invalid type for '{path_str}': expected boolean")
@@ -522,11 +610,15 @@ def _get_nested(cfg: Dict[str, Any], path: Tuple[str, ...]) -> Any:
     return cur
 
 
-def validate_config_patch(patch: Dict[str, Any], merged_cfg: Dict[str, Any]) -> None:
+def validate_config_patch(
+    patch: Dict[str, Any],
+    merged_cfg: Dict[str, Any],
+    reject_unknown: bool = False,
+) -> None:
     """Validate config patch types and merged config enums/ranges; raise ValueError on invalid input."""
     if not isinstance(patch, dict):
         raise ValueError("Config patch must be a JSON object")
-    _validate_against_schema(patch, DEFAULT_CONFIG)
+    _validate_against_schema(patch, DEFAULT_CONFIG, reject_unknown=reject_unknown)
 
     for path, allowed in _ENUM_RULES.items():
         val = _get_nested(merged_cfg, path)
@@ -582,7 +674,12 @@ class ConfigStore:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 if not isinstance(raw, dict):
                     raise ValueError("config.json root must be a JSON object")
-                return _normalize_pump_profile(_deep_merge(DEFAULT_CONFIG, raw), raw_override=raw)
+                loaded = _normalize_pump_profile(
+                    enforce_parent_child_toggles(_deep_merge(DEFAULT_CONFIG, raw)),
+                    raw_override=raw,
+                )
+                validate_config_patch(raw, loaded, reject_unknown=False)
+                return loaded
             except Exception as exc:
                 logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
                 self._backup_corrupt_file()
@@ -600,7 +697,7 @@ class ConfigStore:
             candidate = _normalize_pump_profile(
                 enforce_parent_child_toggles(_deep_merge(self._config, patch))
             )
-            validate_config_patch(patch, candidate)
+            validate_config_patch(patch, candidate, reject_unknown=True)
             self._config = candidate
             self._save_locked()
             return copy.deepcopy(self._config)

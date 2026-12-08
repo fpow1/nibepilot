@@ -137,8 +137,18 @@ class NibePilotApp:
                     ps_patch[ps_key] = float(v)
 
         if ps_patch:
-            logger.info("Synced physical pump setting changes from HA: %s", ps_patch)
-            return self.config_store.update({"pump_settings": ps_patch})
+            try:
+                logger.info("Synced physical pump setting changes from HA: %s", ps_patch)
+                return self.config_store.update({"pump_settings": ps_patch})
+            except ValueError as exc:
+                logger.warning("Skipping invalid physical pump readback in batch (%s); retrying valid keys individually", exc)
+                cur_cfg = cfg
+                for ps_key, ps_val in ps_patch.items():
+                    try:
+                        cur_cfg = self.config_store.update({"pump_settings": {ps_key: ps_val}})
+                    except ValueError as item_exc:
+                        logger.warning("Ignored out-of-range pump readback %s=%r: %s", ps_key, ps_val, item_exc)
+                return cur_cfg
         return cfg
 
     async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
@@ -535,6 +545,13 @@ def _parse_json_object(body: bytes) -> Dict[str, Any]:
     return raw
 
 
+def _parse_positive_int(raw_val: str, name: str, max_val: int = 100000) -> int:
+    val = int(raw_val)
+    if val <= 0 or val > max_val:
+        raise ValueError(f"Invalid {name} parameter (expected 1..{max_val})")
+    return val
+
+
 async def route_request(
     app: NibePilotApp,
     method: str,
@@ -554,9 +571,9 @@ async def route_request(
 
     if path == "/api/state" and method == "GET":
         try:
-            hours = int((query.get("hours") or ["24"])[0])
-        except ValueError:
-            return _json_response({"error": "Invalid hours parameter"}, status=400)
+            hours = _parse_positive_int((query.get("hours") or ["24"])[0], "hours", max_val=8760)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
         return _json_response(await app.get_live_state_readonly(history_hours=hours))
 
     if path == "/api/config" and method == "GET":
@@ -571,7 +588,7 @@ async def route_request(
             if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
                 patch["price"].pop("tibber_api_token", None)
             updated = app.config_store.update(patch)
-        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         app.ha.clear_write_backoff()
         if prev_mode != "active" and updated.get("operation_mode") == "active":
@@ -625,7 +642,7 @@ async def route_request(
     if path == "/api/mode" and method == "POST":
         try:
             payload = _parse_json_object(body)
-        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         new_mode = str(payload.get("operation_mode", "simulation"))
         if new_mode not in ("simulation", "active", "paused"):
@@ -675,9 +692,15 @@ async def route_request(
             if "away_mode_enabled" in payload:
                 clean_patch["away_mode_enabled"] = bool(payload["away_mode_enabled"])
             if "away_curve_drop_k" in payload:
-                clean_patch["away_curve_drop_k"] = float(payload["away_curve_drop_k"])
-            if "away_hw_mode" in payload and str(payload["away_hw_mode"]) in ("economy", "blocked", "unchanged"):
-                clean_patch["away_hw_mode"] = str(payload["away_hw_mode"])
+                raw_drop = payload["away_curve_drop_k"]
+                if isinstance(raw_drop, bool):
+                    raise ValueError("Invalid away_curve_drop_k: expected finite number")
+                clean_patch["away_curve_drop_k"] = float(raw_drop)
+            if "away_hw_mode" in payload:
+                hw_m = str(payload["away_hw_mode"])
+                if hw_m not in ("economy", "blocked", "unchanged"):
+                    raise ValueError("Invalid away_hw_mode")
+                clean_patch["away_hw_mode"] = hw_m
             if "away_preheat_enabled" in payload:
                 clean_patch["away_preheat_enabled"] = bool(payload["away_preheat_enabled"])
             if "away_return_at" in payload:
@@ -765,7 +788,7 @@ async def route_request(
     if path == "/api/alarm/acknowledge" and method == "POST":
         try:
             payload = _parse_json_object(body)
-        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         cfg_now = app.config_store.get()
         tel_now = app.latest_telemetry or {}
@@ -814,7 +837,7 @@ async def route_request(
     if path == "/api/alarm/clear_ack" and method == "POST":
         try:
             payload = _parse_json_object(body)
-        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         cfg_now = app.config_store.get()
         code_filter = str(payload.get("code") or "").strip().lower()
@@ -845,26 +868,35 @@ async def route_request(
     if path == "/api/discover" and method == "POST":
         try:
             payload = _parse_json_object(body)
-        except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            cfg_now = app.config_store.get()
+            prof = cfg_now.get("pump_profile", {})
+            raw_conn = payload["connection_type"] if "connection_type" in payload else prof.get("connection_type", "auto")
+            raw_series = payload["pump_series"] if "pump_series" in payload else prof.get("pump_series", "auto")
+            raw_model = payload["model_id"] if "model_id" in payload else prof.get("model_id", "")
+            if not isinstance(raw_conn, str) or not isinstance(raw_series, str) or not isinstance(raw_model, str):
+                raise ValueError("Discovery parameters must be strings")
+            conn_type = raw_conn.strip().lower() or "auto"
+            pump_series = raw_series.strip().lower() or "auto"
+            model_id = raw_model.strip()
+            if conn_type not in ("nibegw", "myuplink", "auto"):
+                raise ValueError("Invalid connection_type")
+            if pump_series not in ("f_series", "s_series", "auto"):
+                raise ValueError("Invalid pump_series")
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
-        cfg_now = app.config_store.get()
-        prof = cfg_now.get("pump_profile", {})
-        conn_type = payload.get("connection_type") or prof.get("connection_type", "auto")
-        pump_series = payload.get("pump_series") or prof.get("pump_series", "auto")
-        model_id = payload.get("model_id") if "model_id" in payload else prof.get("model_id", "")
         return _json_response(
             await app.ha.auto_discover(
-                connection_type=str(conn_type),
-                pump_series=str(pump_series),
-                model_id=str(model_id or ""),
+                connection_type=conn_type,
+                pump_series=pump_series,
+                model_id=model_id,
             )
         )
 
     if path == "/api/history" and method == "GET":
         try:
-            hours = int((query.get("hours") or ["24"])[0])
-        except ValueError:
-            return _json_response({"error": "Invalid hours parameter"}, status=400)
+            hours = _parse_positive_int((query.get("hours") or ["24"])[0], "hours", max_val=8760)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
         return _json_response({
             "history": app.history_store.get_history(hours=hours),
             "stats_24h": app.history_store.get_runtime_stats_24h(),
@@ -872,17 +904,17 @@ async def route_request(
 
     if path == "/api/history/daily" and method == "GET":
         try:
-            days = int((query.get("days") or ["365"])[0])
-        except ValueError:
-            return _json_response({"error": "Invalid days parameter"}, status=400)
+            days = _parse_positive_int((query.get("days") or ["365"])[0], "days", max_val=36500)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
         tz_name = app.config_store.get().get("location", {}).get("time_zone")
         return _json_response(app.history_store.get_daily_history(days=days, tz_name=tz_name))
 
     if path == "/api/export/daily.csv" and method == "GET":
         try:
-            days = int((query.get("days") or ["3650"])[0])
-        except ValueError:
-            return _json_response({"error": "Invalid days parameter"}, status=400)
+            days = _parse_positive_int((query.get("days") or ["3650"])[0], "days", max_val=36500)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
         tz_name = app.config_store.get().get("location", {}).get("time_zone")
         csv_text = app.history_store.export_daily_csv(days=days, tz_name=tz_name)
         return _build_http_response(
@@ -894,9 +926,9 @@ async def route_request(
 
     if path == "/api/export/telemetry.csv" and method == "GET":
         try:
-            hours = int((query.get("hours") or ["168"])[0])
-        except ValueError:
-            return _json_response({"error": "Invalid hours parameter"}, status=400)
+            hours = _parse_positive_int((query.get("hours") or ["168"])[0], "hours", max_val=8760)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
         tz_name = app.config_store.get().get("location", {}).get("time_zone")
         csv_text = app.history_store.export_telemetry_csv(hours=hours, tz_name=tz_name)
         return _build_http_response(
@@ -908,9 +940,9 @@ async def route_request(
 
     if path == "/api/logs" and method == "GET":
         try:
-            limit = int((query.get("limit") or ["60"])[0])
-        except ValueError:
-            return _json_response({"error": "Invalid limit parameter"}, status=400)
+            limit = _parse_positive_int((query.get("limit") or ["60"])[0], "limit", max_val=5000)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
         return _json_response({"logs": app.history_store.get_logs(limit=limit)})
 
     if path == "/api/evaluate" and method == "POST":
