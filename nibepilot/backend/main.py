@@ -588,7 +588,7 @@ async def route_request(
             if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
                 patch["price"].pop("tibber_api_token", None)
             updated = app.config_store.update(patch)
-        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         app.ha.clear_write_backoff()
         if prev_mode != "active" and updated.get("operation_mode") == "active":
@@ -642,7 +642,7 @@ async def route_request(
     if path == "/api/mode" and method == "POST":
         try:
             payload = _parse_json_object(body)
-        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         new_mode = str(payload.get("operation_mode", "simulation"))
         if new_mode not in ("simulation", "active", "paused"):
@@ -711,7 +711,7 @@ async def route_request(
             elif "away_mode_enabled" in clean_patch and not clean_patch["away_mode_enabled"]:
                 clean_patch["away_return_at"] = ""
             updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else cfg_cur
-        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         if clean_patch:
             await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
@@ -788,7 +788,7 @@ async def route_request(
     if path == "/api/alarm/acknowledge" and method == "POST":
         try:
             payload = _parse_json_object(body)
-        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         cfg_now = app.config_store.get()
         tel_now = app.latest_telemetry or {}
@@ -837,7 +837,7 @@ async def route_request(
     if path == "/api/alarm/clear_ack" and method == "POST":
         try:
             payload = _parse_json_object(body)
-        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         cfg_now = app.config_store.get()
         code_filter = str(payload.get("code") or "").strip().lower()
@@ -882,7 +882,7 @@ async def route_request(
                 raise ValueError("Invalid connection_type")
             if pump_series not in ("f_series", "s_series", "auto"):
                 raise ValueError("Invalid pump_series")
-        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
         return _json_response(
             await app.ha.auto_discover(

@@ -3764,6 +3764,67 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run_http())
 
+    def test_v195_pump_profile_non_dict_returns_400_and_valid_dict_returns_200(self) -> None:
+        from backend.config_store import ConfigStore, _normalize_pump_profile
+        from backend.main import NibePilotApp, route_request
+
+        # Direct unit checks: ConfigStore.update and _normalize_pump_profile reject non-dict pump_profile with ValueError
+        for bad_prof in ("x", None, [], 123, True):
+            with self.assertRaises(ValueError):
+                _normalize_pump_profile({"pump_profile": bad_prof})
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                cs = ConfigStore(data_dir=tmpdir)
+                for bad_prof in ("x", None, [], 123, True):
+                    with self.assertRaises(ValueError):
+                        cs.update({"pump_profile": bad_prof})
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+                orig_profile = copy.deepcopy(app.config_store.get()["pump_profile"])
+
+                bad_payloads = (
+                    {"pump_profile": "x"},
+                    {"pump_profile": None},
+                    {"pump_profile": []},
+                    {"pump_profile": 123},
+                    {"pump_profile": True},
+                    {"pump_profile": {"model_id": 123}},
+                    {"indoor": "x"},
+                )
+                for payload in bad_payloads:
+                    res = await route_request(
+                        app,
+                        "POST",
+                        "/api/config",
+                        {},
+                        json.dumps(payload).encode("utf-8"),
+                    )
+                    self.assertTrue(
+                        res.startswith(b"HTTP/1.1 400"),
+                        f"Expected 400 for {payload!r}, got {res[:80]!r}",
+                    )
+
+                self.assertEqual(app.config_store.get()["pump_profile"], orig_profile)
+
+                ok_payload = {"pump_profile": {"model_id": "s1255", "climate_systems": 2}}
+                res_ok = await route_request(
+                    app,
+                    "POST",
+                    "/api/config",
+                    {},
+                    json.dumps(ok_payload).encode("utf-8"),
+                )
+                self.assertTrue(res_ok.startswith(b"HTTP/1.1 200"), f"Expected 200, got {res_ok[:80]!r}")
+                saved_prof = app.config_store.get()["pump_profile"]
+                self.assertEqual(saved_prof["model_id"], "s1255")
+                self.assertEqual(saved_prof["pump_series"], "s_series")
+                self.assertEqual(saved_prof["climate_systems"], 2)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

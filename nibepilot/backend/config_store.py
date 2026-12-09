@@ -359,6 +359,8 @@ def _normalize_pump_profile(
 ) -> Dict[str, Any]:
     """Keep pump_profile model_id and pump_series consistent across upgrades and edits."""
     prof = cfg.setdefault("pump_profile", {})
+    if not isinstance(prof, dict):
+        raise ValueError("Invalid type for 'pump_profile': expected object")
     raw_prof = (raw_override or {}).get("pump_profile")
     if isinstance(raw_prof, dict) and "model_name" in raw_prof and "model_id" not in raw_prof:
         inferred = infer_model_id(
@@ -694,6 +696,7 @@ class ConfigStore:
         with self._lock:
             if not isinstance(patch, dict):
                 raise ValueError("Config patch must be a JSON object")
+            _validate_against_schema(patch, DEFAULT_CONFIG, reject_unknown=True)
             candidate = _normalize_pump_profile(
                 enforce_parent_child_toggles(_deep_merge(self._config, patch))
             )
