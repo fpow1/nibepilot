@@ -136,6 +136,8 @@
     const { state } = NP;
     state.config = boot.config;
     if (boot.pump_models) state.pumpModels = boot.pump_models;
+    if (boot.connection_profiles) state.connectionProfiles = boot.connection_profiles;
+    if (boot.entity_specs) state.entitySpecs = boot.entity_specs;
     state.haInfo = boot.ha_info || {};
     state.telemetry = boot.telemetry || {};
     state.evaluation = boot.evaluation || {};
@@ -570,12 +572,14 @@
       const connType = prof.connection_type || "auto";
       const modelId = prof.model_id || "";
       const effSeries = prof.model_id === "custom" ? (prof.pump_series || "auto") : NP.getEffectivePumpSeries(prof);
+      const csCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
       const [entResp, disc] = await Promise.all([
         api("entities"),
         api("discover", "POST", {
           connection_type: connType,
           model_id: modelId,
           pump_series: effSeries,
+          climate_systems: csCount,
         }),
       ]);
       if (entResp && Array.isArray(entResp.entities)) {
@@ -609,21 +613,25 @@
     const btnBackupRestore = document.getElementById("btnBackupRestore");
     if (btnBackupRestore) {
       btnBackupRestore.addEventListener("click", async () => {
-        const res = await api("backup/restore", "POST");
-        if (res && res.config) {
-          state.config = res.config;
-          state.savedConfigSnapshot = deepClone(res.config);
-          markDirty(false);
-        }
-        if (res && res.evaluation) state.evaluation = res.evaluation;
-        if (res && res.logs) state.logs = res.logs;
-        NP.renderFormsFromConfig();
-        NP.renderAll();
-        if (res && res.ok === false) {
-          const missed = (res.failed || []).map((item) => item.target).filter(Boolean).join(", ");
-          showToast(t("backup_restore_incomplete") + (missed ? " " + missed : ""));
-        } else {
-          showToast(t("backup_restored_toast"));
+        try {
+          const res = await api("backup/restore", "POST");
+          if (res && res.config) {
+            state.config = res.config;
+            state.savedConfigSnapshot = deepClone(res.config);
+            markDirty(false);
+          }
+          if (res && res.evaluation) state.evaluation = res.evaluation;
+          if (res && res.logs) state.logs = res.logs;
+          NP.renderFormsFromConfig();
+          NP.renderAll();
+          if (res && res.ok === false) {
+            const missed = (res.failed || []).map((item) => item.target).filter(Boolean).join(", ");
+            showToast(t("backup_restore_incomplete") + (missed ? " " + missed : ""));
+          } else {
+            showToast(t("backup_restored_toast"));
+          }
+        } catch (err) {
+          showToast(err && err.message ? err.message : String(err));
         }
       });
     }
@@ -715,6 +723,10 @@
         if (nameInp) nameInp.value = spec.name;
         syncWizardUiForPumpType(spec.pump_type || "ground");
         document.getElementById("wizCompressorType").value = spec.compressor_type || "inverter";
+        const wizConnSelEl = document.getElementById("wizConnectionType");
+        if (wizConnSelEl && wizConnSelEl.value !== "myuplink" && wizConnSelEl.value !== "auto") {
+          wizConnSelEl.value = spec.series === "s_series" ? "modbus_tcp" : "nibegw";
+        }
       }
       NP.renderWizardQuickEntities();
     }
@@ -734,6 +746,13 @@
     const wizConnSel = document.getElementById("wizConnectionType");
     if (wizConnSel) {
       wizConnSel.addEventListener("change", () => {
+        NP.renderWizardQuickEntities();
+      });
+    }
+
+    const wizCsSel = document.getElementById("wizClimateSystems");
+    if (wizCsSel) {
+      wizCsSel.addEventListener("change", () => {
         NP.renderWizardQuickEntities();
       });
     }
@@ -766,12 +785,15 @@
       const modelId = wizModelEl ? wizModelEl.value : "";
       const spec = NP.getPumpModelSpec(modelId);
       const effSeries = spec && spec.id !== "custom" ? spec.series : "auto";
+      const wizCsEl = document.getElementById("wizClimateSystems");
+      const csCount = Math.max(1, Math.min(4, Number((wizCsEl && wizCsEl.value) || 1)));
       const [entResp, disc] = await Promise.all([
         api("entities"),
         api("discover", "POST", {
           connection_type: connType,
           model_id: modelId,
           pump_series: effSeries,
+          climate_systems: csCount,
         }),
       ]);
       if (entResp && Array.isArray(entResp.entities)) {

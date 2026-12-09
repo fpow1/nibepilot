@@ -2,15 +2,16 @@
 
 NibePilot läser och skriver **entiteter som redan finns i Home Assistant**. Den hämtar inte data från Nibe eller myUplink på egen hand. Ordningen är därför alltid densamma: först integrationen i Home Assistant, sedan startguiden i NibePilot.
 
-Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Samma NibeGW-lista visas under **Dokumentation** på tillägget i Home Assistant.
+Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, registerkällor och verifieringsnivå: [modellmatris.md](modellmatris.md). NibeGW-listan visas även under **Dokumentation** på tillägget i Home Assistant.
 
 ## 1. Välj hur pumpen redan är kopplad
 
 | Du har | Välj i startguiden |
 | :--- | :--- |
-| NibeGW eller Modbus via [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) | **NibeGW / Modbus** |
-| [myUplink](https://www.home-assistant.io/integrations/myuplink/) | **myUplink** |
-| Osäker | **Auto** |
+| NibeGW / MODBUS 40 / RCU (F-serie RS-485) via [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) | **NibeGW / MODBUS40 (F-serie)** |
+| Modbus TCP (S-serie lokalt via nätverk) via [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) | **Modbus TCP (S-serie)** |
+| [myUplink](https://www.home-assistant.io/integrations/myuplink/) (moln) | **myUplink** |
+| Osäker *(kräver att modell/serie kan bekräftas innan Skarp drift tillåts)* | **Auto** |
 
 myUplink kräver Premium (*Ändra inställningar*) om NibePilot ska få skriva kurva och varmvatten. NibeGW och Modbus beskrivs här nedanför.
 
@@ -25,7 +26,7 @@ Pumpen måste ha tillbehöret **Modbus 40** aktiverat. Utan svar på RS485 larma
 3. Portarna är **lyssna 9999**, **läs 9999** och **skriv 10000**. `LOG.SET` och resten av portgenomgången står i [Nibe Heat Pump-dokumentationen](https://www.home-assistant.io/integrations/nibe_heatpump/).
 4. Aktivera sensorerna och reglagen i tabellerna nedan. Många ligger dolda under **entiteter som inte visas**.
 5. Vänta ungefär en halv minut tills värdena slutar vara `unavailable`.
-6. I NibePilot väljer du **NibeGW / Modbus** och kör **Sök & fyll i automatiskt**.
+6. I NibePilot väljer du **NibeGW / MODBUS40 (F-serie)** och kör **Sök & fyll i automatiskt**.
 
 RMU-40 över UDP hör till NibeGW. Den används när du vill ha en virtuell rumsgivare den vägen.
 
@@ -83,14 +84,14 @@ När entiteterna är på: **NibePilot → System & Entiteter → Sök & fyll i N
 
 ## S-pumpar och andra med Modbus TCP
 
-S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) och en del nyare moduler har **Modbus TCP** i pumpen. Den vägen ger fler värden än myUplink: värmekurva, stopp av värme, stopp av tillsats, tillåt värme och köldbärare.
+S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) och en del nyare moduler har **Modbus TCP** i pumpen (meny `7.5.9`, port `502`). Den vägen ger fler värden än myUplink: värmekurva, stopp av värme, stopp av tillsats, tillåt värme och köldbärare.
 
 1. Slå på Modbus TCP i pumpen. Nibe beskriver det i dokument M12676.
 2. I Home Assistant: lägg till [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) och välj Modbus, adressen `tcp://pumpens-ip`.
-3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30001` (BT1 ute), `30005` (BT2 framledning), `30007` (BT3 retur), `30008`/`30009` (BT7/BT6 varmvatten), `30010`/`30011` (BT10/BT11 köldbärare), `31029` (prio), `31976`/`1975` (larm), `40018` (gradminuter), `40026` (kurva), `40030` (offset), `40056` (varmvattenbehov: Liten/Medel/Stor), `40697` (extra VV), samt `30020`/`30021`/`32134` på S735.
-4. Välj din S-modell i NibePilots modellväljare först – då anpassas registertips och auto-upptäckt automatiskt till S-seriens register. Välj **NibeGW / Modbus** och kör **Sök & fyll i automatiskt**.
+3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30001` (BT1 ute), `30005` (BT2 framledning), `30007` (BT3 retur), `30008`/`30009` (BT7/BT6 varmvatten), `30010`/`30011` (BT10/BT11 köldbärare), `31029` (prio), `31976`/`1975` (larm), `40026` (kurva), `40030` (offset), `40056` (varmvattenbehov: Liten/Medel/Stor), `40697` (extra VV), `30020`/`30021` på S735 samt modellberoende gradminuter (`40012`/`40018`/`40940` verifierade med enhet `DM`; se [modellmatris.md](modellmatris.md)).
+4. Välj din S-modell i NibePilots modellväljare först – då anpassas registertips och auto-upptäckt automatiskt till S-seriens register. Välj **Modbus TCP (S-serie)** och kör **Sök & fyll i automatiskt**.
 
-Kör du S-serien via **myUplink** prioriterar NibePilot `binary_sensor.*_alarm` före `sensor.*_alarm_number` och väljer `calculated_supply_climate_system_1` framför `maximum_allowable_calculated_supply`. RMU-40 över UDP gäller bara F-serien med NibeGW – S-serien använder RMU S40.
+Kör du S-serien via **myUplink** prioriterar NibePilot `binary_sensor.*_alarm` före `sensor.*_alarm_number`, godkänner S1256 `sensor.degree_minutes_40012` (`DM`) och väljer `calculated_supply_climate_system_1` framför `maximum_allowable_calculated_supply`, medan `40159`-switchar och `Hz`-sensorer blockeras från `dm_start_heating` (dold som standard på inverter). RMU-40 över UDP gäller bara F-serien med NibeGW – S-serien använder RMU S40.
 
 Samma Modbus-steg gäller varje pump som redan har Modbus TCP, inte bara S-serien. myUplink kan ligga kvar för annat, men styrningen och de extra registren kommer från Modbus-entiteterna.
 
@@ -129,12 +130,12 @@ På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink
 
 Öppna NibePilot i sidomenyn. Första gången kommer startguiden.
 
-1. Välj din **Nibe-modell** i den grupperade modellväljaren (23 modeller i F- och S-serien) samt anslutningen från steg 1. Pumptyp, kompressortyp och rätt registerkarta (F-serie vs S-serie) fylls i automatiskt.
+1. Välj din **Nibe-modell** i den grupperade modellväljaren (22 konkreta modeller i F- och S-serien samt Anpassad) samt anslutningen från steg 1. Pumptyp, kompressortyp och rätt registerkarta (F-serie vs S-serie) fylls i automatiskt. Entitetsväljaren anpassar sina förslag efter vald modell, anslutningsprofil och antal klimatsystem (`S1`–`S4`).
 2. Kontrollera eller finjustera radiatorsystem eller golvvärme, antal klimatsystem, antal borrhål och elområde.
 3. Klicka **Sök & fyll i automatiskt**.
 4. Kontrollera att rutorna fått ett `sensor.`- eller `number.`-id, och klicka **Slutför**.
 
-Samma sak görs senare under **System & Entiteter** med **Sök & fyll i Nibe-entiteter automatiskt** och **Spara ändringar**. När du klickar på automatisk sökning hämtar NibePilot en färsk entitetslista från Home Assistant och uppdaterar pumpentiteterna (t.ex. om du bytt från myUplink till Modbus), medan husets egna givare lämnas orörda. Hittas inga aktiva Nibe-entiteter visas en påminnelse om att slå på dem i Home Assistant först.
+Samma sak görs senare under **System & Entiteter** med **Sök & fyll i Nibe-entiteter automatiskt** och **Spara ändringar**. När du klickar på automatisk sökning hämtar NibePilot en färsk entitetslista från Home Assistant och uppdaterar pumpentiteterna (t.ex. om du bytt från myUplink till Modbus), medan husets egna givare lämnas orörda. Hittas inga aktiva Nibe-entiteter visas en påminnelse om att slå på dem i Home Assistant först. Om du väljer **Anpassad modell** tillsammans med lokal **NibeGW** eller **Modbus TCP** behöver du ange `F-serie` eller `S-serie` för att skrivningar ska tillåtas; har du fler än ett klimatsystem (`climate_systems > 1`) kräver skrivfälten `S1`–`S4` antingen systemmarkör i namnet eller verifierat kretsregister.
 
 Varje rad har en prick:
 
@@ -176,6 +177,6 @@ Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två sys
 
 På myUplink kan det gå upp till 15 minuter mellan vanliga skrivningar. En grön prick som inte byter värde direkt efter Skarp drift är oftast det skyddet.
 
-**Skrivskydd & felsökning (`HTTP 500`):** Numeriska värden begränsas automatiskt till entitetens tillåtna `min`/`max` och `step` via en fail-closed entitetscache (`300 s`), och både `unavailable`- och `unknown`-entiteter hoppas över. Ogiltiga config-uppdateringar avvisas med `HTTP 400`, och trasig eller ogiltig `config.json` säkerhetskopieras som `config.corrupt.<tidsstämpel>.json`. Misslyckas en enskild skrivning fortsätter övriga kontroller, och den felande entiteten pausas med backoff (2–15 min) medan exakt entitet och HA-feltext visas i loggen/Diagnostik (nollställs direkt när du sparar ändringar). Om gradminuter bara läses från en skrivbar `number.*`-entitet markeras de som omätta (`~... GM`) i gränssnittet och används inte för automatiska GM-triggers eller historik (historik- och inomhusgrafer visar luckor vid saknad data i stället för `0`).
+**Skrivskydd & felsökning (`HTTP 500`):** Numeriska värden begränsas automatiskt till entitetens tillåtna `min`/`max` och `step` via en fail-closed entitetscache (`300 s`), och både `unavailable`- och `unknown`-entiteter hoppas över. Overifierade skrivmål (t.ex. okända `number.*`-val ur fliken *Alla*, förväxlade klimatsystem `S1`–`S4` eller okänd profil/pumpserie) blockeras alltid fail-closed på serversidan med `0` HA-skrivningar, och manuell backupåterställning respekterar single-writer-/larmspärrar utan att aktivera Skarp drift automatiskt. Ogiltiga config-uppdateringar och ogiltiga boolean/API-värden avvisas med `HTTP 400`, trasig eller ogiltig `config.json` säkerhetskopieras som `config.corrupt.<tidsstämpel>.json` med bevarade giltiga inställningar, och ohanterade `500`-svar döljer interna feltexter. Misslyckas en enskild skrivning fortsätter övriga kontroller, och den felande entiteten pausas med backoff (2–15 min) medan exakt entitet och HA-feltext visas i loggen/Diagnostik (nollställs direkt när du sparar ändringar). Om gradminuter bara läses från en skrivbar `number.*`-entitet markeras de som omätta (`~... GM`) i gränssnittet och används inte för automatiska GM-triggers eller historik (historik- och inomhusgrafer visar luckor vid saknad data i stället för `0`).
 
 **Uppdatera tillägget:** Ser du inte en ny version direkt i Home Assistant, gå till **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Sök efter uppdateringar** (*Check for updates*).

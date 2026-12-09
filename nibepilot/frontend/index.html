@@ -746,9 +746,10 @@
         <div class="field">
           <label data-i18n="lbl_conn_type">Anslutning till värmepumpen</label>
           <select id="wizConnectionType">
-            <option value="nibegw" data-i18n="opt_conn_nibegw">NibeGW / Modbus (Lokal – rekommenderas)</option>
+            <option value="nibegw" data-i18n="opt_conn_nibegw">NibeGW / MODBUS40 (F-serie, lokal)</option>
+            <option value="modbus_tcp" data-i18n="opt_conn_modbus_tcp">Modbus TCP (S-serie, lokal)</option>
             <option value="myuplink" data-i18n="opt_conn_myuplink">myUplink (Moln / Distans via HA)</option>
-            <option value="auto" data-i18n="opt_conn_auto">Auto (NibeGW eller myUplink)</option>
+            <option value="auto" data-i18n="opt_conn_auto">Okänd / Ej vald (overifierad – skrivning spärrad)</option>
           </select>
         </div>
         <div class="field">

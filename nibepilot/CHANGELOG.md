@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.7 (2026-12-09) — Separata anslutningsprofiler, fail-closed skriv- & klimatsystemsskydd och härdad HTTP-server
+
+- **Backup-återställning & strikt boolean-validering:** `/api/backup/restore` och failsafe-återställning går enbart via centrala `SafetyValidator` (`restore_write_block_reason()`, single-writer-skydd, larmspärr och verifierad profil) och aktiverar aldrig skarp drift automatiskt. `/api/quick_modes` och `/api/mode` kräver strikta JSON-booleans (`"false"`/`"0"`/`1` samt `NaN`/`Infinity` avvisas med HTTP `400`).
+- **Gemensam entitetsspecifikation & separata anslutningsprofiler (`entity_specs.py`, `docs/modellmatris.md`):** Stram isolering mellan **NibeGW / MODBUS 40 / RCU (F-serie)**, **Modbus TCP (S-serie)** och **myUplink** med källhänvisningar per registergrupp. Okänd pumpserie (`custom` + `pump_series="auto"`) på lokala enserieprofiler markeras som overifierad (`unknown_pump_series`) med 0 HA-skrivningar. S1256 `sensor.degree_minutes_40012` (`DM`) fungerar i `myuplink` medan `40159`-switchar och `Hz`-sensorer spärras från `dm_start_heating` (dold som standard på inverter).
+- **Fail-closed skrivspärr & klimatsystemsskydd (`S1`–`S4`):** `validate_write_target()` spärrar overifierade skrivmål (t.ex. okända `number.*` i *Alla*-fliken) på serversidan, och alla Nibe-skrivhjälpare kräver obligatorisk `_WRITE_CTX`-kontext (med bortalägesbrytaren `away_mode_entity` isolerad separat). Klimatsystemskontrollen (`check_climate_system_match()` & UI) förhindrar `S1`–`S4`-förväxlingar, kräver uttrycklig systemmarkör eller verifierat kretsregister vid flera klimatsystem, och är fail-closed när `climate_systems` saknas (med bibehållet stöd för generiska namn vid `climate_systems = 1`).
+- **Härdad HTTP-server (`main.py`):** Tidig autentisering och Ingress-kontroll körs direkt efter headers före body-läsning (undantag endast för `GET /api/health`), chunked trailers och total requesttid (`408`) är begränsade, frontend-filer kontrolleras med `Path.relative_to()`, och ohanterade `500`-fel returnerar generisk JSON utan interna detaljer.
+- **Startguide & konfigurationsbevarande:** Entitetsväljaren i Startguiden läser guidens aktuella val för modell, anslutning och antal klimatsystem, och fältvis sanering bevarar giltiga användarinställningar vid enstaka felaktiga fält i `config.json`.
+
 ## 1.9.6 (2026-12-09) — Komplett konfigurationsvalidering för `pump_profile` (HTTP 400)
 
 - **Strikt typkontroll för `pump_profile`:** `ConfigStore.update()` validerar nu hela patchen mot konfigurationsschemat innan sammanslagning och normalisering, och `_normalize_pump_profile()` avvisar icke-objekt (`str`, `null`, lista, tal, `bool`) med `ValueError` i stället för `AttributeError`.

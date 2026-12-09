@@ -13,8 +13,9 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from backend.entity_specs import validate_entity_mapping_domain
 from backend.pump_models import get_model_spec, infer_model_id, infer_pump_series
 
 logger = logging.getLogger("nibepilot.config")
@@ -414,7 +415,7 @@ _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
     ("language",): frozenset({"auto", "sv", "en"}),
     ("pump_profile", "pump_series"): frozenset({"f_series", "s_series", "auto"}),
     ("pump_profile", "pump_type"): frozenset({"ground", "exhaust", "air_water"}),
-    ("pump_profile", "connection_type"): frozenset({"nibegw", "myuplink", "auto"}),
+    ("pump_profile", "connection_type"): frozenset({"nibegw", "modbus_tcp", "myuplink", "auto"}),
     ("pump_profile", "compressor_type"): frozenset({"on_off", "inverter"}),
     ("pump_profile", "emitter_type"): frozenset({"radiators", "floor", "combo"}),
     ("quick_modes", "away_hw_mode"): frozenset({"economy", "blocked", "unchanged"}),
@@ -643,6 +644,139 @@ def validate_config_patch(
     if rmu_host and not _is_valid_host(rmu_host):
         raise ValueError("Invalid rmu40.nibegw_host: expected IP address or hostname")
 
+    entities = merged_cfg.get("entities")
+    if isinstance(entities, dict):
+        if reject_unknown and isinstance(patch.get("entities"), dict):
+            check_keys = [k for k in patch["entities"].keys() if k in DEFAULT_CONFIG["entities"]]
+        else:
+            check_keys = [k for k in entities.keys() if k in DEFAULT_CONFIG["entities"]]
+        for ent_key in check_keys:
+            ok_ent, ent_err = validate_entity_mapping_domain(ent_key, entities.get(ent_key, ""))
+            if not ok_ent:
+                raise ValueError(ent_err)
+
+
+def _set_nested(cfg: Dict[str, Any], path: Tuple[str, ...], value: Any) -> None:
+    cur: Any = cfg
+    for part in path[:-1]:
+        if not isinstance(cur.get(part), dict):
+            cur[part] = {}
+        cur = cur[part]
+    cur[path[-1]] = copy.deepcopy(value)
+
+
+def _sanitize_section(
+    raw_sec: Dict[str, Any],
+    def_sec: Dict[str, Any],
+    path_prefix: Tuple[str, ...],
+    warnings: List[str],
+) -> Dict[str, Any]:
+    out = copy.deepcopy(def_sec)
+    for key, val in raw_sec.items():
+        cur_path = path_prefix + (str(key),)
+        path_str = ".".join(cur_path)
+        if cur_path == ("pump_backup_snapshot",):
+            if isinstance(val, dict):
+                out[key] = copy.deepcopy(val)
+            else:
+                warnings.append(f"Invalid type for '{path_str}' — reverted to empty")
+            continue
+        if key not in def_sec:
+            continue
+        expected = def_sec[key]
+        if isinstance(expected, dict):
+            if isinstance(val, dict):
+                out[key] = _sanitize_section(val, expected, cur_path, warnings)
+            else:
+                warnings.append(f"Invalid type for '{path_str}' — reverted to defaults")
+        elif isinstance(expected, bool):
+            if isinstance(val, bool):
+                out[key] = val
+            else:
+                warnings.append(f"Invalid boolean for '{path_str}' — reverted to {expected!r}")
+        elif isinstance(expected, int):
+            if (
+                not isinstance(val, bool)
+                and isinstance(val, (int, float))
+                and math.isfinite(float(val))
+                and float(val) == int(val)
+            ):
+                out[key] = int(val)
+            else:
+                warnings.append(f"Invalid integer for '{path_str}' — reverted to {expected!r}")
+        elif isinstance(expected, float):
+            if not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val)):
+                out[key] = float(val)
+            else:
+                warnings.append(f"Invalid number for '{path_str}' — reverted to {expected!r}")
+        elif isinstance(expected, str):
+            if isinstance(val, str):
+                out[key] = val
+            else:
+                warnings.append(f"Invalid string for '{path_str}' — reverted to default")
+        elif isinstance(expected, list):
+            if isinstance(val, list) and not (
+                cur_path == ("safety", "acknowledged_alarm_codes") and any(not isinstance(x, str) for x in val)
+            ):
+                out[key] = copy.deepcopy(val)
+            else:
+                warnings.append(f"Invalid list for '{path_str}' — reverted to default")
+    return out
+
+
+def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
+    warnings: List[str] = []
+    sanitized = _sanitize_section(raw, DEFAULT_CONFIG, (), warnings)
+    raw_prof = raw.get("pump_profile") if isinstance(raw.get("pump_profile"), dict) else {}
+    sanitized = _normalize_pump_profile(
+        enforce_parent_child_toggles(sanitized),
+        raw_override={"pump_profile": raw_prof},
+    )
+
+    for path, allowed in _ENUM_RULES.items():
+        val = _get_nested(sanitized, path)
+        if val not in allowed:
+            default_val = _get_nested(DEFAULT_CONFIG, path)
+            _set_nested(sanitized, path, default_val)
+            warnings.append(f"Invalid value {val!r} for '{'.'.join(path)}' — reverted to {default_val!r}")
+
+    for path, (lo, hi) in _RANGE_RULES.items():
+        val = _get_nested(sanitized, path)
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not math.isfinite(float(val))
+            or float(val) < lo
+            or float(val) > hi
+        ):
+            default_val = _get_nested(DEFAULT_CONFIG, path)
+            _set_nested(sanitized, path, default_val)
+            warnings.append(f"Out-of-range value {val!r} for '{'.'.join(path)}' — reverted to {default_val!r}")
+
+    min_off = float(sanitized.get("safety", {}).get("min_total_offset", -4.0))
+    max_off = float(sanitized.get("safety", {}).get("max_total_offset", 4.0))
+    if min_off > max_off:
+        sanitized["safety"]["min_total_offset"] = DEFAULT_CONFIG["safety"]["min_total_offset"]
+        sanitized["safety"]["max_total_offset"] = DEFAULT_CONFIG["safety"]["max_total_offset"]
+        warnings.append("Invalid safety offsets (min_total_offset > max_total_offset) — reverted to defaults")
+
+    rmu_host = str(sanitized.get("rmu40", {}).get("nibegw_host") or "").strip()
+    if rmu_host and not _is_valid_host(rmu_host):
+        sanitized["rmu40"]["nibegw_host"] = ""
+        warnings.append(f"Invalid rmu40.nibegw_host {rmu_host!r} — cleared")
+
+    entities = sanitized.get("entities")
+    if isinstance(entities, dict):
+        for ent_key in list(DEFAULT_CONFIG["entities"].keys()):
+            ok_ent, ent_err = validate_entity_mapping_domain(ent_key, entities.get(ent_key, ""))
+            if not ok_ent:
+                entities[ent_key] = ""
+                warnings.append(f"{ent_err} — cleared")
+
+    if warnings:
+        sanitized["operation_mode"] = "simulation"
+    return sanitized, warnings
+
 
 class ConfigStore:
     """Thread-safe JSON configuration store."""
@@ -653,6 +787,7 @@ class ConfigStore:
         base_dir.mkdir(parents=True, exist_ok=True)
         self.path = base_dir / "config.json"
         self.corrupt_backup_path: Optional[str] = None
+        self.load_warnings: List[str] = []
         self._lock = threading.RLock()
         self._config = self._load()
 
@@ -671,11 +806,18 @@ class ConfigStore:
             logger.error("Failed to back up corrupt config.json at %s: %s", self.path, exc)
 
     def _load(self) -> Dict[str, Any]:
+        self.load_warnings = []
         if self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 if not isinstance(raw, dict):
                     raise ValueError("config.json root must be a JSON object")
+            except Exception as exc:
+                logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
+                self._backup_corrupt_file()
+                self.load_warnings = [f"Corrupt JSON in config.json ({exc}) — reset to defaults"]
+                return copy.deepcopy(DEFAULT_CONFIG)
+            try:
                 loaded = _normalize_pump_profile(
                     enforce_parent_child_toggles(_deep_merge(DEFAULT_CONFIG, raw)),
                     raw_override=raw,
@@ -683,9 +825,15 @@ class ConfigStore:
                 validate_config_patch(raw, loaded, reject_unknown=False)
                 return loaded
             except Exception as exc:
-                logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
+                logger.error(
+                    "Invalid field(s) in config.json at %s (%s) — preserving valid settings and reverting invalid fields",
+                    self.path,
+                    exc,
+                )
                 self._backup_corrupt_file()
-                return copy.deepcopy(DEFAULT_CONFIG)
+                sanitized, warnings = _sanitize_loaded_config(raw)
+                self.load_warnings = warnings or [f"Invalid config.json value ({exc}) — reverted to safe defaults"]
+                return sanitized
         return copy.deepcopy(DEFAULT_CONFIG)
 
     def get(self) -> Dict[str, Any]:
