@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.9.6 (2026-12-09) — Komplett konfigurationsvalidering för `pump_profile` (HTTP 400)
+
+- **Strikt typkontroll för `pump_profile`:** `ConfigStore.update()` validerar nu hela patchen mot konfigurationsschemat innan sammanslagning och normalisering, och `_normalize_pump_profile()` avvisar icke-objekt (`str`, `null`, lista, tal, `bool`) med `ValueError` i stället för `AttributeError`.
+- **Säkrare felmappning (`HTTP 400`):** `/api/config` (och övriga JSON-endpoints) fångar även `AttributeError` och svarar `400 Bad Request` i stället för `500`, med regressionstester för både ogiltig och giltig `pump_profile`.
+
 ## 1.9.5 (2026-12-08) — Säkrare RMU-40 UDP, prismedveten VV-AI-fallback, omätt GM-skydd & skarpare validering
 
 - **RMU-40 UDP-skydd:** `apply_controls()` konverterar inte längre icke-numeriska eller feltypade UDP-portar utanför `try/except`, och `_send_rmu40_nibegw_udp()` avvisar `bool`, decimaltal och `NaN`/`Inf` utan att krascha styrcykeln.
