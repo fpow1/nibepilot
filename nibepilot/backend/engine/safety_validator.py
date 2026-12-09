@@ -10,59 +10,19 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.entity_specs import (
+    get_writable_entity_domains,
+    resolve_mapping_profile,
+    validate_write_target,
+)
+
 
 # Home Assistant domain a mapped entity must have before NibePilot may write it.
-WRITABLE_ENTITY_DOMAINS = {
-    "curve_offset_s1": ("number.",),
-    "curve_offset_s2": ("number.",),
-    "curve_offset_s3": ("number.",),
-    "curve_offset_s4": ("number.",),
-    "heat_curve_write_s1": ("number.",),
-    "heat_curve_write_s2": ("number.",),
-    "heat_curve_write_s3": ("number.",),
-    "heat_curve_write_s4": ("number.",),
-    "stop_heating_write": ("number.",),
-    "stop_additive_write": ("number.",),
-    "min_supply_s1_write": ("number.",),
-    "max_supply_s1_write": ("number.",),
-    "degree_minutes_write": ("number.",),
-    "hotwater_demand_mode": ("select.",),
-    "hotwater_temp_lux": ("number.", "select.", "switch.", "button.", "input_boolean."),
-    "hotwater_period": ("number.",),
-    "fan_speed_mode": ("select.", "number."),
-    "allow_heating_switch": ("switch.", "select.", "input_boolean."),
-    "rmu40_sensor_s1": ("number.",),
-    "rmu40_sensor_s2": ("number.",),
-    "rmu40_sensor_s3": ("number.",),
-    "rmu40_sensor_s4": ("number.",),
-}
+WRITABLE_ENTITY_DOMAINS = get_writable_entity_domains()
 
 
 # Whitelist of NibePilot entity keys permitted to be written to Home Assistant
-WRITABLE_ENTITY_KEYS = frozenset({
-    "curve_offset_s1",
-    "curve_offset_s2",
-    "curve_offset_s3",
-    "curve_offset_s4",
-    "heat_curve_write_s1",
-    "heat_curve_write_s2",
-    "heat_curve_write_s3",
-    "heat_curve_write_s4",
-    "stop_heating_write",
-    "stop_additive_write",
-    "min_supply_s1_write",
-    "max_supply_s1_write",
-    "degree_minutes_write",
-    "hotwater_demand_mode",
-    "hotwater_temp_lux",
-    "hotwater_period",
-    "fan_speed_mode",
-    "allow_heating_switch",
-    "rmu40_sensor_s1",
-    "rmu40_sensor_s2",
-    "rmu40_sensor_s3",
-    "rmu40_sensor_s4",
-})
+WRITABLE_ENTITY_KEYS = frozenset(WRITABLE_ENTITY_DOMAINS.keys())
 
 
 class SafetyValidator:
@@ -73,19 +33,29 @@ class SafetyValidator:
         return entity_key in WRITABLE_ENTITY_KEYS
 
     @staticmethod
-    def entity_target_allowed(entity_key: str, entity_id: str) -> bool:
-        """The mapped target is a whitelisted key and a Home Assistant entity of the expected type."""
+    def entity_target_allowed(
+        entity_key: str,
+        entity_id: str,
+        config: Optional[Dict[str, Any]] = None,
+        entity_obj: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """The mapped target is whitelisted, matches write domain & profile, and passes write semantics."""
         if entity_key not in WRITABLE_ENTITY_KEYS:
             return False
         eid = str(entity_id or "").strip()
-        return any(eid.startswith(prefix) for prefix in WRITABLE_ENTITY_DOMAINS.get(entity_key, ()))
+        if not any(eid.startswith(prefix) for prefix in WRITABLE_ENTITY_DOMAINS.get(entity_key, ())):
+            return False
+        profile = resolve_mapping_profile(config) if config is not None else None
+        target_obj = entity_obj if entity_obj is not None else {"entity_id": eid}
+        ok, _reason = validate_write_target(entity_key, target_obj, profile)
+        return ok
 
     @staticmethod
     def manual_write_block_reason(config: Dict[str, Any], telemetry: Optional[Dict[str, Any]] = None) -> str:
         """Why a deliberate button or dial must not reach the pump. Empty when the write may proceed.
 
         The routine write interval does not apply here. The user asked for this change now.
-        Active mode, single-writer and an active Nibe alarm still apply.
+        Active mode, single-writer, an active Nibe alarm and a verified connection profile still apply.
         """
         op_mode = str(config.get("operation_mode", "simulation"))
         if op_mode != "active":
@@ -96,6 +66,38 @@ class SafetyValidator:
             return "aktivt Nibe-larm"
         if bool((telemetry or {}).get("alarm_unknown")):
             return "larmstatus okänd"
+        profile = resolve_mapping_profile(config)
+        if not profile.get("verified"):
+            return "anslutningsprofil okänd eller overifierad"
+        return ""
+
+    @staticmethod
+    def restore_write_block_reason(
+        config: Dict[str, Any],
+        *,
+        require_active: bool = False,
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Why backup/failsafe restore writes must be blocked. Empty when allowed.
+
+        Policy: both manual /api/backup/restore and failsafe restores (mode exit,
+        config reset, shutdown) enforce single-writer protection and block physical
+        pump writes while an alarm is active, alarm status is unknown, or the
+        connection profile is unknown/unverified. Manual /api/backup/restore also sets
+        require_active=True so simulation/paused mode never performs HA writes or
+        switches into active mode.
+        """
+        if bool(config.get("safety", {}).get("external_controller_active", False)):
+            return "single-writer-skydd"
+        if bool((telemetry or {}).get("alarm_active")):
+            return "aktivt Nibe-larm"
+        if bool((telemetry or {}).get("alarm_unknown")):
+            return "larmstatus okänd"
+        profile = resolve_mapping_profile(config)
+        if not profile.get("verified"):
+            return "anslutningsprofil okänd eller overifierad"
+        if require_active:
+            return SafetyValidator.manual_write_block_reason(config, telemetry)
         return ""
 
     @staticmethod
@@ -153,7 +155,24 @@ class SafetyValidator:
                 {},
             )
 
-        # 4. Block on stale/invalid critical sensors if configured
+        # 4. Connection / mapping profile verification
+        profile = resolve_mapping_profile(config)
+        if not profile.get("verified"):
+            if profile.get("reason") == "unknown_pump_series":
+                return (
+                    False,
+                    "Blockerad: pumpserien är okänd för vald lokal anslutningsprofil (välj F- eller S-serie eller konkret modell).",
+                    "Blocked: pump series is unknown for the selected local connection profile (select F- or S-series or a concrete model).",
+                    {},
+                )
+            return (
+                False,
+                "Blockerad: anslutningsprofilen är okänd eller passar inte vald pumpserie (overifierad mappning).",
+                "Blocked: connection profile is unknown or incompatible with pump series (unverified mapping).",
+                {},
+            )
+
+        # 5. Block on stale/invalid critical sensors if configured
         stale_list = telemetry.get("_stale_entities") or []
         if bool(saf.get("block_writes_on_stale_data", True)) and stale_list:
             # Only block if outdoor_temp itself is stale (stale indoor sensor is already safely zeroed)
@@ -167,7 +186,7 @@ class SafetyValidator:
                     {},
                 )
 
-        # 5. Minimum write interval guard (DM brake/reset respects min_write_interval_min too!)
+        # 6. Minimum write interval guard (DM brake/reset respects min_write_interval_min too!)
         # In myUplink cloud mode, enforce at least 15 min between routine writes to respect cloud API rate limits.
         hw = evaluation.get("hotwater", {})
         urgent = (
@@ -175,9 +194,9 @@ class SafetyValidator:
             or bool(comb.get("peak_shaving_active"))
             or bool(hw.get("trigger_temp_lux"))
         )
-        conn_type = str(config.get("pump_profile", {}).get("connection_type", "nibegw")).lower()
+        conn_type = str(profile.get("id") or "nibegw")
         configured_min = float(saf.get("min_write_interval_min", 10.0))
-        effective_min = max(15.0, configured_min) if conn_type == "myuplink" else max(1.0, configured_min)
+        effective_min = max(float(profile.get("min_write_interval_min", 1.0)), configured_min)
         min_int_sec = effective_min * 60.0
         if not force_write and not urgent and last_write_ts > 0 and (now_ts - last_write_ts) < min_int_sec:
             rem_min = max(1, int(round((min_int_sec - (now_ts - last_write_ts)) / 60.0)))

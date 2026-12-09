@@ -57,6 +57,7 @@
     savedConfigSnapshot: null,
     config: null,
     pumpModels: { models: [], registers: {} },
+    connectionProfiles: {},
     haInfo: {},
     telemetry: {},
     evaluation: {},
@@ -185,21 +186,91 @@
     const spec = NP.getPumpModelSpec(p.model_id);
     if (spec && spec.id !== "custom" && spec.series) return spec.series;
     if (p.pump_series === "f_series" || p.pump_series === "s_series") return p.pump_series;
-    return p.connection_type === "myuplink" ? "s_series" : "f_series";
+    const mname = String(p.model_name || "").toLowerCase();
+    if (/(?:^|[^a-z0-9])s\s*(?:320|325|500|735|1155|1156|1255|1256|2125|40)(?:[^0-9]|$)|smo\s*s\s*40|vvm\s*s/.test(mname)) return "s_series";
+    if (/(?:^|[^a-z0-9])f\s*(?:370|470|730|750|1145|1155|1245|1255|1345|1355|2040|2120)(?:[^0-9]|$)/.test(mname)) return "f_series";
+    return "auto";
+  };
+
+  NP.getActiveConnectionProfile = function getActiveConnectionProfile(prof) {
+    const p = prof || (NP.state.config && NP.state.config.pump_profile) || {};
+    const conn = String(p.connection_type || "").trim().toLowerCase();
+    const effSeries = NP.getEffectivePumpSeries(p);
+    const rawCs = Number(p.climate_systems);
+    const climateSystems =
+      p.climate_systems !== null &&
+      p.climate_systems !== undefined &&
+      typeof p.climate_systems !== "boolean" &&
+      String(p.climate_systems).trim() !== "" &&
+      Number.isInteger(rawCs) &&
+      rawCs >= 1 &&
+      rawCs <= 4
+        ? rawCs
+        : null;
+    const profiles = NP.state.connectionProfiles || {};
+    const def = profiles[conn] || null;
+    if (conn !== "nibegw" && conn !== "modbus_tcp" && conn !== "myuplink") {
+      return {
+        id: "unknown",
+        connection_type: conn || "auto",
+        effective_series: effSeries,
+        climate_systems: climateSystems,
+        verified: false,
+        reason: "unknown_connection_type",
+        supports_rmu40: false,
+        supports_hw_period: false,
+        writable_keys: [],
+      };
+    }
+    const supported =
+      (def && Array.isArray(def.supported_series) && def.supported_series) ||
+      (conn === "nibegw" ? ["f_series"] : conn === "modbus_tcp" ? ["s_series"] : ["f_series", "s_series"]);
+    if (supported.length === 1 && effSeries !== supported[0]) {
+      return {
+        id: "unknown",
+        connection_type: conn,
+        effective_series: effSeries,
+        climate_systems: climateSystems,
+        verified: false,
+        reason: effSeries === "f_series" || effSeries === "s_series" ? "series_connection_mismatch" : "unknown_pump_series",
+        supports_rmu40: false,
+        supports_hw_period: false,
+        writable_keys: [],
+      };
+    }
+    if ((effSeries === "f_series" || effSeries === "s_series") && !supported.includes(effSeries)) {
+      return {
+        id: "unknown",
+        connection_type: conn,
+        effective_series: effSeries,
+        climate_systems: climateSystems,
+        verified: false,
+        reason: "series_connection_mismatch",
+        supports_rmu40: false,
+        supports_hw_period: false,
+        writable_keys: [],
+      };
+    }
+    return {
+      id: conn,
+      connection_type: conn,
+      effective_series: effSeries,
+      climate_systems: climateSystems,
+      verified: true,
+      reason: "",
+      supports_rmu40: def ? Boolean(def.supports_rmu40) : conn === "nibegw",
+      supports_hw_period: def ? Boolean(def.supports_hw_period) : conn === "nibegw",
+      writable_keys: (def && Array.isArray(def.writable_keys) && def.writable_keys) || [],
+    };
   };
 
   NP.getRegisterHint = function getRegisterHint(key, series, connType) {
     const regs = (NP.state.pumpModels && NP.state.pumpModels.registers) || {};
-    let eff = series;
-    if (eff !== "f_series" && eff !== "s_series") {
-      eff = connType === "myuplink" ? "s_series" : "f_series";
+    const ct = String(connType || "").trim().toLowerCase();
+    if (ct === "nibegw" || ct === "modbus_tcp" || ct === "myuplink") {
+      return (regs[ct] && regs[ct][key]) || "";
     }
-    const primary = (regs[eff] && regs[eff][key]) || "";
-    if (primary) return primary;
-    if (eff === "s_series") {
-      return (regs.s_series && regs.s_series[key]) || "";
-    }
-    return (regs.f_series && regs.f_series[key]) || "";
+    return "";
   };
 
   NP.nibeSupplyAtOutdoor = function nibeSupplyAtOutdoor(outdoorC, slope, offset, minSup, maxSup) {

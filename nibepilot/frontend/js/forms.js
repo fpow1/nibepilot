@@ -139,6 +139,11 @@
       if (spec.typical_compressor_kw) {
         cfgObj.house_profile.compressor_kw = spec.typical_compressor_kw;
       }
+      if (spec.series === "f_series" && prof.connection_type === "modbus_tcp") {
+        prof.connection_type = "nibegw";
+      } else if (spec.series === "s_series" && prof.connection_type === "nibegw") {
+        prof.connection_type = "modbus_tcp";
+      }
       if (!spec.supports_rmu40 && cfgObj.rmu40) {
         cfgObj.rmu40.enabled = false;
       }
@@ -161,7 +166,11 @@
     const boreholes = Math.max(1, Math.min(2, Number(prof.boreholes || 1)));
     const hasVent = ptype === "exhaust" || (ptype === "ground" && prof.has_flm);
     const hwStrategy = c.hotwater.strategy || "vv_ai";
-    const rmuEnabled = Boolean(c.rmu40 && c.rmu40.enabled) && effSeries !== "s_series";
+    const rmuEnabled =
+      Boolean(c.rmu40 && c.rmu40.enabled) &&
+      connType === "nibegw" &&
+      effSeries !== "s_series" &&
+      (!spec || spec.supports_rmu40 !== false);
     const extHwNote = spec && spec.integrated_hw === false ? t("lbl_ext_hw_opt") : "";
 
     function withHint(key, baseLabel, extraNote = "") {
@@ -211,7 +220,12 @@
 
       // Category 3: Pumps, Compressor & Runtime
       ["pumps", "degree_minutes", withHint("degree_minutes", "Gradminuter Sensor"), true],
-      ["pumps", "dm_start_heating", withHint("dm_start_heating", "Start kompressor GM"), true],
+      [
+        "pumps",
+        "dm_start_heating",
+        withHint("dm_start_heating", "Start kompressor GM", NP.state.lang === "en" ? "optional" : "valfri"),
+        cprType === "on_off" || Boolean(c.price && c.price.fast_start_dm_enabled) || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
+      ],
       ["pumps", "supply_pump_speed", withHint("supply_pump_speed", "GP1 Värmebärarpump %"), true],
       ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %"), ptype === "ground"],
       ["pumps", "compressor_state", withHint("compressor_state", "Kompressorstatus PÅ/AV EP14"), cprType === "on_off"],
@@ -233,7 +247,7 @@
       ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
       ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge Select"), true],
       ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
-      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering"), hwStrategy === "vv_ai"],
+      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering"), hwStrategy === "vv_ai" && (connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim()))],
       ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi"), hwStrategy === "vv_ai"],
       ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal"), hwStrategy === "vv_ai"],
       ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx"), hwStrategy === "vv_ai"],
@@ -806,12 +820,16 @@
     const connType = prof.connection_type || "nibegw";
     const modelId = prof.model_id || "f1245";
     const modelSpec = NP.getPumpModelSpec(modelId);
-    const effSeries = NP.getEffectivePumpSeries(prof);
-    const myUplinkHint =
-      connType === "myuplink"
-        ? `<div class="helper-note" style="margin-top: 10px;">☁️ ${escapeHtml(t("myuplink_info_note"))}</div>`
-        : "";
-    const seriesLabel = effSeries === "s_series" ? "S-serie" : "F-serie";
+    const activeProf = NP.getActiveConnectionProfile(prof);
+    const effSeries = activeProf.effective_series || NP.getEffectivePumpSeries(prof);
+    const connProfileHint = !activeProf.verified
+      ? `<div class="helper-note" style="margin-top: 10px; border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">⚠️ ${escapeHtml(t("conn_profile_unverified_note"))}</div>`
+      : connType === "myuplink"
+      ? `<div class="helper-note" style="margin-top: 10px;">☁️ ${escapeHtml(t("myuplink_info_note"))}</div>`
+      : connType === "modbus_tcp"
+      ? `<div class="helper-note" style="margin-top: 10px;">🔌 ${escapeHtml(t("modbus_tcp_info_note"))}</div>`
+      : "";
+    const seriesLabel = effSeries === "s_series" ? "S-serie" : effSeries === "f_series" ? "F-serie" : "Auto";
     const badgeParts = [
       seriesLabel,
       cprType === "inverter" ? "Inverter" : "On/Off",
@@ -848,6 +866,7 @@
         : "") +
       selectField("pump_profile.connection_type", "lbl_conn_type", connType, [
         ["nibegw", t("opt_conn_nibegw")],
+        ["modbus_tcp", t("opt_conn_modbus_tcp")],
         ["myuplink", t("opt_conn_myuplink")],
         ["auto", t("opt_conn_auto")],
       ]) +
@@ -882,13 +901,20 @@
       `</div>` +
       modelMetaNote +
       balanceTipNote +
-      myUplinkHint;
+      connProfileHint;
 
     const rmu = c.rmu40 || {};
     const rmuEl = document.getElementById("formRmu40");
     if (rmuEl) {
-      if (effSeries === "s_series") {
-        rmuEl.innerHTML = `<div class="helper-note">ℹ️ ${escapeHtml(t("rmu_s_series_note"))}</div>`;
+      const rmuBlockedBySeries = effSeries === "s_series" || (modelSpec && modelSpec.supports_rmu40 === false);
+      const rmuBlockedByConn = connType !== "nibegw";
+      if (rmuBlockedBySeries || rmuBlockedByConn) {
+        const msgKey = rmuBlockedBySeries
+          ? "rmu_s_series_note"
+          : connType === "myuplink"
+          ? "myuplink_info_note"
+          : "rmu_conn_note";
+        rmuEl.innerHTML = `<div class="helper-note">ℹ️ ${escapeHtml(t(msgKey))}</div>`;
       } else {
         let rmuBody = collapsedHint();
         if (rmu.enabled) {

@@ -1,12 +1,14 @@
 # Anslut värmepumpen
 
-NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home Assistant-entiteter. Välj samma anslutning i startguiden som du redan använder i Home Assistant. Steg för steg, inklusive husets givare: [manual.md](manual.md).
+NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home Assistant-entiteter. Välj samma anslutningsprofil i startguiden som du redan använder i Home Assistant (**NibeGW / MODBUS40**, **Modbus TCP** eller **myUplink**). Steg för steg, inklusive husets givare: [manual.md](manual.md). Modellmatris och verifierade källor: [modellmatris.md](modellmatris.md).
 
 | Sätt | När | Var det sätts upp |
 | :--- | :--- | :--- |
-| **NibeGW** (UDP, lokalt) | F-serien med RS485, till exempel F1145, F1245, F1155, F1255, F370, F470, F750 | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) → anslutning **NibeGW** |
-| **Modbus TCP** | S-serien och SMO/VVM med nätverks-Modbus | Samma integration → **Modbus** |
-| **myUplink** | Distans, eller när pumpen redan ligger i molnet | [myUplink](https://www.home-assistant.io/integrations/myuplink/). Skrivning kräver Premium (*Ändra inställningar*) |
+| **NibeGW / MODBUS40** (UDP, lokalt) | F-serien med RS485/RCU, till exempel F1145, F1245, F1155, F1255, F370, F470, F750 | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) → anslutning **NibeGW** |
+| **Modbus TCP** (S-serie, lokalt) | S-serien och SMO S40 / VVM S med inbyggd nätverks-Modbus (port `502`, M12676) | Samma integration → **Modbus** (`tcp://pumpens-ip`) |
+| **myUplink** (moln / distans) | F- & S-serie via molnet | [myUplink](https://www.home-assistant.io/integrations/myuplink/). Skrivning kräver Premium (*Ändra inställningar*) |
+
+> **Separat anslutningsprofil & fail-closed:** NibePilot blandar aldrig F-serieregister, S-seriens Modbus TCP-register och myUplink-namn. Kör du **Anpassad modell (`custom`)** med **Auto-serie** måste du välja `F-serie` eller `S-serie` för lokal NibeGW/Modbus TCP — annars förblir profilen overifierad (`0` HA-skrivningar).
 
 ## NibeGW
 
@@ -14,15 +16,15 @@ Pumpen måste ha Modbus 40-tillbehöret aktiverat. En gateway på RS485 svarar p
 
 Bygg gatewayen med ESPHome: [elupus/esphome-nibe](https://github.com/elupus/esphome-nibe). Home Assistant lyssnar på port **9999**, läser på **9999** och skriver på **10000**. Hela port- och `LOG.SET`-genomgången står i [Nibe Heat Pump-dokumentationen](https://www.home-assistant.io/integrations/nibe_heatpump/).
 
-Hela gången, med portar och tabellerna över sensorer och reglage, står i [manualen](manual.md). Samma tabeller visas under **Dokumentation** på tillägget. Gå sedan till **NibePilot → System & Entiteter**, välj **NibeGW / Modbus** och klicka **Sök & fyll i Nibe-entiteter automatiskt**.
+Hela gången, med portar och tabellerna över sensorer och reglage, står i [manualen](manual.md). Samma tabeller visas under **Dokumentation** på tillägget. Gå sedan till **NibePilot → System & Entiteter**, välj **NibeGW / MODBUS40 (F-serie)** och klicka **Sök & fyll i Nibe-entiteter automatiskt**.
 
-## Modbus
+## Modbus TCP (S-serie)
 
-På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676) och lägger till integrationen med `tcp://pumpens-ip`. S-serien använder egna Modbus-register (`30001`–`30011`, `31029`, `31976`, `40018`, `40026`, `40030`, `40056`, `40697`), så välj din S-modell i NibePilot innan du kör auto-upptäckten – då kolliderar inte F- och S-register med samma nummer. RMU-40 över UDP gäller bara F-serien med NibeGW (S-serien använder RMU S40).
+På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676, meny `7.5.9`, port `502`) och lägger till integrationen med `tcp://pumpens-ip`. S-serien använder egna Modbus-register (`30001`–`30011`, `31029`, `31976`, `40026`, `40030`, `40056`, `40697`, samt modellberoende gradminuter `40012`/`40018`/`40940` verifierade mot enheten `DM`), så välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten – då kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). RMU-40 över UDP och `hotwater_period` gäller bara F-serien med NibeGW (S-serien använder RMU S40 och faller säkert tillbaka till **Ekonomi** vid prisblockering).
 
 ## myUplink
 
-Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens namn (`Supply line (BT2)`, `comfort mode` inkl. svenska `Liten`/`Medel`/`Stor`/`3 timmar`, `Allow heating`, `current value` med enhet DM, `calculated_supply_climate_system_1` utan `maximum_allowable_*`), prioriterar `binary_sensor.*_alarm` framför `sensor.*_alarm_number`, och spärrar givarkalibreringar (som `BT12`) och kyl-offsets från kurvjustering, `EB101-BT28` från utetemp, `BT63` från elpatron samt `All sub units operating prio` från huvudprioritet.
+Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens parameternamn (`Supply line (BT2)`, `comfort mode` inkl. svenska `Liten`/`Medel`/`Stor`/`3 timmar`, `Allow heating`, `current value` med enhet `DM`, `calculated_supply_climate_system_1` utan `maximum_allowable_*` samt verifierade S-serie-ID:n som S1256 `sensor.degree_minutes_40012` med enheten `DM`), prioriterar `binary_sensor.*_alarm` framför `sensor.*_alarm_number`, och spärrar givarkalibreringar (som `BT12`), kyl-offsets från kurvjustering, `EB101-BT28` från utetemp, `BT63` från elpatron, `40159`-switchar/`Hz` från `dm_start_heating` (dold som standard på inverter) samt `All sub units operating prio` från huvudprioritet. Overifierade eller felmappade skrivmål (inklusive förväxlade klimatsystem `S1`–`S4`) blockeras alltid fail-closed på serversidan.
 
 Byter du mellan myUplink och NibeGW/Modbus senare räcker det att aktivera de nya entiteterna i Home Assistant och klicka **Sök & fyll i Nibe-entiteter automatiskt** i NibePilot — listan från HA hämtas om på nytt och pumpentiteterna byts ut automatiskt utan att röra husets givare.
 

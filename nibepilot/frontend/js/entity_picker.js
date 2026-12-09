@@ -56,6 +56,273 @@
     "rmu40_sensor_s3",
     "rmu40_sensor_s4",
   ]);
+  const DM_UNITS = new Set(["dm", "gm", "°min", "gradmin", "gm/min"]);
+  const NON_DM_UNITS = new Set([
+    "hz", "°c", "c", "°f", "f", "k", "w", "kw", "wh", "kwh", "%", "ppm",
+    "bar", "kpa", "pa", "s", "sec", "min", "h", "hr", "hrs", "hours",
+    "l/min", "kr", "sek", "eur", "nok", "dkk", "a", "v", "va", "var",
+  ]);
+  const FORBIDDEN_NON_DM_DC = new Set([
+    "frequency", "temperature", "power", "apparent_power", "reactive_power",
+    "energy", "current", "voltage", "humidity", "carbon_dioxide",
+    "monetary", "timestamp", "duration", "pressure", "power_factor",
+  ]);
+  const DM_START_EXCLUDE_RE = /freq|frekvens|\bhz\b|additional.*heat|step.*controlled|tillsats|accessory|elpatron|cooling|kyl|current.?value|aktuellt.?v.rde|degree.?minutes?_(?:16|32|43005|40012|40018)/i;
+  const DM_START_EXPLICIT_RE = /(?:47206|dm.*start|start.*dm|start.*gm|degree.*minute.*start|start.*(?:heating|compressor|kompressor).*(?:dm|gm|gradminut|degree))/i;
+  const DM_CURRENT_EXCLUDE_RE = /cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14/i;
+  const ALARM_EXCLUDE_RE = /condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171|action|delay|time|count|history|log|limit|temp|high|low|min|max|setpoint|threshold|smoke|battery|clock|next|phone|mobile|siren|burglar|security|panel|zone|armed/i;
+
+  const NIBEGW_ONLY_REGS = new Set([
+    "10060", "10160", "10260", "10360",
+    "40004", "40005", "40006", "40007", "40008", "40013", "40014", "40015", "40016",
+    "40020", "40025", "43005", "43006", "43007", "43008", "43009", "43084", "43086",
+    "43136", "41778", "43427", "43437", "43439", "45001", "47004", "47005", "47006",
+    "47007", "47008", "47009", "47010", "47011", "47015", "47019", "47041", "47047",
+    "47048", "47049", "47134", "47137", "47206", "47260", "47371", "47375", "47376",
+    "47391", "47392", "47393", "47394", "47399", "47400", "47401", "47402", "48132",
+  ]);
+  const S_SERIES_ONLY_REGS = new Set(["40056", "40697", "40940", "40159", "40063"]);
+  const UNVERIFIED_BARE_REGS = new Set(["40159", "40063"]);
+
+  const MYUPLINK_FORBIDDEN_REGS = new Set(["10060", "10160", "10260", "10360", "47134", "40159", "40063"]);
+  const BARE_NIBE_REG5_RE = /^[a-z0-9_]+\.nibe(?:_[sf])?_[134]\d{4}(?:_\d+)?$/;
+
+  const WRITE_SEMANTIC_PATTERNS = {
+    curve_offset_s1: /offset|kurv.*just|f.rskjut|curve.*adj/i,
+    curve_offset_s2: /offset|kurv.*just|f.rskjut|curve.*adj/i,
+    curve_offset_s3: /offset|kurv.*just|f.rskjut|curve.*adj/i,
+    curve_offset_s4: /offset|kurv.*just|f.rskjut|curve.*adj/i,
+    heat_curve_write_s1: /heat.*curve|v.rmekurva|(?:^|[^a-z0-9])curve[_ ]?s?1(?:[^a-z0-9]|$)/i,
+    heat_curve_write_s2: /heat.*curve|v.rmekurva|(?:^|[^a-z0-9])curve[_ ]?s?2(?:[^a-z0-9]|$)/i,
+    heat_curve_write_s3: /heat.*curve|v.rmekurva|(?:^|[^a-z0-9])curve[_ ]?s?3(?:[^a-z0-9]|$)/i,
+    heat_curve_write_s4: /heat.*curve|v.rmekurva|(?:^|[^a-z0-9])curve[_ ]?s?4(?:[^a-z0-9]|$)/i,
+    stop_heating_write: /stop.*heat|heat.*stop|stopp.*v.rme|sommargr.ns/i,
+    stop_additive_write: /stop.*add|stopp.*tillsats|add.*stop/i,
+    min_supply_s1_write: /min.*supply|min.*framledning/i,
+    max_supply_s1_write: /max.*supply|max.*framledning/i,
+    degree_minutes_write: /degree.*minute|gradminut|(?:^|[^a-z0-9])dm(?:[^a-z0-9]|$)|current.?value|aktuellt.?v.rde/i,
+    hotwater_demand_mode: /hot.*water|varmvatten|comfort.*mode|komfortl.ge|hw.*mode|hw.*demand/i,
+    hotwater_temp_lux: /lux|lyx|more.*hot.*water|extra.*varmvatten|hw.*boost|more_?hw/i,
+    hotwater_period: /period.*hw|hw.*period|period.*varmvatten|periodic.*interval/i,
+    fan_speed_mode: /fan|fl.kt|ventilation|(?:^|[^a-z0-9])gq2(?:[^a-z0-9]|$)/i,
+    allow_heating_switch: /allow.*heat|till.t.*v.rme|operational.*mode|driftl.ge/i,
+    rmu40_sensor_s1: /rmu/i,
+    rmu40_sensor_s2: /rmu/i,
+    rmu40_sensor_s3: /rmu/i,
+    rmu40_sensor_s4: /rmu/i,
+  };
+
+  const FIELD_CLIMATE_SYS_RE = /_s([1-4])(?:_write)?$/;
+  const ENTITY_CLIMATE_SYS_PATTERNS = [
+    /(?:^|[^a-z0-9])c?s[_-]?([1-4])(?=[^a-z0-9]|$)/gi,
+    /(?:^|[^a-z0-9])(?:climate[\s_-]*system|klimatsystem|heating[\s_-]*system|v.rmesystem|system|zone|zon|circuit|krets)[\s_-]*([1-4])(?=[^a-z0-9]|$)/gi,
+    /(?:^|[^a-z0-9])(?:offset|v.rmekurva?|heat(?:ing)?[\s_-]*curve|kurva?|kurvjustering|f.rskjutning|rmu(?:40)?|supply|framledning)[\s_-]+([1-4])(?=[^a-z0-9]|$)/gi,
+  ];
+
+  function extractEntityClimateSystems(e) {
+    const eid = String((e && e.entity_id) || "").toLowerCase();
+    const fname = String((e && e.friendly_name) || "").toLowerCase();
+    const txt = `${eid} ${fname}`;
+    const found = new Set();
+    ENTITY_CLIMATE_SYS_PATTERNS.forEach((pat) => {
+      pat.lastIndex = 0;
+      let m;
+      while ((m = pat.exec(txt)) !== null) {
+        found.add(m[1]);
+      }
+    });
+    return found;
+  }
+
+  function getPickerActiveProfile(inputEl, profOverride) {
+    if (profOverride && typeof profOverride === "object") return profOverride;
+    const isWizardInput = Boolean(
+      inputEl &&
+        ((inputEl.hasAttribute && inputEl.hasAttribute("data-wiz-ent")) ||
+          (inputEl.closest && inputEl.closest("#wizardModal")))
+    );
+    if (isWizardInput && typeof document !== "undefined" && document.getElementById) {
+      const baseProf = (NP.state && NP.state.config && NP.state.config.pump_profile) || {};
+      const wizModelEl = document.getElementById("wizModelId");
+      const wizConnEl = document.getElementById("wizConnectionType");
+      const wizCsEl = document.getElementById("wizClimateSystems");
+      const wizNameEl = document.getElementById("wizModelName");
+      const modelId = wizModelEl ? wizModelEl.value : baseProf.model_id || "custom";
+      const spec = NP.getPumpModelSpec ? NP.getPumpModelSpec(modelId) : null;
+      const pumpSeries =
+        spec && spec.id !== "custom" && spec.series
+          ? spec.series
+          : modelId === "custom"
+          ? "auto"
+          : baseProf.pump_series || "auto";
+      const wizProf = {
+        ...baseProf,
+        model_id: modelId,
+        pump_series: pumpSeries,
+        connection_type: wizConnEl ? wizConnEl.value : baseProf.connection_type || "nibegw",
+        climate_systems: wizCsEl ? Number(wizCsEl.value) : baseProf.climate_systems,
+        model_name: wizNameEl ? wizNameEl.value.trim() : baseProf.model_name || "",
+      };
+      if (NP.getActiveConnectionProfile) return NP.getActiveConnectionProfile(wizProf);
+    }
+    return NP.getActiveConnectionProfile
+      ? NP.getActiveConnectionProfile()
+      : { id: "unknown", verified: false, climate_systems: null };
+  }
+
+  function passesClimateSystemMatch(entKey, e, profOverride) {
+    const m = FIELD_CLIMATE_SYS_RE.exec(String(entKey || "").trim().toLowerCase());
+    if (!m) return true;
+    const expected = m[1];
+    const found = extractEntityClimateSystems(e);
+    for (const sys of found) {
+      if (sys !== expected) return false;
+    }
+    const prof = getPickerActiveProfile(activeInput, profOverride);
+    const csCount = prof.climate_systems;
+    if (
+      csCount === null ||
+      csCount === undefined ||
+      typeof csCount === "boolean" ||
+      !Number.isInteger(Number(csCount)) ||
+      Number(csCount) < 1 ||
+      Number(csCount) > 4
+    ) {
+      return false;
+    }
+    if (Number(csCount) > 1 && !found.has(expected)) {
+      if (prof.id === "nibegw" || prof.id === "modbus_tcp") {
+        const spec = getFieldSpec(entKey);
+        const regSeries = prof.id === "nibegw" ? "f_series" : "s_series";
+        const allowedRegs = spec && spec.verified_registers && spec.verified_registers[regSeries];
+        const txt = `${(e && e.entity_id) || ""} ${(e && e.friendly_name) || ""}`.toLowerCase();
+        const reg5 = extractReg5Tokens(txt);
+        if (Array.isArray(allowedRegs) && allowedRegs.length > 0 && reg5.some((r) => allowedRegs.includes(r))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return true;
+  }
+
+  function passesWriteSemantics(entKey, e, profOverride) {
+    const prof = getPickerActiveProfile(activeInput, profOverride);
+    if (!passesClimateSystemMatch(entKey, e, prof)) return false;
+    const pat = WRITE_SEMANTIC_PATTERNS[entKey];
+    if (!pat || !e) return true;
+    const eid = String(e.entity_id || "").toLowerCase();
+    const txt = `${eid} ${e.friendly_name || ""}`.toLowerCase();
+    const reg5 = extractReg5Tokens(txt);
+    if ((prof.id === "nibegw" || prof.id === "modbus_tcp") && reg5.length > 0) {
+      return passesConnectionProfile(entKey, e, prof);
+    }
+    if (!pat.test(txt)) return false;
+    if (entKey === "degree_minutes_write" && !/degree.*minute|gradminut|(?:^|[^a-z0-9])dm(?:[^a-z0-9]|$)/i.test(txt)) {
+      const unit = String(e.unit || "").trim().toLowerCase();
+      if (unit && !DM_UNITS.has(unit)) return false;
+      if (!DM_UNITS.has(unit) && !/current_value$/.test(eid)) return false;
+    }
+    return true;
+  }
+
+  function extractReg5Tokens(text) {
+    const out = [];
+    const re = /(?:^|[^0-9])([134]\d{4})(?=[^0-9]|$)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      out.push(m[1]);
+    }
+    return out;
+  }
+
+  function passesConnectionProfile(entKey, e, profOverride) {
+    if (!e) return false;
+    const spec = getFieldSpec(entKey);
+    if (spec && spec.profile_scoped === false) return true;
+    const prof = getPickerActiveProfile(activeInput, profOverride);
+    if (!prof.verified) return false;
+    if (
+      spec &&
+      Array.isArray(spec.write_domains) &&
+      spec.write_domains.length > 0 &&
+      Array.isArray(prof.writable_keys) &&
+      prof.writable_keys.length > 0 &&
+      !prof.writable_keys.includes(entKey)
+    ) {
+      return false;
+    }
+    const dom = String(e.domain || "").toLowerCase();
+    const eid = String(e.entity_id || "").toLowerCase();
+    const txt = `${eid} ${e.friendly_name || ""}`.toLowerCase();
+    const reg5 = extractReg5Tokens(txt);
+    if (prof.id === "nibegw") {
+      if (/myuplink|modbus_tcp/.test(txt)) return false;
+      if (entKey === "alarm_number" && dom !== "sensor") return false;
+      if (reg5.some((r) => r.startsWith("3") || S_SERIES_ONLY_REGS.has(r))) return false;
+      if (entKey.startsWith("curve_offset_") && reg5.includes("40030")) return false;
+      if (entKey.startsWith("heat_curve") && reg5.includes("40026")) return false;
+      if (entKey.startsWith("degree_minutes") && (reg5.includes("40012") || reg5.includes("40018"))) return false;
+      const fAllowed = spec && spec.verified_registers && spec.verified_registers.f_series;
+      if (reg5.length > 0 && Array.isArray(fAllowed) && fAllowed.length > 0 && !reg5.some((r) => fAllowed.includes(r))) {
+        return false;
+      }
+      return true;
+    }
+    if (prof.id === "modbus_tcp") {
+      if (/myuplink|nibegw/.test(txt)) return false;
+      if (entKey === "alarm_number" && dom !== "sensor") return false;
+      if (reg5.some((r) => NIBEGW_ONLY_REGS.has(r) || UNVERIFIED_BARE_REGS.has(r))) return false;
+      const sAllowed = spec && spec.verified_registers && spec.verified_registers.s_series;
+      if (reg5.length > 0 && Array.isArray(sAllowed) && sAllowed.length > 0 && !reg5.some((r) => sAllowed.includes(r))) {
+        return false;
+      }
+      return true;
+    }
+    if (prof.id === "myuplink") {
+      if (/nibegw|modbus/.test(txt)) return false;
+      if (reg5.some((r) => MYUPLINK_FORBIDDEN_REGS.has(r))) return false;
+      if (BARE_NIBE_REG5_RE.test(eid)) return false;
+      const effSeries = prof.effective_series || "auto";
+      if (effSeries === "s_series" && reg5.some((r) => NIBEGW_ONLY_REGS.has(r))) return false;
+      if (effSeries === "f_series") {
+        if (reg5.some((r) => r.startsWith("3") || S_SERIES_ONLY_REGS.has(r))) return false;
+        if (entKey.startsWith("curve_offset_") && reg5.includes("40030")) return false;
+        if (entKey.startsWith("heat_curve") && reg5.includes("40026")) return false;
+        if (entKey.startsWith("degree_minutes") && (reg5.includes("40012") || reg5.includes("40018"))) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function getFieldSpec(entKey) {
+    const specs = (NP.state && NP.state.entitySpecs) || {};
+    return specs[entKey] || null;
+  }
+
+  function passesSharedSpec(e, spec) {
+    if (!e || !spec) return true;
+    const dom = String(e.domain || "").toLowerCase();
+    if (Array.isArray(spec.domains) && spec.domains.length > 0 && !spec.domains.includes(dom)) {
+      return false;
+    }
+    const dc = getEntityDeviceClass(e);
+    if (dc && Array.isArray(spec.forbidden_device_classes) && spec.forbidden_device_classes.includes(dc)) {
+      return false;
+    }
+    const unit = String(e.unit || "").trim().toLowerCase();
+    if (unit && Array.isArray(spec.forbidden_units) && spec.forbidden_units.includes(unit)) {
+      return false;
+    }
+    if (spec.exclude_pattern) {
+      try {
+        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`;
+        if (new RegExp(spec.exclude_pattern, "i").test(txt)) return false;
+      } catch (_err) {}
+    }
+    return true;
+  }
 
   function getEntityDeviceClass(e) {
     const attrs = e && e.attributes ? e.attributes : {};
@@ -90,12 +357,13 @@
   }
 
   function getFilterFn(entKey) {
+    const spec = getFieldSpec(entKey);
     if (POWER_KEYS.has(entKey)) {
-      return isPowerEntity;
+      return (e) => passesSharedSpec(e, spec) && isPowerEntity(e);
     }
     if (ROOM_TEMP_KEYS.has(entKey)) {
       return (e) => {
-        if (!e || e.domain !== "sensor") return false;
+        if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
         if (isTemperatureEntity(e)) return true;
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
         return /temp|aqara|\brum\b|room|\binne\b|indoor/.test(txt);
@@ -103,30 +371,73 @@
     }
     if (PUMP_TEMP_KEYS.has(entKey)) {
       return (e) => {
-        if (!e || e.domain !== "sensor") return false;
-        if (isTemperatureEntity(e)) return true;
+        if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
+        if (entKey === "return_temp" && /degree.*minute|gradminut/.test(txt)) return false;
+        if (isTemperatureEntity(e)) return true;
         return /\bbt\d|temp|framledning|retur|supply|return|brine|outdoor|hot.*water|varmvatten|400\d\d|300\d\d/.test(txt);
       };
     }
+    if (entKey === "dm_start_heating") {
+      return (e) => {
+        if (!e || (e.domain !== "number" && e.domain !== "sensor") || !passesSharedSpec(e, spec)) return false;
+        const unit = String(e.unit || "").trim().toLowerCase();
+        const dc = getEntityDeviceClass(e);
+        if (dc && FORBIDDEN_NON_DM_DC.has(dc)) return false;
+        if (unit && NON_DM_UNITS.has(unit)) return false;
+        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`;
+        if (DM_START_EXCLUDE_RE.test(txt)) return false;
+        return DM_UNITS.has(unit) || DM_START_EXPLICIT_RE.test(txt);
+      };
+    }
+    if (entKey === "degree_minutes" || entKey === "degree_minutes_write") {
+      return (e) => {
+        if (!e || !passesSharedSpec(e, spec)) return false;
+        if (entKey === "degree_minutes_write" && e.domain !== "number") return false;
+        if (entKey === "degree_minutes" && e.domain !== "sensor" && e.domain !== "number") return false;
+        const unit = String(e.unit || "").trim().toLowerCase();
+        const dc = getEntityDeviceClass(e);
+        if (dc && FORBIDDEN_NON_DM_DC.has(dc)) return false;
+        if (unit && NON_DM_UNITS.has(unit)) return false;
+        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`;
+        if (DM_CURRENT_EXCLUDE_RE.test(txt)) return false;
+        return DM_UNITS.has(unit) || /degree.*minute|gradminut|43005|40940/i.test(txt);
+      };
+    }
+    if (entKey === "compressor_freq") {
+      return (e) => {
+        if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
+        const unit = String(e.unit || "").trim().toLowerCase();
+        const dc = getEntityDeviceClass(e);
+        if (dc === "frequency" || unit === "hz") return true;
+        if (unit || dc) return false;
+        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
+        return /freq|frekvens|43136|41778/.test(txt);
+      };
+    }
     if (WRITE_NUMERIC_KEYS.has(entKey)) {
-      return (e) => e && (e.domain === "number" || e.domain === "input_number");
+      return (e) => e && e.domain === "number" && passesSharedSpec(e, spec);
     }
     if (entKey === "hotwater_demand_mode") {
-      return (e) => e && e.domain === "select";
+      return (e) => e && e.domain === "select" && passesSharedSpec(e, spec);
     }
     if (entKey === "hotwater_temp_lux") {
       return (e) =>
-        e && ["switch", "button", "select", "number", "input_boolean"].includes(e.domain);
+        e && ["switch", "button", "select", "number", "input_boolean"].includes(e.domain) && passesSharedSpec(e, spec);
     }
     if (entKey === "allow_heating_switch") {
-      return (e) => e && ["switch", "select", "input_boolean"].includes(e.domain);
+      return (e) => e && ["switch", "select", "input_boolean"].includes(e.domain) && passesSharedSpec(e, spec);
     }
     if (entKey === "fan_speed_mode") {
-      return (e) => e && (e.domain === "select" || e.domain === "number");
+      return (e) => e && (e.domain === "select" || e.domain === "number") && passesSharedSpec(e, spec);
     }
     if (entKey === "alarm_number") {
-      return (e) => e && (e.domain === "binary_sensor" || e.domain === "sensor");
+      return (e) => {
+        if (!e || (e.domain !== "binary_sensor" && e.domain !== "sensor") || !passesSharedSpec(e, spec)) return false;
+        if (String(e.unit || "").trim()) return false;
+        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`;
+        return !ALARM_EXCLUDE_RE.test(txt);
+      };
     }
     if (entKey === "weather_entity") {
       return (e) => e && e.domain === "weather";
@@ -137,7 +448,7 @@
     }
     if (entKey === "price_sensor") {
       return (e) => {
-        if (!e || e.domain !== "sensor") return false;
+        if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
         const attrs = e.attributes || {};
         const hasPriceList =
           (Array.isArray(attrs.raw_today) && attrs.raw_today.length > 0) ||
@@ -168,7 +479,7 @@
     }
     if (entKey === "co2_sensor") {
       return (e) => {
-        if (!e || e.domain !== "sensor") return false;
+        if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
         if (getEntityDeviceClass(e) === "carbon_dioxide") return true;
         const unit = String(e.unit || "").toLowerCase();
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
@@ -177,7 +488,7 @@
     }
     if (entKey === "humidity_sensor") {
       return (e) => {
-        if (!e || e.domain !== "sensor") return false;
+        if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
         if (getEntityDeviceClass(e) === "humidity") return true;
         const unit = String(e.unit || "").toLowerCase();
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
@@ -185,7 +496,7 @@
       };
     }
     return (e) =>
-      e && ["sensor", "number", "select", "switch", "binary_sensor"].includes(e.domain);
+      e && ["sensor", "number", "select", "switch", "binary_sensor"].includes(e.domain) && passesSharedSpec(e, spec);
   }
 
   let menuEl = null;
@@ -280,7 +591,8 @@
     const isEn = state.lang === "en";
     const catalog = Array.isArray(state.entitiesCatalog) ? state.entitiesCatalog : [];
     const filterFn = getFilterFn(activeEntKey);
-    const recommendedAll = catalog.filter(filterFn);
+    const activeProf = getPickerActiveProfile(activeInput);
+    const recommendedAll = catalog.filter((e) => NP.isRecommendedEntityCandidate(activeEntKey, e, activeProf));
 
     const rawQuery = filterByInputValue ? activeInput.value.trim().toLowerCase() : "";
     const tokens = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
@@ -341,10 +653,38 @@
           const stStr = String(e.state ?? "").trim();
           const unitStr = e.unit ? ` ${e.unit}` : "";
           const badge = stStr ? `${stStr}${unitStr}` : "";
+          const spec = getFieldSpec(activeEntKey);
+          const writeBlocked =
+            spec &&
+            Array.isArray(spec.write_domains) &&
+            spec.write_domains.length > 0 &&
+            !spec.write_domains.includes(String(e.domain || "").toLowerCase());
+          const profMismatch = !passesConnectionProfile(activeEntKey, e, activeProf);
+          const isWriteField = Boolean(spec && Array.isArray(spec.write_domains) && spec.write_domains.length > 0);
+          const writeSemFail = !writeBlocked && !profMismatch && isWriteField && !passesWriteSemantics(activeEntKey, e, activeProf);
+          const unverified = !writeBlocked && !profMismatch && !writeSemFail && !filterFn(e);
+          const warnTag = writeBlocked
+            ? isEn
+              ? "Incompatible write domain"
+              : "Inkompatibel skrivdomän"
+            : profMismatch
+            ? isEn
+              ? "Unverified for profile"
+              : "Overifierad för profil"
+            : writeSemFail
+            ? isEn
+              ? "Unverified write target (blocked)"
+              : "Overifierat skrivmål (skrivs ej)"
+            : unverified
+            ? isEn
+              ? "Unverified"
+              : "Overifierad"
+            : "";
           return `
             <div class="${cls}" role="option" aria-selected="${isSelected ? "true" : "false"}" data-picker-eid="${escapeHtml(e.entity_id)}" data-picker-idx="${idx}">
               <div class="ent-picker-item-top">
                 <span class="ent-picker-name">${escapeHtml(e.friendly_name || e.entity_id)}</span>
+                ${warnTag ? `<span class="ent-picker-state" style="color:${writeBlocked ? "#f87171" : "#fbbf24"};">${escapeHtml(warnTag)}</span>` : ""}
                 ${badge ? `<span class="ent-picker-state">${escapeHtml(badge)}</span>` : ""}
               </div>
               <div class="ent-picker-id">${escapeHtml(e.entity_id)}</div>
@@ -532,5 +872,10 @@
       },
       true
     );
+  };
+
+  NP.isRecommendedEntityCandidate = function (entKey, e, profOverride) {
+    const prof = getPickerActiveProfile(activeInput, profOverride);
+    return passesConnectionProfile(entKey, e, prof) && passesWriteSemantics(entKey, e, prof) && getFilterFn(entKey)(e);
   };
 })();

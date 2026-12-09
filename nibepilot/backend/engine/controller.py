@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.engine.price_trading import classify_price_levels
 from backend.engine.vv_ai import VvAiEngine, week_hour_index
+from backend.entity_specs import resolve_mapping_profile
+from backend.pump_models import model_supports_rmu40
 from backend.tz_util import get_tzinfo, local_dt
 
 
@@ -774,7 +776,11 @@ class ControlEngine:
             ):
                 dm_cur = _measured_degree_minutes(tel)
                 raw_start = tel.get("dm_start_heating")
-                dm_start = float(raw_start) if raw_start is not None else float(config.get("indoor", {}).get("dm_slow_target", -60.0))
+                fallback_dm_start = min(-10.0, float(config.get("indoor", {}).get("dm_slow_target", -60.0)))
+                if raw_start is not None and -1000.0 <= float(raw_start) <= -10.0:
+                    dm_start = float(raw_start)
+                else:
+                    dm_start = fallback_dm_start
                 if dm_cur is not None and float(dm_cur) > 0.0 and float(dm_cur) > (dm_start + 25.0):
                     dm_override = dm_start + 25.0
                     extra_notes_sv.append(f"snabbstart GM → {dm_override:.0f}")
@@ -1396,6 +1402,16 @@ class ControlEngine:
                 "reason_en": "",
             }
 
+        unverified_keys = set(tel.get("_unverified_entity_keys") or ())
+        if "fan_speed_mode" in unverified_keys:
+            return {
+                "applicable": True,
+                "enabled": False,
+                "target_speed": cfg.get("normal_speed", "normal"),
+                "reason_sv": "Fläktstyrning inaktiverad: overifierad entitet för vald anslutningsprofil.",
+                "reason_en": "Fan control disabled: entity unverified for selected connection profile.",
+            }
+
         co2 = tel.get("co2_ppm")
         rh = tel.get("humidity_rh")
         cpr = tel.get("compressor_freq")
@@ -1432,7 +1448,11 @@ class ControlEngine:
                 reason_sv = f"Fläkt Förhöjd (CO₂ {co2_val:.0f} ppm)"
                 reason_en = f"Fan Elevated (CO₂ {co2_val:.0f} ppm)"
 
-        if speed == cfg.get("normal_speed", "normal") and cfg.get("low_cpr_enabled", True):
+        if (
+            speed == cfg.get("normal_speed", "normal")
+            and cfg.get("low_cpr_enabled", True)
+            and profile.get("compressor_type") == "inverter"
+        ):
             if (
                 cpr is not None
                 and outdoor is not None
@@ -1456,19 +1476,29 @@ class ControlEngine:
     # ------------------------------------------------------------------
     def _eval_rmu40(self, config: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
         rmu = config.get("rmu40", {})
-        systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
-        enabled = bool(rmu.get("enabled", False))
+        profile = config.get("pump_profile", {})
+        systems = max(1, min(4, int(profile.get("climate_systems", 1))))
+        supported = model_supports_rmu40(profile)
+        enabled = bool(rmu.get("enabled", False)) and supported
         out: Dict[str, Any] = {
             "enabled": enabled,
+            "supported": supported,
             "mode": str(rmu.get("mode", "ha_register")),
             "systems": systems,
         }
+        unverified_keys = set(tel.get("_unverified_entity_keys") or ())
+        mode_str = str(rmu.get("mode", "ha_register"))
         for idx in (1, 2, 3, 4):
-            s_en = enabled and (idx <= systems) and bool(rmu.get(f"s{idx}_enabled", False))
+            key_blocked = mode_str != "nibegw_udp" and f"rmu40_sensor_s{idx}" in unverified_keys
+            s_en = enabled and (idx <= systems) and bool(rmu.get(f"s{idx}_enabled", False)) and not key_blocked
             t_val = tel.get(f"indoor_temp_s{idx}")
             out[f"s{idx}_enabled"] = s_en
             out[f"s{idx}_temp"] = round(float(t_val), 1) if t_val is not None else None
-            out[f"s{idx}_status"] = ("ok" if t_val is not None else "missing") if s_en else "off"
+            out[f"s{idx}_status"] = (
+                "unverified"
+                if key_blocked
+                else (("ok" if t_val is not None else "missing") if s_en else "off")
+            )
         return out
 
     # ------------------------------------------------------------------
@@ -1566,6 +1596,45 @@ class ControlEngine:
                 "level": "warning",
                 "sv": f"Rumsgivare ({sample_rg}) ligger i fältet för Nibe-register 47394/47402 och ignoreras automatiskt. Rensa fältet under System & Entiteter.",
                 "en": f"Temperature sensor ({sample_rg}) is mapped to Nibe room-sensor setting 47394/47402 and is ignored. Clear that field under System & Entities.",
+            })
+        bad_ents = tel.get("_misconfigured_entities") or []
+        if bad_ents:
+            sample_be = ", ".join(str(x) for x in bad_ents[:3])
+            alerts.append({
+                "level": "warning",
+                "sv": f"Felaktig eller overifierad entitetsmappning ignoreras ({len(bad_ents)} st): {sample_be}",
+                "en": f"Invalid or incompatible entity mapping ignored ({len(bad_ents)}): {sample_be}",
+            })
+        mp = resolve_mapping_profile(config)
+        if not mp.get("verified") or tel.get("_profile_unverified"):
+            reason = str(mp.get("reason") or "unknown")
+            if reason == "unknown_pump_series":
+                alerts.append({
+                    "level": "warning",
+                    "sv": "Pumpserien är okänd för vald lokal anslutningsprofil (välj F- eller S-serie eller konkret modell) — mappningar är overifierade och pumpstyrning/skrivningar är inaktiverade.",
+                    "en": "Pump series is unknown for the selected local connection profile (select F- or S-series or a concrete model) — mappings are unverified and pump writes are safely disabled.",
+                })
+            else:
+                alerts.append({
+                    "level": "warning",
+                    "sv": f"Anslutningsprofilen är okänd eller passar inte vald pumpserie ({reason}) — mappningar är overifierade och pumpstyrning/skrivningar är inaktiverade.",
+                    "en": f"Connection profile is unknown or incompatible with the selected pump series ({reason}) — mappings are unverified and pump writes are safely disabled.",
+                })
+        unverified = tel.get("_unverified_entities") or []
+        if unverified and mp.get("verified"):
+            sample_uv = ", ".join(str(x) for x in unverified[:3])
+            alerts.append({
+                "level": "warning",
+                "sv": f"Entitetsmappning passar inte vald anslutningsprofil och inaktiveras ({len(unverified)} st): {sample_uv}",
+                "en": f"Entity mapping does not fit the selected connection profile and is disabled ({len(unverified)}): {sample_uv}",
+            })
+        cfg_warns = tel.get("_config_warnings") or []
+        if cfg_warns:
+            sample_cw = "; ".join(str(w) for w in cfg_warns[:2])
+            alerts.append({
+                "level": "warning",
+                "sv": f"Konfigurationsvarning vid inläsning ({len(cfg_warns)} st): {sample_cw}",
+                "en": f"Configuration warning on load ({len(cfg_warns)}): {sample_cw}",
             })
 
         if is_running and vb_dt is not None:

@@ -11,7 +11,7 @@
 
 </div>
 
-NibePilot ansluter via Home Assistants **Nibe Heat Pump**-integration (NibeGW/Modbus) eller **myUplink**. Tillägget startar i **Simulering** och skriver inget till pumpen förrän du aktiverar **Skarp drift**.
+NibePilot ansluter via Home Assistants **Nibe Heat Pump**-integration (**NibeGW / MODBUS 40** för F-serie eller **Modbus TCP** för S-serie) eller **myUplink**. Tillägget startar i **Simulering** och skriver inget till pumpen förrän du aktiverar **Skarp drift**.
 
 <p align="center">
   <img src="screenshots/01_oversikt.png" alt="NibePilot – översikt" width="900">
@@ -26,7 +26,8 @@ NibePilot ansluter via Home Assistants **Nibe Heat Pump**-integration (NibeGW/Mo
 ## Dokumentation
 
 - [Kom igång och manual](docs/manual.md)
-- [Anslutning: NibeGW, Modbus och myUplink](docs/anslutning.md)
+- [Anslutning: NibeGW, Modbus TCP och myUplink](docs/anslutning.md)
+- [Modellmatris & registeröversikt](docs/modellmatris.md)
 - [Moduler och funktioner](docs/moduler.md)
 - [Entitetsguide](nibepilot/DOCS.md)
 - [Versionshistorik](nibepilot/CHANGELOG.md)

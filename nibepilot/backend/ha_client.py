@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import ipaddress
 import json
@@ -15,13 +17,33 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from backend.engine.safety_validator import SafetyValidator
-from backend.pump_models import infer_model_id, infer_pump_series
+from backend.entity_specs import (
+    ENTITY_SPECS,
+    resolve_mapping_profile,
+    validate_entity_candidate,
+    validate_entity_for_profile,
+    validate_runtime_entity_value,
+    validate_write_target,
+)
+from backend.pump_models import get_model_spec, infer_model_id, infer_pump_series, model_supports_rmu40
 from backend.tz_util import set_default_timezone
 
 logger = logging.getLogger("nibepilot.ha")
+
+_WRITE_CTX: ContextVar[Optional[Tuple[str, Dict[str, Any]]]] = ContextVar("_nibepilot_write_ctx", default=None)
+
+
+@contextmanager
+def nibe_write_context(entity_key: str, config: Dict[str, Any]) -> Iterator[None]:
+    """Bind validated Nibe write target metadata to the current async execution context."""
+    token = _WRITE_CTX.set((entity_key, config))
+    try:
+        yield
+    finally:
+        _WRITE_CTX.reset(token)
 
 _BACKUP_META_KEYS = frozenset({"captured_at", "source"})
 NON_ACKABLE_ALARM_CODES = frozenset({"on", "true", "problem", "active", "aktivt larm"})
@@ -86,87 +108,11 @@ def backup_snapshot_needs_fill(snap: Optional[Dict[str, Any]], config: Dict[str,
     return any(snap_key not in saved for snap_key, _ent_key in configured)
 
 
-# Patterns for auto-discovering Nibe entities in Home Assistant (elupus/nibe, Modbus, NibePi, myUplink)
+# Separate discovery rule tables per connection profile so register addresses,
+# naming conventions, and writability are never mixed across profiles.
 # Note: (?<![a-z0-9])...(?![a-z0-9]) is used instead of \b so underscore-separated entity_ids like
 # sensor.nibe_bt1_outdoor still match bt1 without colliding with bt10/bt11/bt12.
-DISCOVERY_RULES: Dict[str, List[str]] = {
-    "outdoor_temp": [
-        r"(?<![0-9])40004(?![0-9])",
-        r"(?<![0-9])30001(?![0-9])",
-        r"(?<![a-z0-9])bt1(?![a-z0-9])",
-        r"outdoor.*temp",
-        r"outd.*temp",
-        r"utetemp",
-        r"utomhus.*temp",
-    ],
-    "heat_curve_s1": [r"(?<![0-9])47007(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
-    "supply_temp_s1": [r"(?<![0-9])(40008|30005)(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
-    "return_temp": [r"(?<![0-9])(40012|30007)(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
-    "calc_supply_s1": [r"(?<![0-9])43009(?![0-9])", r"calculated.*supply.*climate.*system.*1", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
-    "supply_temp_s2": [r"(?<![0-9])40007(?![0-9])", r"supply.*temp.*s2", r"framledning.*s2"],
-    "calc_supply_s2": [r"(?<![0-9])43008(?![0-9])", r"calculated.*supply.*climate.*system.*2", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
-    "supply_temp_s3": [r"(?<![0-9])40006(?![0-9])", r"supply.*temp.*s3", r"framledning.*s3"],
-    "calc_supply_s3": [r"(?<![0-9])43007(?![0-9])", r"calculated.*supply.*climate.*system.*3", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
-    "supply_temp_s4": [r"(?<![0-9])40005(?![0-9])", r"supply.*temp.*s4", r"framledning.*s4"],
-    "calc_supply_s4": [r"(?<![0-9])43006(?![0-9])", r"calculated.*supply.*climate.*system.*4", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
-    "brine_in": [r"(?<![0-9])(40015|30010)(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
-    "brine_out": [r"(?<![0-9])(40016|30011)(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
-    "brine_in_2": [r"brine.*in.*2", r"k.ldb.rare.*in.*2", r"kb.*in.*2", r"borrh.l.*2.*in", r"collector.*2.*in"],
-    "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
-    "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
-    "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
-    "evaporator_temp": [r"(?<![0-9])40020(?![0-9])", r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
-    "hotwater_top": [r"(?<![0-9])(40013|30008)(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
-    "hotwater_charging": [r"(?<![0-9])(40014|30009)(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
-    "hw_stop_eco": [r"^(number|sensor)\..*(47049|stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
-    "hw_stop_normal": [r"^(number|sensor)\..*(47048|stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
-    "hw_stop_lux": [r"^(number|sensor)\..*(47047|stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
-    "degree_minutes": [r"^sensor\..*(43005|40940|degree.*minute|gradminut)"],
-    "dm_start_heating": [r"^(number|sensor)\..*(47206|dm.*start.*heat|start.*compressor|start.*kompressor)"],
-    "compressor_freq": [r"(?<![0-9])(43136|41778)(?![0-9])", r"compressor.*freq", r"kompressor.*frekvens"],
-    "compressor_state": [r"(?<![0-9])43427(?![0-9])", r"compressor.*state", r"compressor.*status", r"status.*compressor", r"kompressor.*status", r"status.*kompressor"],
-    "supply_pump_speed": [r"(?<![0-9])43437(?![0-9])", r"(?<![a-z0-9])gp1(?![a-z0-9])", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
-    "brine_pump_speed": [r"(?<![0-9])43439(?![0-9])", r"(?<![a-z0-9])gp2(?![a-z0-9])", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
-    "heater_power": [r"(?<![0-9])43084(?![0-9])", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
-    "priority_mode": [r"(?<![0-9])(43086|31029)(?![0-9])", r"prio", r"prioritet"],
-    "alarm_number": [
-        r"(?<![0-9])(45001|31976)(?![0-9])",
-        r"^binary_sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])1975(?![a-z0-9])",
-        r"^sensor\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
-        r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
-        r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
-    ],
-    "curve_offset_s1": [
-        r"^number\..*(?<![0-9])(47011|40030)(?![0-9])",
-        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
-        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
-    ],
-    "curve_offset_s2": [
-        r"^number\..*(?<![0-9])47010(?![0-9])",
-        r"^number\..*(?:offset.*climate.*system.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])s2(?![a-z0-9])|kurv.*justering.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])2(?![0-9]))",
-    ],
-    "curve_offset_s3": [
-        r"^number\..*(?<![0-9])47009(?![0-9])",
-        r"^number\..*(?:offset.*climate.*system.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])s3(?![a-z0-9])|kurv.*justering.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])3(?![0-9]))",
-    ],
-    "curve_offset_s4": [
-        r"^number\..*(?<![0-9])47008(?![0-9])",
-        r"^number\..*(?:offset.*climate.*system.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])s4(?![a-z0-9])|kurv.*justering.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])4(?![0-9]))",
-    ],
-    "heat_curve_write_s1": [r"^number\..*(47007|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
-    "heat_curve_write_s2": [r"^number\..*(47006|heating.*curve.*climate.*system.*2|heat.*curve.*s2|v.rmekurva.*2)"],
-    "heat_curve_write_s3": [r"^number\..*(47005|heating.*curve.*climate.*system.*3|heat.*curve.*s3|v.rmekurva.*3)"],
-    "heat_curve_write_s4": [r"^number\..*(47004|heating.*curve.*climate.*system.*4|heat.*curve.*s4|v.rmekurva.*4)"],
-    "stop_heating_write": [r"^number\..*(47375|stop.*temp.*heat|stop.*heating|stopp.*v.rme|heating.*stop)"],
-    "stop_additive_write": [r"^number\..*(47376|stop.*temp.*add|stop.*additional|stopp.*tillsats)"],
-    "min_supply_s1_write": [r"^number\..*(47015|min.*supply.*1|min.*framledning)"],
-    "max_supply_s1_write": [r"^number\..*(47019|max.*supply.*1|max.*framledning)"],
-    "degree_minutes_write": [r"^number\..*(43005|40940|degree.*minute|gradminut)"],
-    "hotwater_demand_mode": [r"^select\..*(47041|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
-    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(48132|40697|temporary.*lux|tillf.llig.*lyx|more.*hot.*water|extra.*varmvatten)"],
-    "hotwater_period": [r"^number\..*(47134|period.*hw|hw_period|periodic.*interval)"],
-    "fan_speed_mode": [r"^(select|number)\..*(47260|fan.*speed|fl.kthastighet|ventilation)"],
+_COMMON_HOUSE_DISCOVERY_RULES: Dict[str, List[str]] = {
     "price_sensor": [r"^sensor\..*(nordpool|tibber.*price|electricity_price|spotpris|elpris|energi_data_service)"],
     "house_power_sensor": [
         r"^sensor\..*(tibber.*pulse.*power|pulse.*power|homewizard.*active_power|p1.*power)",
@@ -185,7 +131,77 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "weather_entity": [r"^weather\..*(smhi|home|hem|forecast|met)"],
     "co2_sensor": [r"^sensor\..*(co2|carbon_dioxide|koldioxid)"],
     "humidity_sensor": [r"^sensor\..*(badrum.*humidity|bathroom.*humidity|shower.*humidity|luftfuktighet)"],
-    "allow_heating_switch": [r"^(switch|select)\..*(47371|allow.*heating|till.t.*v.rme|47137|operational.*mode|driftl.ge)"],
+}
+
+_NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
+    "outdoor_temp": [r"(?<![0-9])40004(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
+    "heat_curve_s1": [r"(?<![0-9])47007(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
+    "supply_temp_s1": [r"(?<![0-9])40008(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![0-9])40012(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "calc_supply_s1": [r"(?<![0-9])43009(?![0-9])", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
+    "supply_temp_s2": [r"(?<![0-9])40007(?![0-9])", r"supply.*temp.*s2", r"framledning.*s2"],
+    "calc_supply_s2": [r"(?<![0-9])43008(?![0-9])", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
+    "supply_temp_s3": [r"(?<![0-9])40006(?![0-9])", r"supply.*temp.*s3", r"framledning.*s3"],
+    "calc_supply_s3": [r"(?<![0-9])43007(?![0-9])", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
+    "supply_temp_s4": [r"(?<![0-9])40005(?![0-9])", r"supply.*temp.*s4", r"framledning.*s4"],
+    "calc_supply_s4": [r"(?<![0-9])43006(?![0-9])", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
+    "brine_in": [r"(?<![0-9])40015(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
+    "brine_out": [r"(?<![0-9])40016(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "brine_in_2": [r"brine.*in.*2", r"k.ldb.rare.*in.*2", r"kb.*in.*2", r"borrh.l.*2.*in", r"collector.*2.*in"],
+    "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
+    "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
+    "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
+    "evaporator_temp": [r"(?<![0-9])40020(?![0-9])", r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
+    "hotwater_top": [r"(?<![0-9])40013(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])40014(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "hw_stop_eco": [r"^(number|sensor)\..*(47049|stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
+    "hw_stop_normal": [r"^(number|sensor)\..*(47048|stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(47047|stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
+    "degree_minutes": [r"^sensor\..*(?<![0-9])43005(?![0-9])", r"^sensor\..*(degree.*minute|gradminut)"],
+    "dm_start_heating": [r"^(number|sensor)\..*(47206|dm.*start.*heat|start.*compressor|start.*kompressor)"],
+    "compressor_freq": [r"(?<![0-9])(43136|41778)(?![0-9])", r"compressor.*freq", r"kompressor.*frekvens"],
+    "compressor_state": [r"(?<![0-9])43427(?![0-9])", r"compressor.*state", r"compressor.*status", r"status.*compressor", r"kompressor.*status", r"status.*kompressor"],
+    "supply_pump_speed": [r"(?<![0-9])43437(?![0-9])", r"(?<![a-z0-9])gp1(?![a-z0-9])", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
+    "brine_pump_speed": [r"(?<![0-9])43439(?![0-9])", r"(?<![a-z0-9])gp2(?![a-z0-9])", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
+    "heater_power": [r"(?<![0-9])43084(?![0-9])", r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
+    "priority_mode": [r"(?<![0-9])43086(?![0-9])", r"prio", r"prioritet"],
+    "alarm_number": [
+        r"(?<![0-9])45001(?![0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+    ],
+    "curve_offset_s1": [
+        r"^number\..*(?<![0-9])47011(?![0-9])",
+        r"^number\..*(?:heating.*offset|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
+    ],
+    "curve_offset_s2": [
+        r"^number\..*(?<![0-9])47010(?![0-9])",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s2(?![a-z0-9])|kurv.*justering.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])2(?![0-9]))",
+    ],
+    "curve_offset_s3": [
+        r"^number\..*(?<![0-9])47009(?![0-9])",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s3(?![a-z0-9])|kurv.*justering.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])3(?![0-9]))",
+    ],
+    "curve_offset_s4": [
+        r"^number\..*(?<![0-9])47008(?![0-9])",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s4(?![a-z0-9])|kurv.*justering.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])4(?![0-9]))",
+    ],
+    "heat_curve_write_s1": [r"^number\..*(47007|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "heat_curve_write_s2": [r"^number\..*(47006|heat.*curve.*s2|v.rmekurva.*2)"],
+    "heat_curve_write_s3": [r"^number\..*(47005|heat.*curve.*s3|v.rmekurva.*3)"],
+    "heat_curve_write_s4": [r"^number\..*(47004|heat.*curve.*s4|v.rmekurva.*4)"],
+    "stop_heating_write": [r"^number\..*(47375|stop.*temp.*heat|stop.*heating|stopp.*v.rme|heating.*stop)"],
+    "stop_additive_write": [r"^number\..*(47376|stop.*temp.*add|stop.*additional|stopp.*tillsats)"],
+    "min_supply_s1_write": [r"^number\..*(47015|min.*supply.*1|min.*framledning)"],
+    "max_supply_s1_write": [r"^number\..*(47019|max.*supply.*1|max.*framledning)"],
+    "degree_minutes_write": [r"^number\..*(43005|degree.*minute|gradminut)"],
+    "hotwater_demand_mode": [r"^select\..*(47041|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
+    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(48132|temporary.*lux|tillf.llig.*lyx)"],
+    "hotwater_period": [r"^number\..*(47134|period.*hw|hw_period|periodic.*interval)"],
+    "fan_speed_mode": [r"(?<![0-9])47260(?![0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
+    "allow_heating_switch": [r"^(switch|select)\..*(47371|47137|allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
     "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
@@ -198,6 +214,166 @@ DISCOVERY_RULES: Dict[str, List[str]] = {
     "room_sensor_factor_s3": [r"(?<![0-9])47400(?![0-9])", r"room sensor factor.*(?:s3|system\s*3)", r"rumsgivarfaktor.*s3"],
     "room_sensor_factor_s2": [r"(?<![0-9])47401(?![0-9])", r"room sensor factor.*(?:s2|system\s*2)", r"rumsgivarfaktor.*s2"],
     "room_sensor_factor_s1": [r"(?<![0-9])47402(?![0-9])", r"room sensor factor(?!.*(?:s[2-8]|system\s*[2-8]))", r"rumsgivarfaktor(?!.*s[2-8])"],
+}
+
+_MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
+    "outdoor_temp": [r"(?<![0-9])30001(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
+    "heat_curve_s1": [r"(?<![0-9])40026(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
+    "supply_temp_s1": [r"(?<![0-9])30005(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![0-9])30007(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "calc_supply_s1": [r"calculated.*supply.*climate.*system.*1", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
+    "supply_temp_s2": [r"supply.*temp.*s2", r"framledning.*s2"],
+    "calc_supply_s2": [r"calculated.*supply.*climate.*system.*2", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
+    "supply_temp_s3": [r"supply.*temp.*s3", r"framledning.*s3"],
+    "calc_supply_s3": [r"calculated.*supply.*climate.*system.*3", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
+    "supply_temp_s4": [r"supply.*temp.*s4", r"framledning.*s4"],
+    "calc_supply_s4": [r"calculated.*supply.*climate.*system.*4", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
+    "brine_in": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
+    "brine_out": [r"(?<![0-9])30011(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "brine_in_2": [r"brine.*in.*2", r"k.ldb.rare.*in.*2", r"kb.*in.*2", r"borrh.l.*2.*in", r"collector.*2.*in"],
+    "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
+    "exhaust_temp": [r"(?<![0-9])30020(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
+    "extract_temp": [r"(?<![0-9])30021(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
+    "evaporator_temp": [r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
+    "hotwater_top": [r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
+    "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
+    "degree_minutes": [
+        r"^sensor\..*(?<![0-9])40940(?![0-9])",
+        r"^sensor\..*(?<![0-9])40018(?![0-9])",
+        r"^sensor\..*(?<![0-9])40012(?![0-9])",
+        r"^sensor\..*(degree.*minute|gradminut)",
+    ],
+    "dm_start_heating": [r"^(number|sensor)\..*(dm.*start.*heat|dm.*start.*compressor|start.*compressor|start.*kompressor|start.*gm|start.*dm)"],
+    "compressor_freq": [r"compressor.*freq", r"kompressor.*frekvens"],
+    "compressor_state": [r"compressor.*state", r"compressor.*status", r"status.*compressor", r"kompressor.*status", r"status.*kompressor"],
+    "supply_pump_speed": [r"(?<![a-z0-9])gp1(?![a-z0-9])", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
+    "brine_pump_speed": [r"(?<![a-z0-9])gp2(?![a-z0-9])", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
+    "heater_power": [r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
+    "priority_mode": [r"(?<![0-9])31029(?![0-9])", r"prio", r"prioritet"],
+    "alarm_number": [
+        r"(?<![0-9])31976(?![0-9])",
+        r"^sensor\..*(?<![a-z0-9])1975(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+    ],
+    "curve_offset_s1": [
+        r"^number\..*(?<![0-9])40030(?![0-9])",
+        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
+    ],
+    "curve_offset_s2": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])s2(?![a-z0-9])|kurv.*justering.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])2(?![0-9]))"],
+    "curve_offset_s3": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])s3(?![a-z0-9])|kurv.*justering.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])3(?![0-9]))"],
+    "curve_offset_s4": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])s4(?![a-z0-9])|kurv.*justering.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])4(?![0-9]))"],
+    "heat_curve_write_s1": [r"^number\..*(40026|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "heat_curve_write_s2": [r"^number\..*(heating.*curve.*climate.*system.*2|heat.*curve.*s2|v.rmekurva.*2)"],
+    "heat_curve_write_s3": [r"^number\..*(heating.*curve.*climate.*system.*3|heat.*curve.*s3|v.rmekurva.*3)"],
+    "heat_curve_write_s4": [r"^number\..*(heating.*curve.*climate.*system.*4|heat.*curve.*s4|v.rmekurva.*4)"],
+    "stop_heating_write": [r"^number\..*(stop.*temp.*heat|stop.*heating|stopp.*v.rme|heating.*stop)"],
+    "stop_additive_write": [r"^number\..*(stop.*temp.*add|stop.*additional|stopp.*tillsats)"],
+    "min_supply_s1_write": [r"^number\..*(min.*supply.*1|min.*framledning)"],
+    "max_supply_s1_write": [r"^number\..*(max.*supply.*1|max.*framledning)"],
+    "degree_minutes_write": [
+        r"^number\..*(?<![0-9])40940(?![0-9])",
+        r"^number\..*(?<![0-9])40018(?![0-9])",
+        r"^number\..*(degree.*minute|gradminut)",
+    ],
+    "hotwater_demand_mode": [r"^select\..*(40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
+    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40697|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
+    "fan_speed_mode": [r"(?<![a-z0-9])gq2(?![a-z0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
+    "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
+    "room_sensor_use_s4": [r"use room sensor.*(?:s4|system\s*4)", r"room sensor setting.*(?:s4|system\s*4)", r"styrning rumsgivare.*s4", r"rumsgivare.*inst.*s4"],
+    "room_sensor_use_s3": [r"use room sensor.*(?:s3|system\s*3)", r"room sensor setting.*(?:s3|system\s*3)", r"styrning rumsgivare.*s3", r"rumsgivare.*inst.*s3"],
+    "room_sensor_use_s2": [r"use room sensor.*(?:s2|system\s*2)", r"room sensor setting.*(?:s2|system\s*2)", r"styrning rumsgivare.*s2", r"rumsgivare.*inst.*s2"],
+    "room_sensor_use_s1": [r"use room sensor(?!.*(?:s[2-8]|system\s*[2-8]|klimatsystem\s*[2-8]))", r"room sensor setting(?!.*(?:s[2-8]|system\s*[2-8]))", r"styrning rumsgivare(?!.*s[2-8])", r"rumsgivare.*inst(?!.*s[2-8])"],
+    "room_sensor_factor_s4": [r"room sensor factor.*(?:s4|system\s*4)", r"rumsgivarfaktor.*s4"],
+    "room_sensor_factor_s3": [r"room sensor factor.*(?:s3|system\s*3)", r"rumsgivarfaktor.*s3"],
+    "room_sensor_factor_s2": [r"room sensor factor.*(?:s2|system\s*2)", r"rumsgivarfaktor.*s2"],
+    "room_sensor_factor_s1": [r"room sensor factor(?!.*(?:s[2-8]|system\s*[2-8]))", r"rumsgivarfaktor(?!.*s[2-8])"],
+}
+
+_MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
+    "outdoor_temp": [r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
+    "heat_curve_s1": [r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
+    "supply_temp_s1": [r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "calc_supply_s1": [r"calculated.*supply.*climate.*system.*1", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
+    "supply_temp_s2": [r"supply.*temp.*s2", r"framledning.*s2"],
+    "calc_supply_s2": [r"calculated.*supply.*climate.*system.*2", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
+    "supply_temp_s3": [r"supply.*temp.*s3", r"framledning.*s3"],
+    "calc_supply_s3": [r"calculated.*supply.*climate.*system.*3", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
+    "supply_temp_s4": [r"supply.*temp.*s4", r"framledning.*s4"],
+    "calc_supply_s4": [r"calculated.*supply.*climate.*system.*4", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
+    "brine_in": [r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
+    "brine_out": [r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "brine_in_2": [r"brine.*in.*2", r"k.ldb.rare.*in.*2", r"kb.*in.*2", r"borrh.l.*2.*in", r"collector.*2.*in"],
+    "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
+    "exhaust_temp": [r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
+    "extract_temp": [r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
+    "evaporator_temp": [r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
+    "hotwater_top": [r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
+    "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
+    "degree_minutes": [r"^sensor\..*(degree.*minute|gradminut)"],
+    "dm_start_heating": [r"^(number|sensor)\..*(dm.*start.*heat|dm.*start.*compressor|start.*compressor|start.*kompressor|start.*gm|start.*dm)"],
+    "compressor_freq": [r"compressor.*freq", r"kompressor.*frekvens"],
+    "compressor_state": [r"compressor.*state", r"compressor.*status", r"status.*compressor", r"kompressor.*status", r"status.*kompressor"],
+    "supply_pump_speed": [r"(?<![a-z0-9])gp1(?![a-z0-9])", r"supply.*pump.*speed", r"heat.*medium.*pump.*speed", r"v.rmeb.rarpump"],
+    "brine_pump_speed": [r"(?<![a-z0-9])gp2(?![a-z0-9])", r"brine.*pump.*status", r"brine.*pump.*speed", r"k.ldb.rarpump"],
+    "heater_power": [r"additional.*heat", r"int.*add.*power", r"tillsats.*effekt", r"elpatron"],
+    "priority_mode": [r"prio", r"prioritet"],
+    "alarm_number": [
+        r"^binary_sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
+        r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
+    ],
+    "curve_offset_s1": [
+        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
+        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
+    ],
+    "curve_offset_s2": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])s2(?![a-z0-9])|kurv.*justering.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])2(?![0-9]))"],
+    "curve_offset_s3": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])s3(?![a-z0-9])|kurv.*justering.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])3(?![0-9]))"],
+    "curve_offset_s4": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])s4(?![a-z0-9])|kurv.*justering.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])4(?![0-9]))"],
+    "heat_curve_write_s1": [r"^number\..*(heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "heat_curve_write_s2": [r"^number\..*(heating.*curve.*climate.*system.*2|heat.*curve.*s2|v.rmekurva.*2)"],
+    "heat_curve_write_s3": [r"^number\..*(heating.*curve.*climate.*system.*3|heat.*curve.*s3|v.rmekurva.*3)"],
+    "heat_curve_write_s4": [r"^number\..*(heating.*curve.*climate.*system.*4|heat.*curve.*s4|v.rmekurva.*4)"],
+    "stop_heating_write": [r"^number\..*(stop.*temp.*heat|stop.*heating|stopp.*v.rme|heating.*stop)"],
+    "stop_additive_write": [r"^number\..*(stop.*temp.*add|stop.*additional|stopp.*tillsats)"],
+    "min_supply_s1_write": [r"^number\..*(min.*supply.*1|min.*framledning)"],
+    "max_supply_s1_write": [r"^number\..*(max.*supply.*1|max.*framledning)"],
+    "degree_minutes_write": [r"^number\..*(degree.*minute|gradminut)"],
+    "hotwater_demand_mode": [r"^select\..*(hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
+    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
+    "fan_speed_mode": [r"fan.*speed", r"fl.kthastighet", r"ventilation"],
+    "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
+    "room_sensor_use_s4": [r"use room sensor.*(?:s4|system\s*4)", r"room sensor setting.*(?:s4|system\s*4)", r"styrning rumsgivare.*s4", r"rumsgivare.*inst.*s4"],
+    "room_sensor_use_s3": [r"use room sensor.*(?:s3|system\s*3)", r"room sensor setting.*(?:s3|system\s*3)", r"styrning rumsgivare.*s3", r"rumsgivare.*inst.*s3"],
+    "room_sensor_use_s2": [r"use room sensor.*(?:s2|system\s*2)", r"room sensor setting.*(?:s2|system\s*2)", r"styrning rumsgivare.*s2", r"rumsgivare.*inst.*s2"],
+    "room_sensor_use_s1": [r"use room sensor(?!.*(?:s[2-8]|system\s*[2-8]|klimatsystem\s*[2-8]))", r"room sensor setting(?!.*(?:s[2-8]|system\s*[2-8]))", r"styrning rumsgivare(?!.*s[2-8])", r"rumsgivare.*inst(?!.*s[2-8])"],
+    "room_sensor_factor_s4": [r"room sensor factor.*(?:s4|system\s*4)", r"rumsgivarfaktor.*s4"],
+    "room_sensor_factor_s3": [r"room sensor factor.*(?:s3|system\s*3)", r"rumsgivarfaktor.*s3"],
+    "room_sensor_factor_s2": [r"room sensor factor.*(?:s2|system\s*2)", r"rumsgivarfaktor.*s2"],
+    "room_sensor_factor_s1": [r"room sensor factor(?!.*(?:s[2-8]|system\s*[2-8]))", r"rumsgivarfaktor(?!.*s[2-8])"],
+}
+
+_DISCOVERY_RULES_BY_PROFILE: Dict[str, Dict[str, List[str]]] = {
+    "nibegw": {**_NIBEGW_DISCOVERY_RULES, **_COMMON_HOUSE_DISCOVERY_RULES},
+    "modbus_tcp": {**_MODBUS_TCP_DISCOVERY_RULES, **_COMMON_HOUSE_DISCOVERY_RULES},
+    "myuplink": {**_MYUPLINK_DISCOVERY_RULES, **_COMMON_HOUSE_DISCOVERY_RULES},
+}
+
+DISCOVERY_RULES: Dict[str, List[str]] = {
+    **_NIBEGW_DISCOVERY_RULES,
+    **_MODBUS_TCP_DISCOVERY_RULES,
+    **_MYUPLINK_DISCOVERY_RULES,
+    **_COMMON_HOUSE_DISCOVERY_RULES,
 }
 
 # Read-only sensor keys that must only match Home Assistant `sensor.*` entities
@@ -257,8 +433,10 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     "curve_offset_s4": _CURVE_OFFSET_EXCLUDE_RE,
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![0-9])30011(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![0-9])30010(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus|ut.?2|out.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
-    "degree_minutes": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff", re.IGNORECASE),
-    "degree_minutes_write": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff", re.IGNORECASE),
+    "degree_minutes": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14", re.IGNORECASE),
+    "degree_minutes_write": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14", re.IGNORECASE),
+    "dm_start_heating": re.compile(r"freq|frekvens|(?<![a-z0-9])hz(?![a-z0-9])|additional.*heat|step.*controlled|tillsats|accessory|elpatron|cooling|kyl|current.?value|aktuellt.?v.rde", re.IGNORECASE),
+    "return_temp": re.compile(r"degree.*minute|gradminut", re.IGNORECASE),
     "room_sensor_use_s1": re.compile(r"factor|faktor|setpoint|b.rv|temp|bt50", re.IGNORECASE),
     "room_sensor_use_s2": re.compile(r"factor|faktor|setpoint|b.rv|temp|bt50", re.IGNORECASE),
     "room_sensor_use_s3": re.compile(r"factor|faktor|setpoint|b.rv|temp|bt50", re.IGNORECASE),
@@ -291,68 +469,7 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     ),
 }
 
-# Series-specific pattern overrides prevent F-series vs S-series register collisions
-# (e.g. 40018 is BT14 Hot Gas on F-series vs Degree Minutes on S-series; 40026 is BT21 vs Heat Curve;
-# 40030 is BT50 S4 vs Curve Offset).
-_S_SERIES_DISCOVERY_OVERRIDES: Dict[str, List[str]] = {
-    "outdoor_temp": [r"(?<![0-9])30001(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
-    "supply_temp_s1": [r"(?<![0-9])30005(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
-    "return_temp": [r"(?<![0-9])30007(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
-    "hotwater_top": [r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
-    "hotwater_charging": [r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
-    "brine_in": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
-    "brine_out": [r"(?<![0-9])30011(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
-    "exhaust_temp": [r"(?<![0-9])30020(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
-    "extract_temp": [r"(?<![0-9])30021(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
-    "degree_minutes": [r"^sensor\..*(40018|40940|degree.*minute|gradminut)"],
-    "degree_minutes_write": [r"^number\..*(40018|40940|degree.*minute|gradminut)"],
-    "heat_curve_s1": [r"(?<![0-9])40026(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
-    "heat_curve_write_s1": [r"^number\..*(40026|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
-    "curve_offset_s1": [
-        r"^number\..*(?<![0-9])40030(?![0-9])",
-        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
-        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
-    ],
-    "hotwater_demand_mode": [r"^select\..*(40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
-    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40697|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
-    "hw_stop_normal": [r"^(number|sensor)\..*(40063|stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
-    "dm_start_heating": [r"^(number|sensor)\..*(40159|dm.*start.*heat|start.*compressor|start.*kompressor)"],
-    "priority_mode": [r"(?<![0-9])31029(?![0-9])", r"prio", r"prioritet"],
-    "alarm_number": [
-        r"(?<![0-9])31976(?![0-9])",
-        r"^binary_sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])1975(?![a-z0-9])",
-        r"^sensor\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
-        r"^sensor\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
-        r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
-        r"(?<![0-9])45001(?![0-9])",
-    ],
-    "fan_speed_mode": [r"^(select|number)\..*(32134|gq2|fan.*speed|fl.kthastighet|ventilation)"],
-}
-
-_F_SERIES_DISCOVERY_OVERRIDES: Dict[str, List[str]] = {
-    "outdoor_temp": [r"(?<![0-9])40004(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
-    "supply_temp_s1": [r"(?<![0-9])40008(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
-    "return_temp": [r"(?<![0-9])40012(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
-    "hotwater_top": [r"(?<![0-9])40013(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
-    "hotwater_charging": [r"(?<![0-9])40014(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
-    "brine_in": [r"(?<![0-9])40015(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
-    "brine_out": [r"(?<![0-9])40016(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
-    "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
-    "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
-    "curve_offset_s1": [
-        r"^number\..*(?<![0-9])47011(?![0-9])",
-        r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
-        r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
-    ],
-    "priority_mode": [r"(?<![0-9])43086(?![0-9])", r"prio", r"prioritet"],
-    "alarm_number": [
-        r"(?<![0-9])45001(?![0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm_number(?![a-z0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm_status(?![a-z0-9])",
-        r"^(sensor|binary_sensor)\..*(?<![a-z0-9])alarm(?![a-z0-9])",
-    ],
-}
+# Profile-specific pattern tables are selected directly in auto_discover(); no cross-profile overrides needed.
 
 
 def _parse_float(val: Any) -> Optional[float]:
@@ -593,12 +710,17 @@ class HomeAssistantClient:
         connection_type: str = "auto",
         pump_series: str = "auto",
         model_id: str = "",
+        climate_systems: int = 1,
     ) -> Dict[str, Any]:
         entities = await self.list_entities()
         matched: Dict[str, str] = {}
         detected_type = "ground"
+        try:
+            cs_count = max(1, min(4, int(climate_systems or 1)))
+        except (TypeError, ValueError):
+            cs_count = 1
         conn_pref = str(connection_type or "auto").strip().lower()
-        if conn_pref not in ("nibegw", "myuplink", "auto"):
+        if conn_pref not in ("nibegw", "modbus_tcp", "myuplink", "auto"):
             conn_pref = "auto"
 
         req_series = str(pump_series or "auto").strip().lower()
@@ -613,7 +735,9 @@ class HomeAssistantClient:
                 r"|(?<![0-9])(31976|31029|30001|30005|30010|30011|30020|30021|32134)(?![0-9])",
                 re.IGNORECASE,
             )
-            f_only_re = re.compile(r"(?<![0-9])(45001|47011|47007|47041|43086)(?![0-9])")
+            f_only_re = re.compile(
+                r"(?<![0-9])(45001|47011|47007|47041|43084|43086|43005|43009|43427|43437|43439|47206)(?![0-9])"
+            )
             has_s = any(
                 s_hint_re.search(f"{e.get('entity_id', '')} {e.get('friendly_name', '')}")
                 for e in entities
@@ -630,6 +754,12 @@ class HomeAssistantClient:
         _reg5_re = re.compile(r"(?<![0-9])[134]\d{4}(?![0-9])")
         _nibe_model_re = re.compile(r"(?<![a-z0-9])(f1[12]\d\d|f[347]\d\d|s1[12]\d\d|s[237]\d\d|vvm|smo)(?![a-z0-9])", re.IGNORECASE)
         _alarm_reg_re = re.compile(r"(?<![0-9])(45001|31976)(?![0-9])")
+        _s_modbus_sig_re = re.compile(
+            r"(?<![0-9])(30001|30005|30007|30008|30009|30010|30011|30020|30021|31029|31047|31976|40030|40056|40697|40940)(?![0-9])"
+        )
+        _f_nibegw_sig_re = re.compile(
+            r"(?<![0-9])(40004|40008|40013|40014|40015|40016|43005|43009|43084|43086|43136|43427|43437|43439|45001|47007|47011|47041|47134|47206|47371|48132|10060)(?![0-9])"
+        )
 
         def is_nibe_entity(ent: Dict[str, Any]) -> bool:
             eid = str(ent.get("entity_id", "")).lower()
@@ -646,6 +776,63 @@ class HomeAssistantClient:
                 or _nibe_model_re.search(txt)
             )
 
+        explicit_profile = resolve_mapping_profile({
+            "pump_profile": {
+                "connection_type": conn_pref,
+                "pump_series": effective_series,
+                "model_id": model_id,
+                "climate_systems": cs_count,
+            }
+        })
+
+        active_rule_profile_id = "unknown"
+        validation_profile = explicit_profile
+        detected_connection = "unknown"
+
+        if conn_pref in ("nibegw", "modbus_tcp", "myuplink"):
+            if explicit_profile.get("verified"):
+                active_rule_profile_id = explicit_profile["id"]
+                detected_connection = explicit_profile["id"]
+        else:
+            # connection_type == "auto": only suggest a single unambiguous profile without mixing.
+            has_f_sig = False
+            has_s_modbus_sig = False
+            has_explicit_myuplink = False
+            has_nibe_no_reg5 = False
+            for ent in entities:
+                eid_l = str(ent.get("entity_id", "")).lower()
+                fname_l = str(ent.get("friendly_name", "")).lower()
+                txt_l = f"{eid_l} {fname_l}"
+                if _f_nibegw_sig_re.search(txt_l) or "nibegw" in txt_l:
+                    has_f_sig = True
+                if _s_modbus_sig_re.search(txt_l) or "modbus_tcp" in txt_l:
+                    has_s_modbus_sig = True
+                nibe_ent = is_nibe_entity(ent)
+                if "myuplink" in txt_l or "climate_system_" in txt_l or (
+                    eid_l.startswith("binary_sensor.") and nibe_ent and "alarm" in eid_l
+                ):
+                    has_explicit_myuplink = True
+                if nibe_ent and not _reg5_re.search(txt_l):
+                    has_nibe_no_reg5 = True
+            candidates: List[str] = []
+            if has_f_sig and effective_series != "s_series":
+                candidates.append("nibegw")
+            if has_s_modbus_sig and effective_series != "f_series":
+                candidates.append("modbus_tcp")
+            if has_explicit_myuplink or (has_nibe_no_reg5 and not has_f_sig and not has_s_modbus_sig):
+                candidates.append("myuplink")
+            if len(candidates) == 1:
+                active_rule_profile_id = candidates[0]
+                detected_connection = candidates[0]
+                validation_profile = resolve_mapping_profile({
+                    "pump_profile": {
+                        "connection_type": candidates[0],
+                        "pump_series": effective_series,
+                        "model_id": model_id,
+                        "climate_systems": cs_count,
+                    }
+                })
+
         def entity_score(ent: Dict[str, Any]) -> int:
             eid = str(ent.get("entity_id", "")).lower()
             fname = str(ent.get("friendly_name", "")).lower()
@@ -655,41 +842,58 @@ class HomeAssistantClient:
             is_myuplink_hint = bool("myuplink" in txt or "climate_system_" in eid or (is_nibe and not has_reg5))
 
             score = 2 if is_nibe else 1
-            if conn_pref == "nibegw":
+            if active_rule_profile_id == "nibegw":
                 if has_reg5 or "nibegw" in txt:
                     score += 4
                 elif "myuplink" in txt:
-                    score -= 1
-            elif conn_pref == "myuplink":
+                    score -= 3
+            elif active_rule_profile_id == "modbus_tcp":
+                if _s_modbus_sig_re.search(txt) or (has_reg5 and "nibegw" not in txt):
+                    score += 4
+                elif "myuplink" in txt or "nibegw" in txt:
+                    score -= 3
+            elif active_rule_profile_id == "myuplink":
                 if "myuplink" in txt:
                     score += 5
                 elif is_myuplink_hint:
                     score += 3
                 elif has_reg5:
-                    score -= 1
+                    score -= 3
             return score
 
         ranked = sorted(entities, key=entity_score, reverse=True)
         used_sensor_eids: set[str] = set()
+        model_spec = get_model_spec(model_id)
+        concrete_spec = model_spec if (model_spec and model_spec.get("id") != "custom") else None
 
-        for key, base_patterns in DISCOVERY_RULES.items():
+        active_rules = _DISCOVERY_RULES_BY_PROFILE.get(active_rule_profile_id, _COMMON_HOUSE_DISCOVERY_RULES)
+
+        for key, patterns in active_rules.items():
             # RMU-40 register 10060 only exists on NibeGW F-series
-            if key.startswith("rmu40_sensor_") and (conn_pref == "myuplink" or effective_series == "s_series"):
+            if key.startswith("rmu40_sensor_") and (
+                active_rule_profile_id != "nibegw"
+                or effective_series == "s_series"
+                or (concrete_spec and not bool(concrete_spec.get("supports_rmu40", False)))
+            ):
                 continue
-            if effective_series == "s_series":
-                patterns = _S_SERIES_DISCOVERY_OVERRIDES.get(key, base_patterns)
-            elif effective_series == "f_series":
-                patterns = _F_SERIES_DISCOVERY_OVERRIDES.get(key, base_patterns)
-            else:
-                patterns = base_patterns
-            ordered_patterns = (
-                [p for p in patterns if not _reg5_re.search(p)] + [p for p in patterns if _reg5_re.search(p)]
-                if conn_pref == "myuplink"
-                else patterns
-            )
+            if key == "hotwater_period" and active_rule_profile_id != "nibegw":
+                continue
+            if concrete_spec:
+                spec_ptype = concrete_spec.get("pump_type")
+                spec_cpr = concrete_spec.get("compressor_type")
+                if spec_ptype != "ground" and key in ("brine_in", "brine_out", "brine_in_2", "brine_out_2", "brine_pump_speed"):
+                    continue
+                if spec_ptype != "air_water" and key == "evaporator_temp":
+                    continue
+                if spec_ptype == "air_water" and key in ("exhaust_temp", "extract_temp", "fan_speed_mode", "co2_sensor", "humidity_sensor"):
+                    continue
+                if spec_cpr == "inverter" and key == "compressor_state":
+                    continue
+                if spec_cpr == "on_off" and key == "compressor_freq":
+                    continue
             sensor_only = key in _SENSOR_ONLY_DISCOVERY_KEYS
             excl = _DISCOVERY_EXCLUDE.get(key)
-            for pat in ordered_patterns:
+            for pat in patterns:
                 regex = re.compile(pat, re.IGNORECASE)
                 found = None
                 for e in ranked:
@@ -706,6 +910,12 @@ class HomeAssistantClient:
                         if not is_nibe_entity(e) and not _alarm_reg_re.search(f"{eid} {fname}"):
                             continue
                     if excl and (excl.search(eid) or excl.search(fname)):
+                        continue
+                    ok_cand, _cand_reason = validate_entity_candidate(key, e, strict_semantic=True)
+                    if not ok_cand:
+                        continue
+                    ok_prof, _prof_reason = validate_entity_for_profile(key, e, validation_profile)
+                    if not ok_prof:
                         continue
                     if key in ("heater_power", "house_power_sensor", "pump_power_sensor", "pump_power_sensor_2"):
                         unit = str(e.get("unit") or "").lower()
@@ -755,7 +965,7 @@ class HomeAssistantClient:
 
         # myUplink names the writable degree-minute register (40940) "current value", unit DM.
         # "Start compressor" is also DM, so the name has to be exact and the unit has to be DM/GM.
-        if "degree_minutes_write" not in matched:
+        if active_rule_profile_id == "myuplink" and "degree_minutes_write" not in matched:
             dm_value_name = re.compile(r"^(current value|aktuellt v[aä]rde)$", re.IGNORECASE)
             for e in ranked:
                 eid = str(e.get("entity_id", ""))
@@ -764,8 +974,10 @@ class HomeAssistantClient:
                 fname = str(e.get("friendly_name", "")).strip()
                 unit = str(e.get("unit") or "").lower().replace("°", "").strip()
                 if dm_value_name.match(fname) and unit in {"dm", "gm"}:
-                    matched["degree_minutes_write"] = eid
-                    break
+                    ok_prof, _ = validate_entity_for_profile("degree_minutes_write", e, validation_profile)
+                    if ok_prof:
+                        matched["degree_minutes_write"] = eid
+                        break
 
         if "degree_minutes" not in matched and matched.get("degree_minutes_write"):
             matched["degree_minutes"] = matched["degree_minutes_write"]
@@ -774,16 +986,6 @@ class HomeAssistantClient:
             detected_type = "exhaust" if not matched.get("brine_in") else "ground"
         elif matched.get("evaporator_temp") and not matched.get("brine_in"):
             detected_type = "air_water"
-
-        # Infer dominant connection type from matched Nibe entities
-        reg5_hits = sum(1 for eid in matched.values() if _reg5_re.search(eid))
-        uplink_hits = sum(1 for eid in matched.values() if "myuplink" in eid.lower() or "climate_system_" in eid.lower())
-        if conn_pref in ("nibegw", "myuplink"):
-            detected_connection = conn_pref
-        elif uplink_hits > reg5_hits:
-            detected_connection = "myuplink"
-        else:
-            detected_connection = "nibegw"
 
         suggested_model_id = str(model_id or "").strip().lower()
         if not suggested_model_id or suggested_model_id == "custom":
@@ -794,12 +996,25 @@ class HomeAssistantClient:
                     suggested_model_id = guess
                     break
 
+        profile_verified = bool(explicit_profile.get("verified"))
+        profile_id = explicit_profile["id"] if profile_verified else "unknown"
+        profile_reason = "" if profile_verified else str(explicit_profile.get("reason") or "unknown_connection_type")
+        unverified_entities = (
+            []
+            if profile_verified
+            else sorted(k for k in matched if ENTITY_SPECS.get(k, {}).get("profile_scoped", True))
+        )
+
         return {
             "matched_entities": matched,
             "suggested_pump_type": detected_type,
             "detected_connection": detected_connection,
             "detected_series": effective_series,
             "suggested_model_id": suggested_model_id,
+            "profile_id": profile_id,
+            "profile_verified": profile_verified,
+            "profile_reason": profile_reason,
+            "unverified_entities": unverified_entities,
             "total_ha_entities": len(entities),
         }
 
@@ -858,12 +1073,38 @@ class HomeAssistantClient:
         else:
             self.last_error = None
 
-        tel: Dict[str, Any] = {}
+        mapping_profile = resolve_mapping_profile(config)
+        tel: Dict[str, Any] = {
+            "_mapping_profile": {
+                "id": mapping_profile["id"],
+                "verified": bool(mapping_profile["verified"]),
+                "reason": str(mapping_profile.get("reason") or ""),
+            },
+            "_profile_unverified": not bool(mapping_profile["verified"]),
+        }
         err_msg = self.last_error or self.last_write_error
         if err_msg:
             tel["_ha_error"] = err_msg
         if missing_entities:
             tel["_missing_entities"] = missing_entities
+
+        unverified_entities: List[str] = []
+        unverified_keys: set[str] = set()
+        for k, spec in ENTITY_SPECS.items():
+            if not spec.get("profile_scoped", True):
+                continue
+            raw_eid = ent_map.get(k, "")
+            eid_s = raw_eid.strip() if isinstance(raw_eid, str) else ""
+            if not eid_s:
+                continue
+            cand_obj = by_id.get(eid_s) or {"entity_id": eid_s}
+            if spec.get("write_domains"):
+                ok_prof, prof_err = validate_write_target(k, cand_obj, mapping_profile)
+            else:
+                ok_prof, prof_err = validate_entity_for_profile(k, cand_obj, mapping_profile)
+            if not ok_prof:
+                unverified_keys.add(k)
+                unverified_entities.append(f"{k}={eid_s} ({prof_err})")
 
         numeric_keys = [
             "outdoor_temp",
@@ -929,32 +1170,60 @@ class HomeAssistantClient:
             "heat_curve_write_s4": "heat_curve_s4",
         }
 
+        misconfigured_entities: List[str] = []
         dm_eid = str(ent_map.get("degree_minutes", "") or "").strip()
         for k in numeric_keys:
             eid = ent_map.get(k, "")
+            if k in unverified_keys:
+                if k == "heat_curve_write_s1":
+                    continue
+                if k == "degree_minutes":
+                    tel["degree_minutes"] = None
+                    tel["degree_minutes_is_measured"] = False
+                    continue
+                if k == "degree_minutes_write":
+                    continue
+                tel[alias_out.get(k, k)] = None
+                continue
             if k == "heat_curve_write_s1":
                 if tel.get("heat_curve_s1") is None and eid and eid in by_id:
-                    tel["heat_curve_s1"] = _parse_float(by_id[eid].get("state"))
+                    v_hc, err_hc = validate_runtime_entity_value(k, by_id[eid], _parse_float(by_id[eid].get("state")))
+                    if err_hc:
+                        misconfigured_entities.append(f"{k}={eid} ({err_hc})")
+                    else:
+                        tel["heat_curve_s1"] = v_hc
                 continue
             if k == "degree_minutes":
                 raw_dm = by_id[eid].get("state") if eid and eid in by_id else None
                 dm_val = _parse_float(raw_dm)
+                if eid and eid in by_id:
+                    dm_val, err_dm = validate_runtime_entity_value(k, by_id[eid], dm_val)
+                    if err_dm:
+                        misconfigured_entities.append(f"{k}={eid} ({err_dm})")
                 tel["degree_minutes"] = dm_val
                 tel["degree_minutes_is_measured"] = bool(dm_eid.startswith("sensor.") and dm_val is not None)
                 continue
             if k == "degree_minutes_write":
                 if not dm_eid and tel.get("degree_minutes") is None and eid and eid in by_id:
-                    dm_fb = _parse_float(by_id[eid].get("state"))
-                    tel["degree_minutes"] = dm_fb
-                    if dm_fb is not None:
-                        tel["degree_minutes_is_measured"] = False
+                    dm_fb, err_dmw = validate_runtime_entity_value(k, by_id[eid], _parse_float(by_id[eid].get("state")))
+                    if err_dmw:
+                        misconfigured_entities.append(f"{k}={eid} ({err_dmw})")
+                    else:
+                        tel["degree_minutes"] = dm_fb
+                        if dm_fb is not None:
+                            tel["degree_minutes_is_measured"] = False
                 continue
             out_key = alias_out.get(k, k)
             raw_val = by_id[eid].get("state") if eid and eid in by_id else None
             if out_key in _TEMPERATURE_TELEMETRY_KEYS:
-                tel[out_key] = validate_temperature(raw_val)
+                parsed_v = validate_temperature(raw_val)
             else:
-                tel[out_key] = _parse_float(raw_val)
+                parsed_v = _parse_float(raw_val)
+            if eid and eid in by_id:
+                parsed_v, err_v = validate_runtime_entity_value(k, by_id[eid], parsed_v)
+                if err_v:
+                    misconfigured_entities.append(f"{k}={eid} ({err_v})")
+            tel[out_key] = parsed_v
 
         # Stale Sensor Watchdog: detect frozen/dead battery sensors via HA `last_updated`
         stale_max_min = float(config.get("safety", {}).get("stale_sensor_max_min", 150.0))
@@ -990,7 +1259,11 @@ class HomeAssistantClient:
             tel["_stale_entities"] = stale_entities
 
         prio_eid = ent_map.get("priority_mode", "")
-        tel["priority_mode"] = by_id[prio_eid]["state"] if prio_eid and prio_eid in by_id else "heating"
+        tel["priority_mode"] = (
+            by_id[prio_eid]["state"]
+            if prio_eid and prio_eid in by_id and "priority_mode" not in unverified_keys
+            else "heating"
+        )
 
         def _is_temp_state(st: Optional[Dict[str, Any]]) -> bool:
             if not isinstance(st, dict):
@@ -1003,10 +1276,12 @@ class HomeAssistantClient:
 
         misconfigured_room_guards: List[str] = []
         for zone_idx in (1, 2, 3, 4):
-            use_eid = ent_map.get(f"room_sensor_use_s{zone_idx}", "")
-            factor_eid = ent_map.get(f"room_sensor_factor_s{zone_idx}", "")
-            use_st = by_id.get(use_eid) if use_eid else None
-            factor_st = by_id.get(factor_eid) if factor_eid else None
+            use_k = f"room_sensor_use_s{zone_idx}"
+            fac_k = f"room_sensor_factor_s{zone_idx}"
+            use_eid = ent_map.get(use_k, "")
+            factor_eid = ent_map.get(fac_k, "")
+            use_st = None if use_k in unverified_keys else (by_id.get(use_eid) if use_eid else None)
+            factor_st = None if fac_k in unverified_keys else (by_id.get(factor_eid) if factor_eid else None)
             if use_st is not None and _is_temp_state(use_st):
                 tel[f"room_sensor_use_s{zone_idx}"] = None
                 misconfigured_room_guards.append(use_eid)
@@ -1023,8 +1298,12 @@ class HomeAssistantClient:
         if misconfigured_room_guards:
             tel["_misconfigured_room_guard_entities"] = misconfigured_room_guards
 
-        def _read_power_kw(eid: str, non_negative: bool = False) -> Optional[float]:
+        def _read_power_kw(ent_key: str, eid: str, non_negative: bool = False) -> Optional[float]:
             if not eid or eid not in by_id:
+                return None
+            ok_pwr, err_pwr = validate_entity_candidate(ent_key, by_id[eid], strict_semantic=False)
+            if not ok_pwr:
+                misconfigured_entities.append(f"{ent_key}={eid} ({err_pwr})")
                 return None
             raw_pwr = _parse_float(by_id[eid].get("state"))
             if raw_pwr is None:
@@ -1036,11 +1315,11 @@ class HomeAssistantClient:
             return round(kw, 2)
 
         # House total power (Tibber Pulse / HomeWizard P1 / Shelly 3EM) & dedicated heat pump power (Shelly 3EM / S-series EM, 1 or 2 meters)
-        tel["house_power_kw"] = _read_power_kw(ent_map.get("house_power_sensor", ""), non_negative=False)
+        tel["house_power_kw"] = _read_power_kw("house_power_sensor", ent_map.get("house_power_sensor", ""), non_negative=False)
         p1_eid = str(ent_map.get("pump_power_sensor", "") or "").strip()
         p2_eid = str(ent_map.get("pump_power_sensor_2", "") or "").strip()
-        p1_kw = _read_power_kw(p1_eid, non_negative=True)
-        p2_kw = _read_power_kw(p2_eid, non_negative=True) if (p2_eid and p2_eid != p1_eid) else None
+        p1_kw = _read_power_kw("pump_power_sensor", p1_eid, non_negative=True)
+        p2_kw = _read_power_kw("pump_power_sensor_2", p2_eid, non_negative=True) if (p2_eid and p2_eid != p1_eid) else None
         tel["pump_power_1_kw"] = p1_kw
         tel["pump_power_2_kw"] = p2_kw
         dual_configured = bool(p1_eid and p2_eid and p1_eid != p2_eid)
@@ -1066,11 +1345,23 @@ class HomeAssistantClient:
         tel["alarm_can_acknowledge"] = False
         tel["acknowledged_alarm_code"] = ""
         tel["acknowledged_alarm_text"] = ""
-        if alarm_eid and (alarm_eid not in by_id or alarm_l in ("", "unknown", "unavailable", "null")):
+        if alarm_eid and "alarm_number" in unverified_keys:
+            tel["alarm_active"] = False
+            tel["alarm_unknown"] = True
+            tel["alarm_code"] = None
+            tel["alarm_text"] = "Larmstatus overifierad"
+        elif alarm_eid and (alarm_eid not in by_id or alarm_l in ("", "unknown", "unavailable", "null")):
             tel["alarm_active"] = False
             tel["alarm_unknown"] = True
             tel["alarm_code"] = None
             tel["alarm_text"] = "Larmstatus okänd"
+        elif alarm_eid and alarm_eid in by_id and not validate_entity_candidate("alarm_number", by_id[alarm_eid], strict_semantic=False)[0]:
+            _, alarm_err = validate_entity_candidate("alarm_number", by_id[alarm_eid], strict_semantic=False)
+            misconfigured_entities.append(f"alarm_number={alarm_eid} ({alarm_err})")
+            tel["alarm_active"] = False
+            tel["alarm_unknown"] = True
+            tel["alarm_code"] = None
+            tel["alarm_text"] = "Larmstatus ogiltig"
         elif not alarm_eid or alarm_l in ("none", "0", "0.0", "no alarm", "ok", "off", "false", "inget larm", "normal", "inactive"):
             tel["alarm_active"] = False
             tel["alarm_code"] = 0
@@ -1111,7 +1402,11 @@ class HomeAssistantClient:
 
         # Unified compressor running boolean for On/Off (43427: 60=Running) & Inverter (Hz > 5)
         cpr_st_eid = ent_map.get("compressor_state", "")
-        raw_cpr_st = str(by_id[cpr_st_eid]["state"]).strip().lower() if cpr_st_eid and cpr_st_eid in by_id else ""
+        raw_cpr_st = (
+            str(by_id[cpr_st_eid]["state"]).strip().lower()
+            if cpr_st_eid and cpr_st_eid in by_id and "compressor_state" not in unverified_keys
+            else ""
+        )
         cpr_hz_val = float(tel.get("compressor_freq") or 0.0)
         if raw_cpr_st and raw_cpr_st not in ("unknown", "unavailable", "none", "null"):
             num_st = _parse_float(raw_cpr_st)
@@ -1135,6 +1430,13 @@ class HomeAssistantClient:
             if away_eid and away_eid in by_id
             else False
         )
+
+        if misconfigured_entities:
+            tel["_misconfigured_entities"] = misconfigured_entities
+        if unverified_entities:
+            tel["_unverified_entities"] = unverified_entities
+        if unverified_keys:
+            tel["_unverified_entity_keys"] = sorted(unverified_keys)
 
         raw_extras: Dict[str, Any] = {}
         p_eid = ent_map.get("price_sensor", "")
@@ -1164,6 +1466,10 @@ class HomeAssistantClient:
         op_mode = config.get("operation_mode", "simulation")
         # Hard server-side lock: NEVER write to Home Assistant outside Active Control or when external controller is active
         if op_mode != "active" or bool(config.get("safety", {}).get("external_controller_active", False)):
+            return actions
+        mapping_profile = resolve_mapping_profile(config)
+        if not mapping_profile.get("verified"):
+            logger.warning("Writes blocked: connection profile is unknown or unverified (%s)", mapping_profile.get("reason"))
             return actions
         ent = config.get("entities", {})
         comb = evaluation.get("combined", {})
@@ -1207,11 +1513,12 @@ class HomeAssistantClient:
         now_mono = time.monotonic()
         any_failed = False
 
-        async def _try_write(eid: str, value_desc: str, coro_fn, record_action: bool = True) -> bool:
+        async def _try_write(eid: str, value_desc: str, coro_fn, record_action: bool = True, *, entity_key: Optional[str] = None) -> bool:
             nonlocal any_failed
             backoff = self._write_fail_backoff.get(eid)
             if backoff and now_mono < backoff[0]:
                 return False
+            token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
             try:
                 changed = bool(await coro_fn())
                 self._write_fail_backoff.pop(eid, None)
@@ -1238,6 +1545,9 @@ class HomeAssistantClient:
                     hint,
                 )
                 return False
+            finally:
+                if token is not None:
+                    _WRITE_CTX.reset(token)
 
         # 1-4. Curve offsets S1..S4 — ONLY written if whitelisted & smart heating modulation is ON!
         if auto_heat:
@@ -1247,31 +1557,40 @@ class HomeAssistantClient:
                     continue
                 e_key = f"curve_offset_s{sys_idx}"
                 eid = ent.get(e_key, "")
-                if t_val is not None and SafetyValidator.entity_target_allowed(e_key, eid):
+                if t_val is not None and SafetyValidator.entity_target_allowed(
+                    e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
+                ):
                     await _try_write(
                         eid,
                         str(t_val),
                         lambda target=eid, val=float(t_val): self._set_number_if_changed(target, val),
+                        entity_key=e_key,
                     )
 
         # 3. Degree minutes brake/reset
         dm_eid = ent.get("degree_minutes_write", "")
-        if dm_override is not None and SafetyValidator.entity_target_allowed("degree_minutes_write", dm_eid):
+        if dm_override is not None and SafetyValidator.entity_target_allowed(
+            "degree_minutes_write", dm_eid, config=config, entity_obj=self._last_states_cache.get(dm_eid)
+        ):
             await _try_write(
                 dm_eid,
                 str(dm_override),
                 lambda target=dm_eid, val=float(dm_override): self._set_number_if_changed(target, val, tol=0.5),
+                entity_key="degree_minutes_write",
             )
 
         # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
         if hw.get("enabled"):
             hw_period_eid = ent.get("hotwater_period", "")
-            period_ok = SafetyValidator.entity_target_allowed("hotwater_period", hw_period_eid)
+            period_ok = SafetyValidator.entity_target_allowed(
+                "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+            )
             if hw.get("block_hw") and period_ok:
                 await _try_write(
                     hw_period_eid,
                     "0.0",
                     lambda target=hw_period_eid: self._set_number_if_changed(target, 0.0),
+                    entity_key="hotwater_period",
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = True
@@ -1280,6 +1599,7 @@ class HomeAssistantClient:
                     hw_period_eid,
                     "20.0",
                     lambda target=hw_period_eid: self._set_number_if_changed(target, 20.0),
+                    entity_key="hotwater_period",
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = False
@@ -1295,11 +1615,14 @@ class HomeAssistantClient:
                     hw_period_eid,
                     str(restore_period),
                     lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
+                    entity_key="hotwater_period",
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = False
             lux_eid = ent.get("hotwater_temp_lux", "")
-            if SafetyValidator.entity_target_allowed("hotwater_temp_lux", lux_eid):
+            if SafetyValidator.entity_target_allowed(
+                "hotwater_temp_lux", lux_eid, config=config, entity_obj=self._last_states_cache.get(lux_eid)
+            ):
                 want_lux = bool(hw.get("trigger_temp_lux", False))
 
                 async def _write_lux(target=lux_eid, want=want_lux) -> bool:
@@ -1313,31 +1636,62 @@ class HomeAssistantClient:
                         return await self._trigger_entity_if_changed(target, want)
                     return False
 
-                await _try_write(lux_eid, "startHW=4" if want_lux else "off", _write_lux, record_action=want_lux)
+                await _try_write(lux_eid, "startHW=4" if want_lux else "off", _write_lux, record_action=want_lux, entity_key="hotwater_temp_lux")
             demand_mode = str(hw.get("demand_mode", "normal"))
             if demand_mode == "blocked" and not period_ok:
                 demand_mode = "economy"
             hw_mode_eid = ent.get("hotwater_demand_mode", "")
-            if demand_mode != "blocked" and SafetyValidator.entity_target_allowed("hotwater_demand_mode", hw_mode_eid):
+            if demand_mode != "blocked" and SafetyValidator.entity_target_allowed(
+                "hotwater_demand_mode", hw_mode_eid, config=config, entity_obj=self._last_states_cache.get(hw_mode_eid)
+            ):
                 await _try_write(
                     hw_mode_eid,
                     demand_mode,
                     lambda target=hw_mode_eid, mode=demand_mode: self._select_option_fuzzy_if_changed(target, mode),
+                    entity_key="hotwater_demand_mode",
                 )
 
         # 5. Ventilation fan speed
         fan_eid = ent.get("fan_speed_mode", "")
-        if fan.get("enabled") and SafetyValidator.entity_target_allowed("fan_speed_mode", fan_eid):
-            target_spd = fan.get("target_speed", "normal")
-            await _try_write(
-                fan_eid,
-                target_spd,
-                lambda target=fan_eid, spd=target_spd: self._select_option_fuzzy_if_changed(target, spd),
-            )
+        if fan.get("applicable") and fan.get("enabled") and SafetyValidator.entity_target_allowed(
+            "fan_speed_mode", fan_eid, config=config, entity_obj=self._last_states_cache.get(fan_eid)
+        ):
+            target_spd = str(fan.get("target_speed", "normal"))
+            if fan_eid.startswith("number."):
+                step_map = {"normal": 0.0, "speed_1": 1.0, "speed_2": 2.0, "speed_3": 3.0, "speed_4": 4.0}
+                step_val = step_map.get(target_spd)
+                if step_val is not None:
+                    async def _write_fan_num(target=fan_eid, val=step_val) -> bool:
+                        st = await self._ensure_entity_cached(target)
+                        if self.is_connected_to_ha and st is None:
+                            return False
+                        attrs = (st or {}).get("attributes") or {}
+                        min_v = _parse_float(attrs.get("min"))
+                        max_v = _parse_float(attrs.get("max"))
+                        if min_v is None or max_v is None or min_v > 0.0 or max_v > 4.0:
+                            logger.warning(
+                                "Skipping write to fan %s: unverified discrete step range (min=%r, max=%r)",
+                                target,
+                                attrs.get("min"),
+                                attrs.get("max"),
+                            )
+                            return False
+                        return await self._set_number_if_changed(target, val, tol=0.2)
+
+                    await _try_write(fan_eid, str(step_val), _write_fan_num, entity_key="fan_speed_mode")
+            else:
+                await _try_write(
+                    fan_eid,
+                    target_spd,
+                    lambda target=fan_eid, spd=target_spd: self._select_option_fuzzy_if_changed(target, spd),
+                    entity_key="fan_speed_mode",
+                )
 
         # 6. Summer mode allow_heating_switch (47371 / operational mode)
         allow_eid = ent.get("allow_heating_switch") or ""
-        if SafetyValidator.entity_target_allowed("allow_heating_switch", allow_eid):
+        if SafetyValidator.entity_target_allowed(
+            "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
+        ):
             allow_heat = bool(comb.get("allow_heating", True))
             if allow_eid.startswith("select."):
                 opt_val = "auto" if allow_heat else "hot_water_only"
@@ -1345,6 +1699,7 @@ class HomeAssistantClient:
                     allow_eid,
                     opt_val,
                     lambda target=allow_eid, val=opt_val: self._select_option_fuzzy_if_changed(target, val),
+                    entity_key="allow_heating_switch",
                 )
             else:
                 state_val = "on" if allow_heat else "off"
@@ -1352,12 +1707,12 @@ class HomeAssistantClient:
                     allow_eid,
                     state_val,
                     lambda target=allow_eid, on=allow_heat: self._trigger_entity_if_changed(target, on),
+                    entity_key="allow_heating_switch",
                 )
 
-        # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink)
+        # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink & S-series)
         rmu_res = evaluation.get("rmu40", {})
-        conn_type = str(config.get("pump_profile", {}).get("connection_type", "nibegw")).lower()
-        if rmu_res.get("enabled") and conn_type != "myuplink":
+        if rmu_res.get("enabled") and model_supports_rmu40(config.get("pump_profile", {})):
             rmu_cfg = config.get("rmu40", {})
             if rmu_res.get("mode") == "nibegw_udp":
                 host = str(rmu_cfg.get("nibegw_host") or "").strip()
@@ -1376,13 +1731,16 @@ class HomeAssistantClient:
                     if (
                         rmu_res.get(f"s{sys_idx}_enabled")
                         and t_rmu is not None
-                        and SafetyValidator.entity_target_allowed(e_key, eid)
+                        and SafetyValidator.entity_target_allowed(
+                            e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
+                        )
                     ):
                         v_rmu = round(float(t_rmu), 1)
                         await _try_write(
                             eid,
                             str(v_rmu),
                             lambda target=eid, val=v_rmu: self._set_number_if_changed(target, val, tol=0.1),
+                            entity_key=e_key,
                         )
 
         if not any_failed and not self._write_fail_backoff:
@@ -1441,8 +1799,25 @@ class HomeAssistantClient:
         logger.info("Captured original pump backup snapshot: %s", snap)
         return snap
 
-    async def restore_safe_defaults(self, config: Dict[str, Any]) -> List[Dict[str, str]]:
+    async def restore_safe_defaults(
+        self,
+        config: Dict[str, Any],
+        *,
+        require_active: bool = False,
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, str]]:
         """Failsafe restore: return pump to saved original backup snapshot (or safe defaults)."""
+        self.restore_failures = []
+        block = SafetyValidator.restore_write_block_reason(
+            config,
+            require_active=require_active,
+            telemetry=telemetry,
+        )
+        if block:
+            if self.is_connected_to_ha:
+                logger.warning("Failsafe/backup restore blocked by central safety validator: %s", block)
+            return []
+
         actions: List[Dict[str, str]] = []
         ent = config.get("entities", {})
         ps = config.get("pump_settings", {})
@@ -1469,13 +1844,17 @@ class HomeAssistantClient:
 
         self.restore_failures = []
 
-        async def _attempt(target: str, call: Any) -> bool:
+        async def _attempt(target: str, call: Any, *, entity_key: Optional[str] = None) -> bool:
+            token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
             try:
                 return bool(await call())
             except Exception as exc:
                 self.restore_failures.append({"target": target, "error": str(exc)})
                 logger.warning("Restore step failed for %s: %s", target, exc)
                 return False
+            finally:
+                if token is not None:
+                    _WRITE_CTX.reset(token)
 
         try:
             for sys_idx in range(1, systems + 1):
@@ -1484,30 +1863,41 @@ class HomeAssistantClient:
                 if has_backup and snap_key not in snap:
                     continue
                 base_val = float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
-                if SafetyValidator.entity_target_allowed(e_key, ent.get(e_key, "")):
-                    if await _attempt(ent[e_key], lambda eid=ent[e_key], val=base_val: self._set_number_if_changed(eid, val)):
-                        actions.append({"target": ent[e_key], "value": str(base_val)})
+                c_eid = ent.get(e_key, "")
+                if SafetyValidator.entity_target_allowed(
+                    e_key, c_eid, config=config, entity_obj=self._last_states_cache.get(c_eid)
+                ):
+                    if await _attempt(c_eid, lambda eid=c_eid, val=base_val: self._set_number_if_changed(eid, val), entity_key=e_key):
+                        actions.append({"target": c_eid, "value": str(base_val)})
 
-            if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed("hotwater_period", ent.get("hotwater_period", "")):
+            hw_p_eid = ent.get("hotwater_period", "")
+            if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed(
+                "hotwater_period", hw_p_eid, config=config, entity_obj=self._last_states_cache.get(hw_p_eid)
+            ):
                 period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
-                if await _attempt(ent["hotwater_period"], lambda val=period_val: self._set_number_if_changed(ent["hotwater_period"], val)):
-                    actions.append({"target": ent["hotwater_period"], "value": str(period_val)})
+                if await _attempt(hw_p_eid, lambda val=period_val, target=hw_p_eid: self._set_number_if_changed(target, val), entity_key="hotwater_period"):
+                    actions.append({"target": hw_p_eid, "value": str(period_val)})
 
-            if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed("hotwater_demand_mode", ent.get("hotwater_demand_mode", "")):
+            hw_m_eid = ent.get("hotwater_demand_mode", "")
+            if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed(
+                "hotwater_demand_mode", hw_m_eid, config=config, entity_obj=self._last_states_cache.get(hw_m_eid)
+            ):
                 hw_target = str(snap["hotwater_demand_mode"] if "hotwater_demand_mode" in snap else "normal")
-                if await _attempt(ent["hotwater_demand_mode"], lambda target=hw_target: self._select_option_fuzzy_if_changed(ent["hotwater_demand_mode"], target)):
-                    actions.append({"target": ent["hotwater_demand_mode"], "value": hw_target})
+                if await _attempt(hw_m_eid, lambda target=hw_target, eid=hw_m_eid: self._select_option_fuzzy_if_changed(eid, target), entity_key="hotwater_demand_mode"):
+                    actions.append({"target": hw_m_eid, "value": hw_target})
 
-            allow_eid = ent.get("allow_heating_switch")
-            if (not has_backup or "allow_heating" in snap) and SafetyValidator.entity_target_allowed("allow_heating_switch", allow_eid or ""):
+            allow_eid = ent.get("allow_heating_switch") or ""
+            if (not has_backup or "allow_heating" in snap) and SafetyValidator.entity_target_allowed(
+                "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
+            ):
                 if allow_eid.startswith("select."):
                     allow_opt = str(snap["allow_heating"] if "allow_heating" in snap else "auto")
-                    if await _attempt(allow_eid, lambda opt=allow_opt: self._select_option_fuzzy_if_changed(allow_eid, opt)):
+                    if await _attempt(allow_eid, lambda opt=allow_opt: self._select_option_fuzzy_if_changed(allow_eid, opt), entity_key="allow_heating_switch"):
                         actions.append({"target": allow_eid, "value": allow_opt})
                 else:
                     allow_raw = str(snap["allow_heating"] if "allow_heating" in snap else "on").strip().lower()
                     allow_bool = allow_raw not in ("off", "false", "0")
-                    if await _attempt(allow_eid, lambda turn=allow_bool: self._trigger_entity_if_changed(allow_eid, turn)):
+                    if await _attempt(allow_eid, lambda turn=allow_bool: self._trigger_entity_if_changed(allow_eid, turn), entity_key="allow_heating_switch"):
                         actions.append({"target": allow_eid, "value": "on" if allow_bool else "off"})
 
             # Also restore optional pump parameters if they were recorded in the original backup snapshot
@@ -1519,9 +1909,12 @@ class HomeAssistantClient:
                 ("max_supply_s1_c", "max_supply_s1_write"),
             ]
             for snap_k, ent_k in optional_num_restores:
-                if snap_k in snap and SafetyValidator.entity_target_allowed(ent_k, ent.get(ent_k, "")):
+                opt_eid = ent.get(ent_k, "")
+                if snap_k in snap and SafetyValidator.entity_target_allowed(
+                    ent_k, opt_eid, config=config, entity_obj=self._last_states_cache.get(opt_eid)
+                ):
                     v = float(snap[snap_k])
-                    if await _attempt(ent[ent_k], lambda eid=ent[ent_k], val=v: self._set_number_if_changed(eid, val)):
+                    if await _attempt(ent[ent_k], lambda eid=ent[ent_k], val=v: self._set_number_if_changed(eid, val), entity_key=ent_k):
                         actions.append({"target": ent[ent_k], "value": str(v)})
         except Exception as exc:
             self.restore_failures.append({"target": "restore", "error": str(exc)})
@@ -1570,13 +1963,19 @@ class HomeAssistantClient:
             ("max_supply_s1_c", "max_supply_s1_write"),
         ]
         for ps_key, ent_key in direct_map:
-            if ps_key in changed_ps and SafetyValidator.entity_target_allowed(ent_key, ent.get(ent_key, "")):
+            target_eid = ent.get(ent_key, "")
+            if ps_key in changed_ps and SafetyValidator.entity_target_allowed(
+                ent_key, target_eid, config=config, entity_obj=self._last_states_cache.get(target_eid)
+            ):
+                token = _WRITE_CTX.set((ent_key, config))
                 try:
                     if await self._set_number_if_changed(ent[ent_key], float(ps[ps_key])):
                         written.append(f"{ps_key}={ps[ps_key]}")
                 except Exception as exc:
                     self.last_error = f"Direct write failed ({ent[ent_key]}): {exc}"
                     logger.error("Failed direct write %s -> %s: %s", ps_key, ent[ent_key], exc)
+                finally:
+                    _WRITE_CTX.reset(token)
         return written
 
     def _send_rmu40_nibegw_udp(self, host: str, port: Any, temp_c: Any) -> None:
@@ -1623,11 +2022,12 @@ class HomeAssistantClient:
         if SafetyValidator.manual_write_block_reason(config, telemetry) or not self.is_connected_to_ha:
             return
         ent = config.get("entities", {})
+        allow_eid = ent.get("allow_heating_switch", "")
         if "summer_mode_enabled" in changed_qm and SafetyValidator.entity_target_allowed(
-            "allow_heating_switch", ent.get("allow_heating_switch", "")
+            "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
         ):
-            allow_eid = ent["allow_heating_switch"]
             allow_heat = not bool(changed_qm["summer_mode_enabled"])
+            token = _WRITE_CTX.set(("allow_heating_switch", config))
             try:
                 if allow_eid.startswith("select."):
                     await self._select_option_fuzzy_if_changed(
@@ -1637,11 +2037,13 @@ class HomeAssistantClient:
                     await self._trigger_entity_if_changed(allow_eid, allow_heat)
             except Exception as exc:
                 logger.warning("Failed syncing allow_heating_switch %s: %s", allow_eid, exc)
+            finally:
+                _WRITE_CTX.reset(token)
         if "away_mode_enabled" in changed_qm and ent.get("away_mode_entity"):
             away_eid = ent["away_mode_entity"]
             if away_eid.startswith(("switch.", "input_boolean.")):
                 try:
-                    await self._trigger_entity_if_changed(away_eid, bool(changed_qm["away_mode_enabled"]))
+                    await self._sync_away_mode_switch_if_changed(away_eid, bool(changed_qm["away_mode_enabled"]))
                 except Exception as exc:
                     logger.warning("Failed syncing away_mode_entity %s: %s", away_eid, exc)
 
@@ -1660,10 +2062,13 @@ class HomeAssistantClient:
         if config.get("operation_mode") == "active" and self.is_connected_to_ha:
             ent = config.get("entities", {})
             lux_eid = ent.get("hotwater_temp_lux", "")
-            if not SafetyValidator.entity_target_allowed("hotwater_temp_lux", lux_eid):
+            if not SafetyValidator.entity_target_allowed(
+                "hotwater_temp_lux", lux_eid, config=config, entity_obj=self._last_states_cache.get(lux_eid)
+            ):
                 logger.info("Manual hot water boost blocked: otillåten målentitet")
                 return False
             if lux_eid:
+                token = _WRITE_CTX.set(("hotwater_temp_lux", config))
                 try:
                     if lux_eid.startswith("number."):
                         await self._set_number_if_changed(lux_eid, 4.0)
@@ -1675,6 +2080,8 @@ class HomeAssistantClient:
                     self.last_error = f"Boost write failed ({lux_eid}): {exc}"
                     logger.error("Manual hotwater boost failed on %s: %s", lux_eid, exc)
                     return False
+                finally:
+                    _WRITE_CTX.reset(token)
         return True
 
     async def publish_status_sensors(self, config: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
@@ -1749,16 +2156,43 @@ class HomeAssistantClient:
         return str(st.get("state", "")).strip().lower() in ("unavailable", "unknown")
 
     async def _set_number_if_changed(self, entity_id: str, value: float, tol: float = 0.05) -> bool:
+        domain = entity_id.split(".")[0] if "." in entity_id else ""
+        if domain not in ("number", "input_number", "climate") or not math.isfinite(float(value)):
+            logger.warning("Skipping write to %s: incompatible numeric domain or value", entity_id)
+            return False
         st = await self._ensure_entity_cached(entity_id)
         if self.is_connected_to_ha and st is None:
             logger.warning("Skipping write to %s: entity state could not be fetched from HA", entity_id)
             return False
         if self._is_entity_unavailable(entity_id):
             return False
+        ctx = _WRITE_CTX.get()
+        if ctx is None:
+            logger.warning("Skipping write to %s: missing Nibe write safety context", entity_id)
+            return False
+        w_key, w_cfg = ctx
+        if not SafetyValidator.entity_target_allowed(w_key, entity_id, config=w_cfg, entity_obj=st):
+            logger.warning("Skipping write to %s (%s): failed live HA state safety/semantic check", entity_id, w_key)
+            return False
         attrs = (self._last_states_cache.get(entity_id) or {}).get("attributes") or {}
+        if "min" in attrs and attrs["min"] is not None and _parse_float(attrs["min"]) is None:
+            logger.warning("Skipping write to %s: unparseable min attribute (%r)", entity_id, attrs["min"])
+            return False
+        if "max" in attrs and attrs["max"] is not None and _parse_float(attrs["max"]) is None:
+            logger.warning("Skipping write to %s: unparseable max attribute (%r)", entity_id, attrs["max"])
+            return False
         min_v = _parse_float(attrs.get("min"))
         max_v = _parse_float(attrs.get("max"))
-        step_v = _parse_float(attrs.get("step"))
+        if min_v is not None and max_v is not None and min_v > max_v:
+            logger.warning("Skipping write to %s: invalid min/max range (%s > %s)", entity_id, min_v, max_v)
+            return False
+        if "step" in attrs and attrs["step"] is not None:
+            step_v = _parse_float(attrs["step"])
+            if step_v is None or step_v <= 0:
+                logger.warning("Skipping write to %s: invalid step attribute (%r)", entity_id, attrs["step"])
+                return False
+        else:
+            step_v = None
         if min_v is not None:
             value = max(min_v, value)
         if max_v is not None:
@@ -1776,13 +2210,34 @@ class HomeAssistantClient:
         cur = self._cached_float(entity_id)
         if cur is not None and abs(cur - value) < tol:
             return False
-        domain = entity_id.split(".")[0]
         service = "set_value" if domain in ("number", "input_number") else "set_temperature"
         payload_key = "value" if service == "set_value" else "temperature"
         await self._http("POST", f"/services/{domain}/{service}", {"entity_id": entity_id, payload_key: value})
         self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = str(value)
         self._cache_fetched_at[entity_id] = time.monotonic()
         logger.info("Wrote %s = %s (was %s)", entity_id, value, cur)
+        return True
+
+    async def _sync_away_mode_switch_if_changed(self, entity_id: str, turn_on: bool) -> bool:
+        """Mirror NibePilot away mode to a user-owned Home Assistant switch/input_boolean helper."""
+        domain = entity_id.split(".", 1)[0] if "." in entity_id else ""
+        if domain not in ("switch", "input_boolean"):
+            return False
+        st = await self._ensure_entity_cached(entity_id)
+        if self.is_connected_to_ha and st is None:
+            logger.warning("Skipping away helper sync %s: entity state could not be fetched from HA", entity_id)
+            return False
+        if self._is_entity_unavailable(entity_id):
+            return False
+        cur_str = (self._cached_state_str(entity_id) or "").lower()
+        want_str = "on" if turn_on else "off"
+        if cur_str == want_str:
+            return False
+        svc = "turn_on" if turn_on else "turn_off"
+        await self._http("POST", f"/services/{domain}/{svc}", {"entity_id": entity_id})
+        self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = want_str
+        self._cache_fetched_at[entity_id] = time.monotonic()
+        logger.info("Synced away helper %s -> %s (was %s)", entity_id, want_str, cur_str)
         return True
 
     async def _trigger_entity_if_changed(
@@ -1793,6 +2248,14 @@ class HomeAssistantClient:
             logger.warning("Skipping write to %s: entity state could not be fetched from HA", entity_id)
             return False
         if self._is_entity_unavailable(entity_id):
+            return False
+        ctx = _WRITE_CTX.get()
+        if ctx is None:
+            logger.warning("Skipping write to %s: missing Nibe write safety context", entity_id)
+            return False
+        w_key, w_cfg = ctx
+        if not SafetyValidator.entity_target_allowed(w_key, entity_id, config=w_cfg, entity_obj=st):
+            logger.warning("Skipping write to %s (%s): failed live HA state safety/semantic check", entity_id, w_key)
             return False
         domain = entity_id.split(".")[0]
         if domain == "button":
@@ -1820,6 +2283,14 @@ class HomeAssistantClient:
             logger.warning("Skipping write to %s: entity state could not be fetched from HA", entity_id)
             return False
         if self._is_entity_unavailable(entity_id):
+            return False
+        ctx = _WRITE_CTX.get()
+        if ctx is None:
+            logger.warning("Skipping write to %s: missing Nibe write safety context", entity_id)
+            return False
+        w_key, w_cfg = ctx
+        if not SafetyValidator.entity_target_allowed(w_key, entity_id, config=w_cfg, entity_obj=st):
+            logger.warning("Skipping write to %s (%s): failed live HA state safety/semantic check", entity_id, w_key)
             return False
         domain = entity_id.split(".")[0]
         if domain not in ("select", "input_select"):

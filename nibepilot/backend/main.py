@@ -7,8 +7,9 @@ multi-arch Home Assistant builds and rock-solid reliability.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
-import logging
+import math
 import mimetypes
 import os
 import signal
@@ -26,6 +27,11 @@ from backend.config_store import ConfigStore
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.safety_validator import SafetyValidator
+from backend.entity_specs import (
+    export_connection_profiles_for_client,
+    export_entity_specs_for_client,
+    resolve_mapping_profile,
+)
 from backend.ha_client import (
     NON_ACKABLE_ALARM_CODES,
     HomeAssistantClient,
@@ -44,6 +50,9 @@ logger = configure_logging()
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 MAX_HEADER_BYTES = 16 * 1024
 MAX_BODY_BYTES = 1024 * 1024  # 1 MB safety cap
+MAX_TRAILER_LINES = 32
+MAX_TRAILER_BYTES = 8 * 1024
+REQUEST_TOTAL_TIMEOUT_S = 15.0
 
 
 class HttpRequestError(Exception):
@@ -171,6 +180,8 @@ class NibePilotApp:
                     "Larmgivaren återgick till OK — tidigare larmkvittering rensades automatiskt.",
                     "Alarm sensor returned to OK — previous alarm acknowledgement was cleared automatically.",
                 )
+            if self.config_store.load_warnings:
+                telemetry["_config_warnings"] = list(self.config_store.load_warnings)
             cfg = self._sync_pump_readbacks_into_config(cfg, telemetry)
 
             weather_fc = await self.weather_provider.get_forecast(
@@ -269,9 +280,22 @@ class NibePilotApp:
     async def get_bootstrap(self) -> Dict[str, Any]:
         if not self.latest_evaluation:
             await self.initialize()
+        cfg_now = self.config_store.get()
+        mp = resolve_mapping_profile(cfg_now)
         return {
-            "config": _sanitize_config_for_client(self.config_store.get()),
+            "config": _sanitize_config_for_client(cfg_now),
+            "config_warnings": list(self.config_store.load_warnings),
             "pump_models": export_catalog_for_client(),
+            "connection_profiles": export_connection_profiles_for_client(),
+            "mapping_profile": {
+                "id": mp["id"],
+                "connection_type": mp["connection_type"],
+                "effective_series": mp["effective_series"],
+                "climate_systems": mp.get("climate_systems"),
+                "verified": bool(mp["verified"]),
+                "reason": mp["reason"],
+            },
+            "entity_specs": export_entity_specs_for_client(),
             "ha_info": self.ha_info,
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
@@ -284,8 +308,19 @@ class NibePilotApp:
         """Fast read-only snapshot for browser polling — never triggers extra HA control writes."""
         if not self.latest_evaluation:
             await self.initialize()
+        cfg_now = self.config_store.get()
+        mp = resolve_mapping_profile(cfg_now)
         return {
-            "config": _sanitize_config_for_client(self.config_store.get()),
+            "config": _sanitize_config_for_client(cfg_now),
+            "config_warnings": list(self.config_store.load_warnings),
+            "mapping_profile": {
+                "id": mp["id"],
+                "connection_type": mp["connection_type"],
+                "effective_series": mp["effective_series"],
+                "climate_systems": mp.get("climate_systems"),
+                "verified": bool(mp["verified"]),
+                "reason": mp["reason"],
+            },
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
             "advisor": self._compute_advisor(),
@@ -365,6 +400,7 @@ STATUS_TEXT = {
     403: "Forbidden",
     404: "Not Found",
     405: "Method Not Allowed",
+    408: "Request Timeout",
     413: "Payload Too Large",
     500: "Internal Server Error",
 }
@@ -396,11 +432,21 @@ def _json_response(data: Any, status: int = 200) -> bytes:
     return _build_http_response(status, payload, "application/json; charset=utf-8")
 
 
-async def _read_http_request(reader: asyncio.StreamReader) -> Optional[Tuple[str, str, Dict[str, str], bytes]]:
+def _remaining_timeout(deadline: float) -> float:
+    rem = deadline - time.monotonic()
+    if rem <= 0:
+        raise HttpRequestError(408, "Request timeout")
+    return min(10.0, rem)
+
+
+async def _read_http_headers(
+    reader: asyncio.StreamReader,
+    deadline: float,
+) -> Optional[Tuple[str, str, Dict[str, str]]]:
     try:
         header_bytes = await asyncio.wait_for(
             reader.readuntil(b"\r\n\r\n"),
-            timeout=10.0,
+            timeout=_remaining_timeout(deadline),
         )
     except asyncio.LimitOverrunError:
         raise HttpRequestError(413, "Request headers too large")
@@ -427,36 +473,64 @@ async def _read_http_request(reader: asyncio.StreamReader) -> Optional[Tuple[str
             k, v = line.split(":", 1)
             headers[k.strip().lower()] = v.strip()
 
+    return method, raw_target, headers
+
+
+async def _read_http_body(
+    reader: asyncio.StreamReader,
+    headers: Dict[str, str],
+    deadline: float,
+) -> bytes:
     transfer_enc = headers.get("transfer-encoding", "").lower()
     if "chunked" in transfer_enc:
         chunks: List[bytes] = []
         total_len = 0
         try:
             while True:
-                size_line = await asyncio.wait_for(reader.readuntil(b"\r\n"), timeout=10.0)
+                size_line = await asyncio.wait_for(
+                    reader.readuntil(b"\r\n"),
+                    timeout=_remaining_timeout(deadline),
+                )
                 size_str = size_line[:-2].decode("ascii", errors="strict").split(";", 1)[0].strip()
                 chunk_size = int(size_str, 16)
                 if chunk_size < 0:
                     raise HttpRequestError(400, "Negative chunk size")
                 if chunk_size == 0:
+                    trailer_count = 0
+                    trailer_bytes = 0
                     while True:
-                        trailer = await asyncio.wait_for(reader.readuntil(b"\r\n"), timeout=10.0)
+                        trailer = await asyncio.wait_for(
+                            reader.readuntil(b"\r\n"),
+                            timeout=_remaining_timeout(deadline),
+                        )
                         if trailer == b"\r\n":
                             break
+                        trailer_count += 1
+                        trailer_bytes += len(trailer)
+                        if trailer_count > MAX_TRAILER_LINES or trailer_bytes > MAX_TRAILER_BYTES:
+                            raise HttpRequestError(413, "Chunked trailers exceed limit")
                     break
                 total_len += chunk_size
                 if total_len > MAX_BODY_BYTES:
                     raise HttpRequestError(413, "Payload exceeds 1 MB limit")
-                chunk_data = await asyncio.wait_for(reader.readexactly(chunk_size), timeout=10.0)
-                crlf = await asyncio.wait_for(reader.readexactly(2), timeout=10.0)
+                chunk_data = await asyncio.wait_for(
+                    reader.readexactly(chunk_size),
+                    timeout=_remaining_timeout(deadline),
+                )
+                crlf = await asyncio.wait_for(
+                    reader.readexactly(2),
+                    timeout=_remaining_timeout(deadline),
+                )
                 if crlf != b"\r\n":
                     raise HttpRequestError(400, "Malformed chunked framing")
                 chunks.append(chunk_data)
         except HttpRequestError:
             raise
+        except asyncio.TimeoutError:
+            raise HttpRequestError(408, "Request timeout")
         except (ValueError, UnicodeDecodeError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             raise HttpRequestError(400, "Malformed chunked body")
-        return method, raw_target, headers, b"".join(chunks)
+        return b"".join(chunks)
 
     raw_cl = headers.get("content-length", "0") or "0"
     try:
@@ -471,7 +545,32 @@ async def _read_http_request(reader: asyncio.StreamReader) -> Optional[Tuple[str
 
     body = b""
     if content_len > 0:
-        body = await asyncio.wait_for(reader.readexactly(content_len), timeout=10.0)
+        try:
+            body = await asyncio.wait_for(
+                reader.readexactly(content_len),
+                timeout=_remaining_timeout(deadline),
+            )
+        except asyncio.TimeoutError:
+            raise HttpRequestError(408, "Request timeout")
+        except asyncio.IncompleteReadError:
+            raise HttpRequestError(400, "Incomplete request body")
+    return body
+
+
+async def _read_http_request(
+    reader: asyncio.StreamReader,
+    *,
+    total_timeout: float = REQUEST_TOTAL_TIMEOUT_S,
+    pre_body_check: Optional[Any] = None,
+) -> Optional[Tuple[str, str, Dict[str, str], bytes]]:
+    deadline = time.monotonic() + max(0.001, float(total_timeout))
+    head = await _read_http_headers(reader, deadline)
+    if head is None:
+        return None
+    method, raw_target, headers = head
+    if pre_body_check is not None:
+        pre_body_check(method, raw_target, headers)
+    body = await _read_http_body(reader, headers, deadline)
     return method, raw_target, headers, body
 
 
@@ -482,13 +581,41 @@ def _normalize_ingress_path(raw_path: str, headers: Dict[str, str]) -> str:
     return raw_path
 
 
+def _authorize_http_request(
+    app: NibePilotApp,
+    method: str,
+    path: str,
+    headers: Dict[str, str],
+    peer_ip: str,
+) -> None:
+    if method.upper() == "GET" and path == "/api/health":
+        return
+    if app.ha.mode == "supervisor":
+        if not _ingress_peer_allowed(peer_ip):
+            raise HttpRequestError(403, "Forbidden: Home Assistant Ingress required")
+    elif app.ha.mode == "external":
+        if not _ingress_peer_allowed(peer_ip):
+            expected = f"Bearer {app.ha.token or ''}"
+            provided = headers.get("authorization", "")
+            if not app.ha.token or not hmac.compare_digest(provided, expected):
+                raise HttpRequestError(401, "Unauthorized")
+
+
 async def handle_http_client(
     app: NibePilotApp,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ) -> None:
     try:
-        req = await _read_http_request(reader)
+        peer = writer.get_extra_info("peername")
+        peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
+
+        def _pre_body_auth(method_pre: str, raw_target: str, hdrs: Dict[str, str]) -> None:
+            parsed_pre = urllib.parse.urlsplit(raw_target)
+            path_pre = _normalize_ingress_path(parsed_pre.path, hdrs)
+            _authorize_http_request(app, method_pre, path_pre, hdrs, peer_ip)
+
+        req = await _read_http_request(reader, pre_body_check=_pre_body_auth)
         if req is None:
             return
         method, raw_target, headers, body = req
@@ -496,19 +623,6 @@ async def handle_http_client(
         ingress_prefix = headers.get("x-ingress-path", "").rstrip("/")
         path = _normalize_ingress_path(parsed.path, headers)
         query = urllib.parse.parse_qs(parsed.query)
-
-        # Ingress access guard when running as a Home Assistant Supervisor add-on
-        if app.ha.mode == "supervisor" and path != "/api/health":
-            peer = writer.get_extra_info("peername")
-            peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
-            if not _ingress_peer_allowed(peer_ip):
-                raise HttpRequestError(403, "Forbidden: Home Assistant Ingress required")
-        elif app.ha.mode == "external" and path != "/api/health":
-            peer = writer.get_extra_info("peername")
-            peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
-            if not _ingress_peer_allowed(peer_ip):
-                if headers.get("authorization", "") != f"Bearer {app.ha.token}":
-                    raise HttpRequestError(401, "Unauthorized")
 
         response_bytes = await route_request(app, method, path, query, body, ingress_prefix=ingress_prefix)
         writer.write(response_bytes)
@@ -522,7 +636,7 @@ async def handle_http_client(
             pass
     except Exception as exc:
         logger.exception("Unhandled HTTP request error: %s", exc)
-        err = _json_response({"error": str(exc)}, status=500)
+        err = _json_response({"error": "Internal server error"}, status=500)
         try:
             writer.write(err)
             await writer.drain()
@@ -536,10 +650,14 @@ async def handle_http_client(
             pass
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Invalid non-finite JSON constant: {token}")
+
+
 def _parse_json_object(body: bytes) -> Dict[str, Any]:
     if not body:
         return {}
-    raw = json.loads(body.decode("utf-8"))
+    raw = json.loads(body.decode("utf-8"), parse_constant=_reject_json_constant)
     if not isinstance(raw, dict):
         raise ValueError("JSON body must be an object")
     return raw
@@ -550,6 +668,12 @@ def _parse_positive_int(raw_val: str, name: str, max_val: int = 100000) -> int:
     if val <= 0 or val > max_val:
         raise ValueError(f"Invalid {name} parameter (expected 1..{max_val})")
     return val
+
+
+def _parse_strict_bool(value: Any, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"Invalid {name}: expected boolean (true/false)")
+    return value
 
 
 async def route_request(
@@ -594,8 +718,18 @@ async def route_request(
         if prev_mode != "active" and updated.get("operation_mode") == "active":
             updated = await _capture_backup_if_needed(app, updated)
         if prev_mode == "active" and updated.get("operation_mode") != "active":
-            if not bool(prev_cfg.get("safety", {}).get("external_controller_active", False)):
-                await app.ha.restore_safe_defaults(updated)
+            restore_block = SafetyValidator.restore_write_block_reason(
+                updated, require_active=False, telemetry=app.latest_telemetry
+            )
+            if restore_block:
+                app.history_store.log_decision(
+                    updated.get("operation_mode", "simulation"),
+                    "safety",
+                    f"Automatisk backupåterställning blockerad av säkerhetskontroll ({restore_block}).",
+                    f"Automatic backup restore blocked by safety validator ({restore_block}).",
+                )
+            else:
+                await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
         if isinstance(patch.get("pump_settings"), dict):
             await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
         eval_res = await app.run_cycle(force_write=True)
@@ -642,17 +776,25 @@ async def route_request(
     if path == "/api/mode" and method == "POST":
         try:
             payload = _parse_json_object(body)
+            raw_mode = payload.get("operation_mode", "simulation")
+            if not isinstance(raw_mode, str):
+                raise ValueError("Invalid operation_mode")
+            new_mode = raw_mode
+            if new_mode not in ("simulation", "active", "paused"):
+                raise ValueError("Invalid operation_mode")
+            clear_log = (
+                _parse_strict_bool(payload["clear_log"], "clear_log")
+                if "clear_log" in payload
+                else False
+            )
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
-        new_mode = str(payload.get("operation_mode", "simulation"))
-        if new_mode not in ("simulation", "active", "paused"):
-            return _json_response({"error": "Invalid operation_mode"}, status=400)
         prev_cfg = app.config_store.get()
         prev_mode = prev_cfg.get("operation_mode", "simulation")
         # Capture original pump values before the first Active Control write, and fill gaps on later starts.
         if prev_mode != "active" and new_mode == "active":
             prev_cfg = await _capture_backup_if_needed(app, prev_cfg)
-            if bool(payload.get("clear_log")):
+            if clear_log:
                 app.history_store.clear_logs()
         updated = app.config_store.update({"operation_mode": new_mode})
         mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
@@ -665,19 +807,30 @@ async def route_request(
         )
         # Failsafe: when leaving Active Control for Paused/Simulation, restore pump to safe base settings!
         if prev_mode == "active" and new_mode in ("paused", "simulation"):
-            restored = await app.ha.restore_safe_defaults(updated)
-            if restored:
-                used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
+            restore_block = SafetyValidator.restore_write_block_reason(
+                updated, require_active=False, telemetry=app.latest_telemetry
+            )
+            if restore_block:
                 app.history_store.log_decision(
                     new_mode,
                     "safety",
-                    "Failsafe: återställde pumpen till sparad backup."
-                    if used_backup
-                    else "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ.",
-                    "Failsafe: restored the pump to the saved backup snapshot."
-                    if used_backup
-                    else "Failsafe: restored pump to base curve, normal hot water & heating ON.",
+                    f"Failsafe: återställning blockerad av säkerhetskontroll ({restore_block}).",
+                    f"Failsafe: restore blocked by safety validator ({restore_block}).",
                 )
+            else:
+                restored = await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
+                if restored:
+                    used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
+                    app.history_store.log_decision(
+                        new_mode,
+                        "safety",
+                        "Failsafe: återställde pumpen till sparad backup."
+                        if used_backup
+                        else "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ.",
+                        "Failsafe: restored the pump to the saved backup snapshot."
+                        if used_backup
+                        else "Failsafe: restored pump to base curve, normal hot water & heating ON.",
+                    )
         eval_res = await app.run_cycle(force_write=(new_mode == "active"))
         return _json_response({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
 
@@ -688,23 +841,38 @@ async def route_request(
             tz_name = cfg_cur.get("location", {}).get("time_zone")
             clean_patch: Dict[str, Any] = {}
             if "summer_mode_enabled" in payload:
-                clean_patch["summer_mode_enabled"] = bool(payload["summer_mode_enabled"])
+                clean_patch["summer_mode_enabled"] = _parse_strict_bool(
+                    payload["summer_mode_enabled"],
+                    "summer_mode_enabled",
+                )
             if "away_mode_enabled" in payload:
-                clean_patch["away_mode_enabled"] = bool(payload["away_mode_enabled"])
+                clean_patch["away_mode_enabled"] = _parse_strict_bool(
+                    payload["away_mode_enabled"],
+                    "away_mode_enabled",
+                )
             if "away_curve_drop_k" in payload:
                 raw_drop = payload["away_curve_drop_k"]
-                if isinstance(raw_drop, bool):
+                if isinstance(raw_drop, bool) or not isinstance(raw_drop, (int, float)):
                     raise ValueError("Invalid away_curve_drop_k: expected finite number")
-                clean_patch["away_curve_drop_k"] = float(raw_drop)
+                drop_val = float(raw_drop)
+                if not math.isfinite(drop_val):
+                    raise ValueError("Invalid away_curve_drop_k: expected finite number")
+                clean_patch["away_curve_drop_k"] = drop_val
             if "away_hw_mode" in payload:
-                hw_m = str(payload["away_hw_mode"])
-                if hw_m not in ("economy", "blocked", "unchanged"):
+                raw_hw = payload["away_hw_mode"]
+                if not isinstance(raw_hw, str) or raw_hw not in ("economy", "blocked", "unchanged"):
                     raise ValueError("Invalid away_hw_mode")
-                clean_patch["away_hw_mode"] = hw_m
+                clean_patch["away_hw_mode"] = raw_hw
             if "away_preheat_enabled" in payload:
-                clean_patch["away_preheat_enabled"] = bool(payload["away_preheat_enabled"])
+                clean_patch["away_preheat_enabled"] = _parse_strict_bool(
+                    payload["away_preheat_enabled"],
+                    "away_preheat_enabled",
+                )
             if "away_return_at" in payload:
-                ret_str = str(payload.get("away_return_at") or "").strip()
+                raw_ret = payload["away_return_at"]
+                if raw_ret is not None and not isinstance(raw_ret, str):
+                    raise ValueError("Invalid away_return_at: expected string")
+                ret_str = (raw_ret or "").strip()
                 if ret_str and parse_local_return_ts(ret_str, tz_name) is None:
                     return _json_response({"ok": False, "error": "Invalid away_return_at datetime format."}, status=400)
                 clean_patch["away_return_at"] = ret_str
@@ -757,7 +925,34 @@ async def route_request(
         cfg_now = app.config_store.get()
         if not cfg_now.get("pump_backup_snapshot"):
             return _json_response({"ok": False, "error": "No pump backup snapshot saved yet."}, status=400)
-        restored = await app.ha.restore_safe_defaults(cfg_now)
+        block = SafetyValidator.restore_write_block_reason(
+            cfg_now,
+            require_active=True,
+            telemetry=app.latest_telemetry,
+        )
+        if block:
+            app.history_store.log_decision(
+                cfg_now.get("operation_mode", "simulation"),
+                "safety",
+                f"Återställning från backup blockerad av säkerhetskontroll ({block}).",
+                f"Backup restore blocked by safety validator ({block}).",
+            )
+            return _json_response(
+                {
+                    "ok": False,
+                    "blocked": True,
+                    "reason": block,
+                    "error": f"Backup restore blocked by safety validator ({block}).",
+                    "config": _sanitize_config_for_client(cfg_now),
+                    "logs": app.history_store.get_logs(limit=35),
+                },
+                status=409,
+            )
+        restored = await app.ha.restore_safe_defaults(
+            cfg_now,
+            require_active=True,
+            telemetry=app.latest_telemetry,
+        )
         failed = list(app.ha.restore_failures)
         updated = app.config_store.update({"operation_mode": "simulation"})
         if failed:
@@ -873,12 +1068,16 @@ async def route_request(
             raw_conn = payload["connection_type"] if "connection_type" in payload else prof.get("connection_type", "auto")
             raw_series = payload["pump_series"] if "pump_series" in payload else prof.get("pump_series", "auto")
             raw_model = payload["model_id"] if "model_id" in payload else prof.get("model_id", "")
+            raw_cs = payload["climate_systems"] if "climate_systems" in payload else prof.get("climate_systems", 1)
             if not isinstance(raw_conn, str) or not isinstance(raw_series, str) or not isinstance(raw_model, str):
                 raise ValueError("Discovery parameters must be strings")
+            if isinstance(raw_cs, bool) or not isinstance(raw_cs, int) or not (1 <= raw_cs <= 4):
+                raise ValueError("climate_systems must be integer 1..4")
+            climate_systems = raw_cs
             conn_type = raw_conn.strip().lower() or "auto"
             pump_series = raw_series.strip().lower() or "auto"
             model_id = raw_model.strip()
-            if conn_type not in ("nibegw", "myuplink", "auto"):
+            if conn_type not in ("nibegw", "modbus_tcp", "myuplink", "auto"):
                 raise ValueError("Invalid connection_type")
             if pump_series not in ("f_series", "s_series", "auto"):
                 raise ValueError("Invalid pump_series")
@@ -889,6 +1088,7 @@ async def route_request(
                 connection_type=conn_type,
                 pump_series=pump_series,
                 model_id=model_id,
+                climate_systems=climate_systems,
             )
         )
 
@@ -969,8 +1169,8 @@ async def route_request(
 
     if path == "/api/config/reset" and method == "POST":
         prev_cfg = app.config_store.get()
-        if prev_cfg.get("operation_mode") == "active" and not bool(prev_cfg.get("safety", {}).get("external_controller_active", False)):
-            await app.ha.restore_safe_defaults(prev_cfg)
+        if prev_cfg.get("operation_mode") == "active":
+            await app.ha.restore_safe_defaults(prev_cfg, telemetry=app.latest_telemetry)
         fresh = app.config_store.reset()
         eval_res = await app.run_cycle(force_write=False)
         app.history_store.log_decision(
@@ -990,8 +1190,13 @@ async def route_request(
 
     # Static frontend files (including /js/*.js modules)
     rel = "index.html" if path in ("", "/") else path.lstrip("/")
-    target = (FRONTEND_DIR / rel).resolve()
-    if not str(target).startswith(str(FRONTEND_DIR.resolve())) or not target.is_file():
+    frontend_root = FRONTEND_DIR.resolve()
+    try:
+        target = (frontend_root / rel).resolve()
+        target.relative_to(frontend_root)
+    except (ValueError, OSError):
+        return _json_response({"error": "Not found"}, status=404)
+    if not target.is_file():
         return _json_response({"error": "Not found"}, status=404)
 
     ctype, _ = mimetypes.guess_type(str(target))
@@ -1052,10 +1257,10 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
     bg_task.cancel()
     # Failsafe on graceful shutdown (add-on stop / update / HA restart): restore pump to safe base defaults
     cfg_exit = app.config_store.get()
-    if cfg_exit.get("operation_mode") == "active" and not bool(cfg_exit.get("safety", {}).get("external_controller_active", False)):
+    if cfg_exit.get("operation_mode") == "active":
         logger.info("Graceful shutdown in Active mode — restoring safe pump defaults...")
         try:
-            await asyncio.wait_for(app.ha.restore_safe_defaults(cfg_exit), timeout=12.0)
+            await asyncio.wait_for(app.ha.restore_safe_defaults(cfg_exit, telemetry=app.latest_telemetry), timeout=12.0)
             if app.ha.restore_failures:
                 logger.warning("Shutdown restore incomplete: %s", app.ha.restore_failures)
         except Exception as exc:
