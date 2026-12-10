@@ -24,11 +24,10 @@ På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676, meny `7.5.9
 
 ## myUplink
 
-> ⚠️ **Uppgradering från v1.9.7 — myUplink-användare med `connection_type: "auto"`:**
-> Har du en S-serie-pump som du styr **enbart via myUplink** och har `"auto"` i configen? Då migreras `"auto"` vid uppgradering automatiskt till modellens standardanslutning, som för S-serien är **`modbus_tcp`** — inte myUplink.
-> **Välj därför `myuplink` explicit i startguiden efter uppgraderingen**, annars blir dina myUplink-entiteter overifierade och inga skrivningar sker. Kör du redan `myuplink` explicit påverkas du inte.
->
-> *Från 1.9.9: varningen ovan gäller inte längre om du redan har myUplink-entiteter ifyllda — migreringen känner igen dem (namnbaserade parametrar utan registernummer) och väljer `myuplink` automatiskt. Explicit val behövs bara om configen är helt tom på entiteter eller bara innehåller rena register-ID:n som `sensor.degree_minutes_40012`.*
+> ⚠️ **Uppgradering — myUplink-användare med `connection_type: "auto"`:**
+> I **1.9.8** migrerades `"auto"` automatiskt till modellens standardanslutning, som för S-serien är **`modbus_tcp`** — inte myUplink — så myUplink-entiteter blev overifierade och inga skrivningar skedde.
+> **Från 1.9.9 gäller det inte längre om du redan har myUplink-entiteter ifyllda:** migreringen känner igen dem (namnbaserade parametrar utan registernummer) och väljer `myuplink` automatiskt. Explicit val behövs bara om configen är helt tom på entiteter eller bara innehåller rena register-ID:n som `sensor.degree_minutes_40012`.
+> Har din config redan flippats av 1.9.8 (står nu på `modbus_tcp` trots att du kör myUplink)? Välj då `myuplink` explicit i startguiden en gång och kör om upptäckten.
 
 Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens parameternamn (`Supply line (BT2)`, `comfort mode` inkl. svenska `Liten`/`Medel`/`Stor`/`3 timmar`, `Allow heating`, `current value` med enhet `DM`, `calculated_supply_climate_system_1` utan `maximum_allowable_*` samt verifierade S-serie-ID:n som S1256 `sensor.degree_minutes_40012` med enheten `DM`), prioriterar `binary_sensor.*_alarm` framför `sensor.*_alarm_number`, och spärrar givarkalibreringar (som `BT12`), kyl-offsets från kurvjustering, `EB101-BT28` från utetemp, `BT63` från elpatron, `40159`-switchar/`Hz` från `dm_start_heating` (dold som standard på inverter) samt `All sub units operating prio` från huvudprioritet. Overifierade eller felmappade skrivmål (inklusive förväxlade klimatsystem `S1`–`S4`) blockeras alltid fail-closed på serversidan.
 
