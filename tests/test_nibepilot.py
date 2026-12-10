@@ -5877,6 +5877,269 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_fix_199_myuplink_auto_migration(self) -> None:
+        """v1.9.9: a myUplink user with connection_type 'auto' must NOT flip
+        to the model default (modbus_tcp for S-series).
+
+        Reported after 1.9.8 (Oscar Sandstedt, F2050 + VVM S325): all
+        entities and graphs disappeared, because 'auto' migrated blindly
+        to modbus_tcp and myUplink ids then failed profile validation.
+        The migration now checks the already-configured entities first:
+        name-based myUplink parameters (no register number) migrate to
+        'myuplink'; without such traces the model default still applies;
+        F1245 still migrates to nibegw. Discovery with myUplink entities
+        also persists 'myuplink'.
+        """
+        import asyncio
+
+        from backend.config_store import ConfigStore
+        from backend.entity_specs import (
+            detect_myuplink_config_entities,
+            resolve_mapping_profile,
+        )
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+
+        myuplink_entities = {
+            "outdoor_temp": "sensor.nibe_s325_current_outd_temp_bt1",
+            "supply_temp_s1": "sensor.nibe_s325_supply_line_bt2",
+            "calc_supply_s1": "sensor.nibe_s325_calculated_supply_climate_system_1",
+            "degree_minutes": "sensor.nibe_s325_degree_minutes",
+            "degree_minutes_write": "number.nibe_s325_current_value",
+            "curve_offset_s1": "number.nibe_s325_heating_offset_climate_system_1",
+            "hotwater_demand_mode": "select.nibe_s325_comfort_mode",
+            "allow_heating_switch": "switch.nibe_s325_allow_heating",
+        }
+        modbus_entities = {
+            "outdoor_temp": "sensor.nibe_30001",
+            "supply_temp_s1": "sensor.nibe_30005",
+            "degree_minutes": "sensor.degree_minutes_40012",
+            "curve_offset_s1": "number.nibe_40030",
+        }
+
+        # Detection helper, unit level
+        self.assertTrue(detect_myuplink_config_entities(myuplink_entities)[0])
+        self.assertFalse(detect_myuplink_config_entities(modbus_entities)[0])
+        self.assertFalse(detect_myuplink_config_entities({})[0])
+        # A single bare register id (valid under both profiles) must NOT
+        # decide the migration on its own.
+        self.assertFalse(
+            detect_myuplink_config_entities(
+                {"degree_minutes": "sensor.degree_minutes_40012"}
+            )[0]
+        )
+        # Mixed myUplink + local ids stay ambiguous -> model default.
+        mixed = dict(myuplink_entities)
+        mixed["outdoor_temp"] = "sensor.nibe_30001"
+        self.assertFalse(detect_myuplink_config_entities(mixed)[0])
+
+        def _load_auto_config(model_id, entities):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                Path(tmpdir, "config.json").write_text(
+                    json.dumps({
+                        "pump_profile": {
+                            "model_id": model_id,
+                            "connection_type": "auto",
+                        },
+                        "entities": entities,
+                    }),
+                    encoding="utf-8",
+                )
+                return ConfigStore(data_dir=tmpdir).get()
+
+        # (a) S1256 + F2050/VVM S325 with 'auto' + myUplink entities
+        #     -> myuplink, profile verified.
+        for model_id in ("s1256", "f2050_vvm_s"):
+            loaded = _load_auto_config(model_id, myuplink_entities)
+            self.assertEqual(
+                loaded["pump_profile"]["connection_type"], "myuplink", model_id
+            )
+            self.assertTrue(resolve_mapping_profile(loaded)["verified"], model_id)
+
+        # (a2) F1245 with 'auto' + myUplink entities -> myuplink too.
+        loaded = _load_auto_config("f1245", myuplink_entities)
+        self.assertEqual(loaded["pump_profile"]["connection_type"], "myuplink")
+        self.assertTrue(resolve_mapping_profile(loaded)["verified"])
+
+        # (b) Same S-models with 'auto' and no myUplink traces
+        #     -> model default modbus_tcp, as before.
+        for entities in ({}, modbus_entities):
+            loaded = _load_auto_config("s1256", entities)
+            self.assertEqual(loaded["pump_profile"]["connection_type"], "modbus_tcp")
+            self.assertTrue(resolve_mapping_profile(loaded)["verified"])
+            loaded = _load_auto_config("f2050_vvm_s", entities)
+            self.assertEqual(loaded["pump_profile"]["connection_type"], "modbus_tcp")
+
+        # (c) F1245 with 'auto' and no myUplink traces -> nibegw, as before.
+        loaded = _load_auto_config("f1245", {})
+        self.assertEqual(loaded["pump_profile"]["connection_type"], "nibegw")
+        self.assertTrue(resolve_mapping_profile(loaded)["verified"])
+
+        # (a3) After the myUplink migration, discovery actually finds the
+        #      myUplink entities (the 1.9.8 symptom was zero matches).
+        async def _discover_myuplink() -> None:
+            ha = HomeAssistantClient()
+            ha.base_url = "http://mock-ha"
+            ha.token = "mock-token"
+            fake_list = [
+                {
+                    "entity_id": "number.nibe_s325_current_value",
+                    "friendly_name": "current value",
+                    "unit": "DM",
+                },
+                {
+                    "entity_id": "number.nibe_s325_heating_offset_climate_system_1",
+                    "friendly_name": "Heating offset climate system 1",
+                    "unit": "",
+                },
+                {
+                    "entity_id": "select.nibe_s325_comfort_mode",
+                    "friendly_name": "comfort mode",
+                    "unit": "",
+                },
+                {
+                    "entity_id": "sensor.nibe_s325_calculated_supply_climate_system_1",
+                    "friendly_name": "Calculated supply climate system 1",
+                    "unit": "°C",
+                },
+                {
+                    "entity_id": "sensor.nibe_s325_supply_line_bt2",
+                    "friendly_name": "Supply line (BT2)",
+                    "unit": "°C",
+                },
+                {
+                    "entity_id": "sensor.nibe_s325_degree_minutes",
+                    "friendly_name": "Degree minutes",
+                    "unit": "DM",
+                },
+                {
+                    "entity_id": "sensor.nibe_s325_current_outd_temp_bt1",
+                    "friendly_name": "Current outd temp (BT1)",
+                    "unit": "°C",
+                },
+                {
+                    "entity_id": "switch.nibe_s325_allow_heating",
+                    "friendly_name": "Allow heating",
+                    "unit": "",
+                },
+            ]
+
+            async def _fake_list():
+                return list(fake_list)
+
+            ha.list_entities = _fake_list  # type: ignore[method-assign]
+            disc = await ha.auto_discover(
+                connection_type="myuplink",
+                pump_series="s_series",
+                model_id="f2050_vvm_s",
+            )
+            matched = disc["matched_entities"]
+            self.assertEqual(
+                matched.get("supply_temp_s1"), "sensor.nibe_s325_supply_line_bt2"
+            )
+            self.assertEqual(
+                matched.get("calc_supply_s1"),
+                "sensor.nibe_s325_calculated_supply_climate_system_1",
+            )
+            self.assertEqual(
+                matched.get("degree_minutes"), "sensor.nibe_s325_degree_minutes"
+            )
+            self.assertEqual(
+                matched.get("degree_minutes_write"), "number.nibe_s325_current_value"
+            )
+            self.assertEqual(
+                matched.get("curve_offset_s1"),
+                "number.nibe_s325_heating_offset_climate_system_1",
+            )
+
+        asyncio.run(_discover_myuplink())
+
+        # (d) /api/discover persists 'myuplink' for a stored 'auto' config,
+        #     and also when the request itself asked for 'auto' even though
+        #     the stored value is already a (wrong) v1.9.8 migration guess.
+        async def _run_discover() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+                app.config_store.update({
+                    "pump_profile": {
+                        "model_id": "custom",
+                        "model_name": "Annan",
+                        "pump_series": "auto",
+                        "connection_type": "auto",
+                    },
+                })
+
+                async def _fake_list():
+                    return [
+                        {
+                            "entity_id": "sensor.nibe_s325_supply_line_bt2",
+                            "friendly_name": "Supply line (BT2)",
+                            "unit": "°C",
+                        },
+                        {
+                            "entity_id": "number.nibe_s325_heating_offset_climate_system_1",
+                            "friendly_name": "Heating offset climate system 1",
+                            "unit": "",
+                        },
+                        {
+                            "entity_id": "sensor.nibe_s325_calculated_supply_climate_system_1",
+                            "friendly_name": "Calculated supply climate system 1",
+                            "unit": "°C",
+                        },
+                        {
+                            "entity_id": "sensor.nibe_s325_degree_minutes",
+                            "friendly_name": "Degree minutes",
+                            "unit": "DM",
+                        },
+                    ]
+
+                app.ha.list_entities = _fake_list  # type: ignore[method-assign]
+                raw = await route_request(app, "POST", "/api/discover", {}, b"{}")
+                body = json.loads(raw.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+                self.assertEqual(body["detected_connection"], "myuplink")
+                self.assertTrue(body["profile_verified"])
+                self.assertEqual(
+                    body.get("connection_type_migrated_from_auto"), "myuplink"
+                )
+                self.assertEqual(
+                    app.config_store.get()["pump_profile"]["connection_type"],
+                    "myuplink",
+                )
+                self.assertTrue(
+                    resolve_mapping_profile(app.config_store.get())["verified"]
+                )
+
+            # Stored value is the v1.9.8 guess (modbus_tcp) but the guide
+            # asked for 'auto' -> live HA evidence wins, myuplink persists.
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+                app.config_store.update({
+                    "pump_profile": {
+                        "model_id": "f2050_vvm_s",
+                        "model_name": "Nibe F2050 + VVM S320/S325/S500",
+                        "pump_series": "s_series",
+                        "connection_type": "modbus_tcp",
+                    },
+                })
+                app.ha.list_entities = _fake_list  # type: ignore[method-assign]
+                raw = await route_request(
+                    app,
+                    "POST",
+                    "/api/discover",
+                    {},
+                    json.dumps({"connection_type": "auto"}).encode("utf-8"),
+                )
+                body = json.loads(raw.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+                self.assertEqual(body["detected_connection"], "myuplink")
+                self.assertEqual(
+                    app.config_store.get()["pump_profile"]["connection_type"],
+                    "myuplink",
+                )
+
+        asyncio.run(_run_discover())
+
     def test_fix_197_p2_restore_via_snapshot_profile_fan_min_one_and_load_warnings(self) -> None:
         """P2 (v1.9.7): failsafe restore via snapshot profile, fan min>0, load warnings.
 

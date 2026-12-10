@@ -1119,10 +1119,17 @@ async def route_request(
         # discovery unambiguously found its profile — persist the detected
         # connection so writes are no longer blocked. Only when the stored
         # config itself is "auto" and exactly one profile was detected.
+        # v1.9.9: also persist when the discovery request itself asked for
+        # "auto": live HA evidence then wins over a stored value that may
+        # itself be a wrong load-time migration guess (e.g. a myUplink user
+        # whose "auto" was migrated to modbus_tcp by v1.9.8). Detection only
+        # returns a single unambiguous candidate, so this cannot flip a
+        # genuinely local setup to myUplink.
         detected = str(result.get("detected_connection") or "")
+        stored_conn = str(prof.get("connection_type") or "").strip().lower()
         if (
-            str(prof.get("connection_type") or "").strip().lower() == "auto"
-            and detected in ("nibegw", "modbus_tcp", "myuplink")
+            detected in ("nibegw", "modbus_tcp", "myuplink")
+            and (stored_conn == "auto" or conn_type == "auto")
         ):
             try:
                 # A local profile only verifies with a known pump series, so

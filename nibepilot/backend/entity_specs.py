@@ -802,6 +802,84 @@ def validate_runtime_entity_value(
 
 _REG5_RE = re.compile(r"(?<![0-9])[134]\d{4}(?![0-9])")
 
+# v1.9.9: signals that a *stored* entity id comes from the myUplink
+# integration rather than local Modbus/NibeGW. myUplink publishes its
+# parameters by name (e.g. "number.nibe_f1245_current_value",
+# "number.nibe_f1245_heating_offset_climate_system_1",
+# "select.nibe_f1245_comfort_mode",
+# "sensor.nibe_f1245_calculated_supply_climate_system_1") with NO register
+# number in the id, while local Modbus/NibeGW entities carry a 5-digit
+# register (30001, 40030, 43005, ...) or "nibegw"/"modbus" in the id.
+_MYUPLINK_STRONG_ID_MARKERS: Tuple[str, ...] = (
+    "myuplink",
+    "climate_system_",
+    "current_value",
+    "aktuellt_varde",
+    "comfort_mode",
+    "komfortlage",
+)
+_MYUPLINK_NAME_SLUGS: Tuple[str, ...] = (
+    "supply_line",
+    "calculated_supply",
+    "degree_minutes",
+    "start_compressor",
+    "heating_curve",
+    "heating_offset",
+    "allow_heating",
+    "hot_water_demand",
+    "status_compressor",
+    "current_outd_temp",
+    "heating_including",
+)
+
+
+def detect_myuplink_config_entities(entities: Any) -> Tuple[bool, str]:
+    """Detect whether already-configured entity ids come from myUplink.
+
+    Used when migrating a legacy ``connection_type: "auto"``: a myUplink
+    user must land on ``"myuplink"``, not on the pump model's default
+    local connection (``modbus_tcp`` for S-series). Returns
+    ``(is_myuplink, reason)``.
+
+    A bare register id such as ``sensor.degree_minutes_40012`` is
+    deliberately NOT a myUplink signal on its own: it is valid under
+    both the modbus_tcp and the myuplink profile, so it cannot decide
+    the migration. A config whose only filled entities are bare register
+    ids therefore still migrates to the model default, and the user has
+    to pick myuplink explicitly in the guide.
+    """
+    if not isinstance(entities, dict):
+        return False, "no configured entities"
+    strong_hits: list[str] = []
+    name_hits: list[str] = []
+    local_hits: list[str] = []
+    for value in entities.values():
+        if not isinstance(value, str) or not value.strip():
+            continue
+        text = value.strip().lower()
+        if "nibegw" in text or "modbus" in text or _REG5_RE.search(text):
+            local_hits.append(value.strip())
+            continue
+        for marker in _MYUPLINK_STRONG_ID_MARKERS:
+            if marker in text:
+                strong_hits.append(value.strip())
+                break
+        else:
+            for slug in _MYUPLINK_NAME_SLUGS:
+                if slug in text:
+                    name_hits.append(value.strip())
+                    break
+    if strong_hits and not local_hits:
+        return True, f"explicit myUplink naming in {strong_hits[0]!r}"
+    if strong_hits and local_hits:
+        return False, "mixed myUplink/local entity ids — ambiguous, keeping model default"
+    if len(name_hits) >= 2 and not local_hits:
+        return True, f"name-based myUplink parameters ({len(name_hits)} configured, e.g. {name_hits[0]!r}), no local registers"
+    if local_hits:
+        return False, "configured entities carry local Modbus/NibeGW registers"
+    return False, "no myUplink traces in configured entities"
+
+
 VALID_CONNECTION_TYPES: FrozenSet[str] = frozenset({"nibegw", "modbus_tcp", "myuplink", "auto"})
 
 _COMMON_WRITABLE_KEYS: Tuple[str, ...] = (

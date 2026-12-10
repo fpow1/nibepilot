@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.entity_specs import validate_entity_mapping_domain
+from backend.entity_specs import detect_myuplink_config_entities, validate_entity_mapping_domain
 from backend.pump_models import get_model_spec, infer_model_id, infer_pump_series
 
 logger = logging.getLogger("nibepilot.config")
@@ -401,19 +401,37 @@ def _normalize_pump_profile(
     # load/update time to the pump model's default local connection
     # (F1245 -> nibegw, S1256 -> modbus_tcp) so existing configs do not stay
     # stuck in a fail-closed state. Only concrete catalog models migrate:
-    # a custom/unknown model keeps "auto" (fail-closed, ambiguous) and a user
-    # who really uses myUplink must pick "myuplink" explicitly.
+    # a custom/unknown model keeps "auto" (fail-closed, ambiguous).
+    # v1.9.9: do NOT migrate blindly to the model default — a myUplink user
+    # with "auto" (e.g. F2050 + VVM S325) would flip to modbus_tcp and lose
+    # every entity, because myUplink ids fail modbus_tcp validation. If the
+    # already-configured entities carry myUplink traces, migrate to
+    # "myuplink" instead so the add-on keeps working directly after upgrade.
     if str(prof.get("connection_type") or "").strip().lower() == "auto":
         default_conn = ""
         if spec and mid != "custom":
             default_conn = str(spec.get("default_connection") or "").strip().lower()
         if default_conn in ("nibegw", "modbus_tcp", "myuplink"):
-            logger.info(
-                "Migrating connection_type 'auto' -> %r for model %s (v1.9.7 P1 fix)",
-                default_conn,
-                mid,
+            is_myuplink, myuplink_reason = detect_myuplink_config_entities(
+                cfg.get("entities") or {}
             )
-            prof["connection_type"] = default_conn
+            if is_myuplink:
+                logger.info(
+                    "Migrating connection_type 'auto' -> 'myuplink' for model %s "
+                    "(myUplink traces in configured entities: %s; v1.9.8 regression fix)",
+                    mid,
+                    myuplink_reason,
+                )
+                prof["connection_type"] = "myuplink"
+            else:
+                logger.info(
+                    "Migrating connection_type 'auto' -> %r for model %s "
+                    "(v1.9.7 P1 fix; %s)",
+                    default_conn,
+                    mid,
+                    myuplink_reason,
+                )
+                prof["connection_type"] = default_conn
     return cfg
 
 
