@@ -729,7 +729,18 @@ async def route_request(
                     f"Automatic backup restore blocked by safety validator ({restore_block}).",
                 )
             else:
+                via_snapshot = (
+                    SafetyValidator.restore_snapshot_profile(updated) is not None
+                    and not resolve_mapping_profile(updated).get("verified")
+                )
                 await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
+                if via_snapshot:
+                    app.history_store.log_decision(
+                        updated.get("operation_mode", "simulation"),
+                        "safety",
+                        "Automatisk backupåterställning kördes via senast verifierade snapshot-profilen (nuvarande profil overifierad).",
+                        "Automatic backup restore ran via the last verified snapshot profile (current profile unverified).",
+                    )
         if isinstance(patch.get("pump_settings"), dict):
             await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
         eval_res = await app.run_cycle(force_write=True)
@@ -818,19 +829,34 @@ async def route_request(
                     f"Failsafe: restore blocked by safety validator ({restore_block}).",
                 )
             else:
+                via_snapshot = (
+                    SafetyValidator.restore_snapshot_profile(updated) is not None
+                    and not resolve_mapping_profile(updated).get("verified")
+                )
                 restored = await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
                 if restored:
                     used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
-                    app.history_store.log_decision(
-                        new_mode,
-                        "safety",
+                    snapshot_note_sv = (
+                        " (via senast verifierade snapshot-profilen, nuvarande profil overifierad)"
+                        if via_snapshot
+                        else ""
+                    )
+                    snapshot_note_en = (
+                        " (via last verified snapshot profile, current profile unverified)"
+                        if via_snapshot
+                        else ""
+                    )
+                    msg_sv = (
                         "Failsafe: återställde pumpen till sparad backup."
                         if used_backup
-                        else "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ.",
+                        else "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ."
+                    ) + snapshot_note_sv
+                    msg_en = (
                         "Failsafe: restored the pump to the saved backup snapshot."
                         if used_backup
-                        else "Failsafe: restored pump to base curve, normal hot water & heating ON.",
-                    )
+                        else "Failsafe: restored pump to base curve, normal hot water & heating ON."
+                    ) + snapshot_note_en
+                    app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en)
         eval_res = await app.run_cycle(force_write=(new_mode == "active"))
         return _json_response({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
 
@@ -1083,14 +1109,44 @@ async def route_request(
                 raise ValueError("Invalid pump_series")
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
-        return _json_response(
-            await app.ha.auto_discover(
-                connection_type=conn_type,
-                pump_series=pump_series,
-                model_id=model_id,
-                climate_systems=climate_systems,
-            )
+        result = await app.ha.auto_discover(
+            connection_type=conn_type,
+            pump_series=pump_series,
+            model_id=model_id,
+            climate_systems=climate_systems,
         )
+        # P1 (v1.9.7): a legacy "auto" config must not stay unverified after
+        # discovery unambiguously found its profile — persist the detected
+        # connection so writes are no longer blocked. Only when the stored
+        # config itself is "auto" and exactly one profile was detected.
+        detected = str(result.get("detected_connection") or "")
+        if (
+            str(prof.get("connection_type") or "").strip().lower() == "auto"
+            and detected in ("nibegw", "modbus_tcp", "myuplink")
+        ):
+            try:
+                # A local profile only verifies with a known pump series, so
+                # persist the detected series too when the stored one is "auto"
+                # (nibegw needs f_series, modbus_tcp needs s_series).
+                patch_profile: Dict[str, str] = {"connection_type": detected}
+                detected_series = str(result.get("detected_series") or "")
+                if (
+                    detected_series in ("f_series", "s_series")
+                    and str(prof.get("pump_series") or "auto").strip().lower() == "auto"
+                ):
+                    patch_profile["pump_series"] = detected_series
+                app.config_store.update({"pump_profile": patch_profile})
+                result = {
+                    **result,
+                    "profile_id": detected,
+                    "profile_verified": True,
+                    "profile_reason": "",
+                    "unverified_entities": [],
+                    "connection_type_migrated_from_auto": detected,
+                }
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("Failed to persist discovered connection_type %r: %s", detected, exc)
+        return _json_response(result)
 
     if path == "/api/history" and method == "GET":
         try:

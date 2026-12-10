@@ -395,6 +395,25 @@ def _normalize_pump_profile(
         if ps not in ("f_series", "s_series", "auto"):
             ps = infer_pump_series("", str(prof.get("model_name") or ""))
         prof["pump_series"] = ps if ps in ("f_series", "s_series", "auto") else "auto"
+
+    # P1 (v1.9.7): legacy connection_type "auto" silently blocked ALL writes
+    # because resolve_mapping_profile() reports it as unverified. Migrate it at
+    # load/update time to the pump model's default local connection
+    # (F1245 -> nibegw, S1256 -> modbus_tcp) so existing configs do not stay
+    # stuck in a fail-closed state. Only concrete catalog models migrate:
+    # a custom/unknown model keeps "auto" (fail-closed, ambiguous) and a user
+    # who really uses myUplink must pick "myuplink" explicitly.
+    if str(prof.get("connection_type") or "").strip().lower() == "auto":
+        default_conn = ""
+        if spec and mid != "custom":
+            default_conn = str(spec.get("default_connection") or "").strip().lower()
+        if default_conn in ("nibegw", "modbus_tcp", "myuplink"):
+            logger.info(
+                "Migrating connection_type 'auto' -> %r for model %s (v1.9.7 P1 fix)",
+                default_conn,
+                mid,
+            )
+            prof["connection_type"] = default_conn
     return cfg
 
 
@@ -724,6 +743,45 @@ def _sanitize_section(
     return out
 
 
+# P2 (v1.9.7): load-warning paths whose sanitized value can affect pump
+# safety — write targets, connection profile, control gains/setpoints, RMU-40
+# UDP target or the safety section itself. Warnings outside these paths
+# (location, language, price source, house profile, ...) are sanitized to
+# defaults but must NOT force the whole add-on into simulation mode.
+_SAFETY_RELEVANT_LOAD_PATH_PREFIXES: Tuple[str, ...] = (
+    "safety.",
+    "pump_profile.",
+    "entities.",
+    "rmu40.",
+    "pump_settings.",
+    "indoor.",
+    "operation_mode",
+    "pump_backup_snapshot",
+)
+
+
+def _is_safety_relevant_load_warning(warning: str) -> bool:
+    """True when a config-load warning concerns a safety-relevant field.
+
+    Unknown/unparseable warnings are treated as safety-relevant (fail-closed)
+    so a future warning format cannot silently keep Active Control running.
+    """
+    text = str(warning or "")
+    if "rmu40" in text or "safety" in text or "Corrupt JSON" in text:
+        return True
+    # Check EVERY quoted token: the dotted config path is not always the
+    # first one (e.g. "Incompatible domain 'sensor' for
+    # 'entities.curve_offset_s1' ...").
+    tokens = re.findall(r"'([A-Za-z0-9_.]+)'", text)
+    if not tokens:
+        return True
+    return any(
+        token == prefix.rstrip(".") or token.startswith(prefix)
+        for token in tokens
+        for prefix in _SAFETY_RELEVANT_LOAD_PATH_PREFIXES
+    )
+
+
 def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     warnings: List[str] = []
     sanitized = _sanitize_section(raw, DEFAULT_CONFIG, (), warnings)
@@ -773,8 +831,15 @@ def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[s
                 entities[ent_key] = ""
                 warnings.append(f"{ent_err} — cleared")
 
-    if warnings:
+    # P2 (v1.9.7): only safety-relevant warnings force simulation. A harmless
+    # field error that was sanitized to its default (e.g. location or price
+    # source) keeps the configured operation mode; the warning itself stays
+    # visible via load_warnings/config_warnings either way.
+    if any(_is_safety_relevant_load_warning(w) for w in warnings):
         sanitized["operation_mode"] = "simulation"
+        warnings.append(
+            "Safety-relevant config warning(s) — forced operation_mode to 'simulation'"
+        )
     return sanitized, warnings
 
 

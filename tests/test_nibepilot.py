@@ -5757,6 +5757,396 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_fix_197_p1_auto_connection_migrates_to_model_default(self) -> None:
+        """P1 (v1.9.7): legacy connection_type 'auto' must not block all writes.
+
+        At load/update time 'auto' resolves to the pump model's default local
+        connection (F1245 -> nibegw, S1256 -> modbus_tcp) and the profile
+        verifies; a custom/unknown model keeps 'auto' (fail-closed). An
+        unambiguous discovery also persists the detected connection.
+        """
+        from backend.config_store import ConfigStore
+        from backend.entity_specs import resolve_mapping_profile
+        from backend.main import NibePilotApp, route_request
+
+        # 1. Load-time migration from a raw config.json with "auto"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "config.json").write_text(
+                json.dumps({
+                    "operation_mode": "active",
+                    "pump_profile": {
+                        "model_id": "f1245",
+                        "model_name": "Nibe F1245",
+                        "pump_series": "f_series",
+                        "connection_type": "auto",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            cs = ConfigStore(data_dir=tmpdir)
+            loaded = cs.get()
+            self.assertEqual(loaded["pump_profile"]["connection_type"], "nibegw")
+            self.assertTrue(resolve_mapping_profile(loaded)["verified"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "config.json").write_text(
+                json.dumps({
+                    "pump_profile": {
+                        "model_id": "s1256",
+                        "model_name": "Nibe S1256",
+                        "pump_series": "s_series",
+                        "connection_type": "auto",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            cs = ConfigStore(data_dir=tmpdir)
+            loaded = cs.get()
+            self.assertEqual(loaded["pump_profile"]["connection_type"], "modbus_tcp")
+            self.assertTrue(resolve_mapping_profile(loaded)["verified"])
+
+        # 2. Custom/unknown model: "auto" stays "auto" and unverified
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "config.json").write_text(
+                json.dumps({
+                    "pump_profile": {
+                        "model_id": "custom",
+                        "model_name": "Annan",
+                        "pump_series": "auto",
+                        "connection_type": "auto",
+                    },
+                }),
+                encoding="utf-8",
+            )
+            cs = ConfigStore(data_dir=tmpdir)
+            loaded = cs.get()
+            self.assertEqual(loaded["pump_profile"]["connection_type"], "auto")
+            self.assertFalse(resolve_mapping_profile(loaded)["verified"])
+
+        # 3. update() migrates "auto" as well, and explicit choices are kept
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cs = ConfigStore(data_dir=tmpdir)
+            updated = cs.update({"pump_profile": {"connection_type": "auto"}})
+            self.assertEqual(updated["pump_profile"]["connection_type"], "nibegw")
+            updated = cs.update({"pump_profile": {"connection_type": "myuplink"}})
+            self.assertEqual(updated["pump_profile"]["connection_type"], "myuplink")
+
+        # 4. /api/discover persists an unambiguously detected profile for a
+        # stored "auto" config (custom model, F-signature entities only)
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+                app.config_store.update({
+                    "pump_profile": {
+                        "model_id": "custom",
+                        "model_name": "Annan",
+                        "pump_series": "auto",
+                        "connection_type": "auto",
+                    },
+                })
+                self.assertEqual(
+                    app.config_store.get()["pump_profile"]["connection_type"], "auto"
+                )
+
+                async def _fake_list():
+                    return [
+                        {"entity_id": "sensor.nibe_40004", "friendly_name": "Nibe F Outdoor 40004", "unit": "°C"},
+                        {"entity_id": "number.nibe_47011", "friendly_name": "Nibe F Curve offset 47011", "unit": ""},
+                        {"entity_id": "sensor.nibe_43005", "friendly_name": "Nibe F Degree minutes 43005", "unit": "DM"},
+                        {"entity_id": "sensor.nibe_45001", "friendly_name": "Nibe F Alarm 45001", "unit": ""},
+                    ]
+
+                app.ha.list_entities = _fake_list  # type: ignore[method-assign]
+                raw = await route_request(app, "POST", "/api/discover", {}, b"{}")
+                body = json.loads(raw.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
+                self.assertEqual(body["detected_connection"], "nibegw")
+                self.assertTrue(body["profile_verified"])
+                self.assertEqual(body.get("connection_type_migrated_from_auto"), "nibegw")
+                self.assertEqual(
+                    app.config_store.get()["pump_profile"]["connection_type"], "nibegw"
+                )
+                # The detected series is persisted too: nibegw only verifies
+                # with a known F-series.
+                self.assertEqual(
+                    app.config_store.get()["pump_profile"]["pump_series"], "f_series"
+                )
+                self.assertTrue(
+                    resolve_mapping_profile(app.config_store.get())["verified"]
+                )
+
+        asyncio.run(_run())
+
+    def test_fix_197_p2_restore_via_snapshot_profile_fan_min_one_and_load_warnings(self) -> None:
+        """P2 (v1.9.7): failsafe restore via snapshot profile, fan min>0, load warnings.
+
+        1. A mode-exit restore still runs when the current profile is
+           unverified, if the backup snapshot records a last verified profile
+           for the same pump — but stays blocked on alarm/single-writer, and
+           stays blocked when the snapshot has no recorded profile.
+        2. A number.* fan entity with range 1..4 accepts writes, clamping the
+           wanted step into [min, max]; a 1..100 range still fails closed.
+        3. A harmless load warning (e.g. location) no longer forces
+           simulation; a safety-relevant one (entities) still does.
+        """
+        from backend.config_store import ConfigStore, _is_safety_relevant_load_warning
+        from backend.engine.safety_validator import SafetyValidator
+        from backend.ha_client import HomeAssistantClient
+        from backend.main import NibePilotApp, route_request
+
+        # 3. Warning classification (pure helper, no I/O)
+        self.assertFalse(_is_safety_relevant_load_warning(
+            "Out-of-range value 999 for 'location.latitude' — reverted to 59.3293"
+        ))
+        self.assertFalse(_is_safety_relevant_load_warning(
+            "Invalid value 'xx' for 'language' — reverted to 'auto'"
+        ))
+        self.assertTrue(_is_safety_relevant_load_warning(
+            "Invalid domain for 'entities.curve_offset_s1' — cleared"
+        ))
+        self.assertTrue(_is_safety_relevant_load_warning(
+            "Out-of-range value 99.0 for 'indoor.gain_s1' — reverted to 1.0"
+        ))
+        self.assertTrue(_is_safety_relevant_load_warning(
+            "Invalid rmu40.nibegw_host 'bad host' — cleared"
+        ))
+        self.assertTrue(_is_safety_relevant_load_warning("Something unexpected happened"))
+
+        # 3. Load: harmless warning keeps Active; safety-relevant forces simulation
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "config.json").write_text(
+                json.dumps({
+                    "operation_mode": "active",
+                    "location": {"latitude": 999.0},
+                }),
+                encoding="utf-8",
+            )
+            cs = ConfigStore(data_dir=tmpdir)
+            self.assertTrue(cs.load_warnings)
+            self.assertEqual(cs.get()["operation_mode"], "active")
+            self.assertEqual(cs.get()["location"]["latitude"], DEFAULT_CONFIG["location"]["latitude"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "config.json").write_text(
+                json.dumps({
+                    "operation_mode": "active",
+                    "entities": {"curve_offset_s1": "sensor.wrong_domain"},
+                }),
+                encoding="utf-8",
+            )
+            cs = ConfigStore(data_dir=tmpdir)
+            self.assertTrue(cs.load_warnings)
+            self.assertEqual(cs.get()["operation_mode"], "simulation")
+            self.assertEqual(cs.get()["entities"]["curve_offset_s1"], "")
+
+        async def _run() -> None:
+            # 1. Restore via snapshot profile
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+                writes: list[tuple[str, Any]] = []
+
+                async def _fake_set_num(eid: str, val: float, tol: float = 0.05):
+                    writes.append((eid, float(val)))
+                    return True
+
+                async def _fake_sel_opt(eid: str, target: str):
+                    writes.append((eid, str(target)))
+                    return True
+
+                async def _fake_trig(eid: str, on_val: bool, force_button: bool = False):
+                    writes.append((eid, "on" if on_val else "off"))
+                    return True
+
+                app.ha._set_number_if_changed = _fake_set_num  # type: ignore[method-assign]
+                app.ha._select_option_fuzzy_if_changed = _fake_sel_opt  # type: ignore[method-assign]
+                app.ha._trigger_entity_if_changed = _fake_trig  # type: ignore[method-assign]
+                orig_prop = HomeAssistantClient.is_connected_to_ha
+                type(app.ha).is_connected_to_ha = property(lambda self: True)
+                try:
+                    snapshot = {
+                        "captured_at": "2026-12-09T09:00:00+00:00",
+                        "source": "home_assistant",
+                        "profile_id": "nibegw",
+                        "connection_type": "nibegw",
+                        "pump_series": "f_series",
+                        "model_id": "f1245",
+                        "base_offset_s1": 1.5,
+                        "hotwater_demand_mode": "economy",
+                        "hotwater_period": 14.0,
+                        "allow_heating": "on",
+                    }
+                    app.config_store.update({
+                        "entities": {
+                            "curve_offset_s1": "number.offset_s1",
+                            "hotwater_demand_mode": "select.hw_mode",
+                            "hotwater_period": "number.period_hw",
+                            "allow_heating_switch": "switch.allow_heat",
+                        },
+                        "pump_backup_snapshot": snapshot,
+                        "operation_mode": "active",
+                    })
+                    # Current profile becomes unverified (custom model + auto)
+                    cfg_unverified = app.config_store.update({
+                        "pump_profile": {
+                            "model_id": "custom",
+                            "model_name": "Annan",
+                            "pump_series": "auto",
+                            "connection_type": "auto",
+                        },
+                    })
+                    self.assertEqual(
+                        SafetyValidator.restore_write_block_reason(cfg_unverified, require_active=False),
+                        "",
+                    )
+                    self.assertIsNotNone(SafetyValidator.restore_snapshot_profile(cfg_unverified))
+
+                    # Mode exit active -> simulation restores the saved offset
+                    raw_mode = await route_request(
+                        app, "POST", "/api/mode", {},
+                        json.dumps({"operation_mode": "simulation"}).encode("utf-8"),
+                    )
+                    self.assertTrue(raw_mode.startswith(b"HTTP/1.1 200"))
+                    self.assertEqual(dict(writes)["number.offset_s1"], 1.5)
+                    self.assertIn("number.period_hw", dict(writes))
+
+                    # ... but an active alarm still blocks the restore
+                    writes.clear()
+                    app.config_store.update({
+                        "operation_mode": "active",
+                        "pump_profile": {
+                            "model_id": "custom",
+                            "model_name": "Annan",
+                            "pump_series": "auto",
+                            "connection_type": "auto",
+                        },
+                    })
+                    app.latest_telemetry = {"alarm_active": True, "alarm_unknown": False}
+                    raw_alarm = await route_request(
+                        app, "POST", "/api/mode", {},
+                        json.dumps({"operation_mode": "simulation"}).encode("utf-8"),
+                    )
+                    self.assertTrue(raw_alarm.startswith(b"HTTP/1.1 200"))
+                    self.assertEqual(writes, [])
+                    app.latest_telemetry = {}
+
+                finally:
+                    type(app.ha).is_connected_to_ha = orig_prop
+
+            # ... and a snapshot without a recorded profile stays blocked
+            # (separate app: ConfigStore.update deep-merges snapshots, so a
+            # profile recorded once cannot be removed by patching it away)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app2 = NibePilotApp(data_dir=tmpdir)
+                await app2.initialize()
+                writes2: list[tuple[str, Any]] = []
+
+                async def _fake_set_num2(eid: str, val: float, tol: float = 0.05):
+                    writes2.append((eid, float(val)))
+                    return True
+
+                app2.ha._set_number_if_changed = _fake_set_num2  # type: ignore[method-assign]
+                app2.ha._select_option_fuzzy_if_changed = _fake_sel_opt  # type: ignore[method-assign]
+                app2.ha._trigger_entity_if_changed = _fake_trig  # type: ignore[method-assign]
+                orig_prop2 = HomeAssistantClient.is_connected_to_ha
+                type(app2.ha).is_connected_to_ha = property(lambda self: True)
+                try:
+                    snap_no_profile = {k: v for k, v in snapshot.items()
+                                       if k not in ("profile_id", "connection_type", "pump_series", "model_id")}
+                    app2.config_store.update({
+                        "entities": {
+                            "curve_offset_s1": "number.offset_s1",
+                            "hotwater_demand_mode": "select.hw_mode",
+                            "hotwater_period": "number.period_hw",
+                            "allow_heating_switch": "switch.allow_heat",
+                        },
+                        "pump_backup_snapshot": snap_no_profile,
+                        "operation_mode": "active",
+                        "pump_profile": {
+                            "model_id": "custom",
+                            "model_name": "Annan",
+                            "pump_series": "auto",
+                            "connection_type": "auto",
+                        },
+                    })
+                    cfg_no_profile = app2.config_store.get()
+                    self.assertIsNone(SafetyValidator.restore_snapshot_profile(cfg_no_profile))
+                    self.assertNotEqual(
+                        SafetyValidator.restore_write_block_reason(cfg_no_profile, require_active=False),
+                        "",
+                    )
+                    raw_blocked = await route_request(
+                        app2, "POST", "/api/mode", {},
+                        json.dumps({"operation_mode": "simulation"}).encode("utf-8"),
+                    )
+                    self.assertTrue(raw_blocked.startswith(b"HTTP/1.1 200"))
+                    self.assertEqual(writes2, [])
+                finally:
+                    type(app2.ha).is_connected_to_ha = orig_prop2
+
+            # 2. Fan number.* with min=1, range 1..4
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                await app.initialize()
+                ha = app.ha
+                ha.base_url = "http://mock-ha"
+                ha.token = "mock-token"
+                posts: list[tuple[str, str, Any]] = []
+
+                async def _fake_http(method: str, path: str, payload=None):
+                    if method == "GET" and path == "/states/number.fan_1_4":
+                        return {"entity_id": "number.fan_1_4", "state": "1",
+                                "attributes": {"min": 1, "max": 4, "step": 1}}
+                    if method == "GET" and path == "/states/number.fan_1_100":
+                        return {"entity_id": "number.fan_1_100", "state": "50",
+                                "attributes": {"min": 1, "max": 100, "step": 1}}
+                    if method == "POST":
+                        posts.append((method, path, payload))
+                    return {}
+
+                ha._http = _fake_http  # type: ignore[method-assign]
+                orig_prop = HomeAssistantClient.is_connected_to_ha
+                type(ha).is_connected_to_ha = property(lambda self: True)
+                try:
+                    cfg_fan = copy.deepcopy(DEFAULT_CONFIG)
+                    cfg_fan["operation_mode"] = "active"
+                    cfg_fan["pump_profile"].update({
+                        "model_id": "s735", "pump_series": "s_series",
+                        "pump_type": "exhaust", "connection_type": "modbus_tcp",
+                    })
+                    cfg_fan["entities"]["fan_speed_mode"] = "number.fan_1_4"
+                    ev_fan = {"combined": {}, "hotwater": {}, "rmu40": {},
+                              "fan": {"applicable": True, "enabled": True, "target_speed": "speed_2"}}
+                    await ha.apply_controls(cfg_fan, ev_fan)
+                    self.assertEqual(
+                        [p for m, _, p in posts if m == "POST"],
+                        [{"entity_id": "number.fan_1_4", "value": 2.0}],
+                    )
+
+                    # "normal" (step 0) clamps to min 1 instead of being skipped
+                    posts.clear()
+                    ha._last_states_cache["number.fan_1_4"] = {
+                        "entity_id": "number.fan_1_4", "state": "2",
+                        "attributes": {"min": 1, "max": 4, "step": 1},
+                    }
+                    ev_fan["fan"]["target_speed"] = "normal"
+                    await ha.apply_controls(cfg_fan, ev_fan)
+                    self.assertEqual(
+                        [p for m, _, p in posts if m == "POST"],
+                        [{"entity_id": "number.fan_1_4", "value": 1.0}],
+                    )
+
+                    # 1..100 range still fails closed (max above the 0..4 step scale)
+                    posts.clear()
+                    cfg_fan["entities"]["fan_speed_mode"] = "number.fan_1_100"
+                    ev_fan["fan"]["target_speed"] = "speed_4"
+                    await ha.apply_controls(cfg_fan, ev_fan)
+                    self.assertEqual([p for m, _, p in posts if m == "POST"], [])
+                finally:
+                    type(ha).is_connected_to_ha = orig_prop
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,10 @@ På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676, meny `7.5.9
 
 ## myUplink
 
+> ⚠️ **Uppgradering från v1.9.7 — myUplink-användare med `connection_type: "auto"`:**
+> Har du en S-serie-pump som du styr **enbart via myUplink** och har `"auto"` i configen? Då migreras `"auto"` vid uppgradering automatiskt till modellens standardanslutning, som för S-serien är **`modbus_tcp`** — inte myUplink.
+> **Välj därför `myuplink` explicit i startguiden efter uppgraderingen**, annars blir dina myUplink-entiteter overifierade och inga skrivningar sker. Kör du redan `myuplink` explicit påverkas du inte.
+
 Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/integrations/myuplink/) och välj **myUplink** i NibePilot. Upptäckten matchar integrationens parameternamn (`Supply line (BT2)`, `comfort mode` inkl. svenska `Liten`/`Medel`/`Stor`/`3 timmar`, `Allow heating`, `current value` med enhet `DM`, `calculated_supply_climate_system_1` utan `maximum_allowable_*` samt verifierade S-serie-ID:n som S1256 `sensor.degree_minutes_40012` med enheten `DM`), prioriterar `binary_sensor.*_alarm` framför `sensor.*_alarm_number`, och spärrar givarkalibreringar (som `BT12`), kyl-offsets från kurvjustering, `EB101-BT28` från utetemp, `BT63` från elpatron, `40159`-switchar/`Hz` från `dm_start_heating` (dold som standard på inverter) samt `All sub units operating prio` från huvudprioritet. Overifierade eller felmappade skrivmål (inklusive förväxlade klimatsystem `S1`–`S4`) blockeras alltid fail-closed på serversidan.
 
 Byter du mellan myUplink och NibeGW/Modbus senare räcker det att aktivera de nya entiteterna i Home Assistant och klicka **Sök & fyll i Nibe-entiteter automatiskt** i NibePilot — listan från HA hämtas om på nytt och pumpentiteterna byts ut automatiskt utan att röra husets givare.
