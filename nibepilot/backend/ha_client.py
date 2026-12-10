@@ -460,6 +460,9 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     "curve_offset_s2": _CURVE_OFFSET_EXCLUDE_RE,
     "curve_offset_s3": _CURVE_OFFSET_EXCLUDE_RE,
     "curve_offset_s4": _CURVE_OFFSET_EXCLUDE_RE,
+    # co2_sensor is indoor air CO2 in ppm (200..10000): never pick grid
+    # CO2-intensity sensors (e.g. Electricity Maps, 37 g/kWh in Sweden).
+    "co2_sensor": re.compile(r"electricity_maps|intensit|grid|eln.t", re.IGNORECASE),
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![0-9])30011(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![0-9])30010(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus|ut.?2|out.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "degree_minutes": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14", re.IGNORECASE),

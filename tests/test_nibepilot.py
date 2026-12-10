@@ -6140,6 +6140,168 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
         asyncio.run(_run_discover())
 
+    def test_fix_1910_curve_offset_celsius_and_co2_intensity_excluded(self) -> None:
+        """v1.9.10: curve offset accepts °C (Freddie's F1245 + NibeGW), grid
+        CO2-intensity sensors are never discovered as indoor co2_sensor,
+        and discovery never assigns the S1 offset register (47011) to S4.
+
+        Background: since v1.9.7 the curve_offset specs forbade unit °C,
+        so the real NibeGW entity number.heat_offset_s1_47011 (unit °C)
+        was deactivated in Diagnostics and curve steering stopped working.
+        Discovery also picked sensor.electricity_maps_co2_intensitet
+        (37 g/kWh grid intensity, a normal Swedish value) as co2_sensor,
+        whose spec is indoor air CO2 in ppm (200..10000). The S4 mapping
+        to the S1 entity was NOT a discovery bug: the S4 rules cannot
+        match 47011 and profile validation rejects register 47011 for S4
+        (verified register is 47008) -- the duplicate came from a manual
+        mapping, so S4 must simply be left empty with one climate system.
+        """
+        import asyncio
+
+        from backend.entity_specs import (
+            resolve_mapping_profile,
+            validate_entity_candidate,
+            validate_entity_for_profile,
+            validate_runtime_entity_value,
+        )
+        from backend.ha_client import HomeAssistantClient
+
+        # (a) A number entity with unit °C and register 47011 is a valid
+        # curve_offset_s1 candidate and passes runtime validation.
+        offset_s1 = {
+            "entity_id": "number.heat_offset_s1_47011",
+            "domain": "number",
+            "friendly_name": "Heat offset S1",
+            "state": "0",
+            "unit": "°C",
+            "attributes": {},
+        }
+        ok, reason = validate_entity_candidate(
+            "curve_offset_s1", offset_s1, strict_semantic=True
+        )
+        self.assertTrue(ok, reason)
+        value, err = validate_runtime_entity_value("curve_offset_s1", offset_s1, 2.0)
+        self.assertEqual(value, 2.0)
+        self.assertIsNone(err)
+        # The -15..15 guard still applies: 20 is out of range.
+        value, err = validate_runtime_entity_value("curve_offset_s1", offset_s1, 20.0)
+        self.assertIsNone(value)
+        self.assertIn("outside expected range", err or "")
+        # Same for S4 with its own register 47008.
+        offset_s4 = {
+            "entity_id": "number.heat_offset_s4_47008",
+            "domain": "number",
+            "friendly_name": "Heat offset S4",
+            "state": "-1",
+            "unit": "°C",
+            "attributes": {},
+        }
+        ok, reason = validate_entity_candidate(
+            "curve_offset_s4", offset_s4, strict_semantic=True
+        )
+        self.assertTrue(ok, reason)
+        # Profile validation accepts 47011 for S1 but rejects it for S4.
+        profile = resolve_mapping_profile(
+            {
+                "pump_profile": {
+                    "connection_type": "nibegw",
+                    "pump_series": "f_series",
+                    "model_id": "f1245",
+                    "climate_systems": 1,
+                }
+            }
+        )
+        self.assertTrue(profile["verified"])
+        ok, reason = validate_entity_for_profile("curve_offset_s1", offset_s1, profile)
+        self.assertTrue(ok, reason)
+        ok, _reason = validate_entity_for_profile("curve_offset_s4", offset_s1, profile)
+        self.assertFalse(ok)
+
+        async def _run_discover() -> None:
+            ha = HomeAssistantClient()
+            entities = [
+                {
+                    "entity_id": "sensor.nibe_40004",
+                    "friendly_name": "Nibe F Outdoor 40004",
+                    "unit": "°C",
+                    "state": "-3.0",
+                },
+                {
+                    "entity_id": "number.heat_offset_s1_47011",
+                    "friendly_name": "Heat offset S1",
+                    "unit": "°C",
+                    "state": "0",
+                },
+                {
+                    "entity_id": "number.heat_offset_s4_47008",
+                    "friendly_name": "Heat offset S4",
+                    "unit": "°C",
+                    "state": "0",
+                },
+                {
+                    "entity_id": "sensor.electricity_maps_co2_intensitet",
+                    "friendly_name": "Electricity Maps CO2 intensitet",
+                    "unit": "gCO2/kWh",
+                    "state": "37",
+                },
+                {
+                    "entity_id": "sensor.vardagsrum_co2",
+                    "friendly_name": "Vardagsrum CO2",
+                    "unit": "ppm",
+                    "state": "720",
+                },
+            ]
+
+            async def _fake_list():
+                return entities
+
+            ha.list_entities = _fake_list  # type: ignore[method-assign]
+            disc = await ha.auto_discover(
+                connection_type="nibegw", pump_series="f_series", model_id="f1245"
+            )
+            m = disc["matched_entities"]
+            # (a) Curve offset S1 is found despite the °C unit.
+            self.assertEqual(m.get("curve_offset_s1"), "number.heat_offset_s1_47011")
+            # (c) S4 gets its own register, never the S1 entity.
+            self.assertEqual(m.get("curve_offset_s4"), "number.heat_offset_s4_47008")
+            # (b) Indoor CO2 wins; the grid intensity sensor is never picked.
+            self.assertEqual(m.get("co2_sensor"), "sensor.vardagsrum_co2")
+
+            # Only the intensity sensor present: co2_sensor stays empty.
+            only_intensity = [
+                e for e in entities if e["entity_id"] != "sensor.vardagsrum_co2"
+            ]
+
+            async def _fake_list2():
+                return only_intensity
+
+            ha.list_entities = _fake_list2  # type: ignore[method-assign]
+            disc2 = await ha.auto_discover(
+                connection_type="nibegw", pump_series="f_series", model_id="f1245"
+            )
+            self.assertNotIn("co2_sensor", disc2["matched_entities"])
+
+            # Only the S1 offset entity present: S4 stays empty, it is
+            # never filled with the S1 entity.
+            only_s1 = [
+                e
+                for e in entities
+                if e["entity_id"] != "number.heat_offset_s4_47008"
+            ]
+
+            async def _fake_list3():
+                return only_s1
+
+            ha.list_entities = _fake_list3  # type: ignore[method-assign]
+            disc3 = await ha.auto_discover(
+                connection_type="nibegw", pump_series="f_series", model_id="f1245"
+            )
+            m3 = disc3["matched_entities"]
+            self.assertEqual(m3.get("curve_offset_s1"), "number.heat_offset_s1_47011")
+            self.assertNotIn("curve_offset_s4", m3)
+
+        asyncio.run(_run_discover())
+
     def test_fix_197_p2_restore_via_snapshot_profile_fan_min_one_and_load_warnings(self) -> None:
         """P2 (v1.9.7): failsafe restore via snapshot profile, fan min>0, load warnings.
 
