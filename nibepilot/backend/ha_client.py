@@ -45,7 +45,11 @@ def nibe_write_context(entity_key: str, config: Dict[str, Any]) -> Iterator[None
     finally:
         _WRITE_CTX.reset(token)
 
-_BACKUP_META_KEYS = frozenset({"captured_at", "source"})
+# Profile keys recorded in a backup snapshot (P2 v1.9.7): the last verified
+# connection profile at capture time, so a failsafe restore can still run
+# when the *current* profile later becomes unverified.
+_BACKUP_PROFILE_META_KEYS = frozenset({"profile_id", "connection_type", "pump_series", "model_id"})
+_BACKUP_META_KEYS = frozenset({"captured_at", "source"}) | _BACKUP_PROFILE_META_KEYS
 NON_ACKABLE_ALARM_CODES = frozenset({"on", "true", "problem", "active", "aktivt larm"})
 
 
@@ -74,11 +78,36 @@ def backup_value_keys(snap: Optional[Dict[str, Any]]) -> set:
     return {k for k in (snap or {}) if k not in _BACKUP_META_KEYS}
 
 
+def _record_snapshot_profile(snap: Dict[str, Any], config: Dict[str, Any]) -> None:
+    """Record the currently verified connection profile in a backup snapshot.
+
+    Only recorded while the profile is verified (a capture happens before the
+    first Active Control write). A later failsafe restore can then use this
+    last verified profile for exactly these saved targets, even if the
+    current config profile has since become unverified (P2, v1.9.7).
+    """
+    profile = resolve_mapping_profile(config)
+    if not profile.get("verified"):
+        return
+    prof = (config or {}).get("pump_profile") or {}
+    snap["profile_id"] = str(profile.get("id"))
+    snap["connection_type"] = str(profile.get("id"))
+    snap["pump_series"] = str(profile.get("effective_series") or prof.get("pump_series") or "auto")
+    snap["model_id"] = str(prof.get("model_id") or "")
+
+
 def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Keep already saved originals and fill only keys the previous read missed."""
     base = dict(existing or {})
     added = False
     for key, val in (fresh or {}).items():
+        if key in _BACKUP_PROFILE_META_KEYS:
+            # Profile meta is not a saved pump value: adopt it when the
+            # existing snapshot has none, so an old snapshot can gain the
+            # last-verified-profile info on the next capture/fill.
+            if key not in base:
+                base[key] = val
+            continue
         if key in _BACKUP_META_KEYS or key in base:
             continue
         base[key] = val
@@ -1668,7 +1697,13 @@ class HomeAssistantClient:
                         attrs = (st or {}).get("attributes") or {}
                         min_v = _parse_float(attrs.get("min"))
                         max_v = _parse_float(attrs.get("max"))
-                        if min_v is None or max_v is None or min_v > 0.0 or max_v > 4.0:
+                        # P2 (v1.9.7): a discrete-step fan entity with min > 0
+                        # (e.g. speeds 1..4, no 0/off step) is legitimate. Reject
+                        # only unverifiable ranges (missing/negative/inverted
+                        # bounds, or max above the 0..4 step scale); clamp the
+                        # wanted step into [min, max] instead of skipping the
+                        # write entirely (_set_number_if_changed clamps too).
+                        if min_v is None or max_v is None or min_v < 0.0 or min_v > max_v or max_v > 4.0:
                             logger.warning(
                                 "Skipping write to fan %s: unverified discrete step range (min=%r, max=%r)",
                                 target,
@@ -1676,7 +1711,8 @@ class HomeAssistantClient:
                                 attrs.get("max"),
                             )
                             return False
-                        return await self._set_number_if_changed(target, val, tol=0.2)
+                        clamped = min(max(val, min_v), max_v)
+                        return await self._set_number_if_changed(target, clamped, tol=0.2)
 
                     await _try_write(fan_eid, str(step_val), _write_fan_num, entity_key="fan_speed_mode")
             else:
@@ -1769,6 +1805,7 @@ class HomeAssistantClient:
             }
             if systems >= 2:
                 snap["base_offset_s2"] = float(self._sim_offset_s2)
+            _record_snapshot_profile(snap, config)
             return snap
 
         keys_to_read = backup_read_plan(config)
@@ -1782,6 +1819,7 @@ class HomeAssistantClient:
                     fetched[eid] = st_obj
 
         snap = {"captured_at": now_iso, "source": "home_assistant"}
+        _record_snapshot_profile(snap, config)
         for snap_key, ent_key, kind in keys_to_read:
             eid = str(ent.get(ent_key) or "").strip()
             if not eid or eid not in fetched:
@@ -1808,6 +1846,20 @@ class HomeAssistantClient:
     ) -> List[Dict[str, str]]:
         """Failsafe restore: return pump to saved original backup snapshot (or safe defaults)."""
         self.restore_failures = []
+        # P2 (v1.9.7): when the current profile is unverified but the snapshot
+        # records a last verified profile for the same pump, validate/write
+        # the restore against that profile — otherwise every target check
+        # below would fail closed and the pump would be left changed. The
+        # effective config is used for validation only, never persisted.
+        if not resolve_mapping_profile(config).get("verified"):
+            snapshot_profile = SafetyValidator.restore_snapshot_profile(config)
+            if snapshot_profile is not None:
+                logger.warning(
+                    "Failsafe/backup restore: current profile unverified, "
+                    "restoring via last verified snapshot profile '%s'",
+                    snapshot_profile.get("id"),
+                )
+        config = SafetyValidator.restore_effective_config(config)
         block = SafetyValidator.restore_write_block_reason(
             config,
             require_active=require_active,

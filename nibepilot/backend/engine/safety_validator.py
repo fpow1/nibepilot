@@ -8,13 +8,18 @@ limits are enforced server-side independently of the UI.
 
 from __future__ import annotations
 
+import copy
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.entity_specs import (
+    CONNECTION_PROFILES,
     get_writable_entity_domains,
     resolve_mapping_profile,
     validate_write_target,
 )
+
+logger = logging.getLogger("nibepilot.safety")
 
 
 # Home Assistant domain a mapped entity must have before NibePilot may write it.
@@ -71,6 +76,77 @@ class SafetyValidator:
             return "anslutningsprofil okänd eller overifierad"
         return ""
 
+    # Snapshot keys that describe the backup itself, not saved pump values.
+    _SNAPSHOT_META_KEYS: frozenset = frozenset({
+        "captured_at", "source", "profile_id", "connection_type", "pump_series", "model_id",
+    })
+
+    @staticmethod
+    def restore_snapshot_profile(config: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Last verified connection profile recorded in the pump backup snapshot.
+
+        The snapshot is captured before the first Active Control write, i.e.
+        while the profile was verified, so its recorded profile is the last
+        known-good one for exactly these saved targets. Returns None when
+        there is no snapshot with saved values, no recorded profile, the
+        recorded profile does not resolve as verified, or the snapshot belongs
+        to a different pump model/series than the current config (stale).
+        """
+        snap = (config or {}).get("pump_backup_snapshot") or {}
+        if not isinstance(snap, dict):
+            return None
+        if not any(key not in SafetyValidator._SNAPSHOT_META_KEYS for key in snap):
+            return None
+        profile_id = str(snap.get("profile_id") or snap.get("connection_type") or "").strip().lower()
+        if profile_id not in CONNECTION_PROFILES:
+            return None
+        prof_now = (config or {}).get("pump_profile") or {}
+        snap_model = str(snap.get("model_id") or "").strip().lower()
+        now_model = str(prof_now.get("model_id") or "").strip().lower()
+        if (
+            snap_model and now_model
+            and snap_model != "custom" and now_model != "custom"
+            and snap_model != now_model
+        ):
+            return None
+        snap_series = str(snap.get("pump_series") or "").strip().lower()
+        now_series = str(prof_now.get("pump_series") or "auto").strip().lower()
+        if (
+            snap_series in ("f_series", "s_series")
+            and now_series in ("f_series", "s_series")
+            and snap_series != now_series
+        ):
+            return None
+        candidate = resolve_mapping_profile({"pump_profile": {
+            "connection_type": profile_id,
+            "pump_series": snap_series or now_series,
+            "model_id": snap_model or now_model,
+            "climate_systems": prof_now.get("climate_systems", 1),
+        }})
+        return candidate if candidate.get("verified") else None
+
+    @staticmethod
+    def restore_effective_config(config: Dict[str, Any]) -> Dict[str, Any]:
+        """Config copy for a restore, using the snapshot's last verified profile.
+
+        Returns the config unchanged when the current profile is already
+        verified or no usable snapshot profile exists. The returned config is
+        only used to validate restore targets — it is never persisted.
+        """
+        if resolve_mapping_profile(config).get("verified"):
+            return config
+        if SafetyValidator.restore_snapshot_profile(config) is None:
+            return config
+        effective = copy.deepcopy(config or {})
+        snap = effective.get("pump_backup_snapshot") or {}
+        prof = effective.setdefault("pump_profile", {})
+        snap_profile = SafetyValidator.restore_snapshot_profile(config)
+        prof["connection_type"] = str(snap_profile["id"])
+        prof["pump_series"] = str(snap_profile.get("effective_series") or prof.get("pump_series", "auto"))
+        if snap.get("model_id"):
+            prof["model_id"] = str(snap.get("model_id"))
+        return effective
+
     @staticmethod
     def restore_write_block_reason(
         config: Dict[str, Any],
@@ -86,6 +162,12 @@ class SafetyValidator:
         connection profile is unknown/unverified. Manual /api/backup/restore also sets
         require_active=True so simulation/paused mode never performs HA writes or
         switches into active mode.
+
+        P2 (v1.9.7): a restore is NOT blocked merely because the *current*
+        profile is unverified when the backup snapshot records a last verified
+        profile for the same pump model/series — leaving the pump in its
+        changed state would be worse than restoring its own saved values to
+        its own saved targets. Single-writer and alarm gates still apply.
         """
         if bool(config.get("safety", {}).get("external_controller_active", False)):
             return "single-writer-skydd"
@@ -94,9 +176,24 @@ class SafetyValidator:
         if bool((telemetry or {}).get("alarm_unknown")):
             return "larmstatus okänd"
         profile = resolve_mapping_profile(config)
-        if not profile.get("verified"):
+        snapshot_profile = SafetyValidator.restore_snapshot_profile(config)
+        if not profile.get("verified") and snapshot_profile is None:
             return "anslutningsprofil okänd eller overifierad"
+        if not profile.get("verified") and snapshot_profile is not None:
+            logger.warning(
+                "Backup/failsafe restore: current profile unverified (%s), "
+                "restoring via last verified snapshot profile '%s'",
+                profile.get("reason") or "unknown",
+                snapshot_profile.get("id"),
+            )
         if require_active:
+            if snapshot_profile is not None and profile.get("verified"):
+                return SafetyValidator.manual_write_block_reason(config, telemetry)
+            if snapshot_profile is not None:
+                op_mode = str(config.get("operation_mode", "simulation"))
+                if op_mode != "active":
+                    return f"driftläge är '{op_mode}'"
+                return ""
             return SafetyValidator.manual_write_block_reason(config, telemetry)
         return ""
 

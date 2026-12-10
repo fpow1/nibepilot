@@ -1,5 +1,19 @@
 # Changelog – NibePilot
 
+## 1.9.8 (2026-12-10) — Fixar för P1 + P2 i v1.9.7
+
+> ⚠️ **VIKTIGT FÖRE UPPGRADERING — myUplink-användare, läs detta först:**
+> Har du en S-serie-pump som du styr **enbart via myUplink** (molnet, ingen lokal Modbus TCP) och har `connection_type: "auto"` i din config?
+> Då migreras `"auto"` nu automatiskt till pumpmodellens standardanslutning — för S-serien är det **`modbus_tcp`**, inte myUplink.
+> **Du måste därför välja `myuplink` explicit i startguiden efter uppgraderingen**, annars försöker NibePilot validera mot Modbus TCP-profilen och dina myUplink-entiteter blir overifierade (inga skrivningar).
+> Kör du redan `myuplink` explicit, eller F-serie via NibeGW, påverkas du inte av detta.
+> Kontrollera efter uppgradering att profilen visas som verifierad i UI:t innan du slår på skarp drift.
+
+- **P1: `connection_type: "auto"` blockerar inte längre alla skrivningar:** Vid laddning/uppdatering migreras `"auto"` till pumpmodellens standardanslutning (F1245 → `nibegw`, S1256 → `modbus_tcp`) så profilen verifieras. Anpassad/okänd modell behåller `"auto"` (fail-closed, tvetydig). När `/api/discover` entydigt hittar en profil för en lagrad `"auto"`-config sparas även den upptäckta anslutningen och serien (lokala profiler kräver känd serie). **OBS myUplink:** S-serie-användare som enbart kör myUplink migreras till `modbus_tcp` — välj `myuplink` explicit i guiden (se varningen ovan).
+- **P2: Failsafe-återställning via senast verifierade snapshot-profil:** Backup-snapshoten sparar nu vilken anslutningsprofil som var verifierad vid tillfället (`profile_id`/`connection_type`/`pump_series`/`model_id`). När nuvarande profil är overifierad men snapshoten har en verifierad profil för samma pump/modell/serie körs återställningen mot den profilen (med tydlig loggning i logg och beslutshistorik) i stället för att lämna pumpen i ändrat läge. Single-writer-skydd och larmspärr gäller fortfarande, och snapshot utan sparad profil blockeras som förr.
+- **P2: Fläktstyrning via `number.*` med min > 0:** En diskret fläktentitet med intervall t.ex. `1–4` skrivs nu (önskad hastighet kläms till `[min, max]`) i stället för att hoppas över helt. Intervall med saknade/negativa/inverterade gränser eller `max > 4` spärras fortfarande.
+- **P2: Harmlösa laddningsvarningar tvingar inte längre till simulering:** Endast säkerhetsrelevanta varningar vid laddning av `config.json` (`safety`, `pump_profile`, `entities`, `rmu40`, `pump_settings`, `indoor`, `operation_mode`, backup-snapshot, korrupt JSON) tvingar `operation_mode` till `simulation`. Harmlösa fältfel (t.ex. `location`, språk, priskälla) saneras till standardvärde och varningen syns via `load_warnings`/`config_warnings` som förr.
+
 ## 1.9.7 (2026-12-09) — Separata anslutningsprofiler, fail-closed skriv- & klimatsystemsskydd och härdad HTTP-server
 
 - **Backup-återställning & strikt boolean-validering:** `/api/backup/restore` och failsafe-återställning går enbart via centrala `SafetyValidator` (`restore_write_block_reason()`, single-writer-skydd, larmspärr och verifierad profil) och aktiverar aldrig skarp drift automatiskt. `/api/quick_modes` och `/api/mode` kräver strikta JSON-booleans (`"false"`/`"0"`/`1` samt `NaN`/`Infinity` avvisas med HTTP `400`).
