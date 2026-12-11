@@ -41,7 +41,7 @@ from backend.ha_client import (
     merge_backup_snapshot,
 )
 from backend.history_store import HistoryStore
-from backend.pump_models import export_catalog_for_client
+from backend.pump_models import cop_available, export_catalog_for_client, pump_self_measures_consumption
 from backend.providers.price_provider import PriceProvider
 from backend.providers.weather_provider import WeatherProvider
 from backend.tz_util import configure_logging, set_default_timezone
@@ -79,6 +79,10 @@ class NibePilotApp:
         self.latest_evaluation: Dict[str, Any] = {}
         self._last_write_ts: float = 0.0
         self._last_cycle_ts: float = 0.0
+        # P1-2 (v1.9.13): a cycle with a failed/skipped write retries on
+        # the next cycle despite the write interval (passed as force_write
+        # to the validator until one full cycle succeeds).
+        self._write_retry_pending: bool = False
         self._eval_lock = asyncio.Lock()
 
         init_tz = self.config_store.get().get("location", {}).get("time_zone")
@@ -161,6 +165,56 @@ class NibePilotApp:
                 return cur_cfg
         return cfg
 
+    def _safe_evaluate(
+        self,
+        cfg: Dict[str, Any],
+        telemetry: Dict[str, Any],
+        weather_fc: List[Dict[str, Any]],
+        price_slots: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """P3-9 (v1.9.13): an exception in evaluate() used to abort the
+        whole cycle with no safe answer (and no status-sensor publish).
+        Fall back to base offsets with no modulation and keep the cycle
+        running; the failure is logged visibly in the decision log.
+        """
+        try:
+            return self.engine.evaluate(cfg, telemetry, weather_fc, price_slots)
+        except Exception as exc:
+            logger.exception("Control evaluation failed, falling back to safe base offsets: %s", exc)
+            ps = cfg.get("pump_settings", {})
+            base = {f"offset_s{i}": float(ps.get(f"base_offset_s{i}", 0.0)) for i in (1, 2, 3, 4)}
+            self.history_store.log_decision(
+                cfg.get("operation_mode", "simulation"),
+                "safety",
+                f"Utvärderingen kraschade ({exc}) — säker grundkurva används tills vidare.",
+                f"Evaluation crashed ({exc}) — safe base curve used until further notice.",
+            )
+            return {
+                "timestamp": time.time(),
+                "mode": cfg.get("operation_mode", "simulation"),
+                "away": {},
+                "indoor": {"enabled": False, "offset_s1": 0.0},
+                "weather": {"enabled": False, "offset": 0.0},
+                "price": {"enabled": False, "offset": 0.0, "current_price": None, "cold_damp_factor": 1.0},
+                "solar": {"enabled": False, "active": False},
+                "combined": {
+                    "auto_heating_enabled": False,
+                    "alarm_paused": False,
+                    "dm_override": None,
+                    "curve_blocked_zones": [],
+                    **base,
+                },
+                "hotwater": {"enabled": False},
+                "vv_ai": {},
+                "fan": {"enabled": False, "applicable": False},
+                "rmu40": {"enabled": False},
+                "diagnostics": {},
+                "schedule": [],
+                "evaluation_failed": True,
+                "summary_sv": "Utvärderingen misslyckades — säker grundkurva används.",
+                "summary_en": "Evaluation failed — safe base curve in use.",
+            }
+
     async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
         async with self._eval_lock:
             cfg = self.config_store.get()
@@ -196,7 +250,7 @@ class NibePilotApp:
                 ha_price_state=extras.get("price_state"),
             )
 
-            evaluation = self.engine.evaluate(cfg, telemetry, weather_fc, price_slots)
+            evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
             if evaluation.get("away", {}).get("auto_ended") and (
                 bool(cfg.get("quick_modes", {}).get("away_mode_enabled", False))
                 or bool(cfg.get("quick_modes", {}).get("away_return_at"))
@@ -226,7 +280,7 @@ class NibePilotApp:
             new_s1 = comb.get("offset_s1")
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
-                cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=force_write
+                cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=(force_write or self._write_retry_pending)
             )
             if overrides:
                 for ok_k, ok_v in overrides.items():
@@ -238,14 +292,41 @@ class NibePilotApp:
                 if approved:
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     actions = await self.ha.apply_controls(cfg, evaluation)
+                    # P1-2 (v1.9.13): _last_write_ts is set ONLY on a
+                    # fully successful write cycle. A partial cycle
+                    # (any write failed or backoff-skipped) withholds it
+                    # and retries next cycle despite the interval.
+                    any_failed = bool(getattr(self.ha, "last_apply_any_failed", False))
+                    self._write_retry_pending = any_failed
                     if actions:
                         wrote_physically = True
-                        self._last_write_ts = now
+                        if not any_failed:
+                            self._last_write_ts = now
+                            self.history_store.log_decision(
+                                "active",
+                                "control",
+                                f"Skarp styrning S1={new_s1:+.1f}: {evaluation['summary_sv']}",
+                                f"Active control S1={new_s1:+.1f}: {evaluation['summary_en']}",
+                            )
+                        else:
+                            self.history_store.log_decision(
+                                "active",
+                                "safety",
+                                "Delvis skrivning — en eller flera skrivningar misslyckades, försöker igen nästa cykel.",
+                                "Partial write — one or more writes failed, retrying next cycle.",
+                            )
+                    elif any_failed:
+                        # P3-10 (review): when EVERY write fails, actions
+                        # is empty and no decision-log row was written at
+                        # all (only the HA warning log) — log the total
+                        # failure too, so the cycle is visible in
+                        # Diagnostik & Logg. (actions empty + no failure
+                        # means nothing needed writing — no log then.)
                         self.history_store.log_decision(
                             "active",
-                            "control",
-                            f"Skarp styrning S1={new_s1:+.1f}: {evaluation['summary_sv']}",
-                            f"Active control S1={new_s1:+.1f}: {evaluation['summary_en']}",
+                            "safety",
+                            "Skrivning misslyckades helt — ingen skrivning nådde pumpen, försöker igen nästa cykel.",
+                            "All writes failed — no write reached the pump, retrying next cycle.",
                         )
                 elif comb.get("alarm_paused") or bool(cfg.get("safety", {}).get("external_controller_active", False)):
                     self.history_store.log_decision(
@@ -272,15 +353,107 @@ class NibePilotApp:
             await self.ha.publish_status_sensors(cfg, evaluation)
             return evaluation
 
+    def _stats_24h(self) -> Dict[str, Any]:
+        """Enriched 24h stats (E3 + consumption overview, v1.9.13).
+
+        Adds measured heater/house/pump energy windows and mapping
+        flags to the raw history stats. Each window/source is
+        independent: a missing source gives null windows for that source
+        only, never for the others — and a missing external meter is
+        never a warning, just null windows + a False flag (design
+        principle: external meters are additive, never required). Only
+        the pump's own measurement (heater_power, 43084) may warn when
+        unmapped, via heater_power_mapped=False.
+        """
+        cfg = self.config_store.get()
+        ent = cfg.get("entities") or {}
+        stats = self.history_store.get_runtime_stats_24h()
+        tz_name = cfg.get("location", {}).get("time_zone")
+        heater_mapped = bool(str(ent.get("heater_power") or "").strip())
+        house_mapped = bool(str(ent.get("house_power_sensor") or "").strip())
+        pump_mapped = bool(
+            str(ent.get("pump_power_sensor") or "").strip()
+            or str(ent.get("pump_power_sensor_2") or "").strip()
+        )
+
+        def _windows(column: str, mapped: bool) -> Dict[str, Dict[str, Any]]:
+            if not mapped:
+                # Unmapped source: null windows, never stale history.
+                # Shape matches get_kwh_windows exactly (kWh, cost and
+                # previous-period comparison), so the frontend contract
+                # holds even when a source is missing.
+                return {
+                    label: {
+                        "kwh": None, "days_measured": 0, "days_total": total, "complete": False,
+                        "cost_sek": None, "cost_complete": False,
+                        "prev_kwh": None, "prev_cost_sek": None, "prev_days_measured": 0, "prev_complete": False,
+                        "diff_kwh": None, "diff_cost_sek": None, "diff_pct": None,
+                    }
+                    for label, total in (("7d", 7), ("30d", 30), ("180d", 180), ("365d", 365))
+                }
+            return self.history_store.get_kwh_windows(column, tz_name)
+
+        # aux_heater_kwh_24h is the MEASURED value only (integrated
+        # heater_power; None when unmapped/too few samples). The
+        # advisor's *3.0 kW fallback is NOT substituted here, so the
+        # advisor can still tell measured from estimated — instead the
+        # fallback number is exposed separately below, marked as an
+        # estimate, so the frontend can show it labelled "(uppskattat)"
+        # (P3-2, review). Daily heater_kwh values are measured only,
+        # so they have no estimated counterpart.
+        stats["aux_heater_kwh_estimated"] = stats.get("aux_heater_kwh_24h") is None
+        heater_hours = float(stats.get("heater_hours_24h") or 0.0)
+        stats["aux_heater_kwh_24h_estimated"] = (
+            round(heater_hours * 3.0, 1)
+            if stats.get("aux_heater_kwh_24h") is None and heater_hours > 0.0
+            else None
+        )
+        stats["heater_power_mapped"] = heater_mapped
+        stats["house_power_mapped"] = house_mapped
+        stats["pump_power_mapped"] = pump_mapped
+        # No pump-owned electrical-energy entity exists in NibePilot (E4):
+        # pump windows always come from the mapped power sensor(s).
+        stats["pump_energy_self_measured"] = False
+        stats["pump_self_measures_consumption"] = pump_self_measures_consumption(cfg)
+        # COP (v1.9.13): display only. No model has a VERIFIED produced-
+        # heat entity yet (see pump_models.COP_HEAT_MODELS), so COP is
+        # hidden silently everywhere — cop_windows is None, never
+        # fabricated.
+        #
+        # Decided window shape (review P3-3, v1.9.13) for when a verified
+        # heat entity lands — the frontend's copWindowCardHtml already
+        # reads this shape: each cop_windows[label] carries the SAME
+        # base keys as a kWh window (kwh, days_measured, days_total,
+        # complete, cost_sek, cost_complete, prev_kwh, prev_cost_sek,
+        # prev_days_measured, prev_complete, diff_kwh, diff_cost_sek,
+        # diff_pct) PLUS cop, heat_kwh and elec_kwh. There, "kwh" is
+        # the produced heat in kWh (== heat_kwh) so generic window
+        # rendering/comparison keeps working, "elec_kwh" is the
+        # electricity used in the window, and "cop" is
+        # heat_kwh / elec_kwh (null when elec_kwh is 0/missing).
+        # cost_sek/prev/diff fields follow the same partial-cost rules
+        # as the kWh windows. Do NOT change this shape without updating
+        # the frontend card and the contract test.
+        stats["cop_available"] = cop_available(cfg)
+        stats["cop_24h"] = None
+        stats["cop_windows"] = None
+        stats["heater_kwh_windows"] = _windows("heater_kwh", heater_mapped)
+        stats["house_kwh_windows"] = _windows("house_kwh", house_mapped)
+        stats["pump_kwh_windows"] = _windows("pump_kwh", pump_mapped)
+        return stats
+
     def _compute_advisor(self) -> Dict[str, Any]:
         cfg = self.config_store.get()
         hist_7d = self.history_store.get_history(hours=168)
-        stats_24 = self.history_store.get_runtime_stats_24h()
+        stats_24 = self._stats_24h()
         return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24)
 
     async def get_bootstrap(self) -> Dict[str, Any]:
         if not self.latest_evaluation:
-            await self.initialize()
+            try:
+                await self.initialize()
+            except Exception as exc:  # P2-1 (v1.9.13): a failing first cycle must not 500 the bootstrap
+                logger.exception("Initial evaluation failed, continuing with empty state: %s", exc)
         cfg_now = self.config_store.get()
         mp = resolve_mapping_profile(cfg_now)
         return {
@@ -301,14 +474,17 @@ class NibePilotApp:
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
             "advisor": self._compute_advisor(),
-            "stats_24h": self.history_store.get_runtime_stats_24h(),
+            "stats_24h": self._stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
         }
 
     async def get_live_state_readonly(self, history_hours: int = 24) -> Dict[str, Any]:
         """Fast read-only snapshot for browser polling — never triggers extra HA control writes."""
         if not self.latest_evaluation:
-            await self.initialize()
+            try:
+                await self.initialize()
+            except Exception as exc:  # P2-1 (v1.9.13): a failing first cycle must not 500 the state poll
+                logger.exception("Initial evaluation failed, continuing with empty state: %s", exc)
         cfg_now = self.config_store.get()
         mp = resolve_mapping_profile(cfg_now)
         return {
@@ -325,7 +501,7 @@ class NibePilotApp:
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,
             "advisor": self._compute_advisor(),
-            "stats_24h": self.history_store.get_runtime_stats_24h(),
+            "stats_24h": self._stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
             "history": self.history_store.get_history(hours=history_hours),
         }
@@ -600,6 +776,16 @@ def _authorize_http_request(
             provided = headers.get("authorization", "")
             if not app.ha.token or not hmac.compare_digest(provided, expected):
                 raise HttpRequestError(401, "Unauthorized")
+    elif app.ha.mode == "demo_simulator":
+        # P2-3 (v1.9.13): demo mode used to be fully unauthenticated —
+        # every POST endpoint (including /api/mode -> active control)
+        # was open to any local process. Demo binds to loopback, but
+        # defence in depth: state-changing requests are only accepted
+        # from loopback peers, so a changed/non-loopback bind can never
+        # silently open control to the LAN. GETs stay open (read-only),
+        # and local loopback demo use is unaffected.
+        if method.upper() != "GET" and peer_ip not in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"):
+            raise HttpRequestError(403, "Forbidden: demo mode accepts control requests from localhost only")
 
 
 async def handle_http_client(
@@ -677,6 +863,31 @@ def _parse_strict_bool(value: Any, name: str) -> bool:
     return value
 
 
+def _with_cycle_error(resp: Dict[str, Any], cycle_error: Optional[str]) -> Dict[str, Any]:
+    """Attach a failed-cycle error to a POST response (P2-1, v1.9.13)."""
+    if cycle_error:
+        resp["cycle_error"] = cycle_error
+    return resp
+
+
+async def _safe_run_cycle(app: "NibePilotApp", force_write: bool = False) -> Tuple[Dict[str, Any], Optional[str]]:
+    """P2-1 (v1.9.13): run a cycle for a POST route without ever raising
+    500 after the config was already saved. Returns (evaluation, error):
+    on failure (or 90 s timeout — the total handler timeout the routes
+    previously lacked) the last known evaluation is returned with the
+    error, so the route answers 200 with cycle_error instead of 500.
+    """
+    try:
+        result = await asyncio.wait_for(app.run_cycle(force_write=force_write), timeout=90.0)
+        return result, None
+    except asyncio.TimeoutError:
+        logger.warning("Control cycle timed out (90 s) in POST route — config already saved, returning last evaluation")
+        return dict(app.latest_evaluation or {}), "Styrcykeln tog för lång tid (timeout 90 s) — inställningarna är sparade."
+    except Exception as exc:
+        logger.exception("Control cycle failed in POST route: %s", exc)
+        return dict(app.latest_evaluation or {}), f"Styrcykeln misslyckades ({exc}) — inställningarna är sparade."
+
+
 async def route_request(
     app: NibePilotApp,
     method: str,
@@ -744,21 +955,21 @@ async def route_request(
                     )
         if isinstance(patch.get("pump_settings"), dict):
             await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
-        eval_res = await app.run_cycle(force_write=True)
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=True)
         app.history_store.log_decision(
             updated.get("operation_mode", "simulation"),
             "config",
             "Inställningar sparade och styrningen uppdaterad.",
             "Settings saved and control evaluation updated.",
         )
-        return _json_response({
+        return _json_response(_with_cycle_error({
             "config": _sanitize_config_for_client(app.config_store.get()),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "advisor": app._compute_advisor(),
-            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "stats_24h": app._stats_24h(),
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     if path == "/api/boost_hotwater" and method == "POST":
         cfg_now = app.config_store.get()
@@ -777,13 +988,13 @@ async def route_request(
                 "Manuell varmvattenboost blockerades av skrivskyddet.",
                 "Manual hot water boost was blocked by the write guard.",
             )
-        eval_res = await app.run_cycle(force_write=False)
-        return _json_response({
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
+        return _json_response(_with_cycle_error({
             "ok": ok,
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     if path == "/api/mode" and method == "POST":
         try:
@@ -858,8 +1069,8 @@ async def route_request(
                         else "Failsafe: restored pump to base curve, normal hot water & heating ON."
                     ) + snapshot_note_en
                     app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en)
-        eval_res = await app.run_cycle(force_write=(new_mode == "active"))
-        return _json_response({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)})
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=(new_mode == "active"))
+        return _json_response(_with_cycle_error({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)}, cycle_error))
 
     if path == "/api/quick_modes" and method == "POST":
         try:
@@ -922,14 +1133,14 @@ async def route_request(
                 on_off_sv = f"aktiverat{ret_sv}" if clean_patch["away_mode_enabled"] else "avaktiverat"
                 on_off_en = f"enabled{ret_en}" if clean_patch["away_mode_enabled"] else "disabled"
                 app.history_store.log_decision(op_mode, "control", f"Bortaläge {on_off_sv}.", f"Away mode {on_off_en}.")
-        eval_res = await app.run_cycle(force_write=(updated.get("operation_mode") == "active"))
-        return _json_response({
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=(updated.get("operation_mode") == "active"))
+        return _json_response(_with_cycle_error({
             "config": _sanitize_config_for_client(updated),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
-            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "stats_24h": app._stats_24h(),
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     if path == "/api/backup/capture" and method == "POST":
         cfg_now = app.config_store.get()
@@ -997,15 +1208,15 @@ async def route_request(
                 f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
                 f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
             )
-        eval_res = await app.run_cycle(force_write=False)
-        return _json_response({
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
+        return _json_response(_with_cycle_error({
             "ok": not failed,
             "restored": restored,
             "failed": failed,
             "config": _sanitize_config_for_client(updated),
             "evaluation": eval_res,
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     if path == "/api/alarm/acknowledge" and method == "POST":
         try:
@@ -1046,15 +1257,15 @@ async def route_request(
             f"Larmkod '{active_code}' kvitterad av användaren — styrningen fortsätter (nya koder pausar fortfarande driften).",
             f"Alarm code '{active_code}' acknowledged by user — control resumes (any new code still pauses writes).",
         )
-        eval_res = await app.run_cycle(force_write=False)
-        return _json_response({
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
+        return _json_response(_with_cycle_error({
             "ok": True,
             "acknowledged": active_code,
             "config": _sanitize_config_for_client(updated),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     if path == "/api/alarm/clear_ack" and method == "POST":
         try:
@@ -1075,17 +1286,27 @@ async def route_request(
             "Återställde kvitterade larmkoder — skyddsstopp gäller återigen för alla larm.",
             "Cleared acknowledged alarm codes — safety stop now applies to all alarms again.",
         )
-        eval_res = await app.run_cycle(force_write=False)
-        return _json_response({
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
+        return _json_response(_with_cycle_error({
             "ok": True,
             "config": _sanitize_config_for_client(updated),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     if path == "/api/entities" and method == "GET":
         return _json_response({"entities": await app.ha.list_entities()})
+
+    if path == "/api/inactive-entities" and method == "GET":
+        # v1.9.13: banner data for the config tab — entities the user
+        # could enable. Informational only: a failing HA lookup must
+        # never 500 the UI, so answer 200 with an empty list + error.
+        try:
+            return _json_response(await app.ha.find_inactive_entities(app.config_store.get()))
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("Failed to compute inactive entities: %s", exc)
+            return _json_response({"items": [], "optional": [], "total_ha_entities": 0, "error": str(exc)})
 
     if path == "/api/discover" and method == "POST":
         try:
@@ -1172,7 +1393,7 @@ async def route_request(
             return _json_response({"error": str(exc)}, status=400)
         return _json_response({
             "history": app.history_store.get_history(hours=hours),
-            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "stats_24h": app._stats_24h(),
         })
 
     if path == "/api/history/daily" and method == "GET":
@@ -1219,47 +1440,47 @@ async def route_request(
         return _json_response({"logs": app.history_store.get_logs(limit=limit)})
 
     if path == "/api/evaluate" and method == "POST":
-        eval_res = await app.run_cycle(force_write=False)
-        return _json_response({
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
+        return _json_response(_with_cycle_error({
             "config": _sanitize_config_for_client(app.config_store.get()),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "advisor": app._compute_advisor(),
-            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "stats_24h": app._stats_24h(),
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     if path == "/api/vv_ai/reset" and method == "POST":
         app.engine.vv_ai.reset_profile()
-        eval_res = await app.run_cycle(force_write=False)
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         app.history_store.log_decision(
             app.config_store.get().get("operation_mode", "simulation"),
             "hotwater",
             "VV-AI 168-timmars inlärningsprofil nollställd.",
             "VV-AI 168-hour learning profile reset.",
         )
-        return _json_response({"evaluation": eval_res, "logs": app.history_store.get_logs(limit=35)})
+        return _json_response(_with_cycle_error({"evaluation": eval_res, "logs": app.history_store.get_logs(limit=35)}, cycle_error))
 
     if path == "/api/config/reset" and method == "POST":
         prev_cfg = app.config_store.get()
         if prev_cfg.get("operation_mode") == "active":
             await app.ha.restore_safe_defaults(prev_cfg, telemetry=app.latest_telemetry)
         fresh = app.config_store.reset()
-        eval_res = await app.run_cycle(force_write=False)
+        eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         app.history_store.log_decision(
             fresh.get("operation_mode", "simulation"),
             "config",
             "Alla inställningar återställda till grundläge (failsafe körd om aktiv).",
             "All settings reset to defaults (failsafe restored if active).",
         )
-        return _json_response({
+        return _json_response(_with_cycle_error({
             "config": _sanitize_config_for_client(fresh),
             "telemetry": app.latest_telemetry,
             "evaluation": eval_res,
             "advisor": app._compute_advisor(),
-            "stats_24h": app.history_store.get_runtime_stats_24h(),
+            "stats_24h": app._stats_24h(),
             "logs": app.history_store.get_logs(limit=35),
-        })
+}, cycle_error))
 
     # Static frontend files (including /js/*.js modules)
     rel = "index.html" if path in ("", "/") else path.lstrip("/")

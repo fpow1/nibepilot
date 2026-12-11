@@ -42,6 +42,7 @@
       degree_minutes: true,
       outdoor_temp: false,
       offset_s1: false,
+      heater_power: true,
     },
     vvAiSeries: {
       cheap_selected: true,
@@ -62,6 +63,8 @@
     telemetry: {},
     evaluation: {},
     stats24h: {},
+    configWarnings: [],
+    mappingProfile: null,
     logs: [],
     history: [],
     entitiesCatalog: [],
@@ -165,7 +168,22 @@
       } catch (_) {}
       throw new Error(`HTTP ${res.status}${detail ? `: ${detail}` : ""}`);
     }
-    return res.json();
+    const data = await res.json();
+    // P2-1 (review, v1.9.13): a POST route answers 200 + cycle_error
+    // when the config was saved but the control cycle then failed
+    // (backend _safe_run_cycle). Without this the user saw "saved/OK"
+    // although control never ran. Surface it as a toast on every POST
+    // caller (config save included); the detail stays in the console
+    // and in the returned payload for callers that want it.
+    if (method !== "GET" && data && data.cycle_error) {
+      try {
+        if (typeof NP.showToast === "function") NP.showToast(NP.t("cycle_error_toast"));
+      } catch (_) {}
+      try {
+        console.warn("Control cycle failed after save:", data.cycle_error);
+      } catch (_) {}
+    }
+    return data;
   };
 
   NP.guessCompressorType = function guessCompressorType(modelName) {

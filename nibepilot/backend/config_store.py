@@ -17,13 +17,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.entity_specs import (
     ENTITY_GATE_REQUIREMENTS,
+    ENTITY_SPECS,
     detect_myuplink_config_entities,
     entity_key_active,
     gate_context_from_config,
     is_grid_co2_entity_id,
+    resolve_mapping_profile,
     validate_entity_mapping_domain,
+    validate_write_target,
 )
 from backend.pump_models import get_model_spec, infer_model_id, infer_pump_series
+from backend.tz_util import is_valid_timezone
 
 logger = logging.getLogger("nibepilot.config")
 
@@ -275,6 +279,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "vb_dt_warn_high": 10.0,
         "vb_dt_warn_low": 2.5,
         "kb_dt_warn_high": 5.5,
+        # P2-7 (v1.9.13): stale-sensor watchdog limit (minutes) — was read
+        # by ha_client with a hardcoded 150 min default but missing from
+        # the schema, so it could not be set via UI/API.
+        "stale_sensor_max_min": 150.0,
     },
     "hotwater": {
         "enabled": False,
@@ -538,6 +546,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("safety", "vb_dt_warn_high"): (0.5, 30.0),
     ("safety", "vb_dt_warn_low"): (0.5, 30.0),
     ("safety", "kb_dt_warn_high"): (0.5, 30.0),
+    ("safety", "stale_sensor_max_min"): (1, 1440),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_expensive_sek"): (-10.0, 50.0),
@@ -688,6 +697,12 @@ def validate_config_patch(
     if rmu_host and not _is_valid_host(rmu_host):
         raise ValueError("Invalid rmu40.nibegw_host: expected IP address or hostname")
 
+    # P3-4 (v1.9.13): an invalid time_zone used to fall back to the system
+    # timezone silently, shifting daily history boundaries without warning.
+    tz_name = str((merged_cfg.get("location") or {}).get("time_zone") or "").strip()
+    if tz_name and not is_valid_timezone(tz_name):
+        raise ValueError(f"Invalid location.time_zone: {tz_name!r} (expected an IANA timezone, e.g. 'Europe/Stockholm')")
+
     entities = merged_cfg.get("entities")
     if isinstance(entities, dict):
         if reject_unknown and isinstance(patch.get("entities"), dict):
@@ -726,6 +741,10 @@ def _sanitize_section(
                 warnings.append(f"Invalid type for '{path_str}' — reverted to empty")
             continue
         if key not in def_sec:
+            # P3-3 (v1.9.13): an unknown key in a hand-edited config.json
+            # used to disappear silently at load. Warn so a typo is visible.
+            # The key is dropped (out starts as a copy of the defaults).
+            warnings.append(f"Okänd konfigurationsnyckel '{path_str}' — ignoreras")
             continue
         expected = def_sec[key]
         if isinstance(expected, dict):
@@ -826,6 +845,13 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
     entities = config.get("entities")
     if not isinstance(entities, dict):
         return warnings
+    # P1-1 (v1.9.13): the failsafe restore needs hotwater_period when the
+    # backup snapshot holds a value for it, even when the current profile
+    # is unverified (snapshot-profile restore). Never clear it in that
+    # case — clearing it here used to make a blocked VV period (47134=0)
+    # permanent after exit/restart, with the step silently skipped.
+    snap = config.get("pump_backup_snapshot")
+    snapshot_has_hw_period = isinstance(snap, dict) and snap.get("hotwater_period") is not None
     gate_ctx = gate_context_from_config(
         config,
         model_spec=get_model_spec(
@@ -851,6 +877,14 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
             continue
         requirement = ENTITY_GATE_REQUIREMENTS.get(ent_key)
         if requirement is not None and not entity_key_active(ent_key, gate_ctx):
+            if ent_key == "hotwater_period" and snapshot_has_hw_period:
+                logger.info(
+                    "Keeping stored mapping hotwater_period=%r although its "
+                    "function gate is off: the pump backup snapshot holds a "
+                    "value for it and failsafe restore needs it (v1.9.13 P1-1)",
+                    eid,
+                )
+                continue
             entities[ent_key] = ""
             warnings.append(
                 f"Rensad mappning för avstängd funktion: '{ent_key}' {requirement} "
@@ -865,12 +899,54 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
     return warnings
 
 
-def _is_cleanup_warning(text: str) -> bool:
-    """True for warnings produced by _clear_stale_entity_mappings (v1.9.11).
+def _blocked_write_mapping_warnings(config: Dict[str, Any]) -> List[str]:
+    """Warn (never clear) for stored write mappings the myUplink
+    parameter-name tightening blocks (P2-3, review v1.9.13).
 
-    Those are the only load warnings starting with "Rensad ".
+    The P2-8 allowlist can turn a previously working mapping into a
+    silently skipped write (e.g. a curve-offset entity named just
+    "offset", which carries no known myUplink parameter name). The
+    mapping is kept — the user may still want it, and only the backend
+    write gate may block a write — but the block must be visible, so
+    each failing mapping is reported as a load warning (surfaced in
+    the UI via config_warnings) and logged. Only the myuplink profile
+    is checked: it is the only profile the P2-8 tightening applies
+    to, so no other profile can false-positive here. Validation uses
+    the entity id only (no HA state exists at load). Warning texts
+    quote only the bare entity key, so the safety classifier does not
+    treat them as safety-relevant (same convention as
+    _clear_stale_entity_mappings); a blocked mapping never forces
+    simulation on its own. The warning recurs at every start until
+    the user re-maps the entity — the block itself persists too.
     """
-    return isinstance(text, str) and text.startswith("Rensad ")
+    warnings: List[str] = []
+    profile = resolve_mapping_profile(config)
+    if str(profile.get("id") or "").strip().lower() != "myuplink":
+        return warnings
+    entities = config.get("entities")
+    if not isinstance(entities, dict):
+        return warnings
+    for ent_key, spec in ENTITY_SPECS.items():
+        if not spec.get("write_domains"):
+            continue
+        raw_eid = entities.get(ent_key, "")
+        eid = raw_eid.strip() if isinstance(raw_eid, str) else ""
+        if not eid:
+            continue
+        ok, reason = validate_write_target(ent_key, {"entity_id": eid}, profile)
+        if not ok:
+            warnings.append(
+                f"Blockerad skrivmappning: '{ent_key}' pekar på {eid} men "
+                f"skrivningar dit blockeras ({reason}) — mappa om entiteten"
+            )
+            logger.warning(
+                "Stored write mapping %s=%r is blocked under the myuplink "
+                "profile (%s); writes to it are skipped (v1.9.13 review P2-3)",
+                ent_key,
+                eid,
+                reason,
+            )
+    return warnings
 
 
 def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
@@ -914,6 +990,16 @@ def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[s
         sanitized["rmu40"]["nibegw_host"] = ""
         warnings.append(f"Invalid rmu40.nibegw_host {rmu_host!r} — cleared")
 
+    # P3-4 (v1.9.13): invalid time_zone is reset to the default with a
+    # warning instead of silently falling back to the system timezone.
+    tz_name = str(sanitized.get("location", {}).get("time_zone") or "").strip()
+    if tz_name and not is_valid_timezone(tz_name):
+        sanitized["location"]["time_zone"] = DEFAULT_CONFIG["location"]["time_zone"]
+        warnings.append(
+            f"Invalid location.time_zone {tz_name!r} — reverted to "
+            f"{DEFAULT_CONFIG['location']['time_zone']!r}"
+        )
+
     entities = sanitized.get("entities")
     if isinstance(entities, dict):
         for ent_key in list(DEFAULT_CONFIG["entities"].keys()):
@@ -939,6 +1025,47 @@ def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[s
     return sanitized, warnings
 
 
+def _find_unknown_keys(raw: Any, schema: Any, prefix: Tuple[str, ...] = ()) -> List[str]:
+    """Dotted paths of keys in raw config that are not in the schema (P3-3).
+
+    pump_backup_snapshot contents are free-form saved pump values, not
+    schema keys, so they are never reported.
+    """
+    found: List[str] = []
+    if not isinstance(raw, dict) or not isinstance(schema, dict):
+        return found
+    for key, val in raw.items():
+        cur_path = prefix + (str(key),)
+        if cur_path == ("pump_backup_snapshot",):
+            continue
+        if key not in schema:
+            found.append(".".join(cur_path))
+            continue
+        if isinstance(val, dict) and isinstance(schema[key], dict):
+            found.extend(_find_unknown_keys(val, schema[key], cur_path))
+    return found
+
+
+def _strip_unknown_keys(cfg: Dict[str, Any], schema: Any) -> None:
+    """Drop keys not in the schema in place (P3-3, v1.9.13).
+
+    _deep_merge keeps unknown keys from a hand-edited config.json in
+    memory, so without stripping, a warned-about "ignored" key would
+    silently survive and be re-saved. pump_backup_snapshot is free-form
+    and kept as-is.
+    """
+    if not isinstance(cfg, dict) or not isinstance(schema, dict):
+        return
+    for key in list(cfg.keys()):
+        if key == "pump_backup_snapshot":
+            continue
+        if key not in schema:
+            del cfg[key]
+            continue
+        if isinstance(cfg[key], dict) and isinstance(schema[key], dict):
+            _strip_unknown_keys(cfg[key], schema[key])
+
+
 class ConfigStore:
     """Thread-safe JSON configuration store."""
 
@@ -947,12 +1074,94 @@ class ConfigStore:
         base_dir = Path(data_dir or os.environ.get("NIBEPILOT_DATA_DIR", default_dir))
         base_dir.mkdir(parents=True, exist_ok=True)
         self.path = base_dir / "config.json"
+        # P2-6 (v1.9.13): the Tibber API token lives in this separate file
+        # (mode 0600), never in config.json. See _read/_write_stored_token.
+        self._token_path = base_dir / "tibber_token.json"
         self.corrupt_backup_path: Optional[str] = None
         self.load_warnings: List[str] = []
         self._lock = threading.RLock()
         self._config = self._load()
 
+    # -- Tibber token storage (P2-6, v1.9.13) -------------------------
+    def _read_stored_token(self) -> str:
+        """Token from the separate 0600 file; '' when none is stored."""
+        try:
+            raw = json.loads(self._token_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return str(raw.get("tibber_api_token") or "").strip()
+        except Exception:
+            return ""
+        return ""
+
+    def _write_stored_token(self, token: str) -> None:
+        """Write (or remove, when empty) the separate token file, mode 0600.
+
+        Never raises: a failed write must not break config saving — the
+        token stays in memory for this run and is re-written on next save.
+        """
+        token = str(token or "").strip()
+        try:
+            if not token:
+                try:
+                    self._token_path.unlink()
+                except FileNotFoundError:
+                    pass
+                return
+            fd = os.open(str(self._token_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, json.dumps({"tibber_api_token": token}, ensure_ascii=False).encode("utf-8"))
+            finally:
+                os.close(fd)
+            try:
+                os.chmod(self._token_path, 0o600)
+            except OSError:
+                pass
+        except Exception as exc:
+            logger.error(
+                "Failed to store Tibber token in %s (%s) — token kept in memory only",
+                self._token_path,
+                exc,
+            )
+
+    def _apply_token_storage(self, cfg: Dict[str, Any], raw: Dict[str, Any]) -> None:
+        """Keep the in-memory token while moving it out of config.json.
+
+        Migration is transparent for existing installations: a plaintext
+        token found in config.json is moved to tibber_token.json (0600)
+        and config.json is re-persisted without it. When the separate file
+        already holds a token it wins; a differing plaintext token in
+        config.json is dropped from disk (with a warning in the log).
+        """
+        stored = self._read_stored_token()
+        raw_price = raw.get("price") if isinstance(raw, dict) else None
+        raw_token = ""
+        if isinstance(raw_price, dict):
+            raw_token = str(raw_price.get("tibber_api_token") or "").strip()
+        price_sec = cfg.setdefault("price", {})
+        if stored:
+            price_sec["tibber_api_token"] = stored
+            if raw_token and raw_token != stored:
+                logger.warning(
+                    "Tibber token in config.json differs from tibber_token.json — "
+                    "keeping the separate file and dropping the plaintext copy"
+                )
+                self._persist_cleaned_config(cfg)
+            return
+        if raw_token:
+            self._write_stored_token(raw_token)
+            price_sec["tibber_api_token"] = raw_token
+            self._persist_cleaned_config(cfg)
+            logger.info(
+                "Migrated Tibber API token from config.json to tibber_token.json (0600)"
+            )
+
     def _backup_corrupt_file(self) -> None:
+        # P3-2 (documented, deliberate, v1.9.13): this backup is also made
+        # when only a single field is invalid (see _load below), even
+        # though the valid values are preserved via sanitize. The name
+        # "corrupt" is then misleading and files can accumulate, but the
+        # behaviour is kept on purpose — the backup is the only copy of
+        # the pre-sanitize file — and existing tests assert it.
         ts = int(time.time())
         backup = self.path.with_name(f"config.corrupt.{ts}.json")
         suffix = 1
@@ -984,16 +1193,37 @@ class ConfigStore:
                     raw_override=raw,
                 )
                 validate_config_patch(raw, loaded, reject_unknown=False)
+                # P3-3 (v1.9.13): unknown keys are warned about and dropped
+                # instead of disappearing silently (and surviving in memory
+                # via _deep_merge, to be re-saved later).
+                unknown_keys = _find_unknown_keys(raw, DEFAULT_CONFIG)
+                if unknown_keys:
+                    for uk in unknown_keys:
+                        self.load_warnings.append(
+                            f"Okänd konfigurationsnyckel '{uk}' — ignoreras"
+                        )
+                    _strip_unknown_keys(loaded, DEFAULT_CONFIG)
                 # v1.9.11: _sanitize_loaded_config only runs on the
                 # exception path below, so clear stale mappings here too
                 # -- otherwise a stored grid-CO2 / disabled-function
                 # mapping would survive every normal restart.
                 cleanup_warnings = _clear_stale_entity_mappings(loaded)
-                self.load_warnings = cleanup_warnings
+                self.load_warnings.extend(cleanup_warnings)
+                # P2-3 (review, v1.9.13): surface stored write mappings
+                # the myUplink parameter-name tightening blocks, so a
+                # previously working mapping never becomes silently
+                # unplayable. Warnings only — nothing is cleared here.
+                self.load_warnings.extend(_blocked_write_mapping_warnings(loaded))
+                # P2-6 (v1.9.13): migrate a plaintext Tibber token out of
+                # config.json into tibber_token.json (0600).
+                self._apply_token_storage(loaded, raw)
                 # v1.9.12: persist the cleaned config, otherwise the
                 # stale values are read from disk again at the next
                 # start and the warnings recur forever.
-                if cleanup_warnings:
+                # P2-5 (v1.9.13): also persist when unknown keys were
+                # stripped (P3-3) — otherwise the warning recurs at
+                # every restart until someone saves in the UI.
+                if cleanup_warnings or unknown_keys:
                     self._persist_cleaned_config(loaded)
                 return loaded
             except Exception as exc:
@@ -1005,9 +1235,16 @@ class ConfigStore:
                 self._backup_corrupt_file()
                 sanitized, warnings = _sanitize_loaded_config(raw)
                 self.load_warnings = warnings or [f"Invalid config.json value ({exc}) — reverted to safe defaults"]
-                # v1.9.12: persist when the cleanup removed something on
-                # this path too, so the warnings do not recur.
-                if any(_is_cleanup_warning(w) for w in warnings):
+                # P2-6 (v1.9.13): migrate a plaintext Tibber token out of
+                # config.json here too.
+                self._apply_token_storage(sanitized, raw)
+                # P2-5 (v1.9.13): persist whenever sanitizing changed
+                # anything, not only when a mapping was cleared. Before,
+                # a safety-relevant field sanitized to its default (and
+                # forcing simulation in memory) stayed invalid on disk,
+                # so the warning + simulation forcing recurred at every
+                # restart until someone saved in the UI.
+                if warnings:
                     self._persist_cleaned_config(sanitized)
                 return sanitized
         return copy.deepcopy(DEFAULT_CONFIG)
@@ -1035,8 +1272,25 @@ class ConfigStore:
             return copy.deepcopy(self._config)
 
     def reset(self) -> Dict[str, Any]:
+        # P3-6 (review, v1.9.13): a factory reset used to delete the
+        # stored Tibber token — reset() replaced the config with
+        # defaults (empty token), and _save_locked() then wrote an
+        # empty token, which removes tibber_token.json. Price control
+        # silently fell back to the spot API afterwards, with no
+        # mention anywhere. The token is a credential, not a control
+        # setting, so reset preserves it: it is read back from the
+        # separate 0600 file (or the in-memory config) and restored
+        # into the fresh config before saving, so _save_locked()
+        # re-writes the stored file instead of deleting it. The user
+        # can still remove the token explicitly by clearing the
+        # Tibber-token field and saving. Documented in CHANGELOG.
         with self._lock:
+            token = self._read_stored_token() or str(
+                (self._config.get("price") or {}).get("tibber_api_token") or ""
+            ).strip()
             self._config = copy.deepcopy(DEFAULT_CONFIG)
+            if token:
+                self._config.setdefault("price", {})["tibber_api_token"] = token
             self._save_locked()
             return copy.deepcopy(self._config)
 
@@ -1063,7 +1317,25 @@ class ConfigStore:
             )
 
     def _save_locked(self, config: Optional[Dict[str, Any]] = None) -> None:
-        to_write = self._config if config is None else config
+        # P2-6 (v1.9.13): the Tibber token is never written to config.json.
+        # It lives in tibber_token.json (0600); the in-memory config keeps
+        # it so the price provider can use it, and the live-config save
+        # below writes the separate file. Cleaned-config saves (explicit
+        # config argument, e.g. at load) only strip the token from disk —
+        # the separate file is written explicitly by the migration path,
+        # so a load-time cleanup can never delete a stored token.
+        to_write = copy.deepcopy(self._config if config is None else config)
+        token = ""
+        if isinstance(to_write.get("price"), dict):
+            token = str(to_write["price"].get("tibber_api_token") or "").strip()
+            to_write["price"]["tibber_api_token"] = ""
+        if config is None and token:
+            self._write_stored_token(token)
+        elif config is None and not token:
+            # Saving the live config with an empty token clears the stored
+            # token (e.g. after the user removed it). A factory reset does
+            # NOT clear it: reset() restores the token first (P3-6).
+            self._write_stored_token("")
         tmp_path = self.path.with_suffix(".tmp")
         tmp_path.write_text(
             json.dumps(to_write, indent=2, ensure_ascii=False),

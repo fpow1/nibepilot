@@ -137,6 +137,9 @@
       <button type="button" class="btn btn-sm btn-ack-alarm" id="btnAckAlarm" data-i18n="btn_ack_alarm">Kvittera kod</button>
     </section>
 
+    <!-- Auto profile warning banner (global: shown on every tab while the profile is unverified) -->
+    <section class="alert-item alert-warning hidden" id="autoProfileBanner" role="alert" style="margin-bottom: 14px;"></section>
+
     <!-- Compact Live Status Bar (shown ONLY on Overview) -->
     <section class="decision-banner" id="decisionBanner">
       <div class="decision-summary" id="decisionSummaryText">Läser in pumpstatus...</div>
@@ -209,9 +212,13 @@
             <span class="legend-line-dashed" style="border-top-color: #64d2ff;"></span>
             <span data-i18n="leg_hist_outdoor">Utetemperatur °C</span>
           </button>
-          <button type="button" class="legend-toggle-pill is-off" data-hseries="offset_s1">
+          <button type="button" class="legend-toggle-pill" data-hseries="offset_s1">
             <span class="legend-line" style="background: #ffd60a;"></span>
             <span data-i18n="leg_hist_offset">Kurvjustering K</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-hseries="heater_power">
+            <span class="legend-line" style="background: #ff453a;"></span>
+            <span data-i18n="leg_hist_heater">Elpatron kW</span>
           </button>
         </div>
         <div class="chart-container">
@@ -222,6 +229,19 @@
 
       <!-- Quick Modes Bar: Sommarläge, Bortaläge & Extra VV -->
       <div class="quick-modes-bar" id="quickModesBarOverview" style="margin-top: 16px;"></div>
+
+      <!-- Energy overview: aux heater energy + electricity use, summed per window -->
+      <div class="card" id="energyWindowsCard" style="margin-top: 16px;">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="heater_windows_title">Elpatronenergi — summerat</h2>
+            <div class="card-subtitle" id="energyWindowsSub"></div>
+          </div>
+        </div>
+        <div id="heaterWindowsGrid"></div>
+        <div id="copWindowsGrid" style="margin-top: 14px;"></div>
+        <div id="consumptionWindowsGrid" style="margin-top: 14px;"></div>
+      </div>
     </section>
 
     <!-- ================================================================== -->
@@ -240,6 +260,7 @@
             <h2 class="card-title" data-i18n="card_direct_curve">Grundkurva, Kurvavvikelse & Stopptemperaturer</h2>
             <div class="card-subtitle" data-i18n="sub_direct_curve">Dessa 4 reglage ändras direkt utan att du behöver klicka Spara – grafen visar framledningstemperaturen vid olika utetemperaturer.</div>
           </div>
+          <span class="chip" data-i18n="save_direct">Sparas direkt</span>
         </div>
         <div class="grid-curve-control">
           <div class="quick-controls-grid" id="directPumpControls"></div>
@@ -553,6 +574,7 @@
             <button class="btn btn-primary" type="button" id="btnAutoDiscoverMain" data-i18n="btn_autodiscover">Sök & fyll i automatiskt</button>
           </div>
         </div>
+        <div id="inactiveEntitiesBanner"></div>
         <div id="formEntities"></div>
       </div>
 
@@ -586,6 +608,13 @@
     <!-- ================================================================== -->
     <section class="tab-pane" id="pane-diagnostics">
       <div class="kpi-grid health-grid-4" id="diagHealthGrid" style="margin-bottom: 18px;"></div>
+
+      <div class="card" style="margin-bottom: 18px;" id="configWarningsCard">
+        <div class="card-header">
+          <h2 class="card-title" data-i18n="config_warnings_title">Varningar vid inläsning av konfiguration</h2>
+        </div>
+        <div class="alert-list" id="configWarningsList"></div>
+      </div>
 
       <div class="card" style="margin-bottom: 18px;">
         <div class="card-header">
@@ -622,6 +651,7 @@
           <div style="overflow-x: auto; margin-top: 10px;">
             <table class="log-table" id="dailyHistoryTable"></table>
           </div>
+          <div class="chart-caption" id="dailyTableNote" style="margin-top: 8px;"></div>
         </details>
       </div>
 
@@ -645,6 +675,7 @@
           </thead>
           <tbody id="decisionLogBody"></tbody>
         </table>
+        <div class="chart-caption" id="decisionLogNote" style="margin-top: 8px;"></div>
       </div>
     </section>
 
@@ -864,6 +895,7 @@
     <div class="info-popup-card">
       <h3 style="margin: 0 0 8px; font-size: 18px; color: var(--amber);" data-i18n="confirm_active_title">Aktivera Skarp drift?</h3>
       <p style="margin: 0; color: var(--text-muted); font-size: 14px; line-height: 1.5;" data-i18n="confirm_active_desc">NibePilot kommer nu att skicka styrkommandon direkt till din värmepump via Home Assistant. Kontrollera att eventuell annan styrning (t.ex. NibePi) är pausad så två system inte styr samtidigt.</p>
+      <p class="alert-item alert-warning hidden" id="confirmActiveAutoWarn" style="margin-top: 12px;"></p>
       <label class="toggle-row" style="margin-top: 16px;">
         <span data-i18n="confirm_clear_log">Rensa beslutsloggen när Skarp drift startar</span>
         <input type="checkbox" id="chkClearLogOnActive" />

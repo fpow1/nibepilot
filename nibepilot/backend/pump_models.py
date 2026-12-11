@@ -669,6 +669,130 @@ def model_supports_rmu40(profile: Dict[str, Any]) -> bool:
     return True
 
 
+# ----------------------------------------------------------------------
+# What each pump can measure itself (v1.9.13) — E4 investigation
+# ----------------------------------------------------------------------
+# Design principle: gating, warnings and available functions follow what
+# the PUMP itself can do — never an external meter. External meters are
+# purely additive: when mapped values exist the function activates and
+# shows; when they do not exist the function is silently off, with no
+# warning and no requirement text. Only the pump's own measurements may
+# warn when unmapped.
+#
+# Verified per model/connection (live HA on F1245 + NibeGW; everything
+# S-series/myUplink is mock-tested only):
+# - F1245 (and F-series generally, NibeGW): aux-heater power YES —
+#   register 43084 (heater_power, kW, verified in entity_specs). Own
+#   electrical-consumption measurement NO — the F-series has no
+#   electrical input-power/energy register in the NibeGW map; registers
+#   44300/44308 and 43230 are DELIVERED HEAT (thermal kWh), not
+#   electrical input, so they must never be used as consumption.
+# - S-series (Modbus TCP / myUplink): NO verified own-consumption
+#   measurement in NibePilot. Candidates found in third-party register
+#   lists (NOT Nibe-official docs, NOT verified against a live HA
+#   entity list): S-series register 2166 "instantaneous used power"
+#   (u32, /10 W) and energy registers 1575-1585 (u32, /10 kWh, most
+#   likely delivered heat, not electrical input). myUplink parameter
+#   names for these are unverified.
+# - Compressor starts / run hours as own entities: NOT implemented
+#   (E4). Candidates: F-series 43416 (starts, s32), 43420 (run hours,
+#   s32, h), 43081 (total add-heat run time, h), 43091 (add-heat state);
+#   S-series 1083 (starts), 1087 (run hours), 1029 (add-heat steps).
+#   Still missing for verification: (1) Nibe's official Modbus docs
+#   (M12676EN S-series / MODBUS 40 F-series) confirming semantics and
+#   units — the above comes from third-party summaries (openHAB binding
+#   docs, ModbusCloud/ModbusManager guides) and Nibe's own S-series PDF
+#   index only; (2) real HA entity lists per model/connection showing
+#   these registers actually exposed (NibeGW telegrams must enable them
+#   in ModbusManager; myUplink parameter names unknown); (3) whether
+#   43230/44300/1575-1585 are thermal or electrical. Do NOT add a model
+#   to SELF_MEASURING_CONSUMPTION_MODELS or a new entity spec until
+#   (1)+(2) are confirmed on live hardware.
+SELF_MEASURING_CONSUMPTION_MODELS: frozenset = frozenset({
+    # Intentionally empty (v1.9.13): no pump model has a VERIFIED
+    # built-in electrical-consumption measurement in NibePilot yet.
+    # F1245 = False (no such register). S-series candidates (2166)
+    # are unverified — see the E4 note above.
+})
+
+
+def pump_self_measures_consumption(config: Optional[Dict[str, Any]]) -> bool:
+    """True only when the configured pump model verifiably measures its
+    own electrical consumption (no external meter needed).
+
+    The frontend warns about a missing pump-consumption value ONLY when
+    this is True AND the value is unmapped/missing. When False (e.g.
+    F1245, which has no such measurement) the consumption section is
+    simply hidden silently — a missing external meter is normal, never
+    a warning or a requirement.
+    """
+    prof = (config or {}).get("pump_profile") or {}
+    mid = str(prof.get("model_id") or "").strip().lower()
+    return mid in SELF_MEASURING_CONSUMPTION_MODELS
+
+
+# ----------------------------------------------------------------------
+# COP — produced heat / electrical input (v1.9.13 investigation)
+# ----------------------------------------------------------------------
+# COP = produced heat (kWh) / pump electrical input (kWh). There is no
+# direct COP register on F- or S-series; it must be computed from a
+# heat-delivered counter and an electrical-input measurement.
+#
+# What third-party register maps say (NOT Nibe-official docs read
+# directly here, NOT verified against a live HA entity list):
+# - F-series (NibeGW / MODBUS 40): 44300 "Accumulated Energy Heat Cpr
+#   and Add" (u32, /10 kWh), 44308 "Heat Cpr" (comp only); also 44302
+#   cooling, 44304 pool, 44306 hot water. Listed as channels for F1x45
+#   (incl. F1245) in the openHAB Nibe Heatpump binding and confirmed in
+#   the ModbusCloud MODBUS 40 guide (44300/44308). Electrical input has
+#   NO F-series register — the COP denominator must come from the
+#   mapped pump power sensor. The heat registers are cumulative
+#   counters, so a window COP needs delta computation — only meaningful
+#   once a verified mapped entity exists.
+# - S-series (Modbus TCP): 1577 (heat comp+aux), 1585 (comp only),
+#   u32 /10 kWh, per ModbusCloud; HA community users confirm 1585 as
+#   "total energy leaving the pump". The HA Nibe integration also
+#   exposes per-hour in/out energy sensors for some models (e.g.
+#   heating_compressor_only_31586 / heating_including_int_add_heat_31578
+#   as out-energy). Register 2166 "Instantaneous used power" (W) is
+#   cited as Nibe's official M12676EN doc, but users report it missing
+#   on some models (S320 export lacks it; added by firmware ~2.14.8 on
+#   S1255) — availability varies by model/firmware. myUplink parameter
+#   names for all of these are unverified.
+#
+# Still missing for verification (same bar as E4): (1) Nibe's official
+# Modbus docs (M12676EN S-series / MODBUS 40 F-series) read directly,
+# confirming semantics, units and scaling; (2) a real HA entity list
+# per model/connection showing the heat registers actually exposed
+# (NibeGW telegrams hold max 20 registers, configured in ModbusManager
+# — 44300/44308 are NOT in the default telegram; for S-series the
+# registers present vary by model/firmware); (3) myUplink parameter
+# names for the heat/energy values. Until (1)+(2) are confirmed on live
+# hardware, NO model is added to COP_HEAT_MODELS and cop_available is
+# False everywhere: COP is simply hidden silently, with no warning.
+# Display only in 1.9.13 — no control-logic change.
+COP_HEAT_MODELS: frozenset = frozenset({
+    # Intentionally empty (v1.9.13): no model has a VERIFIED produced-
+    # heat entity in NibePilot yet. See the investigation note above.
+})
+
+
+def cop_available(config: Optional[Dict[str, Any]]) -> bool:
+    """True only when the configured pump verifiably reports produced
+    heat AND its electrical input is available (mapped pump power
+    sensor, or the pump's own measurement). False everywhere in
+    1.9.13 — see COP_HEAT_MODELS — so the frontend hides COP silently.
+    """
+    prof = (config or {}).get("pump_profile") or {}
+    mid = str(prof.get("model_id") or "").strip().lower()
+    if mid not in COP_HEAT_MODELS:
+        return False
+    ent = (config or {}).get("entities") or {}
+    elec_ok = bool(str(ent.get("pump_power_sensor") or "").strip()
+                   or str(ent.get("pump_power_sensor_2") or "").strip())
+    return elec_ok
+
+
 def export_catalog_for_client() -> Dict[str, Any]:
     return copy.deepcopy({
         "models": PUMP_MODELS,

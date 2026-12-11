@@ -68,7 +68,7 @@
     "monetary", "timestamp", "duration", "pressure", "power_factor",
   ]);
   const DM_START_EXCLUDE_RE = /freq|frekvens|\bhz\b|additional.*heat|step.*controlled|tillsats|accessory|elpatron|cooling|kyl|current.?value|aktuellt.?v.rde|degree.?minutes?_(?:16|32|43005|40012|40018)/i;
-  const DM_START_EXPLICIT_RE = /(?:47206|dm.*start|start.*dm|start.*gm|degree.*minute.*start|start.*(?:heating|compressor|kompressor).*(?:dm|gm|gradminut|degree))/i;
+  const DM_START_EXPLICIT_RE = /(?:47206|start[_ ]?compressor|dm.*start|start.*dm|start.*gm|degree.*minute.*start|start.*(?:heating|compressor|kompressor).*(?:dm|gm|gradminut|degree))/i;
   const DM_CURRENT_EXCLUDE_RE = /cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14/i;
   const ALARM_EXCLUDE_RE = /condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171|action|delay|time|count|history|log|limit|temp|high|low|min|max|setpoint|threshold|smoke|battery|clock|next|phone|mobile|siren|burglar|security|panel|zone|armed/i;
   // v1.9.11: grid CO2-intensity sensors (Electricity Maps) are not indoor
@@ -370,8 +370,13 @@
     if (ROOM_TEMP_KEYS.has(entKey)) {
       return (e) => {
         if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
-        if (isTemperatureEntity(e)) return true;
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
+        // P1-7: a Nibe pump sensor is never an indoor room sensor — BT*
+        // (except BT50, which IS the Nibe room sensor), outdoor, supply /
+        // return / brine, hot water, or any Nibe register id are excluded.
+        if (/\bbt(?!50\b)\d{1,2}\b|outdoor|supply|return|framledning|retur|brine|k.ldb.rare|hot.?water|varmvatten/.test(txt)) return false;
+        if (extractReg5Tokens(txt).length > 0) return false;
+        if (isTemperatureEntity(e)) return true;
         return /temp|aqara|\brum\b|room|\binne\b|indoor/.test(txt);
       };
     }
@@ -380,6 +385,12 @@
         if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
         if (entKey === "return_temp" && /degree.*minute|gradminut/.test(txt)) return false;
+        // P1-7: a pump field needs a register id or a pump-name match — a
+        // plain room thermometer (temperature device class, no register,
+        // no BT/supply/outdoor name) must not be recommended as BT2/BT1.
+        const reg5 = extractReg5Tokens(txt);
+        const pumpName = /\bbt(?!50\b)\d{1,2}\b|supply|framledning|return|retur|outdoor|ute|brine|k.ldb.rare|hot.?water|varmvatten|exhaust|fr.nluft|extract|avluft|evaporator|f.r.ngare/.test(txt);
+        if (reg5.length === 0 && !pumpName) return false;
         if (isTemperatureEntity(e)) return true;
         return /\bbt\d|temp|framledning|retur|supply|return|brine|outdoor|hot.*water|varmvatten|400\d\d|300\d\d/.test(txt);
       };
@@ -393,7 +404,13 @@
         if (unit && NON_DM_UNITS.has(unit)) return false;
         const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`;
         if (DM_START_EXCLUDE_RE.test(txt)) return false;
-        return DM_UNITS.has(unit) || DM_START_EXPLICIT_RE.test(txt);
+        // P2-18: a DM unit alone is not enough — the current-GM sensor
+        // (43005 etc.) also carries a DM unit. Require "start" semantics
+        // (register 47206 or start + DM/GM/compressor in the name).
+        // P3-11 (review): a bare "start_compressor" also counts — it is
+        // the myUplink parameter name for Start compressor GM, which the
+        // backend treats as a strong myUplink signal.
+        return DM_START_EXPLICIT_RE.test(txt);
       };
     }
     if (entKey === "degree_minutes" || entKey === "degree_minutes_write") {
@@ -745,8 +762,42 @@
     renderMenu();
   }
 
+  // P2-14: warning tags in the picker must actually block. An entity
+  // tagged "Incompatible write domain" or "Unverified write target
+  // (blocked)" cannot be selected at all; a merely unverified one
+  // requires an explicit confirmation.
+  function entityWarnClass(entKey, e, profOverride) {
+    if (!e) return "";
+    const spec = getFieldSpec(entKey);
+    const writeBlocked =
+      spec &&
+      Array.isArray(spec.write_domains) &&
+      spec.write_domains.length > 0 &&
+      !spec.write_domains.includes(String(e.domain || "").toLowerCase());
+    if (writeBlocked) return "blocked";
+    const prof = getPickerActiveProfile(activeInput, profOverride);
+    // A globally unverified (Auto) profile is already covered by the
+    // global banner — only an entity-specific mismatch under a verified
+    // profile earns a confirmation here.
+    if (prof.verified && !passesConnectionProfile(entKey, e, prof)) return "unverified";
+    const isWriteField = Boolean(spec && Array.isArray(spec.write_domains) && spec.write_domains.length > 0);
+    if (isWriteField && !passesWriteSemantics(entKey, e, prof)) return "blocked";
+    if (!getFilterFn(entKey)(e)) return "unverified";
+    return "";
+  }
+
   function selectEntityId(eid) {
     if (!activeInput) return;
+    const warn = entityWarnClass(activeEntKey, (NP.state.entitiesCatalog || []).find((x) => x.entity_id === eid), undefined);
+    if (warn === "blocked") {
+      if (NP.showToast) NP.showToast(NP.t("picker_blocked_toast"));
+      return;
+    }
+    if (warn === "unverified") {
+      if (typeof window !== "undefined" && typeof window.confirm === "function") {
+        if (!window.confirm(NP.t("picker_confirm_unverified"))) return;
+      }
+    }
     const targetInput = activeInput;
     const targetPicker = activePickerEl;
     targetInput.value = eid;
@@ -884,5 +935,17 @@
   NP.isRecommendedEntityCandidate = function (entKey, e, profOverride) {
     const prof = getPickerActiveProfile(activeInput, profOverride);
     return passesConnectionProfile(entKey, e, prof) && passesWriteSemantics(entKey, e, prof) && getFilterFn(entKey)(e);
+  };
+
+  // P2-2 (review, v1.9.13): save-time validation in app.js reuses the
+  // picker's warning classification, so a free-text/pasted entity id
+  // (or an auto-discovery result) that the picker would have blocked
+  // cannot slip past via Save. "blocked" = incompatible write domain
+  // or failed write semantics; "unverified" = profile/semantic
+  // mismatch under a verified profile; "" = no warning. Unknown ids
+  // (not in the entities catalog) return "" — the backend still
+  // blocks their writes fail-closed.
+  NP.entityWarnClass = function (entKey, e, profOverride) {
+    return entityWarnClass(entKey, e, profOverride);
   };
 })();

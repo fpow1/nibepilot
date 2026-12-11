@@ -57,6 +57,7 @@ class PriceProvider:
 
         # 1. Direct Tibber GraphQL API (when source is "tibber_api", or in "auto" when token is set & no HA sensor)
         now = time.time()
+        tibber_failed = False
         if tibber_token and (source == "tibber_api" or (source == "auto" and not ha_price_state)):
             tok_key = hashlib.sha256(tibber_token.encode("utf-8")).hexdigest()[:16]
             if self._tibber_cache and now < self._tibber_cache_until and self._tibber_token_hash == tok_key:
@@ -67,6 +68,12 @@ class PriceProvider:
                 self._tibber_cache_until = now + 1800
                 self._tibber_token_hash = tok_key
                 return fetched_tb
+            # P3-8 (v1.9.13): a failed Tibber fetch used to end here with
+            # [] when source=tibber_api. Fall through to the spot API
+            # below instead — a real spot price is safer than no prices,
+            # and the fallback is logged.
+            tibber_failed = True
+            logger.warning("Tibber API returned no prices — falling back to spot API")
 
         # 2. Parse HA sensor attributes (Nord Pool, Tibber, Energi Data Service)
         if source in ("auto", "ha_sensor") and ha_price_state:
@@ -75,7 +82,7 @@ class PriceProvider:
                 return parsed
 
         # 3. Built-in free spot price API (elprisetjustnu.se for SE1-SE4)
-        if source in ("auto", "spot_api") and area in ("SE1", "SE2", "SE3", "SE4"):
+        if (source in ("auto", "spot_api") or (source == "tibber_api" and tibber_failed)) and area in ("SE1", "SE2", "SE3", "SE4"):
             if self._cache and now < self._cache_until and self._cache_area == area:
                 return self._cache
             fetched = await asyncio.to_thread(self._fetch_elprisetjustnu_sync, area, tz_name)
@@ -127,10 +134,18 @@ class PriceProvider:
                 st = _parse_iso_ts(item.get("startsAt"))
                 val = item.get("total")
                 if st is not None and val is not None:
+                    # P2-4 (v1.9.13): a non-numeric Tibber value used to
+                    # crash price fetching (float() outside try/except).
+                    # Skip the bad slot instead.
+                    try:
+                        price_val = round(float(val), 4)
+                    except (TypeError, ValueError):
+                        logger.warning("Skipping non-numeric Tibber price value: %r", val)
+                        continue
                     slots.append({
                         "start_ts": st,
                         "end_ts": st + 3600.0,
-                        "price": round(float(val), 4),
+                        "price": price_val,
                     })
             if slots:
                 break
@@ -174,19 +189,34 @@ class PriceProvider:
                 if start_ts is not None and val is not None:
                     if end_ts is None:
                         end_ts = start_ts + 3600
+                    # P2-4 (v1.9.13): skip non-numeric HA price values
+                    # instead of crashing the whole price fetch.
+                    try:
+                        price_val = round(float(val) * scale, 4)
+                    except (TypeError, ValueError):
+                        logger.warning("Skipping non-numeric HA price value: %r", val)
+                        continue
                     slots.append({
                         "start_ts": start_ts,
                         "end_ts": end_ts,
-                        "price": round(float(val) * scale, 4),
+                        "price": price_val,
                     })
             elif isinstance(item, (int, float)):
                 now_dt = datetime.now(tz=tzinfo).replace(hour=0, minute=0, second=0, microsecond=0)
                 step_sec = 900 if len(raw_entries) >= 90 else 3600
                 st = now_dt.timestamp() + idx * step_sec
+                # P2-4 (v1.9.13): guard the numeric conversion (a bool
+                # or NaN/inf sneaking in as a "number" must not crash).
+                try:
+                    price_val = round(float(item) * scale, 4)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(price_val):
+                    continue
                 slots.append({
                     "start_ts": st,
                     "end_ts": st + step_sec,
-                    "price": round(float(item) * scale, 4),
+                    "price": price_val,
                 })
 
         slots.sort(key=lambda s: s["start_ts"])
@@ -211,10 +241,16 @@ class PriceProvider:
                     et = _parse_iso_ts(it.get("time_end"))
                     sek = it.get("SEK_per_kWh")
                     if st is not None and sek is not None:
+                        # P2-4 (v1.9.13): skip non-numeric spot prices.
+                        try:
+                            price_val = round(float(sek), 4)
+                        except (TypeError, ValueError):
+                            logger.warning("Skipping non-numeric spot price value: %r", sek)
+                            continue
                         slots.append({
                             "start_ts": st,
                             "end_ts": et if et is not None else st + 900,
-                            "price": round(float(sek), 4),
+                            "price": price_val,
                         })
             except Exception as exc:
                 logger.debug("Spot API fetch skipped/failed for %s (%s): %s", d, area, exc)

@@ -137,6 +137,19 @@ class ControlEngine:
         self._solar_active = False
         self._solar_above_since: Optional[float] = None
         self._solar_below_since: Optional[float] = None
+        # P3-12 (review, v1.9.13): a ControlEngine without data_dir used
+        # to share the VV-AI store /tmp/nibepilot_demo/vv_ai_profile.json
+        # across processes/runs, so schema results could flip between
+        # test runs depending on what an earlier run had learned. Give
+        # such an engine its own fresh temp dir instead. Production is
+        # unaffected: NibePilotApp always passes its data_dir, so the
+        # real store still persists across restarts.
+        self._owned_temp_data_dir: Optional[str] = None
+        if data_dir is None:
+            import tempfile
+
+            self._owned_temp_data_dir = tempfile.mkdtemp(prefix="nibepilot_engine_")
+            data_dir = self._owned_temp_data_dir
         self.vv_ai = VvAiEngine(data_dir=data_dir, seed_demo=seed_demo)
 
     def evaluate(
@@ -490,7 +503,6 @@ class ControlEngine:
             overheat = float(smooth_s1) - target_s1
             cur_dm_val = float(dm_cur)
             dm_start = float(cfg.get("dm_slow_target", -60.0))
-            dm_reset_Span = float(cfg.get("dm_reset_value", -200.0))
             stop_target = float(cfg.get("dm_stop_target", 100.0))
             if cfg.get("dm_reset_enabled", False) and overheat >= float(cfg.get("dm_stop_diff_c", 0.8)) and cur_dm_val < 50.0:
                 dm_override = stop_target
@@ -498,7 +510,15 @@ class ControlEngine:
                 notes_sv.append(f"GM-stopp till +{stop_target:.0f} (övertemp +{overheat:.1f}°C)")
                 notes_en.append(f"DM stop to +{stop_target:.0f} (overheat +{overheat:.1f}°C)")
             elif cfg.get("dm_brake_enabled", False) and overheat >= float(cfg.get("dm_slow_diff_c", 0.4)):
-                if cur_dm_val < (dm_start + dm_reset_Span) or cur_dm_val < dm_start - 15.0:
+                # P2-11 (v1.9.13): the old condition also tested
+                # cur_dm < (dm_start + dm_reset_value) = -260, which is
+                # always implied by cur_dm < dm_start - 15 = -75 — dead
+                # logic that never decided anything. The brake now uses
+                # the single intended threshold: DM more than 15 below
+                # the slow target. (indoor.dm_reset_value stays in the
+                # config schema for compatibility but is no longer read
+                # by the brake logic.)
+                if cur_dm_val < dm_start - 15.0:
                     dm_override = dm_start
                     dm_action = "brake"
                     notes_sv.append(f"GM-broms till {dm_start:.0f} (övertemp +{overheat:.1f}°C)")
@@ -671,6 +691,7 @@ class ControlEngine:
                 "is_cheapest_hw_slot": False,
                 "is_peak_slot": False,
                 "indoor_floor_blocked": False,
+                "cold_damp_factor": 1.0,
                 "dm_override": None,
                 "reason_sv": "",
                 "reason_en": "",
@@ -702,6 +723,7 @@ class ControlEngine:
                     "is_cheapest_hw_slot": False,
                     "is_peak_slot": False,
                     "indoor_floor_blocked": False,
+                    "cold_damp_factor": 1.0,
                     "dm_override": None,
                     "reason_sv": "Utgångna elpriser — återgår säkert till grundkurva (0.0)",
                     "reason_en": "Expired electricity prices — safely returning to base curve (0.0)",
@@ -746,6 +768,7 @@ class ControlEngine:
         dm_override: Optional[float] = None
         extra_notes_sv: List[str] = []
         extra_notes_en: List[str] = []
+        cold_damp_factor = 1.0
 
         pricing_mode = str(cfg.get("pricing_mode", "trading")).lower()
         if pricing_mode == "trading" and spread <= min_spread:
@@ -764,6 +787,34 @@ class ControlEngine:
                     indoor_floor_blocked = True
                     extra_notes_sv.append(f"innetemp {float(in_s1):.1f}°C ≤ golv {floor_c:.1f}°C → spärrar prissänkning")
                     extra_notes_en.append(f"indoor {float(in_s1):.1f}°C ≤ floor {floor_c:.1f}°C → cut blocked")
+
+            # P1-5 (v1.9.13): COP/outdoor weighting of price cuts. A heat
+            # pump's COP falls as outdoor temperature falls, so a -2.5 K
+            # price cut in deep cold buys little and can drive the house
+            # into aux-heater territory before any guard reacts. Dampen
+            # negative price offsets when it is cold: full cut above
+            # -5 °C, 60 % at -10 °C, 20 % at -15 °C and below (so a
+            # -2.5 K cut is at most -0.5 K in deep cold). Boosts (cheap
+            # hours) are NOT damped — cheap heat is still useful heat.
+            # The heater guard itself (heater_guard_enabled) stays
+            # opt-in on purpose: its DM thresholds are pump-specific,
+            # so silently enabling it could block legitimate heating;
+            # the cold damping above applies always, guard or not.
+            out_now = tel.get("outdoor_temp")
+            if out_now is not None and offset < 0:
+                out_f = float(out_now)
+                # P3-8 (review): at exactly -5.0 °C the factor is 1.0
+                # (no damping), so no note — only damp (and note it)
+                # when the factor actually drops below 1.0.
+                if out_f < -5.0:
+                    cold_damp_factor = max(0.2, 1.0 - (-5.0 - out_f) * 0.08)
+                    offset = round(offset * cold_damp_factor, 2)
+                    extra_notes_sv.append(
+                        f"kalldämpning ute {out_f:.0f}°C → prissänkning {offset:+.1f} K"
+                    )
+                    extra_notes_en.append(
+                        f"cold damping outdoor {out_f:.0f}°C → price cut {offset:+.1f} K"
+                    )
 
             # 2. NibePi fast-start degree minutes in cheap hours (lib/price.js lines 192-195 & 210-213)
             prio_l = str(tel.get("priority_mode", "")).strip().lower()
@@ -809,6 +860,7 @@ class ControlEngine:
             "is_cheapest_hw_slot": hw_level in ("VERY_CHEAP", "CHEAP"),
             "is_peak_slot": hw_level in ("EXPENSIVE", "VERY_EXPENSIVE"),
             "indoor_floor_blocked": indoor_floor_blocked,
+            "cold_damp_factor": round(cold_damp_factor, 2),
             "dm_override": dm_override,
             "reason_sv": reason_sv,
             "reason_en": reason_en,
@@ -1101,14 +1153,30 @@ class ControlEngine:
 
         min_rel = float(saf.get("min_total_offset", -4.0))
         max_rel = float(saf.get("max_total_offset", 4.0))
+        # P2-12 (v1.9.13): the 0.55 K hysteresis used to apply to S1 only;
+        # S2–S4 were rounded straight to the step and could jump ±4 K in
+        # one cycle. Apply the same hysteresis per system, using that
+        # system's current offset and its own return-to-base release.
+        def _hysteresis(sys_idx: int, raw: float, base: float) -> float:
+            cur = tel.get(f"current_offset_s{sys_idx}")
+            if (
+                has_auto_mod
+                and abs(raw - base) >= 0.05
+                and step >= 1.0
+                and cur is not None
+                and abs(raw - float(cur)) <= 0.55
+            ):
+                return _round_step(float(cur), step)
+            return _round_step(raw, step)
+
         raw_s2 = _clamp(base_s2 + float(indoor_res.get("offset_s2", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel))
-        final_s2 = _round_step(raw_s2, step) if systems >= 2 else None
+        final_s2 = _hysteresis(2, raw_s2, base_s2) if systems >= 2 else None
         base_s3 = float(ps.get("base_offset_s3", 0.0))
         raw_s3 = _clamp(base_s3 + float(indoor_res.get("offset_s3", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s3 + min_rel), min(10.0, base_s3 + max_rel))
-        final_s3 = _round_step(raw_s3, step) if systems >= 3 else None
+        final_s3 = _hysteresis(3, raw_s3, base_s3) if systems >= 3 else None
         base_s4 = float(ps.get("base_offset_s4", 0.0))
         raw_s4 = _clamp(base_s4 + float(indoor_res.get("offset_s4", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s4 + min_rel), min(10.0, base_s4 + max_rel))
-        final_s4 = _round_step(raw_s4, step) if systems >= 4 else None
+        final_s4 = _hysteresis(4, raw_s4, base_s4) if systems >= 4 else None
 
         dm_override_final = (
             indoor_res.get("dm_override")
@@ -1118,6 +1186,9 @@ class ControlEngine:
         heating_stopped = heating_stopped_by_outdoor
         if summer_mode:
             heating_stopped = True
+            # P3-11 (documented, deliberate, v1.9.13): dm_override 100 is
+            # the intended summer value — it stops heating by pushing
+            # degree minutes far above any start threshold.
             dm_override_final = 100.0
             final_s1 = _round_step(min_off, step) if has_auto_mod else base_s1
             guard_sv = "Sommarläge aktivt – Endast varmvatten (värme stoppad)"
@@ -1129,6 +1200,11 @@ class ControlEngine:
         alarm_paused = False
         if tel.get("alarm_active"):
             alarm_paused = True
+            # P3-10 (documented, deliberate, v1.9.13): resetting the
+            # offsets to base here is cosmetic only — SafetyValidator
+            # blocks ALL writes while an alarm is active, so the pump
+            # never receives this reset. The UI still shows the safe
+            # base values during the alarm pause.
             final_s1 = base_s1
             if systems >= 2:
                 final_s2 = base_s2
@@ -1712,6 +1788,10 @@ class ControlEngine:
                     "start_ts": p["ts"],
                     "end_ts": float(p["ts"]) + 3600,
                     "adj_price": 0.85,
+                    # P3-12 (v1.9.13): fabricated fallback price — flag it
+                    # so the frontend can mark the hour as price-unknown
+                    # instead of planning on an invented 0.85 kr/kWh.
+                    "price_unknown": True,
                     "heat_level": "NORMAL",
                     "hw_level": "NORMAL",
                 }
@@ -1753,7 +1833,10 @@ class ControlEngine:
                     if use_vv_price and has_real_prices:
                         hw_name = self._hw_mode_from_price_level(hw_cfg, hw_lvl)
                         hw_code = HW_MODE_TO_CODE.get(hw_name, 2)
-                        hw_target_t = stop_lookup.get(hw_code, 0.0)
+                        # P3-1 (v1.9.13): blocked hours report null, not
+                        # 0.0 °C — 0.0 is indistinguishable from a real
+                        # 0 °C target temperature.
+                        hw_target_t = stop_lookup.get(hw_code) if hw_code > 0 else None
                     else:
                         hw_code = 2
                         hw_name = "normal"
@@ -1765,11 +1848,11 @@ class ControlEngine:
                     else:
                         hw_code = raw_m
                     hw_name = code_to_name.get(hw_code, "blocked")
-                    hw_target_t = float(temp_plan_168[how_idx]) if hw_code > 0 else 0.0
+                    hw_target_t = float(temp_plan_168[how_idx]) if hw_code > 0 else None
             else:
                 hw_name = self._hw_mode_from_price_level(hw_cfg, hw_lvl)
                 hw_code = HW_MODE_TO_CODE.get(hw_name, 2)
-                hw_target_t = stop_lookup.get(hw_code, 0.0)
+                hw_target_t = stop_lookup.get(hw_code) if hw_code > 0 else None
 
             ui_lvl = (
                 "cheap"
@@ -1780,6 +1863,7 @@ class ControlEngine:
                 "ts": ts,
                 "end_ts": float(slot.get("end_ts", ts + 3600)),
                 "price": round(float(slot.get("adj_price", slot.get("price", 0.0))), 3),
+                "price_unknown": bool(slot.get("price_unknown", False)),
                 "price_level": ui_lvl,
                 "heat_price_level": heat_lvl,
                 "hw_price_level": hw_lvl,
