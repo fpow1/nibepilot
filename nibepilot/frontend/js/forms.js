@@ -172,6 +172,13 @@
       effSeries !== "s_series" &&
       (!spec || spec.supports_rmu40 !== false);
     const extHwNote = spec && spec.integrated_hw === false ? t("lbl_ext_hw_opt") : "";
+    // v1.9.11: prerequisite note for gated fields (Swedish/English, same
+    // style as the other inline labels), and whether a field already has
+    // a stored mapping -- a gated field with a stored mapping is still
+    // shown so the mapping can be cleared in the UI instead of surviving
+    // hidden behind "clear all".
+    const req = (sv, en) => (NP.state.lang === "en" ? en : sv);
+    const mapped = (k) => Boolean((c.entities && c.entities[k] || "").trim());
 
     function withHint(key, baseLabel, extraNote = "") {
       const hint = NP.getRegisterHint(key, effSeries, connType);
@@ -185,78 +192,78 @@
       ["temps", "supply_temp_s1", withHint("supply_temp_s1", "BT2 Framledning S1"), true],
       ["temps", "return_temp", withHint("return_temp", "BT3 Returledning"), true],
       ["temps", "calc_supply_s1", withHint("calc_supply_s1", "Beräknad framledning S1"), true],
-      ["temps", "supply_temp_s2", withHint("supply_temp_s2", "BT2 Framledning S2"), systemsCount >= 2],
-      ["temps", "calc_supply_s2", withHint("calc_supply_s2", "Beräknad framledning S2"), systemsCount >= 2],
-      ["temps", "supply_temp_s3", withHint("supply_temp_s3", "BT2 Framledning S3"), systemsCount >= 3],
-      ["temps", "calc_supply_s3", withHint("calc_supply_s3", "Beräknad framledning S3"), systemsCount >= 3],
-      ["temps", "supply_temp_s4", withHint("supply_temp_s4", "BT2 Framledning S4"), systemsCount >= 4],
-      ["temps", "calc_supply_s4", withHint("calc_supply_s4", "Beräknad framledning S4"), systemsCount >= 4],
-      ["temps", "brine_in", withHint("brine_in", boreholes >= 2 ? "Borrhål 1 in / BT10" : "BT10 Köldbärare In"), ptype === "ground"],
-      ["temps", "brine_out", withHint("brine_out", boreholes >= 2 ? "Borrhål 1 ut / BT11" : "BT11 Köldbärare Ut"), ptype === "ground"],
-      ["temps", "brine_in_2", "Borrhål 2 in", ptype === "ground" && boreholes >= 2],
-      ["temps", "brine_out_2", "Borrhål 2 ut", ptype === "ground" && boreholes >= 2],
-      ["temps", "exhaust_temp", withHint("exhaust_temp", "BT20 Frånluft"), hasVent],
-      ["temps", "extract_temp", withHint("extract_temp", "BT21 Avluft"), hasVent],
-      ["temps", "evaporator_temp", withHint("evaporator_temp", "BT16 Förångare / Utedel"), ptype === "air_water"],
+      ["temps", "supply_temp_s2", withHint("supply_temp_s2", "BT2 Framledning S2", req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("supply_temp_s2")],
+      ["temps", "calc_supply_s2", withHint("calc_supply_s2", "Beräknad framledning S2", req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("calc_supply_s2")],
+      ["temps", "supply_temp_s3", withHint("supply_temp_s3", "BT2 Framledning S3", req("kräver klimatsystem 3", "requires climate system 3")), systemsCount >= 3 || mapped("supply_temp_s3")],
+      ["temps", "calc_supply_s3", withHint("calc_supply_s3", "Beräknad framledning S3", req("kräver klimatsystem 3", "requires climate system 3")), systemsCount >= 3 || mapped("calc_supply_s3")],
+      ["temps", "supply_temp_s4", withHint("supply_temp_s4", "BT2 Framledning S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("supply_temp_s4")],
+      ["temps", "calc_supply_s4", withHint("calc_supply_s4", "Beräknad framledning S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("calc_supply_s4")],
+      ["temps", "brine_in", withHint("brine_in", boreholes >= 2 ? "Borrhål 1 in / BT10" : "BT10 Köldbärare In", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_in")],
+      ["temps", "brine_out", withHint("brine_out", boreholes >= 2 ? "Borrhål 1 ut / BT11" : "BT11 Köldbärare Ut", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_out")],
+      ["temps", "brine_in_2", "Borrhål 2 in (kräver bergvärme, 2 borrhål)", (ptype === "ground" && boreholes >= 2) || mapped("brine_in_2")],
+      ["temps", "brine_out_2", "Borrhål 2 ut (kräver bergvärme, 2 borrhål)", (ptype === "ground" && boreholes >= 2) || mapped("brine_out_2")],
+      ["temps", "exhaust_temp", withHint("exhaust_temp", "BT20 Frånluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("exhaust_temp")],
+      ["temps", "extract_temp", withHint("extract_temp", "BT21 Avluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("extract_temp")],
+      ["temps", "evaporator_temp", withHint("evaporator_temp", "BT16 Förångare / Utedel", req("kräver luft/vatten", "requires air/water")), ptype === "air_water" || mapped("evaporator_temp")],
 
       // Category 2: Writable Nibe Control Registers
       ["writes", "curve_offset_s1", withHint("curve_offset_s1", "Kurvjustering S1"), true],
-      ["writes", "curve_offset_s2", withHint("curve_offset_s2", "Kurvjustering S2"), systemsCount >= 2],
-      ["writes", "curve_offset_s3", withHint("curve_offset_s3", "Kurvjustering S3"), systemsCount >= 3],
-      ["writes", "curve_offset_s4", withHint("curve_offset_s4", "Kurvjustering S4"), systemsCount >= 4],
+      ["writes", "curve_offset_s2", withHint("curve_offset_s2", "Kurvjustering S2", req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("curve_offset_s2")],
+      ["writes", "curve_offset_s3", withHint("curve_offset_s3", "Kurvjustering S3", req("kräver klimatsystem 3", "requires climate system 3")), systemsCount >= 3 || mapped("curve_offset_s3")],
+      ["writes", "curve_offset_s4", withHint("curve_offset_s4", "Kurvjustering S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("curve_offset_s4")],
       ["writes", "heat_curve_write_s1", withHint("heat_curve_write_s1", "Värmekurva S1"), true],
-      ["writes", "heat_curve_write_s2", withHint("heat_curve_write_s2", "Värmekurva S2"), systemsCount >= 2],
-      ["writes", "heat_curve_write_s3", withHint("heat_curve_write_s3", "Värmekurva S3"), systemsCount >= 3],
-      ["writes", "heat_curve_write_s4", withHint("heat_curve_write_s4", "Värmekurva S4"), systemsCount >= 4],
+      ["writes", "heat_curve_write_s2", withHint("heat_curve_write_s2", "Värmekurva S2", req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("heat_curve_write_s2")],
+      ["writes", "heat_curve_write_s3", withHint("heat_curve_write_s3", "Värmekurva S3", req("kräver klimatsystem 3", "requires climate system 3")), systemsCount >= 3 || mapped("heat_curve_write_s3")],
+      ["writes", "heat_curve_write_s4", withHint("heat_curve_write_s4", "Värmekurva S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("heat_curve_write_s4")],
       ["writes", "stop_heating_write", withHint("stop_heating_write", "Stopp av värme / Sommargräns"), true],
       ["writes", "stop_additive_write", withHint("stop_additive_write", "Stopp av tillsats"), true],
       ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme / Sommarläge"), true],
       ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter Skrivbar"), true],
-      ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläkthastighet Select"), hasVent],
-      ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1"), rmuEnabled],
-      ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2"), rmuEnabled && systemsCount >= 2],
-      ["writes", "rmu40_sensor_s3", withHint("rmu40_sensor_s3", "Virtuell RMU-40 S3"), rmuEnabled && systemsCount >= 3],
-      ["writes", "rmu40_sensor_s4", withHint("rmu40_sensor_s4", "Virtuell RMU-40 S4"), rmuEnabled && systemsCount >= 4],
+      ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläkthastighet Select", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
+      ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],
+      ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2", req("kräver RMU-40 aktiverad + klimatsystem 2", "requires RMU-40 enabled + climate system 2")), (rmuEnabled && systemsCount >= 2) || mapped("rmu40_sensor_s2")],
+      ["writes", "rmu40_sensor_s3", withHint("rmu40_sensor_s3", "Virtuell RMU-40 S3", req("kräver RMU-40 aktiverad + klimatsystem 3", "requires RMU-40 enabled + climate system 3")), (rmuEnabled && systemsCount >= 3) || mapped("rmu40_sensor_s3")],
+      ["writes", "rmu40_sensor_s4", withHint("rmu40_sensor_s4", "Virtuell RMU-40 S4", req("kräver RMU-40 aktiverad + klimatsystem 4", "requires RMU-40 enabled + climate system 4")), (rmuEnabled && systemsCount >= 4) || mapped("rmu40_sensor_s4")],
 
       // Category 3: Pumps, Compressor & Runtime
       ["pumps", "degree_minutes", withHint("degree_minutes", "Gradminuter Sensor"), true],
       [
         "pumps",
         "dm_start_heating",
-        withHint("dm_start_heating", "Start kompressor GM", NP.state.lang === "en" ? "optional" : "valfri"),
+        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor eller snabbstart", "optional · requires on/off compressor or fast start")),
         cprType === "on_off" || Boolean(c.price && c.price.fast_start_dm_enabled) || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
       ],
       ["pumps", "supply_pump_speed", withHint("supply_pump_speed", "GP1 Värmebärarpump %"), true],
-      ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %"), ptype === "ground"],
-      ["pumps", "compressor_state", withHint("compressor_state", "Kompressorstatus PÅ/AV EP14"), cprType === "on_off"],
-      ["pumps", "compressor_freq", withHint("compressor_freq", "Kompressorfrekvens Hz"), cprType === "inverter"],
+      ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_pump_speed")],
+      ["pumps", "compressor_state", withHint("compressor_state", "Kompressorstatus PÅ/AV EP14", req("kräver on/off-kompressor", "requires on/off compressor")), cprType === "on_off" || mapped("compressor_state")],
+      ["pumps", "compressor_freq", withHint("compressor_freq", "Kompressorfrekvens Hz", req("kräver inverterkompressor", "requires inverter compressor")), cprType === "inverter" || mapped("compressor_freq")],
       ["pumps", "heater_power", withHint("heater_power", "Tillsatseffekt / Elpatron kW"), true],
       ["pumps", "priority_mode", withHint("priority_mode", "Prioritet / Växelventil"), true],
       ["pumps", "alarm_number", withHint("alarm_number", "Larmstatus / Alarm"), true],
       ["pumps", "room_sensor_use_s1", withHint("room_sensor_use_s1", "Nibe rumsgivarstyrning S1", t("lbl_opt_nibe_not_temp")), true],
       ["pumps", "room_sensor_factor_s1", withHint("room_sensor_factor_s1", "Nibe rumsgivarfaktor S1", t("lbl_opt_nibe_not_temp")), true],
-      ["pumps", "room_sensor_use_s2", withHint("room_sensor_use_s2", "Nibe rumsgivarstyrning S2", t("lbl_opt_nibe_not_temp")), systemsCount >= 2],
-      ["pumps", "room_sensor_factor_s2", withHint("room_sensor_factor_s2", "Nibe rumsgivarfaktor S2", t("lbl_opt_nibe_not_temp")), systemsCount >= 2],
-      ["pumps", "room_sensor_use_s3", withHint("room_sensor_use_s3", "Nibe rumsgivarstyrning S3", t("lbl_opt_nibe_not_temp")), systemsCount >= 3],
-      ["pumps", "room_sensor_factor_s3", withHint("room_sensor_factor_s3", "Nibe rumsgivarfaktor S3", t("lbl_opt_nibe_not_temp")), systemsCount >= 3],
-      ["pumps", "room_sensor_use_s4", withHint("room_sensor_use_s4", "Nibe rumsgivarstyrning S4", t("lbl_opt_nibe_not_temp")), systemsCount >= 4],
-      ["pumps", "room_sensor_factor_s4", withHint("room_sensor_factor_s4", "Nibe rumsgivarfaktor S4", t("lbl_opt_nibe_not_temp")), systemsCount >= 4],
+      ["pumps", "room_sensor_use_s2", withHint("room_sensor_use_s2", "Nibe rumsgivarstyrning S2", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("room_sensor_use_s2")],
+      ["pumps", "room_sensor_factor_s2", withHint("room_sensor_factor_s2", "Nibe rumsgivarfaktor S2", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("room_sensor_factor_s2")],
+      ["pumps", "room_sensor_use_s3", withHint("room_sensor_use_s3", "Nibe rumsgivarstyrning S3", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 3", "requires climate system 3")), systemsCount >= 3 || mapped("room_sensor_use_s3")],
+      ["pumps", "room_sensor_factor_s3", withHint("room_sensor_factor_s3", "Nibe rumsgivarfaktor S3", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 3", "requires climate system 3")), systemsCount >= 3 || mapped("room_sensor_factor_s3")],
+      ["pumps", "room_sensor_use_s4", withHint("room_sensor_use_s4", "Nibe rumsgivarstyrning S4", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("room_sensor_use_s4")],
+      ["pumps", "room_sensor_factor_s4", withHint("room_sensor_factor_s4", "Nibe rumsgivarfaktor S4", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("room_sensor_factor_s4")],
 
       // Category 4: Hot Water
       ["hw", "hotwater_top", withHint("hotwater_top", "BT7 Varmvatten Topp", extHwNote), true],
       ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
       ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge Select"), true],
       ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
-      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering"), hwStrategy === "vv_ai" && (connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim()))],
-      ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi"), hwStrategy === "vv_ai"],
-      ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal"), hwStrategy === "vv_ai"],
-      ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx"), hwStrategy === "vv_ai"],
+      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("kräver VV-AI + NibeGW", "requires VV-AI + NibeGW")), hwStrategy === "vv_ai" && (connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim()))],
+      ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_eco")],
+      ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_normal")],
+      ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_lux")],
 
       // Category 5: Home Sensors (Indoor, Price, Weather, Air)
       ["home", "indoor_temp_s1", "Inomhusgivare S1 (sensor.*)", true],
-      ["home", "indoor_temp_s2", "Inomhusgivare S2 (sensor.*)", systemsCount >= 2],
-      ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.*)", systemsCount >= 3],
-      ["home", "indoor_temp_s4", "Inomhusgivare S4 (sensor.*)", systemsCount >= 4],
+      ["home", "indoor_temp_s2", "Inomhusgivare S2 (sensor.* · kräver klimatsystem 2)", systemsCount >= 2 || mapped("indoor_temp_s2")],
+      ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.* · kräver klimatsystem 3)", systemsCount >= 3 || mapped("indoor_temp_s3")],
+      ["home", "indoor_temp_s4", "Inomhusgivare S4 (sensor.* · kräver klimatsystem 4)", systemsCount >= 4 || mapped("indoor_temp_s4")],
       ["home", "extra_room_1", "Extra rumsgivare / Övervåning (sensor.*)", true],
       ["home", "extra_room_2", "Extra rumsgivare / Källare (sensor.*)", true],
       ["home", "price_sensor", "Elprissensor (Nord Pool / Tibber)", true],
@@ -273,13 +280,13 @@
         "home",
         "pump_power_sensor_2",
         ptype === "air_water"
-          ? "Elmätare värmepump 2 – Utedel (Shelly 3EM, W/kW)"
-          : "Elmätare värmepump 2 (valfri, W/kW)",
+          ? "Elmätare värmepump 2 – Utedel (Shelly 3EM, W/kW · kräver luft/vatten)"
+          : "Elmätare värmepump 2 (valfri, W/kW · kräver luft/vatten)",
         ptype === "air_water" || Boolean(((c.entities && c.entities.pump_power_sensor_2) || "").trim()),
       ],
       ["home", "weather_entity", "Väderentitet (weather.*)", true],
-      ["home", "co2_sensor", "CO₂-givare (ppm)", hasVent],
-      ["home", "humidity_sensor", "Fuktgivare badrum (% RH)", hasVent],
+      ["home", "co2_sensor", "CO₂-givare (ppm · kräver ventilation, frånluft/FLM)", hasVent || mapped("co2_sensor")],
+      ["home", "humidity_sensor", "Fuktgivare badrum (% RH · kräver ventilation, frånluft/FLM)", hasVent || mapped("humidity_sensor")],
       ["home", "away_mode_entity", "Bortaläge (Switch / Input Boolean)", true],
     ];
 
