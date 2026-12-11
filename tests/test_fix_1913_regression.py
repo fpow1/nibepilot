@@ -328,5 +328,21 @@ class TestReviewSingleEntityMigration(unittest.TestCase):
             self.assertTrue(resolve_mapping_profile(loaded)["verified"])
 
 
+class TestReviewEvalLockPy39(unittest.TestCase):
+    def test_construct_without_running_loop_then_run_cycle(self):
+        """Regression (PR #23 CI, Python 3.9): NibePilotApp.__init__ must
+        not create asyncio.Lock() — on 3.9 that binds the running event
+        loop at creation and raises RuntimeError when constructed
+        synchronously (no loop in MainThread). The lock is created lazily
+        by _get_eval_lock() inside run_cycle instead.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app = NibePilotApp(data_dir=tmpdir)
+            self.assertIsNone(app._eval_lock)
+            result = asyncio.run(app.run_cycle(force_write=False))
+            self.assertIsNotNone(app._eval_lock)
+            self.assertIsInstance(result, dict)
+
+
 if __name__ == "__main__":
     unittest.main()

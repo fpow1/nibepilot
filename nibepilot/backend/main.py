@@ -83,7 +83,11 @@ class NibePilotApp:
         # the next cycle despite the write interval (passed as force_write
         # to the validator until one full cycle succeeds).
         self._write_retry_pending: bool = False
-        self._eval_lock = asyncio.Lock()
+        # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
+        # running event loop at creation on Python 3.9, and __init__ runs
+        # without one (tests construct the app synchronously). Creating
+        # it here raised RuntimeError on 3.9 while 3.10+ silently worked.
+        self._eval_lock: Optional[asyncio.Lock] = None
 
         init_tz = self.config_store.get().get("location", {}).get("time_zone")
         if init_tz:
@@ -215,8 +219,14 @@ class NibePilotApp:
                 "summary_en": "Evaluation failed — safe base curve in use.",
             }
 
+    def _get_eval_lock(self) -> asyncio.Lock:
+        """Return the eval lock, creating it on first use inside the running loop."""
+        if self._eval_lock is None:
+            self._eval_lock = asyncio.Lock()
+        return self._eval_lock
+
     async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
-        async with self._eval_lock:
+        async with self._get_eval_lock():
             cfg = self.config_store.get()
             set_default_timezone(cfg.get("location", {}).get("time_zone"))
 
