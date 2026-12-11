@@ -13,6 +13,8 @@
 
 NibePilot ansluter via Home Assistants **Nibe Heat Pump**-integration (**NibeGW / MODBUS 40** för F-serie eller **Modbus TCP** för S-serie) eller **myUplink**. Tillägget startar i **Simulering** och skriver inget till pumpen förrän du aktiverar **Skarp drift**.
 
+**Nytt i 1.9.13:** mätt elpatron- och förbrukningsöverblick (vecka/månad/6 månader/år) med kostnad i kronor och jämförelse med föregående period, elpatronen som diagramserie med händelselogg, och en blänkare för inaktiva entiteter i System & Entiteter. COP är utrett men inte implementerat ännu (S-seriens register 1577/1585/2166 är bekräftade i Nibes officiella M12676EN, men live-närvaro per modell/firmware är overifierad — planeras i 1.9.14).
+
 <p align="center">
   <img src="screenshots/01_oversikt.png" alt="NibePilot – översikt" width="900">
 </p>

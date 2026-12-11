@@ -137,6 +137,8 @@ På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink
 
 Samma sak görs senare under **System & Entiteter** med **Sök & fyll i Nibe-entiteter automatiskt** och **Spara ändringar**. När du klickar på automatisk sökning hämtar NibePilot en färsk entitetslista från Home Assistant och uppdaterar pumpentiteterna (t.ex. om du bytt från myUplink till Modbus), medan husets egna givare lämnas orörda. Hittas inga aktiva Nibe-entiteter visas en påminnelse om att slå på dem i Home Assistant först. Om du väljer **Anpassad modell** tillsammans med lokal **NibeGW** eller **Modbus TCP** behöver du ange `F-serie` eller `S-serie` för att skrivningar ska tillåtas; har du fler än ett klimatsystem (`climate_systems > 1`) kräver skrivfälten `S1`–`S4` antingen systemmarkör i namnet eller verifierat kretsregister.
 
+Ovanför entitetslistan i **System & Entiteter** visas en blänkare med entiteter som kan sättas på: **tillgängliga att mappa** (klicka på raden för att hoppa till rätt fält), **entiteter som finns i HA men är otillgängliga** (`unavailable`/`unknown` — kontrollera eller aktivera dem i Home Assistant först) och **valfria platser utan kandidat** (visas dämpat — valfritt, inget fel). Redan mappade fält och funktioner som är avstängda utan kandidat visas inte. Entiteter som är inaktiverade i Home Assistants register syns inte i blänkaren: de saknar state-objekt och exponeras bara via WebSocket API, som NibePilot inte använder — blänkaren gissar aldrig status.
+
 Varje rad har en prick:
 
 - **Grön prick och ett värde** betyder att entiteten finns och svarar.
@@ -153,17 +155,19 @@ De här finns inte i pumpen. Auto-upptäckt hittar dem bara om namnet liknar Nor
 | Elprissensor | Nord Pool, Tibber eller Energi Data Service, enhet `kr/kWh` | Elpris och VV-AI |
 | Väderentitet | En `weather`-entitet, om du inte vill använda SMHI via koordinater | Väderprognos |
 | Effektmätare hus | Tibber Pulse, HomeWizard P1 eller annan huvudsäkring/P1-mätare, i W eller kW. Minus betyder att el går ut på nätet | Effektvakt och solöverskott |
-| Elmätare värmepump | Shelly 3EM / Shelly Pro 3EM (F-serie) eller S-seriens inbyggda EM (`pump_power_sensor`), i W eller kW. För luft/vatten finns även **Elmätare värmepump 2 – Utedel** (`pump_power_sensor_2`) som summeras automatiskt (pausar pump-kW-värdet om en av två mätare tappar kontakt) | Uppskattad pumpkostnad (24h mätning vid ≥ 18 h, skalad vid 6–18 h) i historik & Rådgivare, prisjämförelse mot periodsnitt, smartare effektvakt och anti-ping-pong vid solöverskott |
+| Elmätare värmepump | Shelly 3EM / Shelly Pro 3EM (F-serie) eller S-seriens inbyggda EM (`pump_power_sensor`), i W eller kW. För luft/vatten finns även **Elmätare värmepump 2 – Utedel** (`pump_power_sensor_2`) som summeras automatiskt (pausar pump-kW-värdet om en av två mätare tappar kontakt) | Mätt pumpenergi/kostnad dygnsvis i historik & Rådgivare (rådgivarens månadskostnad är uppskattad utifrån mätartäckning: 24h mätning vid ≥ 18 h, skalad vid 6–18 h), prisjämförelse mot periodsnitt, smartare effektvakt och anti-ping-pong vid solöverskott |
 | CO₂ och fukt | Givare i frånluftshus eller hus med FLM | Fläkt |
 | Bortaläge | En `input_boolean` eller switch som är på när ni är bortresta (kan kombineras med **Planerad hemkomst** för automatisk förvärmning & auto-avstängning) | Bortaläge |
 
-Elpris kan också hämtas utan sensor, antingen med en Tibber-token under Elpris eller via elprisetjustnu.se för SE1–SE4. Koordinater för väder ställs under System om du väljer SMHI/Open-Meteo.
+Elpris kan också hämtas utan sensor, antingen med en Tibber-token under Elpris (token lagras separat i `tibber_token.json`, inte i `config.json`) eller via elprisetjustnu.se för SE1–SE4. Koordinater för väder ställs under System om du väljer SMHI/Open-Meteo.
 
 I **Skarp drift** används bara riktiga priser och prognoser, eller den cache som fortfarande gäller. Ett avbrott mot Tibber, elprisetjustnu.se eller vädertjänsten ger påslag `0`. En påhittad kurva används bara i simulering. En Home Assistant-väderentitet utan det gamla prognosattributet läses via vädertjänsten `get_forecasts`.
 
 ## 5. Se att det lever, sedan Skarp drift
 
 Stå kvar i **Simulering**. Översikten ska visa ute, framledning, varmvatten och elpris. Beslutsloggen skriver vad NibePilot *skulle* göra. Inget skickas till pumpen.
+
+Under **Översikt** finns en energiöverblick (vecka/månad/6 månader/år) för elpatron, hus och pump: mätt kWh, kostnad i kronor och jämförelse med föregående period. Elpatronen syns också som valbar serie i 24h/7d-diagrammet, och starter/stopp loggas i beslutsloggen. Saknas mätning för en del döljs den tyst — har du ingen elmätare mappad visas ingen förbrukning, utan varning. Konfigurationsvarningar vid laddning (t.ex. rensade mappningar, okända nycklar) visas som lista under **Diagnostik & Logg**.
 
 När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då töms loggen och den nya körningen börjar på en tom lista. Kryssar du inte i rutan ligger den gamla loggen kvar.
 
