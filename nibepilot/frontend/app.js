@@ -129,6 +129,11 @@
     }
     closeMobileSidebar();
     NP.updateSaveBarVisibility();
+    // v1.9.13: refresh the inactive-entities banner when the config
+    // tab opens (fetched on demand only, never on the 25 s poll).
+    if (tabName === "entities" && typeof NP.refreshInactiveEntitiesBanner === "function") {
+      NP.refreshInactiveEntitiesBanner();
+    }
     redrawVisibleCharts();
   }
 
@@ -143,6 +148,8 @@
     state.evaluation = boot.evaluation || {};
     state.advisor = boot.advisor || null;
     state.stats24h = boot.stats_24h || {};
+    state.configWarnings = Array.isArray(boot.config_warnings) ? boot.config_warnings : [];
+    state.mappingProfile = boot.mapping_profile || null;
     state.logs = boot.logs || [];
 
     const cfgLang = state.config.language || "auto";
@@ -168,6 +175,8 @@
       state.evaluation = snap.evaluation || state.evaluation;
       if (snap.advisor) state.advisor = snap.advisor;
       state.stats24h = snap.stats_24h || state.stats24h;
+      if (Array.isArray(snap.config_warnings)) state.configWarnings = snap.config_warnings;
+      if (snap.mapping_profile) state.mappingProfile = snap.mapping_profile;
       state.logs = snap.logs || state.logs;
       state.history = snap.history || state.history;
       NP.renderLiveViews();
@@ -189,6 +198,21 @@
       console.warn("Daily history fetch warning:", e);
     }
   }
+
+  // v1.9.13: inactive-entities banner for the config tab. Fetched on
+  // demand only (it lists HA entities, like discovery) — never on the
+  // 25 s poll. Silent on failure: no banner is better than an error.
+  NP.refreshInactiveEntitiesBanner = async function refreshInactiveEntitiesBanner() {
+    const { state, api } = NP;
+    if (!state.config || typeof NP.renderInactiveEntitiesBanner !== "function") return;
+    try {
+      const data = await api("inactive-entities", "GET");
+      state.inactiveEntities = data;
+      NP.renderInactiveEntitiesBanner(data);
+    } catch (e) {
+      console.warn("Inactive entities fetch warning:", e);
+    }
+  };
 
   async function forceRefreshNow() {
     const { state, api, deepClone } = NP;
@@ -589,6 +613,7 @@
       const stats = mergeDiscoveredEntities(disc.matched_entities || {}, { replacePumpEntities: true });
       markDirty(true);
       NP.renderFormsFromConfig();
+      NP.refreshInactiveEntitiesBanner();
       if (stats.pumpMatched === 0) {
         showToast(t("discover_none_pump"));
       } else {
@@ -847,6 +872,17 @@
       if (spec && !spec.supports_rmu40) {
         patch.rmu40 = { enabled: false };
       }
+      // P2-2 (review): same save-time picker validation as the main
+      // Save — the wizard's quick entities are free-text inputs too.
+      // The wizard profile (not the saved one) classifies them.
+      if (
+        !validateEntitySelectionsForSave(
+          quickEnts,
+          NP.getActiveConnectionProfile ? NP.getActiveConnectionProfile(patch.pump_profile) : undefined
+        )
+      ) {
+        return;
+      }
       const wizFinishBtn = document.getElementById("btnWizardFinish");
       if (wizFinishBtn) wizFinishBtn.disabled = true;
       try {
@@ -883,12 +919,45 @@
     showToast(t("discarded_toast"));
   }
 
+  // P2-2 (review, v1.9.13): the picker blocks warned entities in
+  // selectEntityId, but entity fields are free-text inputs and
+  // auto-discovery merges past the picker — so validate again at Save
+  // with the picker's own classification (NP.entityWarnClass).
+  // Blocked selections ("Inkompatibel skrivdomän" / "Overifierat
+  // skrivmål") stop the save; merely unverified ones ask once.
+  // Entities missing from the catalog cannot be classified here (the
+  // backend still blocks their writes fail-closed).
+  function validateEntitySelectionsForSave(entitiesObj, profOverride) {
+    const { state, t, showToast } = NP;
+    if (typeof NP.entityWarnClass !== "function") return true;
+    const catalog = state.entitiesCatalog || [];
+    const blocked = [];
+    let unverified = 0;
+    Object.entries(entitiesObj || {}).forEach(([key, eid]) => {
+      const id = String(eid || "").trim();
+      if (!id) return;
+      const ent = catalog.find((x) => x.entity_id === id);
+      const warn = NP.entityWarnClass(key, ent, profOverride);
+      if (warn === "blocked") blocked.push(key);
+      else if (warn === "unverified") unverified += 1;
+    });
+    if (blocked.length > 0) {
+      showToast(t("save_blocked_entities"));
+      return false;
+    }
+    if (unverified > 0 && typeof window !== "undefined" && typeof window.confirm === "function") {
+      if (!window.confirm(t("picker_confirm_unverified"))) return false;
+    }
+    return true;
+  }
+
   async function saveAllForms() {
     const { state, t, api, showToast, deepClone, markDirty } = NP;
     const saveBtn = document.getElementById("btnSaveConfig");
     if (saveBtn) saveBtn.disabled = true;
     try {
       NP.syncDraftToStateConfig();
+      if (!validateEntitySelectionsForSave(state.config.entities)) return;
       const res = await api("config", "POST", state.config);
       state.config = res.config;
       state.savedConfigSnapshot = deepClone(res.config);
@@ -900,6 +969,7 @@
       state.logs = res.logs || state.logs;
       NP.renderFormsFromConfig();
       NP.renderAll();
+      NP.refreshInactiveEntitiesBanner();
       showToast(t("saved_toast"));
     } catch (err) {
       console.error("Save failed:", err);
@@ -1052,10 +1122,8 @@
   }
 
   function renderOverviewModuleStripAndDots() {
-    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    const { state } = NP;
     const c = state.config || {};
-    const ev = state.evaluation || {};
-    const ps = c.pump_settings || {};
     const qm = c.quick_modes || {};
 
     const indoorOn = Boolean(c.indoor && c.indoor.enabled);
@@ -1066,77 +1134,22 @@
     const fanOn = Boolean(c.fan && c.fan.enabled);
     const qmOn = Boolean(qm.summer_mode_enabled || qm.away_mode_enabled);
 
+    // v1.9.13 (P3-20): the #overviewModuleCards strip no longer exists in
+    // index.html — only the nav-tab dots below are live. The dead pill
+    // rendering was removed; do not re-add it without restoring the element.
     document.getElementById("tabDotCurve").classList.toggle("on", guardOn || qmOn);
     document.getElementById("tabDotIndoor").classList.toggle("on", indoorOn);
     document.getElementById("tabDotWeather").classList.toggle("on", weatherOn);
     document.getElementById("tabDotPrice").classList.toggle("on", priceOn);
     document.getElementById("tabDotHotwater").classList.toggle("on", hwOn);
     document.getElementById("tabDotFan").classList.toggle("on", fanOn);
-
-    const baseOff = Number(ps.base_offset_s1 ?? 0);
-    const indOff = Number((ev.indoor && ev.indoor.offset_s1) || 0);
-    const weaOff = Number((ev.weather && ev.weather.offset) || 0);
-    const priOff = Number((ev.price && ev.price.offset) || 0);
-    const hw = ev.hotwater || {};
-
-    const pills = [
-      {
-        tab: "curve",
-        title: t("ov_card_curve"),
-        active: true,
-        val: `${fmt(ps.heat_curve_s1 ?? 7, 0)} (${baseOff >= 0 ? "+" : ""}${fmt(baseOff, 0)} K) • ${fmt(ps.stop_heating_outdoor_c ?? 17, 0, "°C")}`,
-      },
-      {
-        tab: "indoor",
-        title: t("ov_card_indoor"),
-        active: indoorOn,
-        val: indoorOn ? `${indOff >= 0 ? "+" : ""}${fmt(indOff, 1)} K` : t("badge_off"),
-      },
-      {
-        tab: "weather",
-        title: t("ov_card_weather"),
-        active: weatherOn,
-        val: weatherOn ? `${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 1)} K` : t("badge_off"),
-      },
-      {
-        tab: "price",
-        title: t("ov_card_price"),
-        active: priceOn,
-        val: priceOn ? `${priOff >= 0 ? "+" : ""}${fmt(priOff, 1)} K` : t("badge_off"),
-      },
-      {
-        tab: "hotwater",
-        title: t("ov_card_hw"),
-        active: hwOn,
-        val: hwOn ? hwModeName(hw.demand_mode || "normal") : t("badge_off"),
-      },
-    ];
-
-    const stripEl = document.getElementById("overviewModuleCards");
-    if (!stripEl) return;
-    stripEl.innerHTML = pills
-      .map(
-        (mc) => `
-        <button type="button" class="ov-mod-pill ${mc.active ? "is-on" : ""}" data-jump-tab="${escapeHtml(mc.tab)}">
-          <span class="ov-mod-pill-left">
-            <span class="tab-dot ${mc.active ? "on" : ""}"></span>
-            <span>${escapeHtml(mc.title)}</span>
-          </span>
-          <span class="ov-mod-pill-val">${escapeHtml(mc.val)}</span>
-        </button>`
-      )
-      .join("");
-
-    stripEl.querySelectorAll("[data-jump-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => activateTab(btn.dataset.jumpTab));
-    });
   }
 
   // ------------------------------------------------------------------
   // Direct Curve & Stop Controls (Tab 2: Värmekurva & Inne)
   // ------------------------------------------------------------------
   function renderDirectPumpControls() {
-    const { state, t, api, escapeHtml, deepClone } = NP;
+    const { state, t, api, escapeHtml, deepClone, showToast } = NP;
     const ps = (state.config && state.config.pump_settings) || {};
     const prof = (state.config && state.config.pump_profile) || {};
     const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
@@ -1256,15 +1269,25 @@
         renderDirectPumpControls();
         NP.drawCurvePreviewChart();
 
-        const res = await api("config", "POST", { pump_settings: { [key]: next } });
-        state.config.pump_settings = res.config.pump_settings;
-        if (state.savedConfigSnapshot) {
-          state.savedConfigSnapshot.pump_settings = deepClone(res.config.pump_settings);
+        try {
+          const res = await api("config", "POST", { pump_settings: { [key]: next } });
+          state.config.pump_settings = res.config.pump_settings;
+          if (state.savedConfigSnapshot) {
+            state.savedConfigSnapshot.pump_settings = deepClone(res.config.pump_settings);
+          }
+          state.telemetry = res.telemetry || state.telemetry;
+          state.evaluation = res.evaluation || state.evaluation;
+          state.logs = res.logs || state.logs;
+          NP.renderLiveViews();
+        } catch (err) {
+          // P2-16: rollback the locally shown value so the UI never lies
+          // about a value the server did not accept.
+          console.warn("Direct pump control failed:", err);
+          state.config.pump_settings[key] = cur;
+          renderDirectPumpControls();
+          NP.drawCurvePreviewChart();
+          showToast(t("dial_save_failed"));
         }
-        state.telemetry = res.telemetry || state.telemetry;
-        state.evaluation = res.evaluation || state.evaluation;
-        state.logs = res.logs || state.logs;
-        NP.renderLiveViews();
       });
     });
   }
@@ -1445,24 +1468,24 @@
       hwPanel.innerHTML = `
         <div class="kpi-grid" style="margin-bottom: 12px;">
           <div class="kpi-box">
-            <div class="kpi-label">BT7 Topp (Tappvatten)</div>
+            <div class="kpi-label">${escapeHtml(t("hw_top_label"))}</div>
             <div class="kpi-value">${escapeHtml(fmt(tel.hotwater_top, 1, " °C"))}</div>
-            <div class="kpi-sub">Komfortgolv: ${escapeHtml(fmt(hwCfg.min_comfort_temp_c ?? 42, 0, " °C"))}</div>
+            <div class="kpi-sub">${escapeHtml(t("hw_comfort_floor"))}: ${escapeHtml(fmt(hwCfg.min_comfort_temp_c ?? 42, 0, " °C"))}</div>
           </div>
           <div class="kpi-box">
-            <div class="kpi-label">BT6 Laddning (Givare för VV-AI)</div>
+            <div class="kpi-label">${escapeHtml(t("hw_charging_label"))}</div>
             <div class="kpi-value">${escapeHtml(fmt(tel.hotwater_charging, 1, " °C"))}</div>
             <div class="kpi-sub">Eko ${fmt(hwCfg.stop_temp_eco_c ?? 48, 0)}° • Norm ${fmt(hwCfg.stop_temp_normal_c ?? 52, 0)}° • Lyx ${fmt(hwCfg.stop_temp_lux_c ?? 58, 0)}°</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "Active HW Mode" : "Aktivt varmvattenläge"}</div>
             <div class="kpi-value">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}</div>
-            <div class="kpi-sub">${hw.target_temp_c ? `Måltemp: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? "Aktiv styrning" : t("badge_off"))}</div>
+            <div class="kpi-sub">${hw.target_temp_c ? `${escapeHtml(t("hw_target_temp"))}: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? t("hw_active_control") : t("badge_off"))}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "24h Hot Water Runtime" : "VV-drifttid senaste 24h"}</div>
             <div class="kpi-value">${escapeHtml(fmt(state.stats24h && state.stats24h.hotwater_hours_24h, 1, " h"))}</div>
-            <div class="kpi-sub">${hwCfg.strategy === "vv_ai" ? "Strategi: VV-AI 168h" : "Strategi: 5 Elprisnivåer"}</div>
+            <div class="kpi-sub">${hwCfg.strategy === "vv_ai" ? t("hw_strategy_vvai") : t("hw_strategy_price")}</div>
           </div>
         </div>
         ${reason ? `<div class="info-box-section" style="margin-top: 0;">${escapeHtml(reason)}</div>` : ""}
@@ -1569,6 +1592,223 @@
     }
   }
 
+  // v1.9.13: summed aux-heater energy + electricity use per window.
+  // Never show 0 as if it were a measurement: a missing window is
+  // "Ej mätt". Consumption cards are shown only when data exists; a
+  // missing external meter hides them silently (no warning, no demand
+  // text). A warning is shown ONLY when the pump itself measures its
+  // consumption (pump_self_measures_consumption) but the value is missing.
+  const ENERGY_WINDOWS = [
+    ["7d", "win_7d"],
+    ["30d", "win_30d"],
+    ["180d", "win_180d"],
+    ["365d", "win_365d"],
+  ];
+
+  // v1.9.13: signed number, e.g. "+12.0 kWh" / "-3 kr". Returns null
+  // when the value is missing — a missing diff is never shown as 0.
+  function fmtSigned(val, digits, suffix) {
+    if (val === null || val === undefined || Number.isNaN(Number(val))) return null;
+    const n = Number(val);
+    return (n >= 0 ? "+" : "") + n.toFixed(digits) + suffix;
+  }
+
+  function isNum(v) {
+    return v !== null && v !== undefined && !Number.isNaN(Number(v));
+  }
+
+  function energyWindowCardHtml(labelKey, win) {
+    const { t, fmt, escapeHtml } = NP;
+    const w = win || {};
+    const kwh = w.kwh;
+    const total = Number(w.days_total || 0);
+    const measured = Number(w.days_measured || 0);
+    let val;
+    const subs = [];
+    if (!isNum(kwh)) {
+      // Never show 0 as if it were a measurement.
+      val = t("win_not_measured");
+      subs.push(t("win_no_data"));
+    } else {
+      // Cost in kronor: shown only when the backend computed one.
+      // cost_sek null -> kWh alone + "kostnad kunde inte beräknas".
+      // A present but partial cost (cost_complete === false) is marked.
+      if (isNum(w.cost_sek)) {
+        val = `${fmt(kwh, 1)} kWh · ${fmt(w.cost_sek, 0)} kr`;
+        if (w.cost_complete === false) subs.push(t("win_cost_partial"));
+      } else {
+        val = `${fmt(kwh, 1)} kWh`;
+        subs.push(t("win_cost_unknown"));
+      }
+      if (w.complete === false && total > 0) {
+        subs.push(t("win_measured_days").replace("{measured}", String(measured)).replace("{total}", String(total)));
+      }
+      // Comparison with the previous period: shown only when the
+      // backend has diff data. Null diff fields -> no comparison at
+      // all, never 0.
+      if (isNum(w.diff_kwh)) {
+        let diffTxt = fmtSigned(w.diff_kwh, 1, " kWh");
+        if (isNum(w.diff_pct)) diffTxt += ` (${fmtSigned(w.diff_pct, 0, " %")})`;
+        if (isNum(w.diff_cost_sek)) diffTxt += ` · ${fmtSigned(w.diff_cost_sek, 0, " kr")}`;
+        subs.push(`${t("win_vs_prev")}: ${diffTxt}`);
+        // P3-4 (review): a diff against an incomplete previous period
+        // must say so — show its measured-day count, not just the diff.
+        if (w.prev_complete === false && total > 0) {
+          subs.push(
+            t("win_prev_partial")
+              .replace("{measured}", String(Number(w.prev_days_measured || 0)))
+              .replace("{total}", String(total))
+          );
+        }
+      }
+    }
+    return `
+      <div class="kpi-box">
+        <div class="kpi-label">${escapeHtml(t(labelKey))}</div>
+        <div class="kpi-value" style="font-size: 17px;">${escapeHtml(val)}</div>
+        ${subs.map((s) => `<div class="kpi-sub">${escapeHtml(s)}</div>`).join("")}
+      </div>`;
+  }
+
+  // v1.9.13: COP per window. Shown only when the pump reports it
+  // (cop_available); a missing COP is hidden silently, never warned.
+  function copWindowCardHtml(labelKey, win) {
+    const { t, fmt, escapeHtml } = NP;
+    const w = win || {};
+    const total = Number(w.days_total || 0);
+    const measured = Number(w.days_measured || 0);
+    let val;
+    const subs = [];
+    if (!isNum(w.cop)) {
+      val = t("win_not_measured");
+      subs.push(t("win_no_data"));
+    } else {
+      val = fmt(w.cop, 2);
+      if (isNum(w.heat_kwh) && isNum(w.elec_kwh)) {
+        subs.push(
+          t("cop_heat_elec")
+            .replace("{heat}", fmt(w.heat_kwh, 0))
+            .replace("{elec}", fmt(w.elec_kwh, 0))
+        );
+      }
+      if (w.complete === false && total > 0) {
+        subs.push(t("win_measured_days").replace("{measured}", String(measured)).replace("{total}", String(total)));
+      }
+    }
+    return `
+      <div class="kpi-box">
+        <div class="kpi-label">${escapeHtml(t(labelKey))}</div>
+        <div class="kpi-value" style="font-size: 17px;">${escapeHtml(val)}</div>
+        ${subs.map((s) => `<div class="kpi-sub">${escapeHtml(s)}</div>`).join("")}
+      </div>`;
+  }
+
+  function renderEnergyWindows() {
+    const { state, t, escapeHtml } = NP;
+    const st = state.stats24h || {};
+    const card = document.getElementById("energyWindowsCard");
+    if (!card) return;
+
+    // --- Aux heater (pump's own measurement, register 43084) ---
+    const heaterGrid = document.getElementById("heaterWindowsGrid");
+    const heaterMapped = st.heater_power_mapped;
+    const heaterWindows = st.heater_kwh_windows || null;
+    const subEl = document.getElementById("energyWindowsSub");
+    if (heaterGrid) {
+      let html = `<div class="energy-win-group-label">${escapeHtml(t("heater_windows_title"))}</div>`;
+      if (heaterMapped === false) {
+        html += `<div class="energy-win-note is-warn">⚠️ ${escapeHtml(t("heater_not_mapped"))}</div>`;
+      }
+      if (!heaterWindows) {
+        html += `<div class="energy-win-note">${escapeHtml(t("win_no_data"))}</div>`;
+      } else {
+        html += `<div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => energyWindowCardHtml(lbl, heaterWindows[key])).join("")}</div>`;
+      }
+      heaterGrid.innerHTML = html;
+    }
+    if (subEl) {
+      subEl.textContent = heaterMapped === false ? t("heater_not_mapped") : "";
+    }
+
+    // --- COP (pump efficiency). Shown only where the pump reports it:
+    // cop_available true and at least one window with a COP value.
+    // Missing COP is hidden silently — no warning, no demand text.
+    const copGrid = document.getElementById("copWindowsGrid");
+    if (copGrid) {
+      const copWins = st.cop_windows || null;
+      const hasCop =
+        st.cop_available === true &&
+        copWins &&
+        ENERGY_WINDOWS.some(([key]) => {
+          const w = copWins[key];
+          return w && w.cop !== null && w.cop !== undefined && !Number.isNaN(Number(w.cop));
+        });
+      copGrid.innerHTML = hasCop
+        ? `<div class="energy-win-group-label">${escapeHtml(t("cop_windows_title"))}</div>
+          <div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => copWindowCardHtml(lbl, copWins[key])).join("")}</div>`
+        : "";
+    }
+
+    // --- Electricity use: house + pump. Silent hiding when unmeasured. ---
+    const consGrid = document.getElementById("consumptionWindowsGrid");
+    if (consGrid) {
+      const hasData = (wins) =>
+        wins && ENERGY_WINDOWS.some(([key]) => {
+          const w = wins[key];
+          return w && w.kwh !== null && w.kwh !== undefined && !Number.isNaN(Number(w.kwh));
+        });
+      let html = "";
+      const houseWins = st.house_kwh_windows || null;
+      const pumpWins = st.pump_kwh_windows || null;
+      if (hasData(houseWins)) {
+        html += `<div class="energy-win-group-label">${escapeHtml(t("cons_house"))}</div>
+          <div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => energyWindowCardHtml(lbl, houseWins[key])).join("")}</div>`;
+      }
+      if (hasData(pumpWins)) {
+        const selfNote = st.pump_energy_self_measured ? ` (${t("cons_pump_self")})` : "";
+        html += `<div class="energy-win-group-label" style="margin-top: 12px;">${escapeHtml(t("cons_pump"))}${escapeHtml(selfNote)}</div>
+          <div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => energyWindowCardHtml(lbl, pumpWins[key])).join("")}</div>`;
+      } else if (st.pump_self_measures_consumption === true && st.pump_power_mapped === false) {
+        // Only a self-measuring pump earns a warning; a missing external
+        // meter (e.g. F1245, which has no built-in metering) stays silent.
+        html += `<div class="energy-win-note is-warn">⚠️ ${escapeHtml(t("cons_pump_self_missing"))}</div>`;
+      }
+      consGrid.innerHTML = html;
+    }
+  }
+
+  function isProfileUnverified() {
+    const { state } = NP;
+    const prof = state.mappingProfile;
+    if (prof && typeof prof.verified === "boolean") return !prof.verified;
+    const connType = (state.config && state.config.pump_profile && state.config.pump_profile.connection_type) || "";
+    return connType === "auto";
+  }
+
+  function renderAutoProfileBanner() {
+    const { state, t } = NP;
+    const banner = document.getElementById("autoProfileBanner");
+    if (!banner) return;
+    if (isProfileUnverified()) {
+      const sharp = state.config && state.config.operation_mode === "active";
+      banner.textContent = t("auto_profile_banner") + (sharp ? ` ${t("auto_profile_banner_sharp")}` : "");
+      banner.classList.remove("hidden");
+    } else {
+      banner.textContent = "";
+      banner.classList.add("hidden");
+    }
+    const modalWarn = document.getElementById("confirmActiveAutoWarn");
+    if (modalWarn) {
+      if (isProfileUnverified()) {
+        modalWarn.textContent = t("auto_profile_banner");
+        modalWarn.classList.remove("hidden");
+      } else {
+        modalWarn.textContent = "";
+        modalWarn.classList.add("hidden");
+      }
+    }
+  }
+
   function renderKpis() {
     const { state, t, fmt, hwModeName, escapeHtml } = NP;
     const tel = state.telemetry || {};
@@ -1622,6 +1862,17 @@
       },
     ];
 
+    // v1.9.13: COP 24h in the KPI row — only where the pump reports it
+    // (cop_available true and a measured value). Otherwise the tile is
+    // omitted silently; no warning, no placeholder.
+    if (st.cop_available === true && st.cop_24h !== null && st.cop_24h !== undefined && !Number.isNaN(Number(st.cop_24h))) {
+      items.push({
+        label: t("cop_24h"),
+        val: fmt(st.cop_24h, 2),
+        sub: t("cop_24h_sub"),
+      });
+    }
+
     document.getElementById("kpiGrid").innerHTML = items
       .map(
         (it) => `
@@ -1635,21 +1886,62 @@
 
     const histSub = document.getElementById("history24hSummarySub");
     if (histSub) {
+      // E3: measured aux-heater energy (kWh/24h + kWh yesterday). Never
+      // substitute the advisor's 3.0 kW rule-of-thumb for a measured value.
+      const auxKwh = st.aux_heater_kwh_24h;
+      let heaterKwhTxt = "";
+      if (auxKwh !== null && auxKwh !== undefined && !Number.isNaN(Number(auxKwh))) {
+        heaterKwhTxt = ` • ${t("heater_kwh_24h")}: ${fmt(auxKwh, 1, " kWh")}`;
+      } else if (
+        // P3-2 (review): no measured value, but the advisor's *3.0 kW
+        // fallback exists (aux_heater_kwh_24h_estimated) — show it,
+        // always marked "(uppskattat)". The old branch showed the
+        // marker only when a measured number existed, which could
+        // never happen (estimated === true ⟺ measured is null).
+        st.aux_heater_kwh_24h_estimated !== null &&
+        st.aux_heater_kwh_24h_estimated !== undefined &&
+        !Number.isNaN(Number(st.aux_heater_kwh_24h_estimated))
+      ) {
+        heaterKwhTxt = ` • ${t("heater_kwh_24h")}: ${fmt(st.aux_heater_kwh_24h_estimated, 1, " kWh")} (${t("heater_kwh_est")})`;
+      } else if (st.heater_power_mapped === false) {
+        heaterKwhTxt = ` • ${t("heater_not_mapped")}`;
+      }
+      const days = (state.dailyHistory && state.dailyHistory.days) || [];
+      // P3-5 (review): look yesterday up by date, not by index.
+      // days[-2] assumed the last row is today, but the demo seed
+      // ends yesterday and a real install may lack today's row early
+      // in the morning — then "yesterday" was the day before.
+      const yDate = new Date();
+      yDate.setDate(yDate.getDate() - 1);
+      const yStr = `${yDate.getFullYear()}-${String(yDate.getMonth() + 1).padStart(2, "0")}-${String(yDate.getDate()).padStart(2, "0")}`;
+      const yesterday = days.find((d) => d.day === yStr) || null;
+      const yKwh = yesterday ? yesterday.heater_kwh : null;
+      let yTxt = "";
+      if (yKwh !== null && yKwh !== undefined && !Number.isNaN(Number(yKwh))) {
+        // Daily heater_kwh is measured only (heater_kwh_estimated is
+        // always false by backend design) — no "(uppskattat)" marker
+        // here; see P3-2.
+        yTxt = ` • ${t("heater_kwh_yesterday")}: ${fmt(yKwh, 1, " kWh")}`;
+      }
       histSub.textContent = `${t("kpi_starts_24h")}: ${st.compressor_starts_24h ?? 0} • ${t("kpi_runtime_24h")}: ${fmt(
         st.heating_hours_24h,
         1,
         "h"
-      )} / ${fmt(st.hotwater_hours_24h, 1, "h")} • ${t("lbl_heater_24h_short")}: ${fmt(st.heater_hours_24h, 1, "h")}`;
+      )} / ${fmt(st.hotwater_hours_24h, 1, "h")} • ${t("lbl_heater_24h_short")}: ${fmt(st.heater_hours_24h, 1, "h")}${heaterKwhTxt}${yTxt}`;
     }
 
     const distEl = document.getElementById("runtimeDistBar");
     if (distEl) {
       const heatH = Math.max(0, Number(st.heating_hours_24h || 0));
       const hwH = Math.max(0, Number(st.hotwater_hours_24h || 0));
+      const heaterH = Math.max(0, Number(st.heater_hours_24h || 0));
       const totH = Math.max(24.0, heatH + hwH);
       const heatPct = Math.round((heatH / totH) * 100);
       const hwPct = Math.round((hwH / totH) * 100);
       const idlePct = Math.max(0, 100 - heatPct - hwPct);
+      // P3-19: heater is a subset of heating/HW time, so it must not be
+      // stacked into the 100% bar — it gets its own thin red track below.
+      const heaterPct = Math.round((heaterH / 24) * 100);
       distEl.innerHTML = `
         <div class="runtime-dist-track">
           ${heatPct > 0 ? `<div class="runtime-dist-heat" style="width: ${heatPct}%;"></div>` : ""}
@@ -1659,8 +1951,15 @@
           <span><i class="legend-swatch" style="background: #ff9f0a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heat"))}: <strong>${heatPct}%</strong> (${fmt(heatH, 1, "h")})</span>
           <span><i class="legend-swatch" style="background: #30d158; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_hw"))}: <strong>${hwPct}%</strong> (${fmt(hwH, 1, "h")})</span>
           <span><i class="legend-swatch" style="background: rgba(142,150,168,0.4); width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_idle"))}: <strong>${idlePct}%</strong></span>
+        </div>
+        <div class="runtime-dist-track" style="height: 6px; margin-top: 6px;">
+          ${heaterPct > 0 ? `<div class="runtime-dist-heater" style="width: ${heaterPct}%;"></div>` : ""}
+        </div>
+        <div class="runtime-dist-labels">
+          <span><i class="legend-swatch" style="background: #ff453a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heater"))}: <strong>${heaterPct}%</strong> (${fmt(heaterH, 1, "h")})</span>
         </div>`;
     }
+    renderEnergyWindows();
   }
 
   function renderDiagnostics() {
@@ -1749,8 +2048,21 @@
         .join("");
     }
 
-    const alertsEl = document.getElementById("diagAlertsList");
-    const ackCodes = ((state.config && state.config.safety && state.config.safety.acknowledged_alarm_codes) || []).filter(Boolean);
+    // P1-6: config_warnings from bootstrap / live state — previously
+    // exposed by the backend but never stored or shown anywhere.
+    const warnEl = document.getElementById("configWarningsList");
+    if (warnEl) {
+      const warnings = state.configWarnings || [];
+      if (!warnings.length) {
+        warnEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("config_warnings_none"))}</div>`;
+      } else {
+        warnEl.innerHTML = warnings
+          .map((w) => `<div class="alert-item alert-warning">${escapeHtml(String(w))}</div>`)
+          .join("");
+      }
+    }
+
+    const alertsEl = document.getElementById("diagAlertsList");    const ackCodes = ((state.config && state.config.safety && state.config.safety.acknowledged_alarm_codes) || []).filter(Boolean);
     const ackFooter = ackCodes.length
       ? `<div class="acked-codes-bar">
            <span>ℹ️ ${escapeHtml(t("lbl_acked_codes"))} <strong>${escapeHtml(ackCodes.join(", "))}</strong></span>
@@ -1789,11 +2101,13 @@
         return `<tr><td style="white-space: nowrap;">${escapeHtml(dateStr + " " + timeStr)}</td><td><span class="chip">${escapeHtml(row.mode)}</span></td><td>${escapeHtml(msg)}</td></tr>`;
       })
       .join("");
+    const logNoteEl = document.getElementById("decisionLogNote");
+    if (logNoteEl) logNoteEl.textContent = t("log_limit_note");
     renderDailyHistorySection();
   }
 
   function renderDailyHistorySection() {
-    const { state, fmt, escapeHtml } = NP;
+    const { state, t, fmt, escapeHtml } = NP;
     const data = state.dailyHistory || { days: [], summary: {} };
     const days = data.days || [];
     const sum = data.summary || {};
@@ -1841,9 +2155,23 @@
       kpis.push({
         label: isEn ? "Runtime (Heat / HW / Aux)" : "Drifttid (Värme / VV / El)",
         val: `${fmt(sum.total_heating_hours, 0)}h / ${fmt(sum.total_hotwater_hours, 0)}h`,
-        sub: isEn
-          ? `Aux heater: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starts`
-          : `Elpatron: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starter`,
+        sub: (() => {
+          const base = isEn
+            ? `Aux heater: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starts`
+            : `Elpatron: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starter`;
+          // E3: summed measured aux-heater energy over the shown period.
+          const measured = days.filter((d) => d.heater_kwh !== null && d.heater_kwh !== undefined);
+          if (!measured.length) {
+            return (state.stats24h && state.stats24h.heater_power_mapped === false)
+              ? `${base} · ${t("heater_not_mapped")}`
+              : base;
+          }
+          const totalKwh = measured.reduce((acc, d) => acc + Number(d.heater_kwh || 0), 0);
+          // P3-2 (review): daily heater_kwh is measured only — the
+          // "(uppskattat)" marker could never appear here, so it is
+          // gone. Only the 24h KPI shows an estimate (marked).
+          return `${base} · ${t("heater_kwh_24h")}: ${fmt(totalKwh, 1)} kWh}`;
+        })(),
       });
       const savTxt =
         sum.price_saving_pct !== null && sum.price_saving_pct !== undefined && sum.price_saving_pct > 0
@@ -1903,6 +2231,7 @@
       const thPrice = escapeHtml(isEn ? "Price (Avg/Run)" : "Elpris (Snitt/Drift)");
 
       const hasPumpKwhCol = days.some((d) => d.pump_kwh !== null && d.pump_kwh !== undefined);
+      const hasHeaterKwhCol = days.some((d) => d.heater_kwh !== null && d.heater_kwh !== undefined);
       const recent = days.slice(-60).reverse();
       const rowsHtml = recent
         .map((d) => {
@@ -1919,6 +2248,9 @@
           const pumpCell = hasPumpKwhCol
             ? `<td>${d.pump_kwh !== null && d.pump_kwh !== undefined ? escapeHtml(`${fmt(d.pump_kwh, 1)} kWh`) : "–"}</td>`
             : "";
+          const heaterCell = hasHeaterKwhCol
+            ? `<td>${d.heater_kwh !== null && d.heater_kwh !== undefined ? escapeHtml(`${fmt(d.heater_kwh, 1)} kWh`) : "–"}</td>`
+            : "";
           return `<tr>
             <td style="white-space: nowrap;">${escapeHtml(d.day)}</td>
             <td>${escapeHtml(`${fmt(d.outdoor_avg, 1)} / ${fmt(d.outdoor_min, 1)} °C`)}</td>
@@ -1928,15 +2260,25 @@
             <td>${escapeHtml(String(d.compressor_starts || 0))}</td>
             <td>${escapeHtml(`${fmt(d.price_avg, 2)} / ${fmt(d.price_run_avg, 2)} kr`)}</td>
             ${pumpCell}
+            ${heaterCell}
           </tr>`;
         })
         .join("");
 
       tblEl.innerHTML = `
         <thead>
-          <tr><th>${thDay}</th><th>${thOut}</th><th>${thSource}</th><th>${thDt}</th><th>${thRun}</th><th>${thStarts}</th><th>${thPrice}</th>${hasPumpKwhCol ? "<th>Pump (kWh)</th>" : ""}</tr>
+          <tr><th>${thDay}</th><th>${thOut}</th><th>${thSource}</th><th>${thDt}</th><th>${thRun}</th><th>${thStarts}</th><th>${thPrice}</th>${hasPumpKwhCol ? "<th>Pump (kWh)</th>" : ""}${hasHeaterKwhCol ? `<th>${escapeHtml(isEn ? "Aux (kWh)" : "El (kWh)")}</th>` : ""}</tr>
         </thead>
         <tbody>${rowsHtml}</tbody>`;
+      const noteEl = document.getElementById("dailyTableNote");
+      if (noteEl) {
+        // P3-2 (review): the "* = uppskattat" footnote is gone — daily
+        // heater_kwh is measured only, so the marker could never appear.
+        noteEl.textContent =
+          days.length > 60
+            ? t("daily_table_note")
+            : t("daily_table_note_all").replace("{n}", String(days.length));
+      }
     }
   }
 
@@ -2061,6 +2403,7 @@
 
     NP.renderSchematic();
     renderKpis();
+    renderAutoProfileBanner();
     renderQuickModesUI();
     renderOverviewModuleStripAndDots();
     renderDirectPumpControls();

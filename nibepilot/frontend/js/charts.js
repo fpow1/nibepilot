@@ -258,9 +258,14 @@
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
 
-    const prices = sched.map((s) => Number(s.price || 0));
+    // P3-13: missing data stays null — never silently plotted as 0.
+    // P3-12: price_unknown slots (fabricated 0.85 kr/kWh) are marked.
+    const { t } = NP;
+    const priceOf = (s) => (s.price === null || s.price === undefined ? null : Number(s.price));
+    const offsetOf = (s) => (s.planned_offset_s1 === null || s.planned_offset_s1 === undefined ? null : Number(s.planned_offset_s1));
+    const prices = sched.map(priceOf).filter((v) => v !== null && Number.isFinite(v));
     const maxP = Math.max(1.2, ...prices) * 1.15;
-    const offsets = sched.map((s) => Number(s.planned_offset_s1 || 0));
+    const offsets = sched.map(offsetOf).filter((v) => v !== null && Number.isFinite(v));
     const minY2 = Math.min(-2, ...offsets) - 0.5;
     const maxY2 = Math.max(2, ...offsets) + 0.5;
 
@@ -288,15 +293,27 @@
     const barW = Math.max(2, cw / sched.length - 1.2);
     sched.forEach((s, idx) => {
       const x = pad.l + (idx / sched.length) * cw;
-      const barH = (Number(s.price || 0) / maxP) * ch;
-      const y = pad.t + ch - barH;
-      ctx.fillStyle =
-        s.price_level === "cheap"
-          ? "rgba(48, 209, 88, 0.45)"
-          : s.price_level === "expensive"
-          ? "rgba(255, 69, 58, 0.48)"
-          : "rgba(10, 132, 255, 0.25)";
-      ctx.fillRect(x, y, barW, barH);
+      const pv = priceOf(s);
+      const unknown = s.price_unknown === true || pv === null;
+      if (unknown) {
+        // Price-unknown hour: flat grey marker, never a fabricated bar.
+        ctx.fillStyle = "rgba(142, 150, 168, 0.45)";
+        ctx.fillRect(x, pad.t + ch - 3, barW, 3);
+        ctx.setLineDash([2, 2]);
+        ctx.strokeStyle = "rgba(142, 150, 168, 0.7)";
+        ctx.strokeRect(x + 0.5, pad.t + 0.5, barW - 1, ch - 1);
+        ctx.setLineDash([]);
+      } else {
+        const barH = (pv / maxP) * ch;
+        const y = pad.t + ch - barH;
+        ctx.fillStyle =
+          s.price_level === "cheap"
+            ? "rgba(48, 209, 88, 0.45)"
+            : s.price_level === "expensive"
+            ? "rgba(255, 69, 58, 0.48)"
+            : "rgba(10, 132, 255, 0.25)";
+        ctx.fillRect(x, y, barW, barH);
+      }
 
       if (idx % Math.max(1, Math.floor(sched.length / 8)) === 0) {
         const lbl = new Date(s.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -311,12 +328,22 @@
     ctx.strokeStyle = "#ff9f0a";
     ctx.lineWidth = 2.8;
     ctx.beginPath();
+    let offStarted = false;
     sched.forEach((s, idx) => {
+      const ov = offsetOf(s);
+      if (ov === null || !Number.isFinite(ov)) {
+        offStarted = false;
+        return;
+      }
       const x = pad.l + (idx / sched.length) * cw;
       const xNext = pad.l + ((idx + 1) / sched.length) * cw;
-      const y = yFor2(Number(s.planned_offset_s1 || 0));
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      const y = yFor2(ov);
+      if (!offStarted) {
+        ctx.moveTo(x, y);
+        offStarted = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
       ctx.lineTo(xNext, y);
     });
     ctx.stroke();
@@ -335,10 +362,15 @@
       const item = sched[idx];
       const tm = new Date(item.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const hwText = `${hwModeName(item.hw_mode_code)}${item.hw_target_temp > 0 ? ` (${fmt(item.hw_target_temp, 0)}°C)` : ""}`;
+      const pv = priceOf(item);
+      const unknown = item.price_unknown === true || pv === null;
+      const offV = offsetOf(item);
       tip.innerHTML =
         `<strong>${escapeHtml(tm)}</strong> (${escapeHtml(item.heat_price_level || "NORMAL")})<br/>` +
-        `⚡ ${fmt(item.price, 2)} kr/kWh<br/>` +
-        `🔥 Kurva S1: ${item.planned_offset_s1 >= 0 ? "+" : ""}${fmt(item.planned_offset_s1, 1)} K<br/>` +
+        (unknown
+          ? `⚡ ${escapeHtml(t("sched_price_unknown"))}<br/>`
+          : `⚡ ${fmt(pv, 2)} kr/kWh<br/>`) +
+        `🔥 Kurva S1: ${offV === null ? "—" : `${offV >= 0 ? "+" : ""}${fmt(offV, 1)} K`}<br/>` +
         `🚿 VV: <strong>${escapeHtml(hwText)}</strong><br/>` +
         `🌡 Ute: ${fmt(item.outdoor_forecast, 1)} °C`;
       tip.style.display = "block";
@@ -394,10 +426,15 @@
       ctx.fillText(`-${dv.toFixed(1)}°`, w - pad.r + 5, y + 4);
     }
 
-    const dayNames =
-      state.lang === "en"
-        ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        : ["Mån", "Tis", "Ons", "Tor", "Fre", "Lör", "Sön"];
+    // P3-17: weekday names from Intl, not hardcoded Swedish/English lists.
+    // 2026-01-05 is a Monday; the weekly chart always starts on Monday.
+    const _monday = new Date(2026, 0, 5);
+    const _locale = state.lang === "en" ? "en-GB" : "sv-SE";
+    const dayNames = Array.from({ length: 7 }, (_, d) => {
+      const dt = new Date(_monday);
+      dt.setDate(_monday.getDate() + d);
+      return dt.toLocaleDateString(_locale, { weekday: "short" });
+    });
 
     const slotW = cw / 168;
 
@@ -534,11 +571,30 @@
       degree_minutes: true,
       outdoor_temp: false,
       offset_s1: false,
+      heater_power: true,
     };
 
     const pad = { l: 46, r: 48, t: 20, b: 30 };
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
+
+    // P3-14: time-based x-axis (not index-based) so gaps in sampling show
+    // as real time gaps instead of being compressed away.
+    const t0 = Number(hist[0].ts || 0);
+    const t1 = Number(hist[hist.length - 1].ts || 0);
+    const tSpan = Math.max(1, t1 - t0);
+    const xForTs = (ts) => pad.l + ((Number(ts || 0) - t0) / tSpan) * cw;
+    const nearestIdxByTs = (ts) => {
+      let lo = 0;
+      let hi = hist.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (Number(hist[mid].ts || 0) < ts) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0 && Math.abs(Number(hist[lo - 1].ts || 0) - ts) < Math.abs(Number(hist[lo].ts || 0) - ts)) return lo - 1;
+      return lo;
+    };
 
     const temps = [];
     hist.forEach((p) => {
@@ -593,12 +649,12 @@
       ctx.setLineDash(dashed ? [5, 4] : []);
       ctx.beginPath();
       let started = false;
-      hist.forEach((p, idx) => {
+      hist.forEach((p) => {
         if (p[key] === null || p[key] === undefined || !Number.isFinite(Number(p[key]))) {
           started = false;
           return;
         }
-        const x = pad.l + (idx / (hist.length - 1)) * cw;
+        const x = xForTs(p.ts);
         const y = pad.t + ((maxV - Number(p[key])) / Math.max(1e-6, maxV - minV)) * ch;
         if (!started) {
           ctx.moveTo(x, y);
@@ -618,20 +674,84 @@
     if (vis.calc_supply_s1) drawSeries("calc_supply_s1", "#ff9f0a", minT, maxT, 2.2, false);
     if (vis.supply_temp_s1) drawSeries("supply_temp_s1", "#30d158", minT, maxT, 2.5, false);
 
-    const multiDay = Number(state.historyHours || 24) > 24;
-    hist.forEach((p, idx) => {
-      if (idx % Math.max(1, Math.floor(hist.length / 7)) === 0) {
-        const x = pad.l + (idx / (hist.length - 1)) * cw;
-        const dObj = new Date(p.ts * 1000);
-        const lbl = multiDay
-          ? dObj.toLocaleDateString(state.lang === "en" ? "en-GB" : "sv-SE", { weekday: "short" }) +
-            " " +
-            dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        ctx.fillStyle = muted;
-        ctx.fillText(lbl, x - (multiDay ? 22 : 14), h - 8);
+    // P1-3/E1: heater_power as a selectable series. Own kW scale drawn as
+    // a red area along the bottom (max 28% of chart height) so it
+    // never collides with the °C / GM / K axes. Straight line segments
+    // between samples — not a stepped area (P3-9, review).
+    if (vis.heater_power) {
+      const kws = hist
+        .filter((p) => p.heater_power !== null && p.heater_power !== undefined && Number.isFinite(Number(p.heater_power)))
+        .map((p) => Number(p.heater_power));
+      const maxKw = Math.max(3, Math.ceil(Math.max(0, ...kws)));
+      const areaH = ch * 0.28;
+      const yKw = (kw) => pad.t + ch - (Math.max(0, kw) / maxKw) * areaH;
+      ctx.beginPath();
+      let started = false;
+      let lastX = pad.l;
+      hist.forEach((p) => {
+        if (p.heater_power === null || p.heater_power === undefined || !Number.isFinite(Number(p.heater_power))) {
+          started = false;
+          return;
+        }
+        const x = xForTs(p.ts);
+        const y = yKw(Number(p.heater_power));
+        if (!started) {
+          ctx.moveTo(x, pad.t + ch);
+          ctx.lineTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+        lastX = x;
+      });
+      if (started) {
+        ctx.lineTo(lastX, pad.t + ch);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(255, 69, 58, 0.18)";
+        ctx.fill();
       }
-    });
+      ctx.strokeStyle = "#ff453a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      started = false;
+      hist.forEach((p) => {
+        if (p.heater_power === null || p.heater_power === undefined || !Number.isFinite(Number(p.heater_power))) {
+          started = false;
+          return;
+        }
+        const x = xForTs(p.ts);
+        const y = yKw(Number(p.heater_power));
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      ctx.stroke();
+      // P3-9 (review): the "max X kW" scale label is only drawn when
+      // there is heater data at all — with no data it used to claim
+      // "max 3 kW" over an empty area (maxKw defaults to 3).
+      if (kws.length > 0) {
+        ctx.fillStyle = "#ff453a";
+        ctx.font = "11px sans-serif";
+        ctx.fillText(`⚡ max ${maxKw} kW`, pad.l + 4, pad.t + ch - areaH - 4);
+      }
+    }
+
+    const multiDay = Number(state.historyHours || 24) > 24;
+    for (let i = 0; i <= 6; i++) {
+      const ts = t0 + ((t1 - t0) * i) / 6;
+      const x = xForTs(ts);
+      const dObj = new Date(ts * 1000);
+      const lbl = multiDay
+        ? dObj.toLocaleDateString(state.lang === "en" ? "en-GB" : "sv-SE", { weekday: "short" }) +
+          " " +
+          dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      ctx.fillStyle = muted;
+      ctx.fillText(lbl, x - (multiDay ? 22 : 14), h - 8);
+    }
 
     const tip = document.getElementById("historyTooltip");
     canvas.onmousemove = (ev) => {
@@ -641,15 +761,25 @@
         tip.style.display = "none";
         return;
       }
-      const idx = Math.min(hist.length - 1, Math.max(0, Math.round(((mx - pad.l) / cw) * (hist.length - 1))));
+      const tsAt = t0 + ((mx - pad.l) / cw) * tSpan;
+      const idx = nearestIdxByTs(tsAt);
       const p = hist[idx];
       const tm = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined ? `${Number(p.offset_s1) >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K` : "—";
-      tip.innerHTML =
-        `<strong>${escapeHtml(tm)}</strong><br/>` +
-        `🟢 Fram: ${fmt(p.supply_temp_s1, 1)} °C • 🟠 Börv: ${fmt(p.calc_supply_s1, 1)} °C<br/>` +
-        `🔵 Retur: ${fmt(p.return_temp, 1)} °C • ❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C<br/>` +
-        `🟣 GM: ${fmt(p.degree_minutes, 0)} • 🟡 Kurva: ${escapeHtml(offStr)}`;
+      // P3-16: tooltip shows only the series that are currently enabled.
+      const lines = [`<strong>${escapeHtml(tm)}</strong>`];
+      if (vis.supply_temp_s1) lines.push(`🟢 Fram: ${fmt(p.supply_temp_s1, 1)} °C`);
+      if (vis.calc_supply_s1) lines.push(`🟠 Börv: ${fmt(p.calc_supply_s1, 1)} °C`);
+      if (vis.return_temp) lines.push(`🔵 Retur: ${fmt(p.return_temp, 1)} °C`);
+      if (vis.outdoor_temp) lines.push(`❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C`);
+      if (vis.degree_minutes) lines.push(`🟣 GM: ${fmt(p.degree_minutes, 0)}`);
+      if (vis.offset_s1) lines.push(`🟡 Kurva: ${escapeHtml(offStr)}`);
+      if (vis.heater_power) {
+        lines.push(
+          `🔴 Elpatron: ${p.heater_power !== null && p.heater_power !== undefined ? `${fmt(p.heater_power, 1)} kW` : "—"}`
+        );
+      }
+      tip.innerHTML = lines.join("<br/>");
       tip.style.display = "block";
       tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
       tip.style.top = "20px";
@@ -672,6 +802,23 @@
     const pad = { l: 44, r: 44, t: 24, b: 30 };
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
+
+    // P3-14: time-based x-axis (see drawHistoryChart).
+    const t0 = Number(hist[0].ts || 0);
+    const t1 = Number(hist[hist.length - 1].ts || 0);
+    const tSpan = Math.max(1, t1 - t0);
+    const xForTs = (ts) => pad.l + ((Number(ts || 0) - t0) / tSpan) * cw;
+    const nearestIdxByTs = (ts) => {
+      let lo = 0;
+      let hi = hist.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (Number(hist[mid].ts || 0) < ts) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0 && Math.abs(Number(hist[lo - 1].ts || 0) - ts) < Math.abs(Number(hist[lo].ts || 0) - ts)) return lo - 1;
+      return lo;
+    };
 
     const temps = hist.flatMap((p) => {
       const arr = [];
@@ -712,13 +859,13 @@
       ctx.setLineDash(dashed ? [5, 4] : []);
       ctx.beginPath();
       let started = false;
-      hist.forEach((p, idx) => {
+      hist.forEach((p) => {
         const yVal = fn(p);
         if (yVal === null || yVal === undefined || !Number.isFinite(yVal)) {
           started = false;
           return;
         }
-        const x = pad.l + (idx / (hist.length - 1)) * cw;
+        const x = xForTs(p.ts);
         if (!started) { ctx.moveTo(x, yVal); started = true; } else ctx.lineTo(x, yVal);
       });
       ctx.stroke();
@@ -733,21 +880,21 @@
     drawLine(() => yT(target), "#ff9f0a", 1.8, true);
     drawLine((p) => (p.indoor_temp_s1 !== null && p.indoor_temp_s1 !== undefined ? yT(Number(p.indoor_temp_s1)) : null), "#30d158", 2.6, false);
 
-    hist.forEach((p, idx) => {
-      if (idx % Math.max(1, Math.floor(hist.length / 6)) === 0) {
-        const x = pad.l + (idx / (hist.length - 1)) * cw;
-        const lbl = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        ctx.fillStyle = muted;
-        ctx.fillText(lbl, x - 14, h - 8);
-      }
-    });
+    for (let i = 0; i <= 5; i++) {
+      const ts = t0 + ((t1 - t0) * i) / 5;
+      const x = xForTs(ts);
+      const lbl = new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      ctx.fillStyle = muted;
+      ctx.fillText(lbl, x - 14, h - 8);
+    }
 
     const tip = document.getElementById("indoorChartTooltip");
     canvas.onmousemove = (ev) => {
       const r = canvas.getBoundingClientRect();
       const mx = ev.clientX - r.left;
       if (mx < pad.l || mx > w - pad.r) { tip.style.display = "none"; return; }
-      const idx = Math.min(hist.length - 1, Math.max(0, Math.round(((mx - pad.l) / cw) * (hist.length - 1))));
+      const tsAt = t0 + ((mx - pad.l) / cw) * tSpan;
+      const idx = nearestIdxByTs(tsAt);
       const p = hist[idx];
       const tm = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1))
@@ -777,9 +924,12 @@
     const cw = w - pad.l - pad.r;
     const ch = h - pad.t - pad.b;
 
-    const temps = sched.map((s) => Number(s.outdoor_forecast ?? 0));
-    const winds = sched.map((s) => Number(s.wind_ms ?? 0));
-    const offs = sched.map((s) => Number(s.weather_offset ?? 0));
+    // P3-13: missing forecast/offset stays null and breaks the line —
+    // never plotted as 0 °C / 0 K.
+    const numOrNull = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
+    const temps = sched.map((s) => numOrNull(s.outdoor_forecast)).filter((v) => v !== null);
+    const winds = sched.map((s) => Number(s.wind_ms || 0));
+    const offs = sched.map((s) => numOrNull(s.weather_offset)).filter((v) => v !== null);
     const minT = Math.min(-10, ...temps) - 2;
     const maxT = Math.max(15, ...temps, ...winds) + 2;
     const minO = Math.min(-3.5, ...offs) - 0.5;
@@ -822,11 +972,20 @@
     ctx.strokeStyle = "#ff9f0a";
     ctx.lineWidth = 2.4;
     ctx.beginPath();
+    let offStarted = false;
     sched.forEach((s, idx) => {
+      const ov = numOrNull(s.weather_offset);
+      if (ov === null) {
+        offStarted = false;
+        return;
+      }
       const x = pad.l + (idx / sched.length) * cw;
       const xNext = pad.l + ((idx + 1) / sched.length) * cw;
-      const y = yO(Number(s.weather_offset ?? 0));
-      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      const y = yO(ov);
+      if (!offStarted) {
+        ctx.moveTo(x, y);
+        offStarted = true;
+      } else ctx.lineTo(x, y);
       ctx.lineTo(xNext, y);
     });
     ctx.stroke();
@@ -834,10 +993,19 @@
     ctx.strokeStyle = "#64d2ff";
     ctx.lineWidth = 2.4;
     ctx.beginPath();
+    let tempStarted = false;
     sched.forEach((s, idx) => {
+      const tv = numOrNull(s.outdoor_forecast);
+      if (tv === null) {
+        tempStarted = false;
+        return;
+      }
       const x = pad.l + ((idx + 0.5) / sched.length) * cw;
-      const y = yT(Number(s.outdoor_forecast ?? 0));
-      if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      const y = yT(tv);
+      if (!tempStarted) {
+        ctx.moveTo(x, y);
+        tempStarted = true;
+      } else ctx.lineTo(x, y);
     });
     ctx.stroke();
 
@@ -851,10 +1019,11 @@
       const idx = Math.min(sched.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * sched.length)));
       const it = sched[idx];
       const tm = new Date(it.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const wOff = numOrNull(it.weather_offset);
       tip.innerHTML =
         `<strong>${escapeHtml(tm)}</strong><br/>` +
         `❄️ Ute: ${fmt(it.outdoor_forecast, 1)} °C • 💨 Vind: ${fmt(it.wind_ms, 1)} m/s<br/>` +
-        `☀️ Sol: ${fmt(it.solar_wm2, 0)} W/m² • 🟠 Väder: ${it.weather_offset >= 0 ? "+" : ""}${fmt(it.weather_offset, 1)} K`;
+        `☀️ Sol: ${fmt(it.solar_wm2, 0)} W/m² • 🟠 Väder: ${wOff === null ? "—" : `${wOff >= 0 ? "+" : ""}${fmt(wOff, 1)} K`}`;
       tip.style.display = "block";
       tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
       tip.style.top = "18px";
@@ -936,9 +1105,15 @@
       ctx.fillText(`${hVal.toFixed(0)}h`, w - pad.r + 6, y + 4);
     }
 
-    const barW = Math.max(2, cw / Math.max(1, days.length) - 2);
+    // P3-14: time-based x-axis from the day dates (not index-based).
+    const dayMs = days.map((d) => Date.parse(`${d.day}T12:00:00`));
+    const d0 = Math.min(...dayMs);
+    const d1 = Math.max(...dayMs);
+    const dSpan = Math.max(86400000, d1 - d0);
+    const xForDay = (ms) => pad.l + ((ms - d0) / dSpan) * cw;
+    const barW = Math.max(2, (86400000 / dSpan) * cw - 2);
     days.forEach((d, idx) => {
-      const x = pad.l + (idx / days.length) * cw;
+      const x = xForDay(dayMs[idx]) - barW / 2;
       const runH = Math.min(24, Number(d.heating_hours || 0) + Number(d.hotwater_hours || 0));
       const auxH = Math.min(runH > 0 ? runH : 24, Number(d.heater_hours || 0));
       const barH = (runH / maxH) * ch;
@@ -958,7 +1133,7 @@
       }
     });
 
-    const xAt = (idx) => pad.l + ((idx + 0.5) / Math.max(1, days.length)) * cw;
+    const xAt = (idx) => xForDay(dayMs[idx]);
     const yT = (v) => pad.t + ((maxT - v) / Math.max(1e-6, maxT - minT)) * ch;
 
     const drawLine = (key, color, width = 2.2, dashed = false) => {
@@ -1007,7 +1182,16 @@
         tip.style.display = "none";
         return;
       }
-      const idx = Math.min(days.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * days.length)));
+      const msAt = d0 + ((mx - pad.l) / cw) * dSpan;
+      let idx = 0;
+      let bestDiff = Infinity;
+      dayMs.forEach((ms, i) => {
+        const diff = Math.abs(ms - msAt);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          idx = i;
+        }
+      });
       const d = days[idx];
       const isEn = state.lang === "en";
       let html = `<strong>${escapeHtml(d.day)}</strong><br/>`;
@@ -1024,6 +1208,11 @@
       html += `${isEn ? "Heat" : "Värme"} ${fmt(d.heating_hours, 1)}h · VV ${fmt(d.hotwater_hours, 1)}h`;
       if (Number(d.heater_hours || 0) > 0.05) {
         html += ` · ⚡ ${fmt(d.heater_hours, 1)}h`;
+      }
+      // E3: measured aux-heater energy for the day (null = not measured).
+      // Daily values are measured only — no "(uppskattat)" marker (P3-2).
+      if (d.heater_kwh !== null && d.heater_kwh !== undefined) {
+        html += `<br/>⚡ ${isEn ? "Aux heater" : "Elpatron"}: ${fmt(d.heater_kwh, 1)} kWh`;
       }
       html += ` · ${Number(d.compressor_starts || 0)} ${isEn ? "starts" : "starter"}`;
       if (d.price_avg !== null && d.price_avg !== undefined) {

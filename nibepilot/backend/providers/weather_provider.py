@@ -160,18 +160,28 @@ class WeatherProvider:
         result: List[Dict[str, Any]] = []
         wind_unit = str(attrs.get("wind_speed_unit", "m/s")).lower()
         for item in raw_fc:
-            ts = _iso_to_ts(str(item.get("datetime", "")))
-            if ts is None:
+            # P2-4 (v1.9.13): a malformed HA forecast item (non-numeric
+            # temperature/wind/solar) used to crash weather fetching.
+            # Skip the bad hour instead.
+            try:
+                ts = _iso_to_ts(str(item.get("datetime", "")))
+                if ts is None:
+                    continue
+                wind = float(item.get("wind_speed") or 0.0)
+                if "km/h" in wind_unit:
+                    wind = wind / 3.6
+                solar = item.get("solar_radiation")
+                if solar is None:
+                    solar = _estimate_solar_from_condition(str(item.get("condition", "")), ts, tz_name=tz_name)
+                else:
+                    solar = float(solar)
+                temp = float(item["temperature"]) if item.get("temperature") is not None else None
+            except (TypeError, ValueError, AttributeError):
+                logger.warning("Skipping malformed HA forecast item: %r", item)
                 continue
-            wind = float(item.get("wind_speed") or 0.0)
-            if "km/h" in wind_unit:
-                wind = wind / 3.6
-            solar = item.get("solar_radiation")
-            if solar is None:
-                solar = _estimate_solar_from_condition(str(item.get("condition", "")), ts, tz_name=tz_name)
             result.append({
                 "ts": ts,
-                "temp": float(item["temperature"]) if item.get("temperature") is not None else None,
+                "temp": temp,
                 "wind_ms": round(wind, 1),
                 "solar_wm2": float(solar),
             })
@@ -202,11 +212,19 @@ class WeatherProvider:
                 ts = _iso_to_ts(t_str if t_str.endswith("Z") else f"{t_str}:00+00:00")
                 if ts is None:
                     continue
+                # P2-4 (v1.9.13): guard non-numeric Open-Meteo values.
+                try:
+                    temp_v = float(temps[idx]) if idx < len(temps) and temps[idx] is not None else None
+                    wind_v = float(winds[idx]) if idx < len(winds) and winds[idx] is not None else 0.0
+                    solar_v = float(solars[idx]) if idx < len(solars) and solars[idx] is not None else 0.0
+                except (TypeError, ValueError):
+                    logger.warning("Skipping malformed Open-Meteo hour %r", t_str)
+                    continue
                 out.append({
                     "ts": ts,
-                    "temp": temps[idx] if idx < len(temps) else None,
-                    "wind_ms": winds[idx] if idx < len(winds) else 0.0,
-                    "solar_wm2": solars[idx] if idx < len(solars) else 0.0,
+                    "temp": temp_v,
+                    "wind_ms": wind_v,
+                    "solar_wm2": solar_v,
                 })
             return out
         except Exception as exc:

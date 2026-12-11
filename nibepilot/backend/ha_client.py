@@ -21,8 +21,10 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
+    ENTITY_GATE_REQUIREMENTS,
     ENTITY_SPECS,
     GRID_CO2_EXCLUDE_RE,
+    OPTIONAL_ENTITY_KEYS,
     entity_key_active,
     gate_context_from_config,
     resolve_mapping_profile,
@@ -37,6 +39,45 @@ from backend.tz_util import set_default_timezone
 logger = logging.getLogger("nibepilot.ha")
 
 _WRITE_CTX: ContextVar[Optional[Tuple[str, Dict[str, Any]]]] = ContextVar("_nibepilot_write_ctx", default=None)
+
+# Substrings that mark a wrapped/transport write error as a connection
+# problem when the exception type alone does not say so (P3-7).
+_CONNECTION_WRITE_ERROR_HINTS = (
+    "connection",
+    "timeout",
+    "timed out",
+    "unreachable",
+    "refused",
+    "reset by peer",
+    "name or service not known",
+    "temporary failure",
+)
+
+
+def _is_connection_write_error(exc: BaseException) -> bool:
+    """True when a write failure looks like a connection problem with
+    Home Assistant (P3-7, review v1.9.13), not an entity-specific
+    write failure (bad value, unknown entity, an HA 400/500 from the
+    service call itself). Read-recovery only clears backoffs that a
+    recovered connection can actually fix: an entity-specific failure
+    (e.g. value out of range) must keep its backoff until it expires
+    or a write succeeds, or the next cycle would retry the same
+    failing write immediately. Classification is by exception type
+    first (urllib errors from _http): HTTP 502/503/504 and transport
+    errors are connection problems; any other HTTP status (400/403/
+    404/500 from HA itself) is entity/service-specific. Message
+    substrings are only a fallback for wrapped errors.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in (502, 503, 504)
+    if isinstance(exc, urllib.error.URLError):
+        return True
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if isinstance(exc, OSError):
+        return True
+    msg = str(exc).lower()
+    return any(hint in msg for hint in _CONNECTION_WRITE_ERROR_HINTS)
 
 
 @contextmanager
@@ -635,10 +676,21 @@ class HomeAssistantClient:
         self.restore_failures: List[Dict[str, str]] = []
         self.last_error: Optional[str] = None
         self.last_write_error: Optional[str] = None
+        # P1-2 (v1.9.13): True when the last apply_controls() cycle had a
+        # failed or backoff-skipped write, so main.py can withhold
+        # _last_write_ts and retry next cycle despite the interval.
+        self.last_apply_any_failed: bool = False
+        self._last_read_had_conn_errors: bool = False
         self._write_fail_backoff: Dict[str, Tuple[float, int, str]] = {}
+        # P3-7 (review, v1.9.13): entity ids whose current backoff came
+        # from a CONNECTION failure (see _is_connection_write_error).
+        # Read-recovery clears only these; a backoff from an
+        # entity-specific write failure survives a healthy read.
+        self._write_backoff_conn_error: set = set()
 
     def clear_write_backoff(self) -> None:
         self._write_fail_backoff.clear()
+        self._write_backoff_conn_error.clear()
         self.last_write_error = None
 
     @property
@@ -748,9 +800,20 @@ class HomeAssistantClient:
         model_id: str = "",
         climate_systems: int = 1,
         gate_ctx: Optional[Dict[str, Any]] = None,
+        include_gated: bool = False,
+        entities: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        entities = await self.list_entities()
+        # v1.9.13: `entities` lets find_inactive_entities() reuse one
+        # /states fetch instead of listing HA entities twice; callers
+        # that pass nothing get the usual fresh list.
+        if entities is None:
+            entities = await self.list_entities()
         matched: Dict[str, str] = {}
+        # v1.9.13: with include_gated, keys whose function is currently
+        # off are matched too — but only into `gated_matched`, never into
+        # `matched`, and they never consume a sensor id, so the normal
+        # discovery result is byte-identical with or without the flag.
+        gated_matched: Dict[str, str] = {}
         detected_type = "ground"
         try:
             cs_count = max(1, min(4, int(climate_systems or 1)))
@@ -935,7 +998,11 @@ class HomeAssistantClient:
             # they are only mapped once the user enables the function.
             # This subsumes the earlier per-key skips (RMU-40, hot-water
             # period, brine, evaporator, ventilation, compressor type).
-            if not entity_key_active(key, eff_gate):
+            # v1.9.13: with include_gated the same matching still runs
+            # for those keys, but the hit is only recorded as gated
+            # information for the inactive-entities banner.
+            gated_off = not entity_key_active(key, eff_gate)
+            if gated_off and not include_gated:
                 continue
             sensor_only = key in _SENSOR_ONLY_DISCOVERY_KEYS
             excl = _DISCOVERY_EXCLUDE.get(key)
@@ -1004,9 +1071,12 @@ class HomeAssistantClient:
                         found = eid
                         break
                 if found:
-                    matched[key] = found
-                    if sensor_only or key == "alarm_number":
-                        used_sensor_eids.add(found)
+                    if gated_off:
+                        gated_matched[key] = found
+                    else:
+                        matched[key] = found
+                        if sensor_only or key == "alarm_number":
+                            used_sensor_eids.add(found)
                     break
 
         # myUplink names the writable degree-minute register (40940) "current value", unit DM.
@@ -1053,6 +1123,7 @@ class HomeAssistantClient:
 
         return {
             "matched_entities": matched,
+            "gated_matched_entities": gated_matched,
             "suggested_pump_type": detected_type,
             "detected_connection": detected_connection,
             "detected_series": effective_series,
@@ -1061,6 +1132,87 @@ class HomeAssistantClient:
             "profile_verified": profile_verified,
             "profile_reason": profile_reason,
             "unverified_entities": unverified_entities,
+            "total_ha_entities": len(entities),
+        }
+
+    async def find_inactive_entities(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Inactive entities the user could enable, for the config-tab banner (v1.9.13).
+
+        Runs the same discovery as /api/discover (same rules, same gate
+        conditions as the UI field list) with include_gated=True, then
+        compares against the stored mappings. Three states are told apart:
+
+        - "available": discovery found a candidate, the slot is empty and
+          the function is on — the entity can be mapped right now.
+        - "unavailable": a candidate exists in HA but its state is
+          "unavailable"/"unknown" (or it has no state at all) — it cannot
+          be used until it answers in HA again, so the banner tells the
+          user to check/enable it in HA instead of re-mapping here.
+        - "optional": an empty, gate-active slot from OPTIONAL_ENTITY_KEYS
+          with no candidate at all — shown muted as a voluntary slot,
+          never as an error.
+
+        What is deliberately NOT listed: already-mapped keys; gated-off
+        keys with no candidate (e.g. S4 fields with one climate system —
+        normal to lack); gate-active keys outside OPTIONAL_ENTITY_KEYS
+        with no candidate (a missing core sensor is a setup matter, not
+        something to "turn on", and the empty field already shows it).
+
+        Limitation (do not guess around it): Home Assistant exposes
+        disabled entities only through the entity registry (WebSocket API
+        config/entity_registry/list). This client talks REST only
+        (/states), and the registry-disabled entities have no state
+        object, so they are invisible here and can never appear in the
+        banner. What the banner CAN see is an entity that exists in the
+        state machine but reports unavailable — that is labelled
+        "unavailable", never "disabled", because the two are not the
+        same thing. A future step could add a minimal WebSocket client
+        for the registry to also list registry-disabled candidates.
+        """
+        prof = config.get("pump_profile") if isinstance(config.get("pump_profile"), dict) else {}
+        entities = await self.list_entities()
+        result = await self.auto_discover(
+            connection_type=str(prof.get("connection_type") or "auto"),
+            pump_series=str(prof.get("pump_series") or "auto"),
+            model_id=str(prof.get("model_id") or ""),
+            climate_systems=prof.get("climate_systems", 1),
+            gate_ctx=gate_context_from_config(config),
+            include_gated=True,
+            entities=entities,
+        )
+        stored = config.get("entities") if isinstance(config.get("entities"), dict) else {}
+        states = {str(e.get("entity_id") or ""): str(e.get("state") or "") for e in entities}
+        matched = result.get("matched_entities", {}) or {}
+        gated = result.get("gated_matched_entities", {}) or {}
+        items: List[Dict[str, Any]] = []
+        for key in sorted(set(matched) | set(gated)):
+            if str(stored.get(key) or "").strip():
+                continue  # already mapped
+            is_gated = key in gated
+            eid = str((gated if is_gated else matched)[key])
+            state = states.get(eid, "").strip().lower()
+            items.append({
+                "key": key,
+                "entity_id": eid,
+                # An entity with no usable state cannot be mapped
+                # meaningfully; say so instead of offering it as ready.
+                "status": "unavailable" if state in ("unavailable", "unknown", "") else "available",
+                "gated": is_gated,
+                "requirement": ENTITY_GATE_REQUIREMENTS.get(key, ""),
+            })
+        gate_ctx = gate_context_from_config(config)
+        optional: List[Dict[str, Any]] = []
+        for key in sorted(OPTIONAL_ENTITY_KEYS):
+            if str(stored.get(key) or "").strip():
+                continue
+            if key in matched or key in gated:
+                continue
+            if not entity_key_active(key, gate_ctx):
+                continue
+            optional.append({"key": key})
+        return {
+            "items": items,
+            "optional": optional,
             "total_ha_entities": len(entities),
         }
 
@@ -1115,9 +1267,28 @@ class HomeAssistantClient:
 
         if conn_errors:
             self.last_error = conn_errors[0]
+            self._last_read_had_conn_errors = True
             logger.warning("HA telemetry fetch errors: %s", "; ".join(conn_errors[:3]))
         else:
             self.last_error = None
+            # P2-2 (v1.9.13): a write backoff (up to 15 min) used to be
+            # cleared only by POST /api/config. When HA recovers from a
+            # connection failure — this read succeeded after a failed one
+            # — a backoff for an entity that is now readable and healthy
+            # is stale, so clear it per entity. Entities still
+            # missing/unavailable keep their backoff. P3-7 (review):
+            # only backoffs that came from a CONNECTION failure are
+            # cleared here — a merely successful read does NOT clear
+            # backoff for entity-specific write failures (that would
+            # defeat the backoff entirely: the next cycle would retry
+            # the same failing write at once).
+            if self._last_read_had_conn_errors:
+                for eid_ok, st_ok in by_id.items():
+                    if str(st_ok.get("state", "")).strip().lower() not in ("unavailable", "unknown"):
+                        if eid_ok in self._write_backoff_conn_error:
+                            self._write_fail_backoff.pop(eid_ok, None)
+                            self._write_backoff_conn_error.discard(eid_ok)
+            self._last_read_had_conn_errors = False
 
         mapping_profile = resolve_mapping_profile(config)
         tel: Dict[str, Any] = {
@@ -1265,6 +1436,14 @@ class HomeAssistantClient:
                 parsed_v = validate_temperature(raw_val)
             else:
                 parsed_v = _parse_float(raw_val)
+            if k == "heater_power" and parsed_v is not None and eid and eid in by_id:
+                # P3-18 (v1.9.13): same W->kW conversion as house/pump
+                # power (_read_power_kw below). A sensor reporting W used
+                # to be read as thousands of "kW", corrupting heater
+                # hours and the measured heater energy.
+                unit_hp = str((by_id[eid].get("attributes") or {}).get("unit_of_measurement", "")).strip().lower()
+                if unit_hp == "w" or (unit_hp != "kw" and abs(parsed_v) > 60.0):
+                    parsed_v = round(parsed_v / 1000.0, 2)
             if eid and eid in by_id:
                 parsed_v, err_v = validate_runtime_entity_value(k, by_id[eid], parsed_v)
                 if err_v:
@@ -1508,6 +1687,9 @@ class HomeAssistantClient:
 
     async def apply_controls(self, config: Dict[str, Any], evaluation: Dict[str, Any]) -> List[Dict[str, str]]:
         """Write calculated control targets to Home Assistant ONLY when values actually change (State-Diff Guard)."""
+        # P1-2 (v1.9.13): reset the partial-cycle flag; the HA-connected
+        # path below sets it again when a write fails or is skipped.
+        self.last_apply_any_failed = False
         actions: List[Dict[str, str]] = []
         op_mode = config.get("operation_mode", "simulation")
         # Hard server-side lock: NEVER write to Home Assistant outside Active Control or when external controller is active
@@ -1558,16 +1740,22 @@ class HomeAssistantClient:
 
         now_mono = time.monotonic()
         any_failed = False
+        any_skipped = False
 
         async def _try_write(eid: str, value_desc: str, coro_fn, record_action: bool = True, *, entity_key: Optional[str] = None) -> bool:
-            nonlocal any_failed
+            nonlocal any_failed, any_skipped
             backoff = self._write_fail_backoff.get(eid)
             if backoff and now_mono < backoff[0]:
+                # P1-2 (v1.9.13): a backoff-skipped write is also an
+                # incomplete cycle — it must count as failed so the
+                # cycle is retried and _last_write_ts is withheld.
+                any_skipped = True
                 return False
             token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
             try:
                 changed = bool(await coro_fn())
                 self._write_fail_backoff.pop(eid, None)
+                self._write_backoff_conn_error.discard(eid)
                 if changed and record_action:
                     actions.append({"target": eid, "value": value_desc})
                 return changed
@@ -1578,6 +1766,13 @@ class HomeAssistantClient:
                 delay = min(900.0, 120.0 * (2 ** (fail_count - 1)))
                 err_str = str(exc)
                 self._write_fail_backoff[eid] = (now_mono + delay, fail_count, err_str)
+                # P3-7 (review): remember whether this backoff came from
+                # a connection failure, so read-recovery clears only
+                # those (see the P2-2 block in read_telemetry).
+                if _is_connection_write_error(exc):
+                    self._write_backoff_conn_error.add(eid)
+                else:
+                    self._write_backoff_conn_error.discard(eid)
                 self.last_write_error = f"Write failed ({eid} = {value_desc}): {err_str}"
                 hint = ""
                 if "500" in err_str or "403" in err_str:
@@ -1707,6 +1902,11 @@ class HomeAssistantClient:
                 step_map = {"normal": 0.0, "speed_1": 1.0, "speed_2": 2.0, "speed_3": 3.0, "speed_4": 4.0}
                 step_val = step_map.get(target_spd)
                 if step_val is not None:
+                    # P2-10 (v1.9.13): record the ACTUAL clamped step.
+                    # "normal" (0.0) on a 1..4 entity used to be logged
+                    # as "0.0" while the pump really got speed 1.
+                    written_val: List[float] = []
+
                     async def _write_fan_num(target=fan_eid, val=step_val) -> bool:
                         st = await self._ensure_entity_cached(target)
                         if self.is_connected_to_ha and st is None:
@@ -1729,9 +1929,21 @@ class HomeAssistantClient:
                             )
                             return False
                         clamped = min(max(val, min_v), max_v)
+                        written_val.append(clamped)
                         return await self._set_number_if_changed(target, clamped, tol=0.2)
 
                     await _try_write(fan_eid, str(step_val), _write_fan_num, entity_key="fan_speed_mode")
+                    if written_val and written_val[0] != step_val:
+                        for act in reversed(actions):
+                            if act.get("target") == fan_eid:
+                                act["value"] = str(written_val[0])
+                                break
+                        logger.info(
+                            "Fan %s: requested step %s clamped to %s (entity min/max)",
+                            fan_eid,
+                            step_val,
+                            written_val[0],
+                        )
             else:
                 await _try_write(
                     fan_eid,
@@ -1798,6 +2010,12 @@ class HomeAssistantClient:
 
         if not any_failed and not self._write_fail_backoff:
             self.last_write_error = None
+
+        # P1-2 (v1.9.13): report partial cycles to main.py so it can
+        # withhold _last_write_ts and retry next cycle despite the
+        # write interval. Reset at the start of the next call via the
+        # assignment below (this line runs on every HA-connected path).
+        self.last_apply_any_failed = bool(any_failed or any_skipped)
 
         return actions
 
@@ -2156,6 +2374,14 @@ class HomeAssistantClient:
     async def publish_status_sensors(self, config: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
         """Publish NibePilot status entities back into Home Assistant via Core API ONLY when changed."""
         if not self.is_connected_to_ha or not config.get("ha_publish", {}).get("enabled", True):
+            return
+        # P3-6 (v1.9.13): only publish when the mapping profile is
+        # verified. Previously status sensors were POSTed to HA every
+        # cycle even in simulation with an unverified profile. Simulation
+        # with a verified profile still publishes (unchanged behaviour);
+        # these are status sensors, never pump writes.
+        if not resolve_mapping_profile(config).get("verified"):
+            logger.debug("Skipping status sensor publish: unverified mapping profile")
             return
         prefix = re.sub(r"[^a-z0-9_]", "_", str(config["ha_publish"].get("entity_prefix", "nibepilot")).lower())
         comb = evaluation.get("combined", {})

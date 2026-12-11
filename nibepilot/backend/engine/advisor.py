@@ -121,7 +121,17 @@ def evaluate_advisor(
     vb_dt_avg = stats_24h.get("avg_vb_dt", stats_24h.get("avg_vb_delta_t"))
     kb_dt_avg = stats_24h.get("avg_kb_dt", stats_24h.get("avg_kb_delta_t"))
     aux_h_24h = float(stats_24h.get("heater_hours_24h", 0.0))
-    aux_kwh_24h = float(stats_24h.get("aux_heater_kwh", aux_h_24h * 3.0))
+    # P1-4 / E3 (v1.9.13): use the MEASURED aux-heater energy
+    # (aux_heater_kwh_24h, integrated from heater_power) when available.
+    # The old *3.0 kW rule survives only as a fallback when heater_power
+    # is unmapped/missing — and is then flagged as an estimate.
+    aux_kwh_measured = stats_24h.get("aux_heater_kwh_24h")
+    if aux_kwh_measured is not None:
+        aux_kwh_24h = float(aux_kwh_measured)
+        aux_kwh_estimated = False
+    else:
+        aux_kwh_24h = float(stats_24h.get("aux_heater_kwh", aux_h_24h * 3.0))
+        aux_kwh_estimated = True
 
     scale_24 = (24.0 / total_h) if total_h >= 2.0 else 1.0
     pump_aux_kw = 0.06  # GP1 + GP2 + controller standby average
@@ -500,21 +510,47 @@ def evaluate_advisor(
         score -= 12
         pot_aux = round(aux_kwh_24h * 60.0 * eff_price, 0)
         extra_potential_yr += pot_aux
+        aux_note_sv = (
+            " (uppskattning — elpatroneffekten är inte mappad, energin är beräknad som timmar × 3,0 kW)"
+            if aux_kwh_estimated
+            else " (mätt värde från elpatroneffekten)"
+        )
+        aux_note_en = (
+            " (estimate — aux heater power is not mapped, energy estimated as hours × 3.0 kW)"
+            if aux_kwh_estimated
+            else " (measured from aux heater power)"
+        )
         cards.append({
             "id": "aux_heater",
             "level": "warn",
             "saving_kr_yr": pot_aux,
+            # P3-22 (v1.9.13): savings are estimates, never measured.
+            "saving_estimated": True,
+            "aux_kwh_estimated": aux_kwh_estimated,
             "title_sv": f"Elpatronen har gått ({aux_kwh_24h:.1f} kWh senaste 24 h)",
             "title_en": f"Auxiliary heater ran ({aux_kwh_24h:.1f} kWh in 24h)",
-            "body_sv": "Elpatronen användes trots relativt milt väder. Slå på Smart Elpatronvakt under Värmekurva & Läge och sänk Stopp tillsats (47376).",
-            "body_en": "Backup electric heater ran despite mild weather. Enable Smart Auxiliary Heater Guard and lower Stop Additive (47376).",
+            "body_sv": "Elpatronen användes trots relativt milt väder. Slå på Smart Elpatronvakt under Värmekurva & Läge och sänk Stopp tillsats (47376)." + aux_note_sv,
+            "body_en": "Backup electric heater ran despite mild weather. Enable Smart Auxiliary Heater Guard and lower Stop Additive (47376)." + aux_note_en,
         })
 
     score = max(35, min(100, score))
     capped_extra_potential_yr = min(extra_potential_yr, round(cost_year_sek * 0.25, 0)) if cost_year_sek > 0 else extra_potential_yr
 
+    # P3-22 (v1.9.13): every kr/yr saving in this advisor is a template
+    # estimate (year projection x210 heating days / x7 months, "5 % per
+    # °C", ...), never a measured saving. Mark each card so the UI can
+    # say so instead of presenting estimates as measured savings.
+    for card in cards:
+        if "saving_kr_yr" in card:
+            card.setdefault("saving_estimated", True)
+
     return {
         "health_score": score,
+        "aux_heater_kwh_24h": round(aux_kwh_24h, 2),
+        "aux_heater_kwh_estimated": aux_kwh_estimated,
+        "savings_estimated": True,
+        "savings_note_sv": "Alla besparingar (kr/år) är uppskattningar enligt schabloner, inte uppmätta värden.",
+        "savings_note_en": "All savings (SEK/year) are template estimates, not measured values.",
         "recommended_curve_min": rec_curve_min,
         "recommended_curve_max": rec_curve_max,
         "recommended_gp1_standby_min": rec_gp1_min,
@@ -525,6 +561,8 @@ def evaluate_advisor(
         "energy": {
             "kwh_24h": kwh_24h,
             "energy_source": energy_source,
+            # P3-22 (v1.9.13): month/year projections are estimates.
+            "is_estimate": True,
             "measured_hours": round(meter_h, 1) if measured_kwh_24h is not None else 0.0,
             "cost_24h_sek": cost_24h_sek,
             "kwh_month_est": kwh_month_est,

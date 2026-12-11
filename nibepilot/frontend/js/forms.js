@@ -40,12 +40,17 @@
       </details>`;
   }
 
-  function numField(path, labelKey, val, step = "0.1") {
+  // P2-17: numeric fields carry their backend range as min/max so the
+  // browser clamps before anything is sent; collectPatchFromDom also
+  // drops empty / non-numeric values instead of turning them into 0/NaN.
+  function numField(path, labelKey, val, step = "0.1", min = null, max = null) {
     const { t, escapeHtml } = NP;
+    const minAttr = min !== null && min !== undefined ? ` min="${escapeHtml(min)}"` : "";
+    const maxAttr = max !== null && max !== undefined ? ` max="${escapeHtml(max)}"` : "";
     return `
       <div class="field">
         <label>${escapeHtml(t(labelKey))}</label>
-        <input type="number" step="${escapeHtml(step)}" data-cfg-num="${escapeHtml(path)}" value="${escapeHtml(val ?? 0)}" />
+        <input type="number" step="${escapeHtml(step)}"${minAttr}${maxAttr} data-cfg-num="${escapeHtml(path)}" value="${escapeHtml(val ?? 0)}" />
       </div>`;
   }
 
@@ -152,7 +157,11 @@
     }
   };
 
-  NP.getActiveEntityDefs = function getActiveEntityDefs() {
+  // v1.9.13: getEntityDefs returns ALL definitions (4th element = show);
+  // getActiveEntityDefs keeps the old filtered behaviour. The banner for
+  // inactive entities needs labels for gated-off fields too, so it looks
+  // them up here instead of duplicating the label strings.
+  NP.getEntityDefs = function getEntityDefs() {
     const c = NP.state.config;
     if (!c) return [];
     const { t } = NP;
@@ -200,8 +209,8 @@
       ["temps", "calc_supply_s4", withHint("calc_supply_s4", "Beräknad framledning S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("calc_supply_s4")],
       ["temps", "brine_in", withHint("brine_in", boreholes >= 2 ? "Borrhål 1 in / BT10" : "BT10 Köldbärare In", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_in")],
       ["temps", "brine_out", withHint("brine_out", boreholes >= 2 ? "Borrhål 1 ut / BT11" : "BT11 Köldbärare Ut", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_out")],
-      ["temps", "brine_in_2", "Borrhål 2 in (kräver bergvärme, 2 borrhål)", (ptype === "ground" && boreholes >= 2) || mapped("brine_in_2")],
-      ["temps", "brine_out_2", "Borrhål 2 ut (kräver bergvärme, 2 borrhål)", (ptype === "ground" && boreholes >= 2) || mapped("brine_out_2")],
+      ["temps", "brine_in_2", t("ent_brine_in_2"), (ptype === "ground" && boreholes >= 2) || mapped("brine_in_2")],
+      ["temps", "brine_out_2", t("ent_brine_out_2"), (ptype === "ground" && boreholes >= 2) || mapped("brine_out_2")],
       ["temps", "exhaust_temp", withHint("exhaust_temp", "BT20 Frånluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("exhaust_temp")],
       ["temps", "extract_temp", withHint("extract_temp", "BT21 Avluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("extract_temp")],
       ["temps", "evaporator_temp", withHint("evaporator_temp", "BT16 Förångare / Utedel", req("kräver luft/vatten", "requires air/water")), ptype === "air_water" || mapped("evaporator_temp")],
@@ -260,37 +269,37 @@
       ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_lux")],
 
       // Category 5: Home Sensors (Indoor, Price, Weather, Air)
-      ["home", "indoor_temp_s1", "Inomhusgivare S1 (sensor.*)", true],
-      ["home", "indoor_temp_s2", "Inomhusgivare S2 (sensor.* · kräver klimatsystem 2)", systemsCount >= 2 || mapped("indoor_temp_s2")],
-      ["home", "indoor_temp_s3", "Inomhusgivare S3 (sensor.* · kräver klimatsystem 3)", systemsCount >= 3 || mapped("indoor_temp_s3")],
-      ["home", "indoor_temp_s4", "Inomhusgivare S4 (sensor.* · kräver klimatsystem 4)", systemsCount >= 4 || mapped("indoor_temp_s4")],
-      ["home", "extra_room_1", "Extra rumsgivare / Övervåning (sensor.*)", true],
-      ["home", "extra_room_2", "Extra rumsgivare / Källare (sensor.*)", true],
-      ["home", "price_sensor", "Elprissensor (Nord Pool / Tibber)", true],
-      ["home", "house_power_sensor", "Effektmätare hus (Tibber Pulse / P1, minus = export)", true],
+      ["home", "indoor_temp_s1", t("ent_indoor_s1"), true],
+      ["home", "indoor_temp_s2", t("ent_indoor_s2"), systemsCount >= 2 || mapped("indoor_temp_s2")],
+      ["home", "indoor_temp_s3", t("ent_indoor_s3"), systemsCount >= 3 || mapped("indoor_temp_s3")],
+      ["home", "indoor_temp_s4", t("ent_indoor_s4"), systemsCount >= 4 || mapped("indoor_temp_s4")],
+      ["home", "extra_room_1", t("ent_extra_room_1"), true],
+      ["home", "extra_room_2", t("ent_extra_room_2"), true],
+      ["home", "price_sensor", t("ent_price"), true],
+      ["home", "house_power_sensor", t("ent_house_power"), true],
       [
         "home",
         "pump_power_sensor",
-        ptype === "air_water"
-          ? "Elmätare värmepump 1 – Innedel (Shelly 3EM / S-serie EM, W/kW)"
-          : "Elmätare värmepump (Shelly 3EM / S-serie EM, W/kW)",
+        ptype === "air_water" ? t("ent_pump_power_air") : t("ent_pump_power"),
         true,
       ],
       [
         "home",
         "pump_power_sensor_2",
-        ptype === "air_water"
-          ? "Elmätare värmepump 2 – Utedel (Shelly 3EM, W/kW · kräver luft/vatten)"
-          : "Elmätare värmepump 2 (valfri, W/kW · kräver luft/vatten)",
+        ptype === "air_water" ? t("ent_pump_power_2_air") : t("ent_pump_power_2"),
         ptype === "air_water" || Boolean(((c.entities && c.entities.pump_power_sensor_2) || "").trim()),
       ],
-      ["home", "weather_entity", "Väderentitet (weather.*)", true],
-      ["home", "co2_sensor", "CO₂-givare (ppm · kräver ventilation, frånluft/FLM)", hasVent || mapped("co2_sensor")],
-      ["home", "humidity_sensor", "Fuktgivare badrum (% RH · kräver ventilation, frånluft/FLM)", hasVent || mapped("humidity_sensor")],
-      ["home", "away_mode_entity", "Bortaläge (Switch / Input Boolean)", true],
+      ["home", "weather_entity", t("ent_weather"), true],
+      ["home", "co2_sensor", t("ent_co2"), hasVent || mapped("co2_sensor")],
+      ["home", "humidity_sensor", t("ent_humidity"), hasVent || mapped("humidity_sensor")],
+      ["home", "away_mode_entity", t("ent_away"), true],
     ];
 
-    return defs.filter(([, , , show]) => Boolean(show));
+    return defs;
+  };
+
+  NP.getActiveEntityDefs = function getActiveEntityDefs() {
+    return NP.getEntityDefs().filter(([, , , show]) => Boolean(show));
   };
 
   function entityStatusBadgeHtml(mappedEid) {
@@ -352,7 +361,7 @@
               .map(([_, ek, label]) => {
                 const curVal = c.entities[ek] || "";
                 return `
-                  <div class="field">
+                  <div class="field" id="ent-field-${escapeHtml(ek)}">
                     <div class="field-label-row">
                       <label>${escapeHtml(label)}</label>
                       ${entityStatusBadgeHtml(curVal)}
@@ -371,6 +380,132 @@
 
     document.getElementById("formEntities").innerHTML =
       html || `<div class="collapsed-hint">Inga entiteter matchar sökningen.</div>`;
+  };
+
+  // Backend requirement strings are Swedish (ENTITY_GATE_REQUIREMENTS);
+  // translate the known ones for the English UI, pass the rest through.
+  const REQUIREMENT_EN = {
+    "kräver klimatsystem 2": "requires climate system 2",
+    "kräver klimatsystem 3": "requires climate system 3",
+    "kräver klimatsystem 4": "requires climate system 4",
+    "kräver bergvärme": "requires ground source",
+    "kräver bergvärme, 2 borrhål": "requires ground source, 2 boreholes",
+    "kräver ventilation (frånluft/FLM)": "requires ventilation (exhaust air/FLM)",
+    "kräver luft/vatten": "requires air/water",
+    "kräver on/off-kompressor": "requires on/off compressor",
+    "kräver inverterkompressor": "requires inverter compressor",
+    "kräver on/off-kompressor eller snabbstart": "requires on/off compressor or fast start",
+    "kräver RMU-40 aktiverad": "requires RMU-40 enabled",
+    "kräver RMU-40 aktiverad + klimatsystem 2": "requires RMU-40 enabled + climate system 2",
+    "kräver RMU-40 aktiverad + klimatsystem 3": "requires RMU-40 enabled + climate system 3",
+    "kräver RMU-40 aktiverad + klimatsystem 4": "requires RMU-40 enabled + climate system 4",
+    "kräver VV-AI + NibeGW": "requires VV-AI + NibeGW",
+    "kräver VV-AI": "requires VV-AI",
+  };
+
+  function translateRequirement(req) {
+    return REQUIREMENT_EN[req] || req;
+  }
+
+  // v1.9.13: banner for inactive entities in the config tab. Data comes
+  // from GET /api/inactive-entities (see backend/ha_client.py
+  // find_inactive_entities): items have a discovery candidate but no
+  // stored mapping; optional lists empty voluntary slots without a
+  // candidate. Nothing renders when both lists are empty.
+  NP.entityLabelForKey = function entityLabelForKey(key) {
+    const defs = NP.getEntityDefs ? NP.getEntityDefs() : [];
+    const hit = defs.find(([, ek]) => ek === key);
+    if (hit) return hit[2];
+    return key;
+  };
+
+  NP.renderInactiveEntitiesBanner = function renderInactiveEntitiesBanner(data) {
+    const { state, t, escapeHtml } = NP;
+    const el = document.getElementById("inactiveEntitiesBanner");
+    if (!el) return;
+    const items = (data && Array.isArray(data.items) ? data.items : []).filter((it) => it && it.key);
+    const optional = (data && Array.isArray(data.optional) ? data.optional : []).filter((it) => it && it.key);
+    if (!items.length && !optional.length) {
+      el.innerHTML = "";
+      el.style.display = "none";
+      return;
+    }
+    const reqText = (req) => {
+      if (!req) return "";
+      return state.lang === "en" ? translateRequirement(req) : req;
+    };
+    const rows = items
+      .map((it) => {
+        const label = NP.entityLabelForKey(it.key);
+        const isUnavail = it.status === "unavailable";
+        const pill = isUnavail
+          ? `<span class="ent-live-pill ent-live-err">⚠ ${escapeHtml(t("banner_inactive_unavailable"))}</span>`
+          : `<span class="ent-live-pill ent-live-ok">● ${escapeHtml(t("banner_inactive_available"))}</span>`;
+        const hint = isUnavail
+          ? `<div class="inactive-hint">${escapeHtml(t("banner_inactive_unavailable_hint"))}</div>`
+          : it.gated && it.requirement
+            ? `<div class="inactive-hint">${escapeHtml(t("banner_inactive_gated").replace("{req}", reqText(it.requirement)))}</div>`
+            : "";
+        // Only directly mappable rows jump to the field: a gated row's
+        // field is hidden until its function is enabled, and an
+        // unavailable row must be fixed in HA first.
+        const click =
+          !isUnavail && !it.gated
+            ? ` data-inactive-key="${escapeHtml(it.key)}" role="button" tabindex="0" title="${escapeHtml(t("banner_inactive_jump"))}"`
+            : "";
+        return `
+          <div class="inactive-row"${click}>
+            <div class="inactive-row-main">
+              <span class="inactive-label">${escapeHtml(label)}</span>
+              <code class="inactive-eid">${escapeHtml(it.entity_id || "")}</code>
+              ${pill}
+            </div>
+            ${hint}
+          </div>`;
+      })
+      .join("");
+    const optLine = optional.length
+      ? `<div class="inactive-optional">${escapeHtml(t("banner_inactive_optional_title"))}: ${optional
+          .map((it) => escapeHtml(NP.entityLabelForKey(it.key)))
+          .join(", ")} — ${escapeHtml(t("banner_inactive_optional_note"))}</div>`
+      : "";
+    el.innerHTML = `
+      <div class="inactive-banner">
+        <div class="inactive-banner-title">💡 ${escapeHtml(t("banner_inactive_title").replace("{n}", String(items.length)))}</div>
+        ${rows}
+        ${optLine}
+      </div>`;
+    el.style.display = "";
+    el.querySelectorAll("[data-inactive-key]").forEach((row) => {
+      row.addEventListener("click", () => NP.jumpToEntityField(row.getAttribute("data-inactive-key")));
+      row.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          NP.jumpToEntityField(row.getAttribute("data-inactive-key"));
+        }
+      });
+    });
+  };
+
+  NP.jumpToEntityField = function jumpToEntityField(key) {
+    const { state } = NP;
+    if (!key) return;
+    // A search filter may hide the field — clear it and re-render first.
+    // The banner lives outside #formEntities, so re-rendering the list
+    // does not wipe it.
+    const input = document.getElementById("entityFilterInput");
+    if (input && input.value) {
+      input.value = "";
+      state.entitySearchQuery = "";
+      NP.renderEntitiesListOnly();
+    }
+    const target = document.getElementById(`ent-field-${key}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    target.classList.add("inactive-jump-highlight");
+    window.setTimeout(() => target.classList.remove("inactive-jump-highlight"), 2500);
+    const pickerInput = target.querySelector(".ent-picker-input");
+    if (pickerInput) pickerInput.focus({ preventScroll: true });
   };
 
   NP.renderFormsFromConfig = function renderFormsFromConfig() {
@@ -516,7 +651,7 @@
           `<div class="slider-stack">` +
             sliderField("weather.temp_factor", "lbl_temp_factor", c.weather.temp_factor, 0.2, 2.0, 0.05, "×") +
             (c.weather.wind_enabled ? sliderField("weather.wind_factor", "lbl_wind_factor", c.weather.wind_factor, 0.2, 2.5, 0.05, "×") : "") +
-            (c.weather.sun_enabled ? numField("weather.sun_factor", "lbl_sun_factor", c.weather.sun_factor, "0.001") : "") +
+            (c.weather.sun_enabled ? numField("weather.sun_factor", "lbl_sun_factor", c.weather.sun_factor, "0.001", 0, 0.1) : "") +
             sliderField("weather.max_weather_offset", "lbl_max_weather_off", c.weather.max_weather_offset, 0.5, 6.0, 0.5, " K", true) +
             `</div>`
         );
@@ -656,7 +791,7 @@
         "safety.heater_guard_enabled",
         "lbl_heater_guard_en",
         c.safety.heater_guard_enabled,
-        numField("safety.heater_start_dm", "lbl_heater_start_dm", c.safety.heater_start_dm, "10") +
+        numField("safety.heater_start_dm", "lbl_heater_start_dm", c.safety.heater_start_dm, "10", -2000, -50) +
           sliderField("safety.heater_margin_dm", "lbl_heater_margin_dm", c.safety.heater_margin_dm, 20, 250, 10, " GM") +
           sliderField("safety.allow_heater_below_outdoor_c", "lbl_allow_heater_c", c.safety.allow_heater_below_outdoor_c, -25, 5, 1, " °C") +
           toggleField("safety.heater_guard_block_price_drop", "lbl_heater_block_drop", c.safety.heater_guard_block_price_drop !== false, false, "desc_heater_block_drop") +
@@ -792,31 +927,31 @@
       hpEl.innerHTML =
         `<div class="form-grid">` +
         selectField("house_profile.energy_class", "lbl_hp_energy_class", hp.energy_class || "B", [
-          ["A", "Energiklass A (< 45 kWh/m²/år)"],
-          ["B", "Energiklass B (40–70 kWh/m²/år)"],
-          ["C", "Energiklass C (65–95 kWh/m²/år)"],
-          ["D", "Energiklass D (90–125 kWh/m²/år)"],
-          ["E", "Energiklass E (120–155 kWh/m²/år)"],
-          ["F", "Energiklass F (150–190 kWh/m²/år)"],
-          ["G", "Energiklass G (> 185 kWh/m²/år)"],
-          ["unknown", "Vet ej / Uppskatta"],
+          ["A", t("hp_class_a")],
+          ["B", t("hp_class_b")],
+          ["C", t("hp_class_c")],
+          ["D", t("hp_class_d")],
+          ["E", t("hp_class_e")],
+          ["F", t("hp_class_f")],
+          ["G", t("hp_class_g")],
+          ["unknown", t("hp_class_unknown")],
         ]) +
         selectField("house_profile.thermal_mass", "lbl_hp_thermal_mass", hp.thermal_mass || "normal", [
-          ["heavy", "Tung stomme (tegel / betong / timmer)"],
-          ["normal", "Normal stomme (standard trähus)"],
-          ["light", "Lätt stomme (snabb temperaturrespons)"],
+          ["heavy", t("hp_mass_heavy")],
+          ["normal", t("hp_mass_normal")],
+          ["light", t("hp_mass_light")],
         ]) +
         selectField("house_profile.floors", "lbl_hp_floors", String(hp.floors || "2"), [
-          ["1", "1-plan"],
-          ["1.5", "1,5-plan"],
-          ["2", "2-plan"],
-          ["3", "2-plan + källare (3 nivåer)"],
+          ["1", t("hp_floors_1")],
+          ["1.5", t("hp_floors_15")],
+          ["2", t("hp_floors_2")],
+          ["3", t("hp_floors_3")],
         ]) +
         selectField("house_profile.emitter_sizing", "lbl_hp_emitter_sizing", hp.emitter_sizing || "modern_rad", [
-          ["floor", "Golvvärme (lågtemperatur)"],
-          ["combo", "Kombination (golv + radiatorer)"],
-          ["modern_rad", "Moderna / större radiatorer"],
-          ["older_rad", "Äldre / mindre radiatorer"],
+          ["floor", t("hp_emit_floor")],
+          ["combo", t("hp_emit_combo")],
+          ["modern_rad", t("hp_emit_modern")],
+          ["older_rad", t("hp_emit_older")],
         ]) +
         `</div><div class="slider-stack" style="margin-top: 12px;">` +
         sliderField("house_profile.heated_area_m2", "lbl_hp_area", hp.heated_area_m2 ?? 150, 40, 400, 10, " m²") +
@@ -903,8 +1038,8 @@
         ["3", "3 (S1–S3)"],
         ["4", "4 (S1–S4)"],
       ]) +
-      numField("location.latitude", "lbl_lat", c.location.latitude, "0.0001") +
-      numField("location.longitude", "lbl_lon", c.location.longitude, "0.0001") +
+      numField("location.latitude", "lbl_lat", c.location.latitude, "0.0001", -90, 90) +
+      numField("location.longitude", "lbl_lon", c.location.longitude, "0.0001", -180, 180) +
       `</div>` +
       modelMetaNote +
       balanceTipNote +
@@ -930,7 +1065,7 @@
           let rmuPorts = "";
           for (let z = 1; z <= systemsCount; z++) {
             rmuToggles += toggleField(`rmu40.s${z}_enabled`, `lbl_rmu_s${z}`, Boolean(rmu[`s${z}_enabled`]));
-            rmuPorts += numField(`rmu40.udp_port_s${z}`, `lbl_rmu_port_s${z}`, rmu[`udp_port_s${z}`] ?? (9998 + z), "1");
+            rmuPorts += numField(`rmu40.udp_port_s${z}`, `lbl_rmu_port_s${z}`, rmu[`udp_port_s${z}`] ?? (9998 + z), "1", 1, 65535);
           }
           rmuBody =
             `<div class="slider-stack">` +
@@ -986,7 +1121,15 @@
       setDeep(patch, el.dataset.cfgBool, el.checked);
     });
     document.querySelectorAll("[data-cfg-num]").forEach((el) => {
-      setDeep(patch, el.dataset.cfgNum, Number(el.value));
+      // P2-17: empty input keeps the previous value (never 0), non-numeric
+      // input is dropped, and values are clamped to the field's min/max.
+      const raw = String(el.value || "").trim();
+      if (raw === "") return;
+      let num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      if (el.min !== "" && el.min !== undefined && el.min !== null) num = Math.max(Number(el.min), num);
+      if (el.max !== "" && el.max !== undefined && el.max !== null) num = Math.min(Number(el.max), num);
+      setDeep(patch, el.dataset.cfgNum, num);
     });
     document.querySelectorAll("[data-cfg-str]").forEach((el) => {
       const v = el.value.trim();

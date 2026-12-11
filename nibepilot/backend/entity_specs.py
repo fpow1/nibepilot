@@ -720,6 +720,29 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
 }
 
 
+# Keys that are genuinely optional extras: an empty slot with no discovery
+# candidate is normal, not an error. The inactive-entities banner lists
+# them muted as "valfri plats", never as a warning. A key NOT in this set
+# with no candidate is left out of the banner entirely: a missing core
+# sensor (e.g. outdoor_temp) is a setup matter, not something to "turn
+# on", and the empty field itself already shows it. Gated-off keys (e.g.
+# S4 fields with one climate system) never appear here at all.
+OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
+    "dm_start_heating",       # valfri, on/off-kompressor eller snabbstart
+    "price_sensor",           # valfri
+    "house_power_sensor",     # extern elmätare, additiv
+    "pump_power_sensor",      # extern elmätare, additiv
+    "pump_power_sensor_2",    # valfri
+    "weather_entity",         # valfri
+    "extra_room_1", "extra_room_2",
+    "away_mode_entity",
+    "co2_sensor", "humidity_sensor",
+    "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4",
+    "hotwater_temp_lux",
+    "fan_speed_mode",
+})
+
+
 def gate_context_from_config(
     config: Optional[Dict[str, Any]],
     *,
@@ -1053,6 +1076,63 @@ _MYUPLINK_NAME_SLUGS: Tuple[str, ...] = (
     "heating_including",
 )
 
+# P2-9 (v1.9.13): name slugs that are specific enough to myUplink
+# parameter names that ONE hit (with no local register/marker at all)
+# identifies a myUplink config. Generic slugs such as "supply_line" or
+# "calculated_supply" stay weak: a single weak hit still needs a second
+# one, because those words can appear in local entity names too.
+_MYUPLINK_STRONG_NAME_SLUGS: Tuple[str, ...] = (
+    "heating_offset",
+    "heating_curve",
+    "hot_water_demand",
+    "start_compressor",
+)
+
+# P2-8 (v1.9.13): known myUplink parameter-name fragments per writable
+# key. A myUplink write target must carry one of these (or, for
+# climate-system keys, the matching climate_system_N marker — see
+# check_climate_system_match). Pure semantic wording (e.g. any entity
+# whose name contains "offset") is no longer enough for myUplink, where
+# there are no verified registers to fall back on: a mis-mapped entity
+# (cooling offset, calibration value) used to slip through here. Keys
+# without a known myUplink parameter name keep the semantic check.
+#
+# Audit (review, v1.9.13, P1-1/P2-3): every key in this allowlist was
+# checked against the discovery/semantic regexes (_WRITE_SEMANTIC_PATTERNS
+# and the frontend WRITE_SEMANTIC_PATTERNS) for names the allowlist would
+# reject although discovery accepts them. Findings: hotwater_demand_mode
+# missed "comfort_mode"/"comfort"/"komfortlage" (fixed above — Oscar's
+# select.nibe_s325_comfort_mode); degree_minutes_write missed the Swedish
+# "aktuellt_varde" (fixed above). curve_offset_* deliberately has NO bare
+# "offset" slug: a bare "offset" entity has no myUplink parameter evidence
+# (cooling offset, calibration) and stays blocked — such a mapping is
+# instead surfaced as a config warning at load (config_store:
+# _blocked_write_mapping_warnings) so the user sees it. All other
+# writable keys (stop_heating_write, hotwater_temp_lux, hotwater_period,
+# fan_speed_mode, allow_heating_switch, ...) are not in this allowlist
+# and keep the semantic-only check, so the same false-blocking error
+# class cannot occur for them.
+_MYUPLINK_WRITE_PARAM_SLUGS: Dict[str, Tuple[str, ...]] = {
+    "curve_offset_s1": ("heating_offset",),
+    "curve_offset_s2": ("heating_offset",),
+    "curve_offset_s3": ("heating_offset",),
+    "curve_offset_s4": ("heating_offset",),
+    "heat_curve_write_s1": ("heating_curve",),
+    "heat_curve_write_s2": ("heating_curve",),
+    "heat_curve_write_s3": ("heating_curve",),
+    "heat_curve_write_s4": ("heating_curve",),
+    "degree_minutes_write": ("degree_minutes", "current_value", "aktuellt_varde"),
+    # P1 (review, v1.9.13): "comfort_mode"/"comfort" were missing here,
+    # so Oscar Sandstedt's own myUplink hot-water entity
+    # (select.nibe_s325_comfort_mode) failed validation although the
+    # discovery regexes (comfort.*mode) and the frontend write semantics
+    # accept it. "komfortlage" is the Swedish myUplink parameter name
+    # (cf. _MYUPLINK_STRONG_ID_MARKERS). A bare "comfort" slug is safe
+    # here: the semantic-wording check after this one still requires
+    # "comfort mode" / hot-water wording for this key.
+    "hotwater_demand_mode": ("hot_water_demand", "hot_water_mode", "hotwater_mode", "hw_mode", "hot_water", "comfort_mode", "comfort", "komfortlage"),
+}
+
 
 def detect_myuplink_config_entities(entities: Any) -> Tuple[bool, str]:
     """Detect whether already-configured entity ids come from myUplink.
@@ -1094,6 +1174,18 @@ def detect_myuplink_config_entities(entities: Any) -> Tuple[bool, str]:
         return True, f"explicit myUplink naming in {strong_hits[0]!r}"
     if strong_hits and local_hits:
         return False, "mixed myUplink/local entity ids — ambiguous, keeping model default"
+    # P2-9 (v1.9.13): a single STRONG name slug (myUplink-specific
+    # parameter wording such as "heating_offset") with no local traces
+    # at all is enough — the old ">= 2 name hits" rule missed real
+    # single-entity myUplink configs (e.g. only the curve offset was
+    # mapped). Weak slugs still need a second hit. Bare register ids
+    # and an empty config stay undecidable (fail-closed, model default).
+    strong_name_hits = [
+        h for h in name_hits
+        if any(slug in h.lower() for slug in _MYUPLINK_STRONG_NAME_SLUGS)
+    ]
+    if strong_name_hits and not local_hits:
+        return True, f"myUplink parameter naming in {strong_name_hits[0]!r}, no local registers"
     if len(name_hits) >= 2 and not local_hits:
         return True, f"name-based myUplink parameters ({len(name_hits)} configured, e.g. {name_hits[0]!r}), no local registers"
     if local_hits:
@@ -1613,6 +1705,39 @@ def validate_entity_for_profile(
     return False, f"unknown connection profile '{prof_id}'"
 
 
+def _check_myuplink_write_evidence(entity_key: str, entity_obj: Any) -> Tuple[bool, str]:
+    """P2-8 (v1.9.13): myUplink write targets need positive evidence.
+
+    myUplink has no verified registers (verified_registers is {}), so a
+    write target was accepted on semantic wording alone — a mis-mapped
+    entity (cooling offset, calibration value) slipped through. Require
+    a known myUplink parameter name for the key, or the matching
+    climate_system_N marker for climate-system keys. Keys with no known
+    myUplink parameter name keep the semantic-wording check only.
+    """
+    known = _MYUPLINK_WRITE_PARAM_SLUGS.get(entity_key)
+    if known is None:
+        return True, ""
+    eid, _dom, fname, _unit, _dc, _state, _attrs = _extract_meta(
+        entity_obj if isinstance(entity_obj, dict) else {"entity_id": str(entity_obj)}
+    )
+    # Normalize separators so a friendly name ("Degree minutes current
+    # value") matches the same slug as an entity id
+    # ("..._degree_minutes_..."): collapse every non-alphanumeric run to
+    # a single underscore before substring matching.
+    text = re.sub(r"[^a-z0-9]+", "_", f"{eid} {fname}".lower()).strip("_")
+    if any(slug in text for slug in known):
+        return True, ""
+    expected = extract_field_climate_system(entity_key)
+    if expected and f"climate_system_{expected}" in text:
+        return True, ""
+    marker = f" or climate_system_{expected} marker" if expected else ""
+    return False, (
+        f"myUplink write target '{eid}' lacks a known myUplink parameter "
+        f"name ({'/'.join(known)}){marker} for '{entity_key}'"
+    )
+
+
 def validate_write_target(
     entity_key: str,
     entity_obj: Any,
@@ -1656,6 +1781,14 @@ def validate_write_target(
         reg5_hits = _REG5_RE.findall(text)
         if allowed_regs and any(r in allowed_regs for r in reg5_hits):
             return True, ""
+
+    # P2-8 (v1.9.13): myUplink writes need a known parameter name or
+    # climate-system marker — semantic wording alone is not enough
+    # when there is no register to verify against.
+    if profile is not None and str(profile.get("id") or "").strip().lower() == "myuplink":
+        ok_my, err_my = _check_myuplink_write_evidence(entity_key, obj)
+        if not ok_my:
+            return False, err_my
 
     if not _check_write_semantic_wording(entity_key, text, eid, unit):
         return False, f"unverified write target '{eid}' lacks semantic match for '{entity_key}'"

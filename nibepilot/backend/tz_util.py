@@ -38,13 +38,35 @@ def set_default_timezone(tz_name: Optional[str]) -> None:
         _DEFAULT_TZ_NAME = str(tz_name).strip()
 
 
+def is_valid_timezone(tz_name: Optional[str]) -> bool:
+    """True when tz_name is a known IANA timezone (P3-4, v1.9.13).
+
+    Used by config validation so an invalid ``location.time_zone`` is
+    caught and warned about instead of silently falling back to the
+    system timezone (which would shift daily boundaries in history).
+    """
+    candidate = (tz_name or "").strip()
+    if not candidate or ZoneInfo is None:
+        return False
+    try:
+        ZoneInfo(candidate)
+        return True
+    except Exception:
+        return False
+
+
 def get_tzinfo(tz_name: Optional[str] = None):
     candidate = (tz_name or _DEFAULT_TZ_NAME or "").strip()
     if candidate and ZoneInfo is not None:
         try:
             return ZoneInfo(candidate)
         except Exception:
-            pass
+            # P3-4 (v1.9.13): an invalid configured timezone used to fall
+            # back to the system timezone silently. Warn so the misconfig
+            # is visible; the caller should validate at config load/save.
+            logging.getLogger("nibepilot.tz").warning(
+                "Invalid time_zone %r — falling back to system timezone", candidate
+            )
     # Fallback to system local timezone
     return datetime.now().astimezone().tzinfo or timezone.utc
 

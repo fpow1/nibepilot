@@ -10,10 +10,31 @@ import os
 import sqlite3
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from backend.tz_util import local_dt
+
+
+# Design principle (v1.9.13): function follows what the pump itself can
+# do; external meters are purely additive and dynamic. A window/column
+# below is only ever filled from values that actually exist — a day
+# without data is excluded from sums, never counted as 0 — and a missing
+# external meter is never a warning or a requirement. Only the pump's
+# own measurements (e.g. heater_power, register 43084) may warn when
+# unmapped, because the pump itself reports them.
+_KWH_WINDOW_COLUMNS = frozenset({"heater_kwh", "house_kwh", "pump_kwh"})
+# Cost column per kWh column (v1.9.13): each day's cost was integrated
+# in the rollup as energy x that sample's current price (Tibber/spot).
+# A window cost is the sum of its days' costs — never day-kWh x a
+# fabricated mean price, and NULL when any measured day lacks a cost.
+_KWH_WINDOW_COST_COLUMNS = {
+    "heater_kwh": "heater_cost_sek",
+    "house_kwh": "house_cost_sek",
+    "pump_kwh": "pump_cost_sek",
+}
+_KWH_WINDOWS: Tuple[Tuple[str, int], ...] = (("7d", 7), ("30d", 30), ("180d", 180), ("365d", 365))
 
 
 def _is_row_running(row: sqlite3.Row) -> Tuple[bool, bool]:
@@ -50,6 +71,11 @@ class HistoryStore:
         self._last_cpr_running: bool | None = None
         self._last_sample_ts: float = 0.0
         self._last_rollup_ts: float = 0.0
+        # E2 (v1.9.13): previous heater state for start/stop event detection.
+        self._last_heater_on: bool | None = None
+        # P3-5 (v1.9.13): True when this process seeded demo data into an
+        # empty DB, so demo history can be marked as demo (not real data).
+        self.demo_seeded: bool = False
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -90,6 +116,7 @@ class HistoryStore:
                     compressor_freq REAL,
                     heater_power REAL,
                     pump_power_kw REAL,
+                    house_power_kw REAL,
                     priority_mode TEXT,
                     offset_s1 REAL,
                     price REAL,
@@ -123,6 +150,11 @@ class HistoryStore:
                     price_run_avg REAL,
                     pump_kwh REAL,
                     pump_cost_sek REAL,
+                    heater_kwh REAL,
+                    heater_cost_sek REAL,
+                    house_kwh REAL,
+                    house_cost_sek REAL,
+                    has_gaps INTEGER DEFAULT 0,
                     updated_ts REAL
                 );
 
@@ -138,24 +170,34 @@ class HistoryStore:
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(telemetry)").fetchall()}
-            for col_name in ("calc_supply_s1", "brine_in_2", "brine_out_2", "pump_power_kw"):
+            for col_name in ("calc_supply_s1", "brine_in_2", "brine_out_2", "pump_power_kw", "house_power_kw"):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE telemetry ADD COLUMN {col_name} REAL")
             d_cols = {r["name"] for r in conn.execute("PRAGMA table_info(daily_summary)").fetchall()}
-            for col_name in ("pump_kwh", "pump_cost_sek"):
+            for col_name in ("pump_kwh", "pump_cost_sek", "heater_kwh", "heater_cost_sek", "house_kwh", "house_cost_sek"):
                 if col_name not in d_cols:
                     conn.execute(f"ALTER TABLE daily_summary ADD COLUMN {col_name} REAL")
+            if "has_gaps" not in d_cols:
+                conn.execute("ALTER TABLE daily_summary ADD COLUMN has_gaps INTEGER DEFAULT 0")
             has_telemetry = conn.execute("SELECT COUNT(*) AS c FROM telemetry").fetchone()["c"] > 0
 
         if has_telemetry:
             self.rollup_daily_summaries(days_back=0)
 
     def seed_demo_if_empty(self) -> None:
-        """Seed 72h telemetry + 30d daily borehole/runtime history when running demo simulator on a fresh DB."""
+        """Seed 72h telemetry + 30d daily borehole/runtime history when running demo simulator on a fresh DB.
+
+        P3-5 (v1.9.13): seeded data is DEMO data, not real measurements.
+        It is marked via ``demo_seeded`` (exposed as ``is_demo`` /
+        ``demo_data`` in stats and daily history) so a misconfigured
+        installation cannot mistake it for real history. Seeded daily
+        rows carry no heater/house kWh (NULL, not 0).
+        """
         now = time.time()
         with self._conn_ctx() as conn:
             cnt = conn.execute("SELECT COUNT(*) AS c FROM telemetry").fetchone()["c"]
             if cnt == 0:
+                self.demo_seeded = True
                 rows = []
                 prev_running = False
                 for i in range(144, 0, -1):
@@ -178,15 +220,15 @@ class HistoryStore:
                     prio = "hotwater" if (i % 11 == 0 and running) else ("heating" if running else "standby")
                     price = round(0.75 + 0.55 * math.sin(phase * 0.65), 3)
                     rows.append(
-                        (ts, out_t, in_t, sup, calc_sup, ret, br_in, br_out, None, None, hw, dm, cpr_hz, 0.0, prio, off, price, cpr_start)
+                        (ts, out_t, in_t, sup, calc_sup, ret, br_in, br_out, None, None, hw, dm, cpr_hz, 0.0, None, prio, off, price, cpr_start)
                     )
                 conn.executemany(
                     """
                     INSERT OR IGNORE INTO telemetry (
                         ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
                         brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
-                        heater_power, priority_mode, offset_s1, price, cpr_start
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        heater_power, house_power_kw, priority_mode, offset_s1, price, cpr_start
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     rows,
                 )
@@ -247,7 +289,7 @@ class HistoryStore:
                         None, None, None, None,
                         3.3, 5.8, sup_avg,
                         heat_h, hw_h, aux_h, starts,
-                        p_avg, p_run, now,
+                        p_avg, p_run, None, None, None, None, None, None, now,
                     ))
                 conn.executemany(
                     """
@@ -257,8 +299,9 @@ class HistoryStore:
                         brine_in_2_avg, brine_in_2_min, brine_out_2_avg, brine_out_2_min,
                         kb_dt_avg, vb_dt_avg, supply_avg,
                         heating_hours, hotwater_hours, heater_hours, compressor_starts,
-                        price_avg, price_run_avg, updated_ts
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        price_avg, price_run_avg, pump_kwh, pump_cost_sek,
+                        heater_kwh, heater_cost_sek, house_kwh, house_cost_sek, updated_ts
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     daily_rows,
                 )
@@ -315,8 +358,35 @@ class HistoryStore:
                 pump_cost_sek = 0.0
                 kwh_price_num = 0.0
                 kwh_price_den = 0.0
+                # E3 (v1.9.13): measured aux-heater energy — integrate
+                # heater_power over time, same pattern as pump_kwh.
+                has_heater_pwr = False
+                heater_kwh = 0.0
+                # Cost (v1.9.13): each sample's energy x that sample's
+                # current price (Tibber/spot, the telemetry `price`
+                # column, kr/kWh) — same time-integration pattern as
+                # pump_cost_sek. A day's cost is NULL when no priced
+                # energy exists that day, so a missing price is never
+                # silently replaced by a fabricated price.
+                heater_cost_sek = 0.0
+                heater_price_den = 0.0
+                # Consumption overview (v1.9.13): measured house energy
+                # from the mapped house power sensor. Signed integration:
+                # the house sensor is net power (import positive, export
+                # negative), so the day total is net consumption.
+                has_house_pwr = False
+                house_kwh = 0.0
+                house_cost_sek = 0.0
+                house_price_den = 0.0
+                # P3-7 (v1.9.13): count inter-sample gaps that hit the
+                # 1800 s dt cap, so the day can be marked as gappy
+                # instead of silently under-counting hours/energy.
+                gap_count = 0
 
                 for idx, r in enumerate(day_rows):
+                    raw_dt = (float(day_rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(day_rows) else 60.0
+                    if raw_dt > 1800.0:
+                        gap_count += 1
                     dt_sec = (float(day_rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(day_rows) else 60.0
                     dt_sec = min(max(dt_sec, 0.0), 1800.0)
                     is_running, is_hw_prio = _is_row_running(r)
@@ -370,6 +440,22 @@ class HistoryStore:
                     if float(r["heater_power"] or 0.0) > 0.1:
                         add_sec += dt_sec
 
+                    if r["heater_power"] is not None:
+                        has_heater_pwr = True
+                        step_kwh_h = max(0.0, float(r["heater_power"])) * (dt_sec / 3600.0)
+                        heater_kwh += step_kwh_h
+                        if r["price"] is not None:
+                            heater_cost_sek += step_kwh_h * float(r["price"])
+                            heater_price_den += step_kwh_h
+
+                    if r["house_power_kw"] is not None:
+                        has_house_pwr = True
+                        step_kwh_house = float(r["house_power_kw"]) * (dt_sec / 3600.0)
+                        house_kwh += step_kwh_house
+                        if r["price"] is not None:
+                            house_cost_sek += step_kwh_house * float(r["price"])
+                            house_price_den += abs(step_kwh_house)
+
                     if r["pump_power_kw"] is not None:
                         has_pump_pwr = True
                         step_kwh = max(0.0, float(r["pump_power_kw"])) * (dt_sec / 3600.0)
@@ -418,6 +504,11 @@ class HistoryStore:
                     run_price_final,
                     round(pump_kwh, 2) if has_pump_pwr else None,
                     round(pump_cost_sek, 1) if (has_pump_pwr and kwh_price_den > 0.0) else None,
+                    round(heater_kwh, 2) if has_heater_pwr else None,
+                    round(heater_cost_sek, 1) if (has_heater_pwr and heater_price_den > 0.0) else None,
+                    round(house_kwh, 2) if has_house_pwr else None,
+                    round(house_cost_sek, 1) if (has_house_pwr and house_price_den > 0.0) else None,
+                    1 if gap_count > 0 else 0,
                     now,
                 ))
 
@@ -429,8 +520,9 @@ class HistoryStore:
                     brine_in_2_avg, brine_in_2_min, brine_out_2_avg, brine_out_2_min,
                     kb_dt_avg, vb_dt_avg, supply_avg,
                     heating_hours, hotwater_hours, heater_hours, compressor_starts,
-                    price_avg, price_run_avg, pump_kwh, pump_cost_sek, updated_ts
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    price_avg, price_run_avg, pump_kwh, pump_cost_sek,
+                    heater_kwh, heater_cost_sek, house_kwh, house_cost_sek, has_gaps, updated_ts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(day) DO UPDATE SET
                     samples=excluded.samples,
                     outdoor_avg=excluded.outdoor_avg,
@@ -456,6 +548,11 @@ class HistoryStore:
                     price_run_avg=excluded.price_run_avg,
                     pump_kwh=excluded.pump_kwh,
                     pump_cost_sek=excluded.pump_cost_sek,
+                    heater_kwh=excluded.heater_kwh,
+                    heater_cost_sek=excluded.heater_cost_sek,
+                    house_kwh=excluded.house_kwh,
+                    house_cost_sek=excluded.house_cost_sek,
+                    has_gaps=excluded.has_gaps,
                     updated_ts=excluded.updated_ts
                 """,
                 upserts,
@@ -475,6 +572,37 @@ class HistoryStore:
             return
         self._last_sample_ts = now
 
+        # E2 (v1.9.13): detect aux-heater start/stop transitions
+        # (heater_power 0 -> >0.1 kW and back) and log them to the decision
+        # log, so "elpatronen startade 02:14, 6 kW" becomes visible in
+        # Diagnostik & Logg. Only transitions are logged, never every
+        # sample. A missing heater_power (unmapped) logs nothing — the
+        # unmapped state itself is flagged via heater_power_mapped in the
+        # stats response, not spammed here.
+        heater_now = telemetry.get("heater_power")
+        if heater_now is not None:
+            try:
+                heater_on = float(heater_now) > 0.1
+            except (TypeError, ValueError):
+                heater_on = False
+            if self._last_heater_on is False and heater_on:
+                mode_now = str((evaluation or {}).get("mode") or "simulation")
+                self.log_decision(
+                    mode_now,
+                    "heater",
+                    f"Elpatronen startade ({float(heater_now):.1f} kW).",
+                    f"Auxiliary heater started ({float(heater_now):.1f} kW).",
+                )
+            elif self._last_heater_on is True and not heater_on:
+                mode_now = str((evaluation or {}).get("mode") or "simulation")
+                self.log_decision(
+                    mode_now,
+                    "heater",
+                    "Elpatronen stannade.",
+                    "Auxiliary heater stopped.",
+                )
+            self._last_heater_on = heater_on
+
         cpr_hz = float(telemetry.get("compressor_freq") or 0.0)
         running = bool(telemetry.get("compressor_running")) or cpr_hz > 5.0
         cpr_start = 1 if (self._last_cpr_running is False and running) else 0
@@ -490,8 +618,8 @@ class HistoryStore:
                 INSERT OR REPLACE INTO telemetry (
                     ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
                     brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
-                    heater_power, pump_power_kw, priority_mode, offset_s1, price, cpr_start
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    heater_power, pump_power_kw, house_power_kw, priority_mode, offset_s1, price, cpr_start
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -509,6 +637,7 @@ class HistoryStore:
                     effective_cpr_val,
                     telemetry.get("heater_power"),
                     telemetry.get("pump_power_kw"),
+                    telemetry.get("house_power_kw"),
                     str(telemetry.get("priority_mode", "heating")),
                     evaluation.get("combined", {}).get("offset_s1"),
                     evaluation.get("price", {}).get("current_price"),
@@ -584,6 +713,18 @@ class HistoryStore:
 
         pump_kwh_vals = [float(r["pump_kwh"]) for r in rows if r.get("pump_kwh") is not None]
         pump_cost_vals = [float(r["pump_cost_sek"]) for r in rows if r.get("pump_cost_sek") is not None]
+        heater_kwh_vals = [float(r["heater_kwh"]) for r in rows if r.get("heater_kwh") is not None]
+        heater_cost_vals = [float(r["heater_cost_sek"]) for r in rows if r.get("heater_cost_sek") is not None]
+        house_kwh_vals = [float(r["house_kwh"]) for r in rows if r.get("house_kwh") is not None]
+        house_cost_vals = [float(r["house_cost_sek"]) for r in rows if r.get("house_cost_sek") is not None]
+        # E3 contract (v1.9.13): every daily row carries heater_kwh
+        # (measured kWh, or None when data is missing) and
+        # heater_kwh_estimated. Daily values are only ever measured —
+        # never estimated — so the flag is False; it exists so the
+        # frontend can tell measured from estimated once estimation is
+        # added, and so a missing day is never silently read as 0.
+        for r in rows:
+            r["heater_kwh_estimated"] = False
         summary = {
             "total_days": len(rows),
             "first_day": rows[0]["day"] if rows else None,
@@ -594,6 +735,12 @@ class HistoryStore:
             "total_starts": sum(int(r.get("compressor_starts") or 0) for r in rows),
             "total_pump_kwh": round(sum(pump_kwh_vals), 1) if pump_kwh_vals else None,
             "total_pump_cost_sek": round(sum(pump_cost_vals), 0) if pump_cost_vals else None,
+            "total_heater_kwh": round(sum(heater_kwh_vals), 1) if heater_kwh_vals else None,
+            "total_heater_cost_sek": round(sum(heater_cost_vals), 0) if heater_cost_vals else None,
+            "total_house_kwh": round(sum(house_kwh_vals), 1) if house_kwh_vals else None,
+            "total_house_cost_sek": round(sum(house_cost_vals), 0) if house_cost_vals else None,
+            # P3-5 (v1.9.13): seeded demo history is marked as demo.
+            "demo_data": bool(self.demo_seeded),
             "min_brine_in": _safe_min(bi_mins, 1),
             "min_brine_out": _safe_min(bo_mins, 1),
             "min_brine_in_2": _safe_min(bi2_mins, 1),
@@ -618,6 +765,7 @@ class HistoryStore:
             "kb_dt_avg", "vb_dt_avg",
             "heating_hours", "hotwater_hours", "heater_hours", "compressor_starts",
             "price_avg", "price_run_avg", "pump_kwh", "pump_cost_sek",
+            "heater_kwh", "heater_cost_sek", "house_kwh", "house_cost_sek", "has_gaps",
         ]
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -654,11 +802,111 @@ class HistoryStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def get_kwh_windows(self, column: str, tz_name: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """Aggregate measured kWh per window from daily_summary (E3, v1.9.13).
+
+        Rules (same for heater/house/pump): a day without data (NULL) is
+        excluded from the sum and NOT counted in days_measured — never
+        counted as 0. ``kwh`` is None (not 0) when days_measured == 0;
+        ``complete`` is True only when every day in the window has data.
+
+        Cost (v1.9.13, partial since review): ``cost_sek`` is the sum of
+        the measured days that HAVE a cost — each day's cost was
+        integrated in the rollup as energy x that sample's current price
+        (Tibber/spot, kr/kWh), so a window cost is a time integration,
+        not day-kWh x a fabricated mean price. ``cost_sek`` is None only
+        when NO measured day in the window has a cost (never a made-up
+        price); ``cost_complete`` is True only when every measured day
+        has a cost, and the frontend marks a present-but-partial cost
+        ("kostnad delvis beräknad"). A day's cost is NULL in
+        daily_summary when no priced energy existed that day.
+
+        Previous period (v1.9.13): the window directly before the
+        current one, same length (7d window vs the 7 days before it,
+        etc.). ``prev_kwh``/``prev_cost_sek`` are None when the previous
+        period has no measured days; ``diff_kwh``/``diff_cost_sek`` are
+        None when either side is missing; ``diff_pct`` is None when the
+        previous period is missing or its kWh is 0. ``prev_complete``
+        is True only when every day of the previous period is measured;
+        ``prev_days_measured`` counts the measured days there, so the
+        frontend can show the previous period's coverage when it is
+        incomplete (P3-4, review).
+        """
+        if column not in _KWH_WINDOW_COLUMNS:
+            raise ValueError(f"Unknown kWh window column: {column!r}")
+        cost_column = _KWH_WINDOW_COST_COLUMNS[column]
+        if time.time() - self._last_rollup_ts > 300.0:
+            self.rollup_daily_summaries(tz_name=tz_name, days_back=8)
+        today = local_dt(time.time(), tz_name).date()
+        with self._conn_ctx() as conn:
+            rows = conn.execute(
+                f"SELECT day, {column}, {cost_column} FROM daily_summary ORDER BY day ASC"
+            ).fetchall()
+        by_day = {str(r["day"]): (r[column], r[cost_column]) for r in rows}
+
+        def _aggregate(back_from: int, total: int) -> Dict[str, Any]:
+            measured = 0
+            total_kwh = 0.0
+            total_cost = 0.0
+            cost_days = 0
+            cost_ok = True
+            for back in range(back_from, back_from + total):
+                day_str = (today - timedelta(days=back)).strftime("%Y-%m-%d")
+                val, cost = by_day.get(day_str, (None, None))
+                if val is not None:
+                    measured += 1
+                    total_kwh += float(val)
+                    if cost is None:
+                        cost_ok = False
+                    else:
+                        cost_days += 1
+                        total_cost += float(cost)
+            return {
+                "kwh": round(total_kwh, 2) if measured else None,
+                # P3-1 (review): partial cost — sum the priced days
+                # instead of nulling the whole window when one day
+                # lacks price data. None only when no measured day
+                # has a cost at all; cost_complete marks partialness.
+                "cost_sek": round(total_cost, 1) if (measured and cost_days) else None,
+                "cost_complete": bool(measured) and cost_ok,
+                "days_measured": measured,
+                "complete": measured == total,
+            }
+
+        out: Dict[str, Dict[str, Any]] = {}
+        for label, total in _KWH_WINDOWS:
+            cur = _aggregate(0, total)
+            prev = _aggregate(total, total)
+            cur_kwh = cur["kwh"]
+            prev_kwh = prev["kwh"]
+            cur_cost = cur["cost_sek"]
+            prev_cost = prev["cost_sek"]
+            out[label] = {
+                "kwh": cur_kwh,
+                "days_measured": cur["days_measured"],
+                "days_total": total,
+                "complete": cur["complete"],
+                "cost_sek": cur_cost,
+                "cost_complete": cur["cost_complete"],
+                "prev_kwh": prev_kwh,
+                "prev_cost_sek": prev_cost,
+                # P3-4 (review): measured-day count for the previous
+                # period, so the frontend can show its coverage
+                # ("X av Y dygn mätta") when prev_complete is False.
+                "prev_days_measured": prev["days_measured"],
+                "prev_complete": prev["complete"],
+                "diff_kwh": round(cur_kwh - prev_kwh, 2) if (cur_kwh is not None and prev_kwh is not None) else None,
+                "diff_cost_sek": round(cur_cost - prev_cost, 1) if (cur_cost is not None and prev_cost is not None) else None,
+                "diff_pct": round((cur_kwh - prev_kwh) / prev_kwh * 100.0, 1)
+                if (cur_kwh is not None and prev_kwh is not None and prev_kwh != 0) else None,
+            }
+        return out
+
     def get_runtime_stats_24h(self) -> Dict[str, Any]:
         cutoff = time.time() - 86400
         with self._conn_ctx() as conn:
             rows = conn.execute(
-                "SELECT ts, supply_temp_s1, return_temp, brine_in, brine_out, compressor_freq, heater_power, pump_power_kw, priority_mode, cpr_start FROM telemetry WHERE ts >= ? ORDER BY ts ASC",
+                "SELECT ts, supply_temp_s1, return_temp, brine_in, brine_out, compressor_freq, heater_power, pump_power_kw, house_power_kw, priority_mode, cpr_start FROM telemetry WHERE ts >= ? ORDER BY ts ASC",
                 (cutoff,),
             ).fetchall()
 
@@ -673,6 +921,11 @@ class HistoryStore:
                 "heater_hours_24h": 0.0,
                 "measured_pump_kwh_24h": None,
                 "pump_power_hours_24h": 0.0,
+                "aux_heater_kwh_24h": None,
+                "measured_house_kwh_24h": None,
+                "house_power_hours_24h": 0.0,
+                "gaps_24h": 0,
+                "is_demo": bool(self.demo_seeded),
                 "avg_pump_kw_running": None,
                 "avg_heating_cycle_min": None,
                 "median_heating_cycle_min": None,
@@ -692,6 +945,14 @@ class HistoryStore:
         pump_pwr_sec = 0.0
         measured_kwh = 0.0
         run_p_vals: List[float] = []
+        # E3 (v1.9.13): measured aux-heater energy + house energy, same
+        # integration pattern as measured_kwh_24h.
+        heater_pwr_samples = 0
+        heater_kwh = 0.0
+        house_pwr_samples = 0
+        house_pwr_sec = 0.0
+        house_kwh = 0.0
+        gaps_24h = 0
 
         # Reconstruct individual compressor ON->OFF cycles and separate heating vs hot water
         heat_cycle_mins: List[float] = []
@@ -702,6 +963,9 @@ class HistoryStore:
         cycle_dur_sec = 0.0
 
         for idx, r in enumerate(rows):
+            raw_dt = (float(rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(rows) else 60.0
+            if raw_dt > 1800.0:
+                gaps_24h += 1
             dt_sec = (float(rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(rows) else 60.0
             dt_sec = min(max(dt_sec, 0.0), 1800.0)
             is_running, is_hw_prio = _is_row_running(r)
@@ -713,6 +977,16 @@ class HistoryStore:
                 measured_kwh += p_kw_f * (dt_sec / 3600.0)
                 if is_running:
                     run_p_vals.append(p_kw_f)
+            h_kw_raw = r["heater_power"]
+            if h_kw_raw is not None:
+                heater_pwr_samples += 1
+                heater_kwh += max(0.0, float(h_kw_raw)) * (dt_sec / 3600.0)
+            house_kw_raw = r["house_power_kw"]
+            if house_kw_raw is not None:
+                house_pwr_samples += 1
+                house_pwr_sec += dt_sec
+                # Signed: house sensor is net power (export negative).
+                house_kwh += float(house_kw_raw) * (dt_sec / 3600.0)
 
             if is_running:
                 if not in_cycle:
@@ -778,6 +1052,11 @@ class HistoryStore:
             "heater_hours_24h": round(add_sec / 3600.0, 1),
             "measured_pump_kwh_24h": round(measured_kwh, 2) if pump_pwr_samples >= 2 else None,
             "pump_power_hours_24h": round(pump_pwr_sec / 3600.0, 2),
+            "aux_heater_kwh_24h": round(heater_kwh, 2) if heater_pwr_samples >= 2 else None,
+            "measured_house_kwh_24h": round(house_kwh, 2) if house_pwr_samples >= 2 else None,
+            "house_power_hours_24h": round(house_pwr_sec / 3600.0, 2),
+            "gaps_24h": gaps_24h,
+            "is_demo": bool(self.demo_seeded),
             "avg_pump_kw_running": round(sum(run_p_vals) / len(run_p_vals), 2) if run_p_vals else None,
             "avg_heating_cycle_min": avg_cycle,
             "median_heating_cycle_min": med_cycle,
