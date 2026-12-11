@@ -30,6 +30,7 @@ from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
     export_connection_profiles_for_client,
     export_entity_specs_for_client,
+    gate_context_from_config,
     resolve_mapping_profile,
 )
 from backend.ha_client import (
@@ -1114,6 +1115,15 @@ async def route_request(
             pump_series=pump_series,
             model_id=model_id,
             climate_systems=climate_systems,
+            # v1.9.11: discovery only maps keys whose function is enabled
+            # (same conditions as the UI field list). Install-specific
+            # flags come from the stored config; the request's model and
+            # climate systems override the stored ones.
+            gate_ctx=gate_context_from_config(
+                cfg_now,
+                model_id=model_id,
+                climate_systems=climate_systems,
+            ),
         )
         # P1 (v1.9.7): a legacy "auto" config must not stay unverified after
         # discovery unambiguously found its profile — persist the detected

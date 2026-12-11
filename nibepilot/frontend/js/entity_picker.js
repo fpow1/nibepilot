@@ -71,6 +71,12 @@
   const DM_START_EXPLICIT_RE = /(?:47206|dm.*start|start.*dm|start.*gm|degree.*minute.*start|start.*(?:heating|compressor|kompressor).*(?:dm|gm|gradminut|degree))/i;
   const DM_CURRENT_EXCLUDE_RE = /cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14/i;
   const ALARM_EXCLUDE_RE = /condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171|action|delay|time|count|history|log|limit|temp|high|low|min|max|setpoint|threshold|smoke|battery|clock|next|phone|mobile|siren|burglar|security|panel|zone|armed/i;
+  // v1.9.11: grid CO2-intensity sensors (Electricity Maps) are not indoor
+  // air CO2. Same exclusion as backend _DISCOVERY_EXCLUDE["co2_sensor"]
+  // (v1.9.10) / entity_specs.GRID_CO2_EXCLUDE_RE -- it must run before the
+  // device-class shortcut below, because a grid intensity sensor can
+  // itself carry device_class carbon_dioxide.
+  const GRID_CO2_EXCLUDE_RE = /electricity_maps|intensit|grid|eln.t/i;
 
   const NIBEGW_ONLY_REGS = new Set([
     "10060", "10160", "10260", "10360",
@@ -480,9 +486,10 @@
     if (entKey === "co2_sensor") {
       return (e) => {
         if (!e || e.domain !== "sensor" || !passesSharedSpec(e, spec)) return false;
+        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
+        if (GRID_CO2_EXCLUDE_RE.test(txt)) return false;
         if (getEntityDeviceClass(e) === "carbon_dioxide") return true;
         const unit = String(e.unit || "").toLowerCase();
-        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`.toLowerCase();
         return unit === "ppm" || /co2|carbon_dioxide|koldioxid/.test(txt);
       };
     }

@@ -10,6 +10,8 @@ import math
 import re
 from typing import Any, Dict, FrozenSet, Iterable, Optional, Tuple
 
+from backend.pump_models import get_model_spec
+
 ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 NON_DM_UNITS: FrozenSet[str] = frozenset({
@@ -639,6 +641,225 @@ def get_writable_entity_domains() -> Dict[str, Tuple[str, ...]]:
         for k, spec in ENTITY_SPECS.items()
         if spec.get("write_domains")
     }
+
+
+# ---------------------------------------------------------------------------
+# v1.9.11: activation gating for entity fields.
+#
+# The UI (frontend/js/forms.js getActiveEntityDefs) only shows a field when
+# its function is enabled: ventilation (exhaust air / FLM) for CO2, humidity
+# and exhaust-air fields, climate system N for S2-S4 fields, ground source
+# for brine fields, and so on. Auto-discovery and stored mappings must use
+# the SAME conditions, otherwise a field that is hidden in the UI can still
+# be (re)mapped behind the user's back -- e.g. Freddie's F1245 (ground
+# source, no FLM) kept a co2_sensor mapping to the Electricity Maps grid
+# intensity sensor that he could not even see in the UI, let alone clear:
+# clearing all visible fields left the hidden value in the draft, discovery
+# only fills empty keys, and saving re-persisted it.
+# ---------------------------------------------------------------------------
+
+#: Shared exclusion for indoor-CO2 candidates: grid CO2-intensity sensors
+#: (Electricity Maps, "elnatets CO2-intensitet") are not indoor air CO2.
+#: Same pattern as backend _DISCOVERY_EXCLUDE["co2_sensor"] (v1.9.10) and
+#: the frontend entity picker filter.
+GRID_CO2_EXCLUDE_RE = re.compile(r"electricity_maps|intensit|grid|eln.t", re.IGNORECASE)
+
+
+def is_grid_co2_entity_id(entity_id: str) -> bool:
+    """True when an entity id looks like a grid CO2-intensity sensor."""
+    return bool(GRID_CO2_EXCLUDE_RE.search(str(entity_id or "")))
+
+
+#: Short Swedish prerequisite for every gated entity key, shown in the UI
+#: hint and in load warnings when a stored mapping is cleared.
+ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
+    "supply_temp_s2": "kräver klimatsystem 2",
+    "calc_supply_s2": "kräver klimatsystem 2",
+    "curve_offset_s2": "kräver klimatsystem 2",
+    "heat_curve_write_s2": "kräver klimatsystem 2",
+    "room_sensor_use_s2": "kräver klimatsystem 2",
+    "room_sensor_factor_s2": "kräver klimatsystem 2",
+    "indoor_temp_s2": "kräver klimatsystem 2",
+    "supply_temp_s3": "kräver klimatsystem 3",
+    "calc_supply_s3": "kräver klimatsystem 3",
+    "curve_offset_s3": "kräver klimatsystem 3",
+    "heat_curve_write_s3": "kräver klimatsystem 3",
+    "room_sensor_use_s3": "kräver klimatsystem 3",
+    "room_sensor_factor_s3": "kräver klimatsystem 3",
+    "indoor_temp_s3": "kräver klimatsystem 3",
+    "supply_temp_s4": "kräver klimatsystem 4",
+    "calc_supply_s4": "kräver klimatsystem 4",
+    "curve_offset_s4": "kräver klimatsystem 4",
+    "heat_curve_write_s4": "kräver klimatsystem 4",
+    "room_sensor_use_s4": "kräver klimatsystem 4",
+    "room_sensor_factor_s4": "kräver klimatsystem 4",
+    "indoor_temp_s4": "kräver klimatsystem 4",
+    "brine_in": "kräver bergvärme",
+    "brine_out": "kräver bergvärme",
+    "brine_pump_speed": "kräver bergvärme",
+    "brine_in_2": "kräver bergvärme, 2 borrhål",
+    "brine_out_2": "kräver bergvärme, 2 borrhål",
+    "exhaust_temp": "kräver ventilation (frånluft/FLM)",
+    "extract_temp": "kräver ventilation (frånluft/FLM)",
+    "fan_speed_mode": "kräver ventilation (frånluft/FLM)",
+    "co2_sensor": "kräver ventilation (frånluft/FLM)",
+    "humidity_sensor": "kräver ventilation (frånluft/FLM)",
+    "evaporator_temp": "kräver luft/vatten",
+    "pump_power_sensor_2": "kräver luft/vatten",
+    "compressor_state": "kräver on/off-kompressor",
+    "compressor_freq": "kräver inverterkompressor",
+    "dm_start_heating": "kräver on/off-kompressor eller snabbstart",
+    "rmu40_sensor_s1": "kräver RMU-40 aktiverad",
+    "rmu40_sensor_s2": "kräver RMU-40 aktiverad + klimatsystem 2",
+    "rmu40_sensor_s3": "kräver RMU-40 aktiverad + klimatsystem 3",
+    "rmu40_sensor_s4": "kräver RMU-40 aktiverad + klimatsystem 4",
+    "hotwater_period": "kräver VV-AI + NibeGW",
+    "hw_stop_eco": "kräver VV-AI",
+    "hw_stop_normal": "kräver VV-AI",
+    "hw_stop_lux": "kräver VV-AI",
+}
+
+
+def gate_context_from_config(
+    config: Optional[Dict[str, Any]],
+    *,
+    model_spec: Optional[Dict[str, Any]] = None,
+    model_id: Optional[str] = None,
+    climate_systems: Optional[int] = None,
+    connection_type: Optional[str] = None,
+    pump_series: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build the activation-gate context for a config.
+
+    Same inputs as the UI field conditions in frontend/js/forms.js
+    (getActiveEntityDefs): pump type / compressor type from the stored
+    profile with the pump-model catalog as fallback, climate systems,
+    boreholes, FLM flag, hot-water strategy, fast-start flag and the
+    RMU-40 toggle. Explicit overrides win (used by /api/discover, where
+    the request may ask for another model/connection than stored).
+    """
+    cfg = config if isinstance(config, dict) else {}
+    prof = cfg.get("pump_profile") if isinstance(cfg.get("pump_profile"), dict) else {}
+    mid = str(model_id or prof.get("model_id") or "custom").strip().lower()
+    spec = model_spec if isinstance(model_spec, dict) else get_model_spec(mid)
+    # The "custom" catalog entry is a template, not a real pump: it must
+    # not dictate pump/compressor type (its compressor_type is "inverter").
+    if not isinstance(spec, dict) or spec.get("id") == "custom":
+        spec = {}
+    spec = spec or {}
+
+    def _clamped_int(raw: Any, lo: int, hi: int, default: int) -> int:
+        try:
+            return max(lo, min(hi, int(raw)))
+        except (TypeError, ValueError):
+            return default
+
+    hw = cfg.get("hotwater") if isinstance(cfg.get("hotwater"), dict) else {}
+    price = cfg.get("price") if isinstance(cfg.get("price"), dict) else {}
+    rmu = cfg.get("rmu40") if isinstance(cfg.get("rmu40"), dict) else {}
+    return {
+        "pump_type": str(
+            prof.get("pump_type") or spec.get("pump_type") or "ground"
+        ).strip().lower(),
+        "compressor_type": str(
+            prof.get("compressor_type") or spec.get("compressor_type") or "on_off"
+        ).strip().lower(),
+        "climate_systems": _clamped_int(
+            climate_systems if climate_systems is not None else prof.get("climate_systems"),
+            1, 4, 1,
+        ),
+        "boreholes": _clamped_int(prof.get("boreholes"), 1, 2, 1),
+        "has_flm": bool(prof.get("has_flm", False)),
+        "hw_strategy": str(hw.get("strategy") or "vv_ai").strip().lower(),
+        "fast_start_dm_enabled": bool(price.get("fast_start_dm_enabled", False)),
+        "rmu_enabled": bool(rmu.get("enabled", False)),
+        "connection_type": str(
+            connection_type or prof.get("connection_type") or "auto"
+        ).strip().lower(),
+        "pump_series": str(
+            pump_series or prof.get("pump_series") or "auto"
+        ).strip().lower(),
+        "supports_rmu40": True if not spec else bool(spec.get("supports_rmu40", True)),
+    }
+
+
+def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None) -> bool:
+    """True when the function behind entity_key is enabled.
+
+    Mirrors the field-visibility conditions in frontend/js/forms.js
+    (getActiveEntityDefs). Unknown keys are active: never block or clear
+    a mapping for a key whose activation condition is unknown.
+    """
+    ctx = gate_ctx or {}
+    key = str(entity_key or "")
+    ptype = str(ctx.get("pump_type") or "ground").strip().lower()
+    cpr = str(ctx.get("compressor_type") or "on_off").strip().lower()
+    try:
+        systems = max(1, min(4, int(ctx.get("climate_systems") or 1)))
+    except (TypeError, ValueError):
+        systems = 1
+    try:
+        boreholes = max(1, min(2, int(ctx.get("boreholes") or 1)))
+    except (TypeError, ValueError):
+        boreholes = 1
+    # Same as UI hasVent: exhaust-air pump, or ground source with FLM.
+    has_vent = ptype == "exhaust" or (ptype == "ground" and bool(ctx.get("has_flm")))
+    # Same as UI rmuEnabled: RMU-40 toggled on, local NibeGW, F-series,
+    # and a model that supports RMU-40.
+    rmu_ok = (
+        bool(ctx.get("rmu_enabled"))
+        and str(ctx.get("connection_type") or "").strip().lower() == "nibegw"
+        and str(ctx.get("pump_series") or "").strip().lower() != "s_series"
+        and ctx.get("supports_rmu40", True) is not False
+    )
+    hw_vv_ai = str(ctx.get("hw_strategy") or "vv_ai").strip().lower() == "vv_ai"
+    conn = str(ctx.get("connection_type") or "").strip().lower()
+
+    if key == "rmu40_sensor_s1":
+        return rmu_ok
+    if key == "rmu40_sensor_s2":
+        return rmu_ok and systems >= 2
+    if key == "rmu40_sensor_s3":
+        return rmu_ok and systems >= 3
+    if key == "rmu40_sensor_s4":
+        return rmu_ok and systems >= 4
+    if key in {
+        "supply_temp_s2", "calc_supply_s2", "curve_offset_s2",
+        "heat_curve_write_s2", "room_sensor_use_s2",
+        "room_sensor_factor_s2", "indoor_temp_s2",
+    }:
+        return systems >= 2
+    if key in {
+        "supply_temp_s3", "calc_supply_s3", "curve_offset_s3",
+        "heat_curve_write_s3", "room_sensor_use_s3",
+        "room_sensor_factor_s3", "indoor_temp_s3",
+    }:
+        return systems >= 3
+    if key in {
+        "supply_temp_s4", "calc_supply_s4", "curve_offset_s4",
+        "heat_curve_write_s4", "room_sensor_use_s4",
+        "room_sensor_factor_s4", "indoor_temp_s4",
+    }:
+        return systems >= 4
+    if key in {"brine_in", "brine_out", "brine_pump_speed"}:
+        return ptype == "ground"
+    if key in {"brine_in_2", "brine_out_2"}:
+        return ptype == "ground" and boreholes >= 2
+    if key in {"exhaust_temp", "extract_temp", "fan_speed_mode", "co2_sensor", "humidity_sensor"}:
+        return has_vent
+    if key in {"evaporator_temp", "pump_power_sensor_2"}:
+        return ptype == "air_water"
+    if key == "compressor_state":
+        return cpr == "on_off"
+    if key == "compressor_freq":
+        return cpr == "inverter"
+    if key == "dm_start_heating":
+        return cpr == "on_off" or bool(ctx.get("fast_start_dm_enabled"))
+    if key == "hotwater_period":
+        return hw_vv_ai and conn == "nibegw"
+    if key in {"hw_stop_eco", "hw_stop_normal", "hw_stop_lux"}:
+        return hw_vv_ai
+    return True
 
 
 def _extract_meta(entity_obj: Dict[str, Any]) -> Tuple[str, str, str, str, str, str, Dict[str, Any]]:

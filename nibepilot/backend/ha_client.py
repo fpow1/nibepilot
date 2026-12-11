@@ -22,6 +22,9 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
     ENTITY_SPECS,
+    GRID_CO2_EXCLUDE_RE,
+    entity_key_active,
+    gate_context_from_config,
     resolve_mapping_profile,
     validate_entity_candidate,
     validate_entity_for_profile,
@@ -462,7 +465,8 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     "curve_offset_s4": _CURVE_OFFSET_EXCLUDE_RE,
     # co2_sensor is indoor air CO2 in ppm (200..10000): never pick grid
     # CO2-intensity sensors (e.g. Electricity Maps, 37 g/kWh in Sweden).
-    "co2_sensor": re.compile(r"electricity_maps|intensit|grid|eln.t", re.IGNORECASE),
+    # Shared pattern, see backend.entity_specs.GRID_CO2_EXCLUDE_RE.
+    "co2_sensor": GRID_CO2_EXCLUDE_RE,
     "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![0-9])30011(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![0-9])30010(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus|ut.?2|out.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "degree_minutes": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14", re.IGNORECASE),
@@ -743,6 +747,7 @@ class HomeAssistantClient:
         pump_series: str = "auto",
         model_id: str = "",
         climate_systems: int = 1,
+        gate_ctx: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         entities = await self.list_entities()
         matched: Dict[str, str] = {}
@@ -900,29 +905,38 @@ class HomeAssistantClient:
 
         active_rules = _DISCOVERY_RULES_BY_PROFILE.get(active_rule_profile_id, _COMMON_HOUSE_DISCOVERY_RULES)
 
+        # v1.9.11: discovery only maps keys whose function is enabled,
+        # using the same activation conditions as the UI field list
+        # (frontend/js/forms.js getActiveEntityDefs). A caller-provided
+        # gate context (stored config, see /api/discover) wins for the
+        # install-specific flags (FLM, boreholes, hot-water strategy,
+        # fast start, RMU-40); the effective connection/series/climate
+        # systems of this discovery run always win over stored values.
+        eff_gate = gate_context_from_config(
+            None,
+            model_spec=concrete_spec,
+            model_id=model_id,
+            climate_systems=cs_count,
+        )
+        if gate_ctx:
+            for _gk, _gv in gate_ctx.items():
+                if _gv is not None:
+                    eff_gate[_gk] = _gv
+        eff_gate["connection_type"] = (
+            active_rule_profile_id
+            if active_rule_profile_id in ("nibegw", "modbus_tcp", "myuplink")
+            else conn_pref
+        )
+        eff_gate["pump_series"] = effective_series
+        eff_gate["climate_systems"] = cs_count
+
         for key, patterns in active_rules.items():
-            # RMU-40 register 10060 only exists on NibeGW F-series
-            if key.startswith("rmu40_sensor_") and (
-                active_rule_profile_id != "nibegw"
-                or effective_series == "s_series"
-                or (concrete_spec and not bool(concrete_spec.get("supports_rmu40", False)))
-            ):
+            # Fields for functions that are not enabled are never mapped:
+            # they are only mapped once the user enables the function.
+            # This subsumes the earlier per-key skips (RMU-40, hot-water
+            # period, brine, evaporator, ventilation, compressor type).
+            if not entity_key_active(key, eff_gate):
                 continue
-            if key == "hotwater_period" and active_rule_profile_id != "nibegw":
-                continue
-            if concrete_spec:
-                spec_ptype = concrete_spec.get("pump_type")
-                spec_cpr = concrete_spec.get("compressor_type")
-                if spec_ptype != "ground" and key in ("brine_in", "brine_out", "brine_in_2", "brine_out_2", "brine_pump_speed"):
-                    continue
-                if spec_ptype != "air_water" and key == "evaporator_temp":
-                    continue
-                if spec_ptype == "air_water" and key in ("exhaust_temp", "extract_temp", "fan_speed_mode", "co2_sensor", "humidity_sensor"):
-                    continue
-                if spec_cpr == "inverter" and key == "compressor_state":
-                    continue
-                if spec_cpr == "on_off" and key == "compressor_freq":
-                    continue
             sensor_only = key in _SENSOR_ONLY_DISCOVERY_KEYS
             excl = _DISCOVERY_EXCLUDE.get(key)
             for pat in patterns:

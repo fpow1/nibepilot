@@ -15,7 +15,14 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.entity_specs import detect_myuplink_config_entities, validate_entity_mapping_domain
+from backend.entity_specs import (
+    ENTITY_GATE_REQUIREMENTS,
+    detect_myuplink_config_entities,
+    entity_key_active,
+    gate_context_from_config,
+    is_grid_co2_entity_id,
+    validate_entity_mapping_domain,
+)
 from backend.pump_models import get_model_spec, infer_model_id, infer_pump_series
 
 logger = logging.getLogger("nibepilot.config")
@@ -800,6 +807,64 @@ def _is_safety_relevant_load_warning(warning: str) -> bool:
     )
 
 
+def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
+    """Clear stored entity mappings that discovery must never produce.
+
+    (a) A co2_sensor pointing at a grid CO2-intensity sensor (e.g.
+    Electricity Maps) is a wrong-type mapping from an older discovery
+    run: indoor CO2 is ppm, grid intensity is g/kWh. (b) A mapping for
+    a function that is currently disabled (same activation conditions
+    as the UI field list) can no longer be seen or cleared in the UI,
+    because the field is hidden -- it used to survive "clear all" and
+    reappear on save. Clearing is logged and reported via a visible
+    load warning, never silent. Warning texts deliberately quote only
+    the bare entity key, so the safety classifier does not treat a
+    harmless cleanup as safety-relevant (RMU-40 keys stay
+    safety-relevant, matching the existing rmu40 rule).
+    """
+    warnings: List[str] = []
+    entities = config.get("entities")
+    if not isinstance(entities, dict):
+        return warnings
+    gate_ctx = gate_context_from_config(
+        config,
+        model_spec=get_model_spec(
+            str(config.get("pump_profile", {}).get("model_id") or "custom")
+        ),
+    )
+    for ent_key in list(DEFAULT_CONFIG["entities"].keys()):
+        raw_eid = entities.get(ent_key, "")
+        eid = raw_eid.strip() if isinstance(raw_eid, str) else ""
+        if not eid:
+            continue
+        if ent_key == "co2_sensor" and is_grid_co2_entity_id(eid):
+            entities[ent_key] = ""
+            warnings.append(
+                f"Rensad felaktig CO₂-mappning: '{ent_key}' pekade på en "
+                f"elnätsensor ({eid}) — mappa om till en inomhusgivare i ppm"
+            )
+            logger.warning(
+                "Cleared stored co2_sensor mapping %r: grid CO2-intensity "
+                "sensor, not indoor ppm (v1.9.11)",
+                eid,
+            )
+            continue
+        requirement = ENTITY_GATE_REQUIREMENTS.get(ent_key)
+        if requirement is not None and not entity_key_active(ent_key, gate_ctx):
+            entities[ent_key] = ""
+            warnings.append(
+                f"Rensad mappning för avstängd funktion: '{ent_key}' {requirement} "
+                f"— mappa om när funktionen slås på"
+            )
+            logger.warning(
+                "Cleared stored mapping %s=%r: function disabled (%s) (v1.9.11)",
+                ent_key,
+                eid,
+                requirement,
+            )
+    return warnings
+
+
 def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     warnings: List[str] = []
     sanitized = _sanitize_section(raw, DEFAULT_CONFIG, (), warnings)
@@ -848,6 +913,11 @@ def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[s
             if not ok_ent:
                 entities[ent_key] = ""
                 warnings.append(f"{ent_err} — cleared")
+
+    # v1.9.11: clear stored mappings that discovery must never produce
+    # (grid CO2 sensor, mappings for currently disabled functions).
+    # Runs here too so the exception path below clears them as well.
+    warnings.extend(_clear_stale_entity_mappings(sanitized))
 
     # P2 (v1.9.7): only safety-relevant warnings force simulation. A harmless
     # field error that was sanitized to its default (e.g. location or price
@@ -906,6 +976,11 @@ class ConfigStore:
                     raw_override=raw,
                 )
                 validate_config_patch(raw, loaded, reject_unknown=False)
+                # v1.9.11: _sanitize_loaded_config only runs on the
+                # exception path below, so clear stale mappings here too
+                # -- otherwise a stored grid-CO2 / disabled-function
+                # mapping would survive every normal restart.
+                self.load_warnings = _clear_stale_entity_mappings(loaded)
                 return loaded
             except Exception as exc:
                 logger.error(
