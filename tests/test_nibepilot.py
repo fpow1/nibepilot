@@ -6514,6 +6514,132 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         self.assertEqual(loaded_g["entities"]["co2_sensor"], "")
         self.assertTrue(any("'co2_sensor'" in w for w in warnings_g))
 
+    def test_fix_1912_persist_load_cleanup(self) -> None:
+        """v1.9.12: startup cleanup is persisted to disk (Freddie, F1245).
+
+        1.9.11 cleared stale mappings only in memory: the stale values
+        stayed in config.json, so every restart re-read them, cleared
+        them again and showed the warnings again -- saving in the UI
+        and restarting did not remove them (verified live 2026-12-11:
+        the 3 config warnings recurred at every start). Fixes: (1)
+        _load() writes the cleaned config back to disk whenever the
+        cleanup removed something (normal path and sanitize path), so
+        the warnings appear once and are gone at the next start; (2)
+        update() runs the same cleanup before saving, so a save cannot
+        re-persist a stale mapping from a frontend draft.
+        """
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from backend.config_store import ConfigStore
+
+        raw = {
+            "operation_mode": "active",
+            "pump_profile": {
+                "model_id": "f1245",
+                "model_name": "Nibe F1245",
+                "pump_series": "f_series",
+                "pump_type": "ground",
+                "compressor_type": "on_off",
+                "connection_type": "nibegw",
+                "climate_systems": 1,
+                "boreholes": 1,
+                "has_flm": False,
+            },
+            "entities": {
+                "co2_sensor": "sensor.electricity_maps_co2_intensitet",
+                "curve_offset_s1": "number.heat_offset_s1_47011",
+                "curve_offset_s2": "number.heat_offset_s2_47010",
+                "exhaust_temp": "sensor.nibe_bt20_franluft_40025",
+                "brine_in_2": "sensor.borrhal_2_in",
+                "brine_out_2": "sensor.borrhal_2_ut",
+                "outdoor_temp": "sensor.nibe_bt1_outdoor_40004",
+            },
+        }
+
+        def _disk_entities(tmpdir):
+            return json.loads(Path(tmpdir, "config.json").read_text(encoding="utf-8"))["entities"]
+
+        # (a) Load cleans in memory AND writes the cleaned config to disk.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "config.json").write_text(json.dumps(raw), encoding="utf-8")
+            cs = ConfigStore(data_dir=tmpdir)
+            self.assertTrue(cs.load_warnings)
+            self.assertEqual(cs.get()["entities"]["brine_in_2"], "")
+            self.assertEqual(cs.get()["entities"]["co2_sensor"], "")
+            disk = _disk_entities(tmpdir)
+            self.assertEqual(disk["brine_in_2"], "")
+            self.assertEqual(disk["brine_out_2"], "")
+            self.assertEqual(disk["co2_sensor"], "")
+            self.assertEqual(disk["curve_offset_s2"], "")
+            self.assertEqual(disk["exhaust_temp"], "")
+            # Valid mappings for enabled functions survive on disk.
+            self.assertEqual(disk["curve_offset_s1"], "number.heat_offset_s1_47011")
+            self.assertEqual(disk["outdoor_temp"], "sensor.nibe_bt1_outdoor_40004")
+            self.assertEqual(cs.get()["operation_mode"], "active")
+
+            # (b) A second load afterwards produces zero warnings.
+            cs2 = ConfigStore(data_dir=tmpdir)
+            self.assertEqual(cs2.load_warnings, [])
+            self.assertEqual(cs2.get()["entities"]["brine_in_2"], "")
+
+            # (c) update() with stale mappings in the patch does not
+            # save them -- e.g. a frontend draft holding the old value.
+            cs2.update({"entities": {
+                "co2_sensor": "sensor.electricity_maps_co2_intensitet",
+                "brine_in_2": "sensor.borrhal_2_in",
+            }})
+            disk = _disk_entities(tmpdir)
+            self.assertEqual(disk["co2_sensor"], "")
+            self.assertEqual(disk["brine_in_2"], "")
+            self.assertEqual(cs2.get()["entities"]["co2_sensor"], "")
+
+            # (d) A valid mapping survives update() untouched.
+            cs2.update({"entities": {"curve_offset_s1": "number.heat_offset_s1_47011"}})
+            self.assertEqual(
+                _disk_entities(tmpdir)["curve_offset_s1"],
+                "number.heat_offset_s1_47011",
+            )
+
+        # (e) Sanitize path (invalid config value): the cleanup is
+        # persisted there too, so the next start is warning-free.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            raw_bad = copy.deepcopy(raw)
+            raw_bad["location"] = {"latitude": 999.0}
+            Path(tmpdir, "config.json").write_text(json.dumps(raw_bad), encoding="utf-8")
+            cs_bad = ConfigStore(data_dir=tmpdir)
+            self.assertTrue(cs_bad.load_warnings)
+            disk = _disk_entities(tmpdir)
+            self.assertEqual(disk["brine_in_2"], "")
+            self.assertEqual(disk["co2_sensor"], "")
+            self.assertEqual(
+                json.loads(Path(tmpdir, "config.json").read_text(encoding="utf-8"))["location"]["latitude"],
+                DEFAULT_CONFIG["location"]["latitude"],
+            )
+            cs_bad2 = ConfigStore(data_dir=tmpdir)
+            self.assertEqual(cs_bad2.load_warnings, [])
+
+        # (f) No write when there is nothing to clean: a clean config
+        # file is left untouched on disk.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clean = copy.deepcopy(raw)
+            clean["entities"] = {
+                "curve_offset_s1": "number.heat_offset_s1_47011",
+                "outdoor_temp": "sensor.nibe_bt1_outdoor_40004",
+            }
+            cfg_path = Path(tmpdir, "config.json")
+            cfg_path.write_text(json.dumps(clean), encoding="utf-8")
+            os.utime(cfg_path, (1_000_000_000, 1_000_000_000))
+            cs_clean = ConfigStore(data_dir=tmpdir)
+            self.assertEqual(cs_clean.load_warnings, [])
+            self.assertEqual(cfg_path.stat().st_mtime, 1_000_000_000)
+            self.assertEqual(
+                _disk_entities(tmpdir)["curve_offset_s1"],
+                "number.heat_offset_s1_47011",
+            )
+
     def test_fix_197_p2_restore_via_snapshot_profile_fan_min_one_and_load_warnings(self) -> None:
         """P2 (v1.9.7): failsafe restore via snapshot profile, fan min>0, load warnings.
 
@@ -6623,13 +6749,18 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                         "pump_backup_snapshot": snapshot,
                         "operation_mode": "active",
                     })
-                    # Current profile becomes unverified (custom model + auto)
+                    # Current profile becomes unverified (custom model +
+                    # unknown series) -- but keeps connection "nibegw":
+                    # the hotwater_period gate (VV-AI + NibeGW) must stay
+                    # satisfied, otherwise the 1.9.12 update() cleanup --
+                    # like the 1.9.11 load cleanup -- legitimately clears
+                    # the mapping and the restore has no period target.
                     cfg_unverified = app.config_store.update({
                         "pump_profile": {
                             "model_id": "custom",
                             "model_name": "Annan",
                             "pump_series": "auto",
-                            "connection_type": "auto",
+                            "connection_type": "nibegw",
                         },
                     })
                     self.assertEqual(
@@ -6655,7 +6786,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                             "model_id": "custom",
                             "model_name": "Annan",
                             "pump_series": "auto",
-                            "connection_type": "auto",
+                            "connection_type": "nibegw",
                         },
                     })
                     app.latest_telemetry = {"alarm_active": True, "alarm_unknown": False}
@@ -6703,7 +6834,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                             "model_id": "custom",
                             "model_name": "Annan",
                             "pump_series": "auto",
-                            "connection_type": "auto",
+                            "connection_type": "nibegw",
                         },
                     })
                     cfg_no_profile = app2.config_store.get()

@@ -865,6 +865,14 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
     return warnings
 
 
+def _is_cleanup_warning(text: str) -> bool:
+    """True for warnings produced by _clear_stale_entity_mappings (v1.9.11).
+
+    Those are the only load warnings starting with "Rensad ".
+    """
+    return isinstance(text, str) and text.startswith("Rensad ")
+
+
 def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     warnings: List[str] = []
     sanitized = _sanitize_section(raw, DEFAULT_CONFIG, (), warnings)
@@ -980,7 +988,13 @@ class ConfigStore:
                 # exception path below, so clear stale mappings here too
                 # -- otherwise a stored grid-CO2 / disabled-function
                 # mapping would survive every normal restart.
-                self.load_warnings = _clear_stale_entity_mappings(loaded)
+                cleanup_warnings = _clear_stale_entity_mappings(loaded)
+                self.load_warnings = cleanup_warnings
+                # v1.9.12: persist the cleaned config, otherwise the
+                # stale values are read from disk again at the next
+                # start and the warnings recur forever.
+                if cleanup_warnings:
+                    self._persist_cleaned_config(loaded)
                 return loaded
             except Exception as exc:
                 logger.error(
@@ -991,6 +1005,10 @@ class ConfigStore:
                 self._backup_corrupt_file()
                 sanitized, warnings = _sanitize_loaded_config(raw)
                 self.load_warnings = warnings or [f"Invalid config.json value ({exc}) — reverted to safe defaults"]
+                # v1.9.12: persist when the cleanup removed something on
+                # this path too, so the warnings do not recur.
+                if any(_is_cleanup_warning(w) for w in warnings):
+                    self._persist_cleaned_config(sanitized)
                 return sanitized
         return copy.deepcopy(DEFAULT_CONFIG)
 
@@ -1007,6 +1025,11 @@ class ConfigStore:
                 enforce_parent_child_toggles(_deep_merge(self._config, patch))
             )
             validate_config_patch(patch, candidate, reject_unknown=True)
+            # v1.9.12: clear stale mappings here too, so a save from the
+            # UI cannot re-persist one (e.g. a frontend draft that still
+            # holds the old value). Logging happens inside the helper,
+            # like on load; no load_warnings entry (this is not a load).
+            _clear_stale_entity_mappings(candidate)
             self._config = candidate
             self._save_locked()
             return copy.deepcopy(self._config)
@@ -1017,10 +1040,33 @@ class ConfigStore:
             self._save_locked()
             return copy.deepcopy(self._config)
 
-    def _save_locked(self) -> None:
+    def _persist_cleaned_config(self, config: Dict[str, Any]) -> None:
+        """Write a load-cleaned config back to disk (v1.9.12).
+
+        The 1.9.11 cleanup only cleared stale mappings in memory, so the
+        stale values were read from config.json again at every restart
+        and the warnings recurred forever. Persisting here makes the
+        warnings appear once (the start that performs the cleanup) and
+        disappear at the next start. Never raises: a failed write must
+        not break startup -- the in-memory config is already cleaned,
+        so only the warnings recur until a later save succeeds.
+        """
+        try:
+            with self._lock:
+                self._save_locked(config)
+        except Exception as exc:
+            logger.error(
+                "Failed to persist cleaned config.json at %s (%s) -- "
+                "load warnings will recur until a later save succeeds",
+                self.path,
+                exc,
+            )
+
+    def _save_locked(self, config: Optional[Dict[str, Any]] = None) -> None:
+        to_write = self._config if config is None else config
         tmp_path = self.path.with_suffix(".tmp")
         tmp_path.write_text(
-            json.dumps(self._config, indent=2, ensure_ascii=False),
+            json.dumps(to_write, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
         tmp_path.replace(self.path)

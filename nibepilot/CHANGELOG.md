@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.12 (2026-12-11) — Rensningen vid start sparas till disk så varningarna inte återkommer
+
+- **Varför (rapporterat på F1245 + NibeGW):** 1.9.11 rensade lagrade mappningar för avstängda funktioner (t.ex. `brine_in_2`/`brine_out_2`, andra borrhålet) och felaktig grid-CO₂-mappning — men bara i minnet. Filen på disk skrevs aldrig om, så vid varje omstart lästes de gamla mappningarna in igen, rensades igen och varningarna visades igen. Att spara i gränssnittet och starta om hjälpte inte.
+- **Rensningen sparas nu direkt vid start:** När laddningen tar bort något skrivs den rensade configen till disk atomiskt (samma skrivmekanism som vid sparande). Varningarna visas alltså en gång — den start då rensningen sker — och är borta vid nästa start. Gäller både normal laddning och sanering av ogiltig config. Ett misslyckat skrivfel kraschar aldrig starten; då återkommer varningarna bara tills ett senare sparande lyckas.
+- **Sparande kan inte längre återinföra en stale-mappning:** Samma rensning körs nu även i `ConfigStore.update()` innan sparande, så ett sparande från gränssnittet (t.ex. ett utkast som fortfarande håller det gamla värdet) inte kan skriva tillbaka en mappning som laddningen just rensat.
+- **Oförändrat:** Rensningen tar bara bort mappningar som 1.9.11 redan tog bort — inga nya rensningsregler. Fail-closed-beteendet, runtime-valideringen av CO₂-värdet (200…10000 ppm), gating-villkoren och info-texterna är orörda.
+- **Efter uppgraderingen:** Uppdatera till 1.9.12 och starta om tillägget en gång — de återkommande rensningsvarningarna ska då vara borta vid nästa start.
+
 ## 1.9.11 (2026-12-11) — Fält för avstängda funktioner mappas inte längre + felaktig CO₂-mappning rensas automatiskt
 
 - **Varför (rapporterat på F1245 + NibeGW):** `co2_sensor` pekade på elnätsensorn `sensor.electricity_maps_co2_intensitet`. Användaren rensade all mappning och började från 0, men sensorn kom tillbaka — inte för att discovery valde den igen (1.9.10-excludet fungerade i backend), utan för att fältet "CO₂-givare (ppm)" är dolt för pumpar utan ventilation, så "rensa allt" kunde inte tömma det: det dolda värdet levde kvar i utkastet, discovery fyller bara tomma nycklar, och sparandet skrev tillbaka det. Dessutom rekommenderade frontend-pickern fortfarande elnätsensorn under "Rekommenderade" för CO₂-fältet.
