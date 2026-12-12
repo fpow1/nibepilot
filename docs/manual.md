@@ -81,10 +81,12 @@ Under **Konfiguration**, slå på de här. Kolumnen *Skriver* visar vilka NibePi
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta extra varmvatten** | **Skriver** |
 | `Period HW` | `number.period_hw_47134` | Paus i varmvattnet vid högt elpris | **Skriver** |
 | `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen | **Skriver** |
-| `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på | Läser |
+| `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter. Ändras aldrig | Läser |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Stopp av tillsats. Ändras bara när du själv bekräftar | Läser (manuellt) |
+| `Min Supply System 1` | `number.min_supply_system_1_47015` | Min framledning S1. Ändras bara när du själv bekräftar | Läser (manuellt) |
+| `Max Supply System 1` | `number.max_supply_system_1_47019` | Max framledning S1. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Stop temperature HW Economy/Normal/Luxury` | `number.stop_temperature_hw_*_4704x` | Varmvattnets stopptemperaturer (valfria) | Läser |
 | `DM start heating` | `number.dm_start_heating_47206` | Start-gradminuter (valfri, rådgivaren) | Läser |
 
@@ -179,6 +181,8 @@ Under **Översikt** finns kortet **Energi och kostnad** för elpatron, hus och p
 
 När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då töms loggen och den nya körningen börjar på en tom lista. Kryssar du inte i rutan ligger den gamla loggen kvar.
 
+**Prickarna i menyn:** grön prick vid en modul (Inomhusreglering, Väderprognos, Elpris, Varmvatten, Ventilation) betyder att modulen är påslagen. Vid *Värmekurva & Läge* är pricken grön när NibePilot styr kurvjusteringen i Skarp drift, eller när elpatronvakten eller sommar-/bortaläget är på. Grå prick betyder avstängd.
+
 När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Skarp drift styr bara på F-serien via NibeGW. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den. Misslyckas ett värde fortsätter de andra, och loggen visar vilka som inte kom tillbaka.
 
 Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempel via myUplink, skrivs **Ekonomi** så pumpen inte ligger kvar i Lyx under den dyraste timmen. Extra varmvatten, direktreglage och sommarläge använder samma skrivskydd som den vanliga cykeln: bara Skarp drift, ingen annan styrning aktiv, och inget larm.
@@ -191,7 +195,7 @@ Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två sys
 
 **S-serien, beta:** Under *System och entiteter* finns reglaget *Låt NibePilot styra kurvjusteringen (beta)* när anslutningen är Modbus TCP. Bara kurvjustering S1 på register 40031 skrivs. Taket är 24 skrivningar och 6 K per dygn, och betan stängs av direkt om pumpen inte tar ett värde. Stäng av Smart prisanpassning och värmescheman i pumpen och i myUplink först.
 
-**Ändra pumpens inställningar:** Under *Värmekurva & Läge* visas värmekurva S1–S4, stopp värme, stopp tillsats och min/max framledning S1 med märket *I pumpen*. På F-serien via NibeGW i Skarp drift kan du ändra dem med − och +. NibePilot frågar först ("Ändra Max framledning S1 från 55 till 54 °C?"), skriver bara efter ja, loggar ändringen och kontrollerar pumpens värde efter en minut. En ändring är högst 3 steg på kurvan eller 10 °C, och pumpens egna min/max gäller. Med myUplink, Modbus TCP eller i Simulering visas värdena bara, med en rad om var de ändras. Automatiken rör aldrig dessa inställningar.
+**Ändra pumpens inställningar:** Under *Värmekurva & Läge* visas värmekurva S1–S4, stopp värme, stopp tillsats och min/max framledning S1 med märket *I pumpen*. På F-serien via NibeGW i Skarp drift kan du ändra dem med − och +. NibePilot frågar först ("Ändra Max framledning S1 från 55 till 54 °C?"), skriver bara efter ja, loggar ändringen och kontrollerar pumpens värde efter en minut. En ändring är högst 3 steg på kurvan eller 10 °C, och pumpens egna min/max gäller. Med myUplink, Modbus TCP eller i Simulering visas värdena bara, med en rad om var de ändras. Automatiken rör aldrig dessa inställningar. Är knapparna gråa med texten *Ingen entitet kopplad än*: slå på entiteten i Home Assistant (till exempel `Min Supply System 1` och `Max Supply System 1` under Nibe Heat Pump → Konfiguration), tryck *Sök & fyll i automatiskt* under *System & entiteter* och sedan *Spara*. Knapparna på brickorna sparas direkt. Övriga inställningar på sidan sparas med *Spara ändringar*.
 
 **Kontroll efter skrivning, tak och vakthund:** Varje skrivning jämförs med pumpens verkliga värde vid nästa avläsningar. Tar pumpen inte värdet inom 5 minuter syns det under *Diagnostik och logg* och skrivningar dit pausas i 30 minuter. Högst 48 skrivningar per entitet och 16 K kurvändring per dygn (ändras under säkerhetsinställningarna). Med inomhusstyrning påslagen sänker NibePilot aldrig kurvan när det är mer än 1,5 °C kallare inne än målet (vakthunden).
 

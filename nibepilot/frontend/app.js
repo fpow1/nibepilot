@@ -1853,7 +1853,7 @@
             <div class="vvai-day-meta">
               <div>${escapeHtml(levelLbl)}</div>
               <div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
-                peakHours.length ? escapeHtml(peakHours.join(", ")) : "—"
+                peakHours.length ? peakHours.map((h) => `<span class="nowrap">${escapeHtml(h)}</span>`).join(", ") : "—"
               }</strong></div>
             </div>
             <div class="vvai-charge-tag ${isChargingDay ? "" : "idle"}">${escapeHtml(chargeText)}</div>

@@ -1871,6 +1871,7 @@ details.adv-disclosure .adv-body {
 }
 
 .legend-toggle-pill {
+  white-space: nowrap; /* v1.9.20 */
   border: 1px solid var(--border);
   background: var(--bg-panel);
   color: var(--text-main);
@@ -2765,3 +2766,10 @@ input[type="range"].apple-range::-moz-range-thumb {
   vertical-align: 1px;
 }
 .dial-tile.is-locked .step-btn { opacity: 0.35; cursor: not-allowed; }
+
+/* v1.9.20: numbers with their unit never break onto two lines. Tables that
+   get too wide scroll sideways instead. */
+.nowrap { white-space: nowrap; }
+#dailyHistoryTable td,
+.temp-scale-table td { white-space: nowrap; }
+#tempScaleTableWrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
