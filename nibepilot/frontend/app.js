@@ -820,6 +820,7 @@
           wizConnSelEl.value = spec.series === "s_series" ? "modbus_tcp" : "nibegw";
         }
       }
+      if (NP.syncWizardControlChoice) NP.syncWizardControlChoice();
       NP.renderWizardQuickEntities();
     }
 
@@ -836,11 +837,25 @@
     }
 
     const wizConnSel = document.getElementById("wizConnectionType");
+    // v1.9.17: "who controls the pump?" cards mirror the connection select.
+    function syncWizardControlChoice() {
+      const v = wizConnSel ? wizConnSel.value : "";
+      document.querySelectorAll("#wizControlChoices .pump-choice").forEach((c) => c.classList.toggle("selected", c.dataset.conn === v));
+    }
+    NP.syncWizardControlChoice = syncWizardControlChoice;
     if (wizConnSel) {
       wizConnSel.addEventListener("change", () => {
+        syncWizardControlChoice();
         NP.renderWizardQuickEntities();
       });
     }
+    document.querySelectorAll("#wizControlChoices .pump-choice").forEach((card) => {
+      card.addEventListener("click", () => {
+        if (!wizConnSel) return;
+        wizConnSel.value = card.dataset.conn;
+        wizConnSel.dispatchEvent(new Event("change"));
+      });
+    });
 
     const wizCsSel = document.getElementById("wizClimateSystems");
     if (wizCsSel) {
@@ -1132,6 +1147,7 @@
     document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((card) => {
       card.classList.toggle("selected", card.dataset.ptype === prof.pump_type);
     });
+    if (NP.syncWizardControlChoice) NP.syncWizardControlChoice();
     NP.renderWizardQuickEntities();
     document.getElementById("wizardModal").classList.add("open");
   }
