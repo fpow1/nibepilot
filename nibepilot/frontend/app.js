@@ -440,6 +440,7 @@
       state.evaluation = res.evaluation;
       state.logs = res.logs || state.logs;
       NP.renderLiveViews();
+      renderDirectPumpControls(); // v1.9.18: pump tiles lock/unlock with the mode
       if (!state.muteAutoPopups) {
         openFeatureHelp(`mode.${targetMode}`, targetMode !== "paused", true);
       }
@@ -1283,6 +1284,40 @@
   // ------------------------------------------------------------------
   // Direct Curve & Stop Controls (Tab 2: Värmekurva & Inne)
   // ------------------------------------------------------------------
+  const MANUAL_ENTITY_FOR_PS = {
+    heat_curve_s1: "heat_curve_write_s1",
+    heat_curve_s2: "heat_curve_write_s2",
+    heat_curve_s3: "heat_curve_write_s3",
+    heat_curve_s4: "heat_curve_write_s4",
+    stop_heating_outdoor_c: "stop_heating_write",
+    stop_additive_outdoor_c: "stop_additive_write",
+    min_supply_s1_c: "min_supply_s1_write",
+    max_supply_s1_c: "max_supply_s1_write",
+  };
+
+  // v1.9.18: in-app confirmation for a change written to the pump.
+  NP.confirmPumpChange = function (title, fromTxt, toTxt) {
+    const { t } = NP;
+    return new Promise((resolve) => {
+      const modal = document.getElementById("confirmPumpChangeModal");
+      if (!modal) return resolve(false);
+      document.getElementById("confirmPumpChangeText").textContent = t("pump_change_q")
+        .replace("{name}", title)
+        .replace("{from}", fromTxt)
+        .replace("{to}", toTxt);
+      const yes = document.getElementById("btnPumpChangeYes");
+      const no = document.getElementById("btnPumpChangeNo");
+      const done = (val) => {
+        modal.classList.remove("open");
+        yes.onclick = null;
+        no.onclick = null;
+        resolve(val);
+      };
+      yes.onclick = () => done(true);
+      no.onclick = () => done(false);
+      modal.classList.add("open");
+    });
+  };
   function renderDirectPumpControls() {
     const { state, t, api, escapeHtml, deepClone, showToast } = NP;
     const ps = (state.config && state.config.pump_settings) || {};
@@ -1336,6 +1371,28 @@
         unit: " °C",
         hint: t("dial_stop_add_hint"),
       },
+      {
+        key: "min_supply_s1_c",
+        title: t("dial_min_supply"),
+        val: ps.min_supply_s1_c ?? 20,
+        step: 1,
+        min: 10,
+        max: 50,
+        digits: 0,
+        unit: " °C",
+        hint: t("dial_min_supply_hint"),
+      },
+      {
+        key: "max_supply_s1_c",
+        title: t("dial_max_supply"),
+        val: ps.max_supply_s1_c ?? 55,
+        step: 1,
+        min: 25,
+        max: 80,
+        digits: 0,
+        unit: " °C",
+        hint: t("dial_max_supply_hint"),
+      },
     ];
 
     for (let z = 2; z <= systemsCount; z++) {
@@ -1366,25 +1423,43 @@
       );
     }
 
+    // v1.9.18: settings that live in the pump are changed by hand only,
+    // behind a confirmation, and only on F-series via NibeGW in active
+    // mode. Elsewhere the tile shows the pump's value read-only.
+    const ents = (state.config && state.config.entities) || {};
+    const cm = (state.writeSafety && state.writeSafety.control_mode) || {};
+    const isNibegw = (cm.connection || prof.connection_type) === "nibegw" && !cm.s_beta;
+    const isActive = state.config.operation_mode === "active";
+    tiles.forEach((item) => {
+      const ek = MANUAL_ENTITY_FOR_PS[item.key];
+      if (!ek) return;
+      item.manualKey = ek;
+      if (!ents[ek]) item.lock = t("dial_lock_unmapped");
+      else if (!isNibegw) item.lock = t("dial_lock_monitor");
+      else if (!isActive) item.lock = t("dial_lock_sim");
+    });
+
     const container = document.getElementById("directPumpControls");
     container.innerHTML = tiles
       .map((item) => {
         const num = Number(item.val);
         const sign = item.plusSign && num > 0 ? "+" : "";
+        const dis = item.lock ? " disabled" : "";
+        const hint = item.lock ? item.lock : item.hint;
         return `
-        <div class="dial-tile">
+        <div class="dial-tile${item.manualKey ? " dial-tile-pump" : ""}${item.lock ? " is-locked" : ""}">
           <div class="dial-tile-head">
             <span class="dial-tile-title">${escapeHtml(item.title)}</span>
           </div>
           <div class="dial-tile-body">
             <span class="dial-big-value">${escapeHtml(sign + num.toFixed(item.digits) + item.unit)}</span>
             <div class="stepper-capsule">
-              <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${-item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}">−</button>
+              <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${-item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}"${dis}>−</button>
               <span class="step-divider"></span>
-              <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}">+</button>
+              <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}"${dis}>+</button>
             </div>
           </div>
-          <div class="dial-tile-hint">${escapeHtml(item.hint)}</div>
+          <div class="dial-tile-hint">${item.manualKey ? `<span class="pump-tag">${escapeHtml(t("dial_pump_tag"))}</span> ` : ""}${escapeHtml(hint)}</div>
         </div>`;
       })
       .join("");
@@ -1398,6 +1473,31 @@
         const cur = Number((state.config.pump_settings && state.config.pump_settings[key]) ?? 0);
         const next = Math.max(minV, Math.min(maxV, Math.round((cur + delta) * 10) / 10));
         if (next === cur) return;
+
+        const manualKey = MANUAL_ENTITY_FOR_PS[key];
+        if (manualKey) {
+          const tile = tiles.find((x) => x.key === key) || {};
+          const fmtV = (v) => `${Number(v).toFixed(tile.digits || 0)}${tile.unit || ""}`;
+          const ok = await NP.confirmPumpChange(tile.title || key, fmtV(cur), fmtV(next));
+          if (!ok) return;
+          try {
+            const res = await api("pump_setting", "POST", { key: manualKey, value: next, confirm: true });
+            if (res.config && res.config.pump_settings) {
+              state.config.pump_settings = res.config.pump_settings;
+              if (state.savedConfigSnapshot) state.savedConfigSnapshot.pump_settings = deepClone(res.config.pump_settings);
+            }
+            state.logs = res.logs || state.logs;
+            const r = res.result || {};
+            showToast((state.lang === "en" ? r.message_en : r.message_sv) || t("dial_saved"));
+          } catch (err) {
+            console.warn("Pump setting failed:", err);
+            showToast(t("dial_save_failed"));
+          }
+          renderDirectPumpControls();
+          NP.drawCurvePreviewChart();
+          NP.renderLiveViews();
+          return;
+        }
 
         state.config.pump_settings = state.config.pump_settings || {};
         state.config.pump_settings[key] = next;

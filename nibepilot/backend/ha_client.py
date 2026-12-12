@@ -24,9 +24,13 @@ from backend.entity_specs import (
     ENTITY_GATE_REQUIREMENTS,
     ENTITY_SPECS,
     GRID_CO2_EXCLUDE_RE,
+    MANUAL_WRITE_KEYS,
+    MANUAL_WRITE_MAX_DELTA,
     OPTIONAL_ENTITY_KEYS,
     entity_key_active,
     gate_context_from_config,
+    manual_write_profile_ok,
+    manual_write_scope,
     resolve_mapping_profile,
     validate_entity_candidate,
     validate_entity_for_profile,
@@ -2421,6 +2425,89 @@ class HomeAssistantClient:
             logger.info("Failsafe restored safe pump defaults: %s", actions)
         return actions
 
+    MANUAL_LABELS = {
+        "heat_curve_write_s1": ("Värmekurva S1", "Heating curve S1", ""),
+        "heat_curve_write_s2": ("Värmekurva S2", "Heating curve S2", ""),
+        "heat_curve_write_s3": ("Värmekurva S3", "Heating curve S3", ""),
+        "heat_curve_write_s4": ("Värmekurva S4", "Heating curve S4", ""),
+        "stop_heating_write": ("Stopp värme", "Stop heating", " °C"),
+        "stop_additive_write": ("Stopp tillsats", "Stop additional heat", " °C"),
+        "min_supply_s1_write": ("Min framledning S1", "Min supply S1", " °C"),
+        "max_supply_s1_write": ("Max framledning S1", "Max supply S1", " °C"),
+    }
+
+    async def apply_manual_pump_setting(
+        self,
+        config: Dict[str, Any],
+        entity_key: str,
+        value: Any,
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """v1.9.18: one pump setting changed by the person, after confirming.
+
+        F-series via NibeGW only. Same safety as automation (entity check,
+        entity range, never clamped, read-back verification), plus a
+        limit on how far one change may go. Returns ok, from, to and a
+        bilingual message for the log and the UI.
+        """
+        def fail(sv: str, en: str) -> Dict[str, Any]:
+            return {"ok": False, "message_sv": sv, "message_en": en}
+
+        if entity_key not in MANUAL_WRITE_KEYS:
+            return fail("Den inställningen kan inte ändras från NibePilot.", "That setting cannot be changed from NibePilot.")
+        ok_p, why_p = manual_write_profile_ok(resolve_mapping_profile(config))
+        if not ok_p:
+            return fail(f"Ändringen gjordes inte: {why_p}.", "Not changed: manual changes are only available on F-series via NibeGW.")
+        block = SafetyValidator.manual_write_block_reason(config, telemetry)
+        if block:
+            return fail(f"Ändringen gjordes inte: {block}.", f"Not changed: {block}.")
+        if not self.is_connected_to_ha:
+            return fail("Ändringen gjordes inte: ingen anslutning till Home Assistant.", "Not changed: no connection to Home Assistant.")
+        eid = str((config.get("entities") or {}).get(entity_key) or "").strip()
+        if not eid:
+            return fail("Ändringen gjordes inte: entiteten är inte kopplad.", "Not changed: the entity is not mapped.")
+        try:
+            new_v = float(value)
+        except (TypeError, ValueError):
+            return fail("Ogiltigt värde.", "Invalid value.")
+        if not math.isfinite(new_v):
+            return fail("Ogiltigt värde.", "Invalid value.")
+        await self._ensure_entity_cached(eid)
+        cur = self._cached_float(eid)
+        if cur is None:
+            return fail("Ändringen gjordes inte: pumpens nuvarande värde kunde inte läsas.", "Not changed: the pump's current value could not be read.")
+        max_delta = MANUAL_WRITE_MAX_DELTA[entity_key]
+        if abs(new_v - cur) > max_delta + 1e-9:
+            return fail(
+                f"Ändringen gjordes inte: högst {max_delta:g} åt gången (nu {cur:g}).",
+                f"Not changed: at most {max_delta:g} per change (now {cur:g}).",
+            )
+        label_sv, label_en, unit = self.MANUAL_LABELS.get(entity_key, (entity_key, entity_key, ""))
+        token = _WRITE_CTX.set((entity_key, config))
+        try:
+            with manual_write_scope():
+                if not SafetyValidator.entity_target_allowed(entity_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)):
+                    return fail("Ändringen gjordes inte: entiteten klarade inte säkerhetskontrollen.", "Not changed: the entity failed the safety check.")
+                prev_err = self.last_error
+                changed = await self._set_number_if_changed(eid, new_v)
+        except Exception as exc:
+            return fail(f"Skrivningen misslyckades: {exc}", f"The write failed: {exc}")
+        finally:
+            _WRITE_CTX.reset(token)
+        if not changed:
+            if self.last_error and self.last_error != prev_err:
+                return fail(self.last_error, self.last_error)
+            return {"ok": True, "changed": False, "from": cur, "to": cur,
+                    "message_sv": f"{label_sv} är redan {cur:g}{unit}.", "message_en": f"{label_en} is already {cur:g}{unit}."}
+        written = self._cached_float(eid)
+        self._record_daily_write(eid, entity_key, cur, written)
+        self._queue_verify(eid, entity_key)
+        return {
+            "ok": True, "changed": True, "from": cur, "to": written, "entity_id": eid,
+            "message_sv": f"Du ändrade {label_sv} från {cur:g} till {written:g}{unit} i NibePilot. Pumpens värde kontrolleras om en minut.",
+            "message_en": f"You changed {label_en} from {cur:g} to {written:g}{unit} in NibePilot. The pump's value is checked in a minute.",
+        }
+
     async def apply_direct_pump_settings(
         self,
         config: Dict[str, Any],
@@ -2743,6 +2830,9 @@ class HomeAssistantClient:
         await self._http("POST", f"/services/{domain}/{service}", {"entity_id": entity_id, payload_key: value})
         self._last_states_cache.setdefault(entity_id, {"entity_id": entity_id, "attributes": {}})["state"] = str(value)
         self._cache_fetched_at[entity_id] = time.monotonic()
+        # Every write of ours (cycle, base-offset dial, failsafe restore)
+        # is the new baseline, so it is never mistaken for an outside change.
+        self._known_values[entity_id] = str(value)
         logger.info("Wrote %s = %s (was %s)", entity_id, value, cur)
         return True
 
