@@ -89,6 +89,7 @@
         unit: " K",
         plusSign: true,
         hint: t("dial_offset_hint"),
+        liveKey: "current_offset_s1",
       },
       {
         key: "stop_heating_outdoor_c",
@@ -160,6 +161,7 @@
           unit: " K",
           plusSign: true,
           hint: t(`dial_offset_s${z}_hint`),
+          liveKey: `current_offset_s${z}`,
         }
       );
     }
@@ -186,7 +188,15 @@
         const num = Number(item.val);
         const sign = item.plusSign && num > 0 ? "+" : "";
         const dis = item.lock ? " disabled" : "";
-        const hint = item.lock ? item.lock : item.hint;
+        // v1.9.23: the base offset is NibePilot's starting point; the
+        // pump's live offset (47011 and siblings) can differ while
+        // NibePilot regulates, so show both.
+        const tel = state.telemetry || {};
+        const liveV = item.liveKey ? tel[item.liveKey] : null;
+        const liveTxt = liveV !== null && liveV !== undefined && Number.isFinite(Number(liveV))
+          ? `${t("dial_offset_live")}: ${Number(liveV) > 0 ? "+" : ""}${Number(liveV).toFixed(item.digits)}\u00a0K · `
+          : "";
+        const hint = item.lock ? item.lock : liveTxt + item.hint;
         return `
         <div class="dial-tile${item.manualKey ? " dial-tile-pump" : ""}${item.lock ? " is-locked" : ""}">
           <div class="dial-tile-head">

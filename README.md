@@ -23,7 +23,7 @@ Följ, förstå och optimera din värmepump direkt i Home Assistant.
 - **Optimerar efter elpris, väder och innetemperatur:** justerar kurvan lite i taget och lägger varmvattnet på billiga timmar.
 - **Förklarar vad den gör:** beslutsloggen visar vad NibePilot ändrade, eller skulle ha ändrat, och varför.
 - **Visar energi och kostnad:** kWh och kronor för pump, hus och elpatron, räknat från samma dag så att det går att jämföra.
-- **Veckorapport i Home Assistant:** varje måndag en avisering med förra veckans siffror och vad NibePilot gjorde.
+- **Rapport i Home Assistant:** varje vecka eller månad en avisering med siffrorna för perioden och vad NibePilot gjorde. Kan stängas av.
 
 NibePilot startar alltid i **Simulering** och skriver ingenting till pumpen förrän du själv slår på **Skarp drift**.
 

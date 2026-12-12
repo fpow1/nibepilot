@@ -1234,6 +1234,11 @@
         : t("op_mode_title");
     const opSub = opIsAuto ? t("op_mode_sub_auto") : opIsManual ? t("op_mode_sub_manual") : t("op_mode_sub_unknown");
     const opPill = opIsAuto ? "✓" : opIsManual ? "!" : "?";
+    // v1.9.23: the pump's live curve offset (47011) next to its mode.
+    const liveOff = state.telemetry ? state.telemetry.current_offset_s1 : null;
+    const offTxt = liveOff !== null && liveOff !== undefined && Number.isFinite(Number(liveOff))
+      ? `${t("op_mode_offset")}: ${Number(liveOff) > 0 ? "+" : ""}${fmt(liveOff, Number.isInteger(Number(liveOff)) ? 0 : 1)}\u00a0K`
+      : "";
     const opCls = opIsAuto ? "is-op-auto" : opIsManual ? "is-op-manual" : "";
     const awayOn = awayEval.phase
       ? Boolean(awayEval.active)
@@ -1263,6 +1268,7 @@
         <div>
           <div class="quick-mode-title">⚙️ ${escapeHtml(opTitle)}</div>
           <div class="quick-mode-sub">${escapeHtml(opSub)}</div>
+          ${offTxt ? `<div class="quick-mode-sub quick-mode-sub-strong">${escapeHtml(offTxt)}</div>` : ""}
         </div>
         <span class="quick-mode-pill">${escapeHtml(opPill)}</span>
       </div>
@@ -1613,7 +1619,12 @@
           ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
           : ["Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag", "Söndag"];
 
-      let cardsHtml = "";
+      // v1.9.23: while VV-AI has not learnt any draw yet, one line says
+      // so instead of an empty "usual shower" row on every day card.
+      const anyPeak = wk.some((s) => Number(s.profile_drop_c || 0) >= 1.5);
+      let cardsHtml = anyPeak
+        ? ""
+        : `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(t("vv_learning_note"))}</div>`;
       for (let d = 0; d < 7; d++) {
         const slice = wk.slice(d * 24, (d + 1) * 24);
         const totalDrop = slice.reduce((acc, s) => acc + Number(s.profile_drop_c || 0), 0);
@@ -1656,9 +1667,9 @@
             </div>
             <div class="vvai-day-meta">
               <div>${escapeHtml(levelLbl)}</div>
-              <div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
+              ${anyPeak ? `<div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
                 peakHours.length ? peakHours.map((h) => `<span class="nowrap">${escapeHtml(h)}</span>`).join(", ") : "—"
-              }</strong></div>
+              }</strong></div>` : ""}
             </div>
             <div class="vvai-charge-tag ${isChargingDay ? "" : "idle"}">${escapeHtml(chargeText)}</div>
           </div>`;
@@ -1863,7 +1874,12 @@
       el.setAttribute("placeholder", t(el.dataset.i18nPlaceholder));
     });
     const prof = (state.config && state.config.pump_profile) || {};
-    const showFan = prof.pump_type === "exhaust" || (prof.pump_type === "ground" && prof.has_flm);
+    // v1.9.23: a ground pump shows Ventilation only with an FLM that is
+    // actually connected (one of its entities mapped), so an F1245
+    // without FLM never gets an empty tab.
+    const ents = (state.config && state.config.entities) || {};
+    const flmMapped = ["exhaust_temp", "extract_temp", "fan_speed_mode"].some((k) => String(ents[k] || "").trim());
+    const showFan = prof.pump_type === "exhaust" || (prof.pump_type === "ground" && Boolean(prof.has_flm) && flmMapped);
     document.getElementById("navTabFan").style.display = showFan ? "inline-flex" : "none";
     if (!showFan && state.activeTab === "fan") {
       activateTab("overview");
@@ -2109,7 +2125,7 @@
       listEl.innerHTML = (adv.cards || [])
         .map((c) => {
           const cls = c.level === "ok" ? "is-ok" : c.level === "warn" ? "is-warn" : "";
-          const icon = c.level === "ok" ? "✅" : c.level === "warn" ? "⚠️" : "💡";
+          const icon = c.level === "ok" ? "✅" : c.level === "warn" ? "⚠️" : c.level === "info" ? "ℹ️" : "💡";
           const title = isEn ? c.title_en : c.title_sv;
           const body = isEn ? c.body_en : c.body_sv;
           const pill = c.saving_kr_yr > 0 ? `<span class="advisor-saving-pill">~${fmt(c.saving_kr_yr, 0)} kr/år</span>` : "";

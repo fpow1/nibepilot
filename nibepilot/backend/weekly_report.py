@@ -1,6 +1,8 @@
-"""Weekly summary sent to Home Assistant as a persistent notification (v1.9.22).
+"""Weekly or monthly summary sent to Home Assistant as a persistent notification.
 
-Covers the previous full ISO week (Monday..Sunday, local time) from the
+v1.9.22 weekly; v1.9.23 adds report_frequency "off" / "weekly" / "monthly".
+Covers the previous full ISO week (Monday..Sunday, local time) or the
+previous calendar month (sent the 1st at 08:00), from the
 daily summaries and the decision log. It never touches the pump: the only
 call is persistent_notification.create, with a fixed notification_id so a
 new week replaces last week's card instead of piling up.
@@ -46,6 +48,49 @@ def is_due(now_ts: float, tz_name: Optional[str], last_week_key: str) -> Optiona
     return key
 
 
+FREQUENCIES = ("off", "weekly", "monthly")
+_MONTHS_SV = ("januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december")
+_MONTHS_EN = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+
+
+def report_frequency(cfg: Dict[str, Any]) -> str:
+    """v1.9.23: "off", "weekly" or "monthly" (older configs: weekly_report_enabled)."""
+    freq = str(cfg.get("report_frequency") or "").strip().lower()
+    if freq in FREQUENCIES:
+        return freq
+    return "off" if cfg.get("weekly_report_enabled") is False else "weekly"
+
+
+def previous_month(now_ts: float, tz_name: Optional[str]) -> Tuple[str, str, str, float, float]:
+    """(month_key, first_day, last_day, start_ts, end_ts) of the last full calendar month."""
+    tz = get_tzinfo(tz_name)
+    now = datetime.fromtimestamp(now_ts, tz)
+    this_first = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    last_day = this_first - timedelta(days=1)
+    start = last_day.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    key = start.strftime("%Y-%m")
+    return key, start.strftime("%Y-%m-%d"), last_day.strftime("%Y-%m-%d"), start.timestamp(), this_first.timestamp()
+
+
+def previous_period(now_ts: float, tz_name: Optional[str], freq: str = "weekly") -> Tuple[str, str, str, float, float]:
+    return previous_month(now_ts, tz_name) if freq == "monthly" else previous_week(now_ts, tz_name)
+
+
+def is_due_period(now_ts: float, tz_name: Optional[str], last_key: str, freq: str) -> Optional[str]:
+    """Period key to send now, or None. Weekly: from Monday 08:00; monthly: from the 1st 08:00."""
+    if freq == "off":
+        return None
+    if freq != "monthly":
+        return is_due(now_ts, tz_name, last_key)
+    now = datetime.fromtimestamp(now_ts, get_tzinfo(tz_name))
+    key = previous_month(now_ts, tz_name)[0]
+    if key == str(last_key or ""):
+        return None
+    if now.day == 1 and now.hour < SEND_HOUR:
+        return None
+    return key
+
+
 def _sum(rows: List[Dict[str, Any]], col: str, digits: int = 1) -> Optional[float]:
     vals = [float(r[col]) for r in rows if r.get(col) is not None]
     return round(sum(vals), digits) if vals else None
@@ -74,22 +119,30 @@ def build_report(
     cfg: Dict[str, Any],
     now_ts: float,
     compressor: Optional[Dict[str, Any]] = None,
+    freq: str = "weekly",
 ) -> Dict[str, Any]:
     tz_name = (cfg.get("location") or {}).get("time_zone")
     lang = report_language(cfg)
-    key, first, last, _s, _e = previous_week(now_ts, tz_name)
+    monthly = freq == "monthly"
+    key, first, last, _s, _e = previous_period(now_ts, tz_name, "monthly" if monthly else "weekly")
     rows = [r for r in daily_rows if first <= str(r.get("day") or "") <= last]
     sv = lang == "sv"
-    week_no = key.split("-W")[1].lstrip("0")
-    title = f"NibePilot vecka {week_no}" if sv else f"NibePilot week {week_no}"
+    if monthly:
+        year, month = key.split("-")
+        name = (_MONTHS_SV if sv else _MONTHS_EN)[int(month) - 1]
+        title = f"NibePilot {name} {year}"
+    else:
+        week_no = key.split("-W")[1].lstrip("0")
+        title = f"NibePilot vecka {week_no}" if sv else f"NibePilot week {week_no}"
+    last_word = ("förra månaden" if monthly else "förra veckan") if sv else ("last month" if monthly else "last week")
 
     if not rows:
         msg = (
-            "Ingen mätdata sparades förra veckan. Kontrollera att NibePilot är igång och har kontakt med pumpen."
+            f"Ingen mätdata sparades {last_word}. Kontrollera att NibePilot är igång och har kontakt med pumpen."
             if sv
-            else "No data was recorded last week. Check that NibePilot is running and can reach the pump."
+            else f"No data was recorded {last_word}. Check that NibePilot is running and can reach the pump."
         )
-        return {"week": key, "title": title, "message": msg, "days": 0, "lang": lang}
+        return {"week": key, "title": title, "message": msg, "days": 0, "lang": lang, "freq": freq}
 
     n = lambda v, d=1: _num(v, d, lang)  # noqa: E731
     out_avg, out_min = _avg(rows, "outdoor_avg"), _min(rows, "outdoor_min")
@@ -127,7 +180,7 @@ def build_report(
             lines.append(f"- Elpris: snitt {n(p_avg, 2)} kr/kWh, när pumpen gick {n(p_run, 2)} kr/kWh ({n(saving, 0)} % lägre)")
         if brine_min is not None:
             lines.append(f"- Köldbärare in, lägst: {n(brine_min)} °C")
-        lines.extend(_compressor_lines(compressor, "sv", n))
+        lines.extend(_compressor_lines(compressor, "sv", n, monthly))
         lines.append(
             f"- NibePilot: {actions} beslut" + (" i simulering (inget skrevs till pumpen)" if simulation else "")
             + (f", {safety} säkerhetshändelser" if safety else "")
@@ -149,7 +202,7 @@ def build_report(
             lines.append(f"- Price: avg {n(p_avg, 2)} SEK/kWh, while running {n(p_run, 2)} SEK/kWh ({n(saving, 0)} % lower)")
         if brine_min is not None:
             lines.append(f"- Brine in, lowest: {n(brine_min)} °C")
-        lines.extend(_compressor_lines(compressor, "en", n))
+        lines.extend(_compressor_lines(compressor, "en", n, monthly))
         lines.append(
             f"- NibePilot: {actions} decisions" + (" in simulation (nothing written to the pump)" if simulation else "")
             + (f", {safety} safety events" if safety else "")
@@ -159,10 +212,10 @@ def build_report(
         lines.append("\nDetails and log are in NibePilot.")
     # Keep a number and its unit together on narrow screens.
     msg = re.sub(r"(\d) (°C|kWh|kr/kWh|SEK/kWh|kr|SEK|h|%)(?=[\s,.)]|$)", "\\1\u00a0\\2", "\n".join(lines))
-    return {"week": key, "title": title, "message": msg, "days": len(rows), "lang": lang}
+    return {"week": key, "title": title, "message": msg, "days": len(rows), "lang": lang, "freq": freq}
 
 
-def _compressor_lines(comp: Optional[Dict[str, Any]], lang: str, n) -> List[str]:
+def _compressor_lines(comp: Optional[Dict[str, Any]], lang: str, n, monthly: bool = False) -> List[str]:
     """v1.9.22: compressor log lines (only when the counters are mapped)."""
     if not comp or not (comp.get("this") or {}).get("days"):
         return []
@@ -172,7 +225,11 @@ def _compressor_lines(comp: Optional[Dict[str, Any]], lang: str, n) -> List[str]
     def vs(key: str, digits: int = 0) -> str:
         if prev.get(key) is None:
             return ""
-        return (" (förra veckan " if sv else " (week before ") + n(prev[key], digits) + ")"
+        if sv:
+            label = " (förra månaden " if monthly else " (förra veckan "
+        else:
+            label = " (month before " if monthly else " (week before "
+        return label + n(prev[key], digits) + ")"
 
     out: List[str] = []
     if cur.get("starts") is not None:

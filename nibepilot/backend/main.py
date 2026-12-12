@@ -237,24 +237,31 @@ class NibePilotApp:
             self._eval_lock = asyncio.Lock()
         return self._eval_lock
 
-    def build_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
-        """v1.9.22: summary of the previous full week (see weekly_report.py)."""
+    def build_weekly_report(self, now_ts: Optional[float] = None, freq: Optional[str] = None) -> Dict[str, Any]:
+        """Summary of the previous full week or month (see weekly_report.py).
+        v1.9.22 weekly; v1.9.23 follows report_frequency (preview uses
+        weekly when the report is off)."""
         cfg = self.config_store.get()
         now = time.time() if now_ts is None else float(now_ts)
         tz = (cfg.get("location") or {}).get("time_zone")
-        _key, _f, _l, start_ts, end_ts = weekly_report.previous_week(now, tz)
-        rows = self.history_store.get_daily_history(days=16, tz_name=tz).get("days", [])
+        if freq is None:
+            freq = weekly_report.report_frequency(cfg)
+        period = "monthly" if freq == "monthly" else "weekly"
+        _key, first, last, start_ts, end_ts = weekly_report.previous_period(now, tz, period)
+        span = 31 if period == "monthly" else 7
+        rows = self.history_store.get_daily_history(days=2 * span + 10, tz_name=tz).get("days", [])
         counts = self.history_store.count_decisions(start_ts, end_ts)
         comp = None
         try:
-            comp_days = self.history_store.compressor_days(16)
-            first, last = _f, _l
-            this_w = [d for d in comp_days if first <= d["day"] <= last]
-            prev_w = [d for d in comp_days if d["day"] < first][-7:]
-            comp = {"this": compressor_health.week_summary(this_w), "prev": compressor_health.week_summary(prev_w)}
+            comp_days = self.history_store.compressor_days(2 * span + 10)
+            this_p = [d for d in comp_days if first <= d["day"] <= last]
+            prev_p = [d for d in comp_days if d["day"] < first][-len(this_p or [0] * span):]
+            comp = {"this": compressor_health.week_summary(this_p), "prev": compressor_health.week_summary(prev_p)}
         except Exception:
             comp = None
-        return weekly_report.build_report(rows, counts, cfg, now, compressor=comp)
+        rep = weekly_report.build_report(rows, counts, cfg, now, compressor=comp, freq=period)
+        rep["frequency"] = freq
+        return rep
 
     async def send_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
         rep = self.build_weekly_report(now_ts)
@@ -266,11 +273,12 @@ class NibePilotApp:
 
     async def maybe_send_weekly_report(self, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
         cfg = self.config_store.get()
-        if not cfg.get("weekly_report_enabled", True) or not self.ha.is_connected_to_ha:
+        freq = weekly_report.report_frequency(cfg)
+        if freq == "off" or not self.ha.is_connected_to_ha:
             return None
         now = time.time() if now_ts is None else float(now_ts)
         tz = (cfg.get("location") or {}).get("time_zone")
-        if weekly_report.is_due(now, tz, str(cfg.get("weekly_report_last_week") or "")) is None:
+        if weekly_report.is_due_period(now, tz, str(cfg.get("weekly_report_last_week") or ""), freq) is None:
             return None
         return await self.send_weekly_report(now)
 

@@ -809,6 +809,22 @@ body {
   box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.18);
 }
 
+.input-compact {
+  background: var(--bg-input);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.input-compact:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.18);
+}
+
 .toggle-row {
   display: flex;
   align-items: center;
@@ -2115,6 +2131,12 @@ input[type="range"].apple-range::-moz-range-thumb {
   margin-top: 2px;
 }
 
+.quick-mode-sub-strong {
+  color: var(--text-main);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .quick-mode-pill {
   font-size: 11.5px;
   font-weight: 700;
@@ -2817,3 +2839,12 @@ input[type="range"].apple-range::-moz-range-thumb {
 .toggle-inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
 .weekly-bullet { padding-left: 14px; position: relative; }
 .weekly-bullet::before { content: "•"; position: absolute; left: 2px; color: var(--muted, inherit); }
+
+/* v1.9.23: one line while VV-AI has not learnt any draw yet */
+.vvai-learning-note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}

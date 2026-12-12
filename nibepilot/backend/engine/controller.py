@@ -381,7 +381,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         now_ts: float,
     ) -> Dict[str, Any]:
         cfg = config.get("weather", {})
-        if not cfg.get("enabled", False) or not forecast:
+        if not forecast:
             return {
                 "enabled": bool(cfg.get("enabled", False)),
                 "offset": 0.0,
@@ -427,6 +427,22 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         avg_wind = sum(float(p.get("wind_ms", 0.0) or 0.0) for p in near_pts) / len(near_pts)
         horizon_wind = float(horizon_pt.get("wind_ms", avg_wind) or 0.0)
         avg_solar = sum(float(p.get("solar_wm2", 0.0) or 0.0) for p in near_pts) / len(near_pts)
+
+        # v1.9.23: with the module off the forecast is still shown (the
+        # entity is mapped), but it never changes the offset.
+        if not cfg.get("enabled", False):
+            return {
+                "enabled": False,
+                "offset": 0.0,
+                "temp_component": 0.0,
+                "wind_component": 0.0,
+                "sun_component": 0.0,
+                "forecast_temp": round(float(f_temp), 1) if f_temp is not None else None,
+                "forecast_wind": round(horizon_wind, 1),
+                "forecast_solar_wm2": round(avg_solar, 0),
+                "reason_sv": "",
+                "reason_en": "",
+            }
 
         temp_comp = 0.0
         wind_comp = 0.0

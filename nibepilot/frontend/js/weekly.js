@@ -1,4 +1,4 @@
-/* NibePilot weekly report card (v1.9.22): preview, on/off and "send now". */
+/* NibePilot report card: preview, frequency (off/weekly/monthly, v1.9.23) and "send now". */
 (function () {
   "use strict";
 
@@ -27,11 +27,16 @@
   }
 
   function syncToggle() {
-    const cb = document.getElementById("weeklyReportEnabled");
+    const sel = document.getElementById("reportFrequency");
     const cfg = NP.state && NP.state.config;
-    if (cb && cfg) cb.checked = cfg.weekly_report_enabled !== false;
+    if (sel && cfg) {
+      let freq = cfg.report_frequency;
+      if (!["off", "weekly", "monthly"].includes(freq)) freq = "weekly";
+      sel.value = freq;
+    }
     const btn = document.getElementById("btnWeeklySend");
-    if (btn) btn.disabled = !(NP.state && NP.state.haInfo && NP.state.haInfo.connected);
+    const off = sel && sel.value === "off";
+    if (btn) btn.disabled = off || !(NP.state && NP.state.haInfo && NP.state.haInfo.connected);
   }
 
   NP.refreshWeeklyReport = async function refreshWeeklyReport() {
@@ -44,15 +49,16 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
-    const cb = document.getElementById("weeklyReportEnabled");
-    if (cb) {
-      cb.addEventListener("change", async () => {
-        const res = await NP.api("config", "POST", { weekly_report_enabled: cb.checked });
+    const sel = document.getElementById("reportFrequency");
+    if (sel) {
+      sel.addEventListener("change", async () => {
+        const res = await NP.api("config", "POST", { report_frequency: sel.value });
         if (res && res.config) {
-          NP.state.config.weekly_report_enabled = res.config.weekly_report_enabled;
-          if (NP.state.savedConfigSnapshot) NP.state.savedConfigSnapshot.weekly_report_enabled = res.config.weekly_report_enabled;
+          NP.state.config.report_frequency = res.config.report_frequency;
+          if (NP.state.savedConfigSnapshot) NP.state.savedConfigSnapshot.report_frequency = res.config.report_frequency;
         }
-        NP.showToast(NP.t(cb.checked ? "weekly_on_toast" : "weekly_off_toast"));
+        NP.showToast(NP.t(`report_freq_toast_${sel.value}`));
+        NP.refreshWeeklyReport();
       });
     }
     const btn = document.getElementById("btnWeeklySend");

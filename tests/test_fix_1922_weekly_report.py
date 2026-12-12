@@ -72,7 +72,7 @@ class TestWeeklyReport(unittest.TestCase):
             self.assertIsNone(asyncio.run(app.maybe_send_weekly_report(now + 3600)))
             self.assertEqual(fake.sent, [("NibePilot vecka 50", weekly_report.NOTIFICATION_ID)])
             self.assertEqual(app.config_store.get()["weekly_report_last_week"], "2026-W50")
-            app.config_store.update({"weekly_report_enabled": False, "weekly_report_last_week": ""})
+            app.config_store.update({"report_frequency": "off", "weekly_report_last_week": ""})
             self.assertIsNone(asyncio.run(app.maybe_send_weekly_report(now)))
 
             app.ha = real_ha  # demo: preview works, send is refused
@@ -81,6 +81,40 @@ class TestWeeklyReport(unittest.TestCase):
             self.assertIn("title", json.loads(raw.split(b"\r\n\r\n", 1)[1]))
             raw = asyncio.run(route_request(app, "POST", "/api/weekly_report/send", {}, b"{}"))
             self.assertIn(b"409", raw.split(b"\r\n", 1)[0])
+
+
+class TestMonthlyReport(unittest.TestCase):
+    def test_frequency_and_migration(self):
+        self.assertEqual(weekly_report.report_frequency({}), "weekly")
+        self.assertEqual(weekly_report.report_frequency({"weekly_report_enabled": False}), "off")
+        self.assertEqual(weekly_report.report_frequency({"report_frequency": "monthly"}), "monthly")
+        self.assertEqual(weekly_report.report_frequency({"report_frequency": "bogus"}), "weekly")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "config.json").write_text(json.dumps({"weekly_report_enabled": False}))
+            app = NibePilotApp(data_dir=d)
+            cfg = app.config_store.get()
+            self.assertEqual(cfg["report_frequency"], "off")
+            self.assertNotIn("weekly_report_enabled", cfg)
+
+    def test_previous_month_and_due(self):
+        key, first, last, _s, _e = weekly_report.previous_month(ts(2026, 12, 12), TZ)
+        self.assertEqual((key, first, last), ("2026-11", "2026-11-01", "2026-11-30"))
+        key, first, last, _s, _e = weekly_report.previous_month(ts(2026, 1, 5), TZ)
+        self.assertEqual((key, first, last), ("2025-12", "2025-12-01", "2025-12-31"))
+        self.assertIsNone(weekly_report.is_due_period(ts(2027, 1, 1, 7), TZ, "", "monthly"))
+        self.assertEqual(weekly_report.is_due_period(ts(2027, 1, 1, 9), TZ, "2026-11", "monthly"), "2026-12")
+        self.assertIsNone(weekly_report.is_due_period(ts(2027, 1, 2, 9), TZ, "2026-12", "monthly"))
+        self.assertIsNone(weekly_report.is_due_period(ts(2027, 1, 1, 9), TZ, "", "off"))
+        self.assertEqual(weekly_report.is_due_period(ts(2026, 12, 14, 9), TZ, "2026-W49", "weekly"), "2026-W50")
+
+    def test_monthly_title(self):
+        rows = [{"day": f"2026-11-{d:02d}", "outdoor_avg": 1.0, "pump_kwh": 10.0} for d in range(1, 31)]
+        cfg = {"location": {"time_zone": TZ}, "operation_mode": "active", "language": "sv"}
+        rep = weekly_report.build_report(rows, {}, cfg, ts(2026, 12, 12), freq="monthly")
+        self.assertEqual(rep["title"], "NibePilot november 2026")
+        self.assertEqual(rep["days"], 30)
+        en = weekly_report.build_report(rows, {}, {**cfg, "language": "en"}, ts(2026, 12, 12), freq="monthly")
+        self.assertEqual(en["title"], "NibePilot November 2026")
 
 
 if __name__ == "__main__":

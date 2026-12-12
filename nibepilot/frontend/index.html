@@ -668,11 +668,15 @@
       <div class="card" style="margin-bottom: 18px;" id="weeklyReportCard">
         <div class="card-header">
           <div>
-            <h2 class="card-title" data-i18n="weekly_title">Veckorapport i Home Assistant</h2>
-            <div class="card-subtitle" data-i18n="weekly_sub">Varje måndag kl. 08 skickar NibePilot en sammanfattning av förra veckan som en avisering i Home Assistant. Den ersätter förra veckans och ändrar inget i pumpen.</div>
+            <h2 class="card-title" data-i18n="weekly_title">Rapport i Home Assistant</h2>
+            <div class="card-subtitle" data-i18n="weekly_sub">NibePilot skickar en sammanfattning som en avisering i Home Assistant: varje vecka (måndag kl. 08) eller varje månad (den 1:a kl. 08). Den ersätter den förra och ändrar inget i pumpen.</div>
           </div>
           <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-            <label class="toggle-inline"><input type="checkbox" id="weeklyReportEnabled" /> <span data-i18n="weekly_enabled">Skicka varje vecka</span></label>
+            <select id="reportFrequency" class="input-compact" aria-label="Rapport">
+              <option value="off" data-i18n="report_freq_off">Av</option>
+              <option value="weekly" data-i18n="report_freq_weekly">Varje vecka</option>
+              <option value="monthly" data-i18n="report_freq_monthly">Varje månad</option>
+            </select>
             <button type="button" class="btn" id="btnWeeklySend" data-i18n="weekly_send_now">Skicka nu</button>
           </div>
         </div>

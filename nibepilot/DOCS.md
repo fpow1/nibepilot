@@ -115,7 +115,7 @@ Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/
 - **Kontroll och tak.** Varje skrivning jämförs med pumpens värde efteråt. Tar pumpen inte värdet pausas skrivningar dit i 30 minuter. Högst 48 skrivningar per entitet och 16 K kurvändring per dygn.
 - **Vakthund.** Är det mer än 1,5 °C kallare inne än målet sänks kurvan aldrig för att spara pengar.
 - **Hälsokoll.** Med kompressorloggen kopplad (F-serien via NibeGW) visar Rådgivning starter per dag, minuter per start och hetgastrenden. Bara läsning.
-- **Veckorapport.** Varje måndag kl. 08 kommer en avisering i Home Assistant med förra veckans siffror. Av/på och *Skicka nu* under *Diagnostik och logg*.
+- **Rapport.** Varje måndag kl. 08 (eller den 1:a i månaden) kommer en avisering i Home Assistant med periodens siffror. *Av*, *Varje vecka*, *Varje månad* och *Skicka nu* under *Diagnostik och logg*.
 - **Diagnostik.** *Ladda ner diagnostik* under *Diagnostik och logg* ger en fil att bifoga på GitHub, utan token och exakt position.
 
 ---

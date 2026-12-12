@@ -1,5 +1,16 @@
 # Changelog – NibePilot
 
+## 1.9.23 (2026-12-12) — Små rättelser, ett steg i taget
+
+- **Rapporten kan stängas av eller komma varje månad.** Under *Diagnostik och logg* väljer du *Av*, *Varje vecka* (måndag kl. 08, som förut) eller *Varje månad* (den 1:a kl. 08, med förra månadens siffror). Hade du stängt av veckorapporten förblir den avstängd.
+- **Kurvjusteringen syns i pumpens ruta.** Brickan med pumpens driftläge visar nu också *Kurvjustering S1 nu*, alltså det värde som står i pumpen just nu (47011).
+- **Grundförskjutning och värdet i pumpen skiljs åt** på sidan *Värmekurva*. Rutan som hette *Kurvavvikelse / Förskjutning* heter nu *Grundförskjutning S1*: det är NibePilots utgångsläge. Under värdet står vad som är inställt i pumpen just nu, som kan skilja sig medan NibePilot styr (till exempel +1 som grund men 0 i pumpen vid högt elpris).
+- **Rådgivaren litar på Nibe när GP1 går i Auto.** Värmebärar-ΔT visas som en observation; ett lågt ΔT ger inte längre rådet att sänka GP1 och drar inte ner hälsopoängen. Ett högt ΔT tipsar om smutsfilter och stängda ventiler.
+- **GP1 i viloläge** visas bara som information. NibePilot läser pumpens aktuella fart, inte inställningen i meny 5.1.11, och säger det. En högre vilohastighet kan vara medveten i hus med flera plan, så ingen poäng dras.
+- **Ventilationsfliken döljs på bergvärmepumpar utan FLM.** Den visas bara när FLM är vald och någon av dess entiteter (frånluft, avluft eller fläktläge) är kopplad.
+- **Varmvatten medan VV-AI lär sig:** en rad som säger att inlärningen pågår, i stället för "Vanlig dusch/uttag: —" på varje dag.
+- **Väderprognosen visas även när vädermodulen är av**, så länge prognosen är kopplad. Den påverkar då aldrig kurvan.
+
 ## 1.9.22 (2026-12-12) — Larm, meddelanden och avfrostning skiljs åt
 
 - **Kod 221 under avfrostning är inte längre ett larm.** På S-serien sätts larmnumret (31976) till 221 vid varje avfrostning, utan att det syns i pumpens larmlogg. NibePilot visar då "Avfrostning pågår" i en lugn blå rad i stället för ett rött larm, och fortsätter styra.

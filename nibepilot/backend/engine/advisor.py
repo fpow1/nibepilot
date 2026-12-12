@@ -325,55 +325,58 @@ def evaluate_advisor(
         vb_dt_avg = vb_dt_med
     gp1_now = telemetry.get("supply_pump_speed")
     cpr_running_now = bool(telemetry.get("compressor_running"))
+    # v1.9.23: NibePilot reads GP1's live speed (43437), not the standby
+    # setting in menu 5.1.11, and the floor ranges are a NibePilot rule
+    # of thumb. A higher standby speed is often deliberate (tall houses,
+    # long loops), so this is an observation only: no score, no saving.
     if gp1_now is not None and not cpr_running_now and float(gp1_now) > rec_gp1_max + 5:
-        score -= 8
-        save_gp1 = round(140.0 * eff_price, 0)
-        extra_potential_yr += save_gp1
         cards.append({
             "id": "gp1_standby",
-            "level": "tip",
-            "saving_kr_yr": save_gp1,
-            "title_sv": f"GP1 går på {float(gp1_now):.0f} % i viloläge",
-            "title_en": f"GP1 running at {float(gp1_now):.0f}% in standby",
-            "body_sv": f"För ett {floors_key}-planshus räcker oftast {rec_gp1_min}–{rec_gp1_max} % i viloläge (Nibe meny 5.1.11). Lägre vilohastighet sparar pumpel och bevarar skiktningen.",
-            "body_en": f"For a {floors_key}-floor house, {rec_gp1_min}–{rec_gp1_max}% standby speed (Nibe menu 5.1.11) is usually plenty, saving pump electricity.",
+            "level": "info",
+            "saving_kr_yr": 0,
+            "title_sv": f"GP1 går på cirka {float(gp1_now):.0f} % i viloläge just nu",
+            "title_en": f"GP1 at about {float(gp1_now):.0f}% in standby right now",
+            "body_sv": f"Värdet är pumpens aktuella fart, inte viloläge-inställningen i meny 5.1.11, så det kan avvika något från det du ställt in. Tumregel för ett {floors_key}-planshus: {rec_gp1_min}–{rec_gp1_max} %. En högre inställning kan vara medveten, till exempel i hus med flera plan; ändra bara om värmen räcker ändå.",
+            "body_en": f"This is the pump's live speed, not the standby setting in menu 5.1.11, so it can differ slightly from what you set. Rule of thumb for a {floors_key}-floor house: {rec_gp1_min}–{rec_gp1_max}%. A higher setting can be deliberate, for example in houses with several floors; only change it if the heat still reaches every room.",
         })
 
+    # v1.9.23: with GP1 in Auto (the default) the pump sets the heating
+    # medium flow itself. NibePilot cannot read GP1's mode, so the ΔT is
+    # reported as an observation and Nibe's own regulation is trusted:
+    # no "lower/raise GP1" advice and no score for a low ΔT. A high ΔT
+    # still points at flow restrictions (strainer, closed valves).
     vb_low, vb_high = (3.0, 5.5) if emitter_sizing == "floor" else (5.0, 9.0)
     if vb_dt_avg is not None:
         if float(vb_dt_avg) < vb_low:
-            score -= 8
-            extra_potential_yr += 200
             cards.append({
                 "id": "vb_dt",
-                "level": "tip",
-                "saving_kr_yr": 200,
-                "title_sv": f"Lågt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
-                "title_en": f"Low heating medium ΔT ({float(vb_dt_avg):.1f} K)",
-                "body_sv": f"Målintervall är {vb_low:.0f}–{vb_high:.0f} K. GP1 cirkulerar sannolikt något för fort under drift — prova att sänka GP1-hastigheten ett snäpp.",
-                "body_en": f"Target range is {vb_low:.0f}–{vb_high:.0f} K. GP1 is likely circulating slightly too fast during heating.",
+                "level": "info",
+                "saving_kr_yr": 0,
+                "title_sv": f"Värmebärar-ΔT {float(vb_dt_avg):.1f} K (lågt)",
+                "title_en": f"Heating medium ΔT {float(vb_dt_avg):.1f} K (low)",
+                "body_sv": f"Tumregeln är {vb_low:.0f}–{vb_high:.0f} K. Går GP1 i Auto styr pumpen flödet själv efter sitt eget mål, och då är det Nibes inställning som gäller; ingen åtgärd behövs. Bara om GP1 står i manuellt läge kan ett lägre flöde vara värt att prova.",
+                "body_en": f"The rule of thumb is {vb_low:.0f}–{vb_high:.0f} K. With GP1 in Auto the pump sets the flow itself towards its own target, so Nibe's setting applies and nothing needs to change. Only with GP1 in manual mode may a lower flow be worth trying.",
             })
         elif float(vb_dt_avg) > vb_high:
             score -= 10
-            extra_potential_yr += 300
             cards.append({
                 "id": "vb_dt",
                 "level": "warn",
-                "saving_kr_yr": 300,
+                "saving_kr_yr": 0,
                 "title_sv": f"Högt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
                 "title_en": f"High heating medium ΔT ({float(vb_dt_avg):.1f} K)",
-                "body_sv": f"Målintervall är {vb_low:.0f}–{vb_high:.0f} K. Kontrollera smutsfilter på värmesidan, öppna radiatorventiler eller öka GP1-flödet något för högre COP.",
-                "body_en": f"Target range is {vb_low:.0f}–{vb_high:.0f} K. Check heating strainer, open valves, or increase GP1 speed slightly.",
+                "body_sv": f"Tumregeln är {vb_low:.0f}–{vb_high:.0f} K. Ett högt ΔT tyder ofta på för lite flöde: kontrollera smutsfiltret på värmesidan och att termostatventilerna är öppna. Går GP1 i Auto, låt Nibe sköta farten.",
+                "body_en": f"The rule of thumb is {vb_low:.0f}–{vb_high:.0f} K. A high ΔT often means too little flow: check the heating-side strainer and that the radiator valves are open. With GP1 in Auto, let Nibe handle the speed.",
             })
         else:
             cards.append({
                 "id": "vb_dt",
                 "level": "ok",
                 "saving_kr_yr": 0,
-                "title_sv": f"Optimalt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
-                "title_en": f"Optimal heating medium ΔT ({float(vb_dt_avg):.1f} K)",
-                "body_sv": f"Ligger perfekt inom {vb_low:.0f}–{vb_high:.0f} K för hög verkningsgrad (COP).",
-                "body_en": f"Right inside the ideal {vb_low:.0f}–{vb_high:.0f} K band for peak COP.",
+                "title_sv": f"Värmebärar-ΔT {float(vb_dt_avg):.1f} K",
+                "title_en": f"Heating medium ΔT {float(vb_dt_avg):.1f} K",
+                "body_sv": f"Inom tumregeln {vb_low:.0f}–{vb_high:.0f} K.",
+                "body_en": f"Inside the {vb_low:.0f}–{vb_high:.0f} K rule of thumb.",
             })
 
     # Rule 3: Ground-source Brine ΔT (BT10 - BT11)

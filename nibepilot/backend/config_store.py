@@ -47,7 +47,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "allow_heating_restore_pending": False,
     # v1.9.22: weekly summary as a Home Assistant notification (Monday
     # 08:00 local). weekly_report_last_week is the ISO week last sent.
-    "weekly_report_enabled": True,
+    # v1.9.23: "off", "weekly" or "monthly" (replaces weekly_report_enabled).
+    "report_frequency": "weekly",
     "weekly_report_last_week": "",
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
@@ -500,6 +501,7 @@ _SAFE_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
 _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
     ("operation_mode",): frozenset({"simulation", "active", "paused"}),
     ("language",): frozenset({"auto", "sv", "en"}),
+    ("report_frequency",): frozenset({"off", "weekly", "monthly"}),
     ("pump_profile", "pump_series"): frozenset({"f_series", "s_series", "auto"}),
     ("pump_profile", "pump_type"): frozenset({"ground", "exhaust", "air_water"}),
     ("pump_profile", "connection_type"): frozenset({"nibegw", "modbus_tcp", "myuplink", "auto"}),
@@ -988,6 +990,14 @@ def _blocked_write_mapping_warnings(config: Dict[str, Any]) -> List[str]:
     return warnings
 
 
+def _migrate_report_frequency(raw: Dict[str, Any]) -> None:
+    """v1.9.23: weekly_report_enabled (bool) became report_frequency."""
+    if "weekly_report_enabled" in raw:
+        was = raw.pop("weekly_report_enabled")
+        if "report_frequency" not in raw:
+            raw["report_frequency"] = "off" if was is False else "weekly"
+
+
 def _migrate_removed_summer_mode(raw: Dict[str, Any]) -> None:
     """v1.9.22: drop quick_modes.summer_mode_enabled without a load warning.
     If it was ON, ask for a one-time restore of Allow heating."""
@@ -1232,6 +1242,7 @@ class ConfigStore:
                 if not isinstance(raw, dict):
                     raise ValueError("config.json root must be a JSON object")
                 _migrate_removed_summer_mode(raw)
+                _migrate_report_frequency(raw)
             except Exception as exc:
                 logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
                 self._backup_corrupt_file()
