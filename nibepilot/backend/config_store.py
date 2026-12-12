@@ -36,6 +36,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "wizard_completed": False,
     "language": "auto",  # "auto", "sv", "en"
     "operation_mode": "simulation",  # "simulation", "active", "paused"
+    # v1.9.16: energy/cost windows count from this day ("YYYY-MM-DD");
+    # "" = all history. Set by the "Nollställ" button; history is kept.
+    "energy_counter_since": "",
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
         "model_id": "f1245",

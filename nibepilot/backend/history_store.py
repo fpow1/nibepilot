@@ -802,7 +802,19 @@ class HistoryStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def get_kwh_windows(self, column: str, tz_name: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+    def first_measured_day(self, column: str) -> Optional[str]:
+        """First day (YYYY-MM-DD) with a non-NULL value in ``column``."""
+        if column not in _KWH_WINDOW_COLUMNS:
+            raise ValueError(f"Unknown kWh window column: {column!r}")
+        with self._conn_ctx() as conn:
+            row = conn.execute(
+                f"SELECT MIN(day) AS d FROM daily_summary WHERE {column} IS NOT NULL"
+            ).fetchone()
+        return str(row["d"]) if row and row["d"] else None
+
+    def get_kwh_windows(
+        self, column: str, tz_name: Optional[str] = None, since_day: Optional[str] = None
+    ) -> Dict[str, Dict[str, Any]]:
         """Aggregate measured kWh per window from daily_summary (E3, v1.9.13).
 
         Rules (same for heater/house/pump): a day without data (NULL) is
@@ -831,6 +843,9 @@ class HistoryStore:
         ``prev_days_measured`` counts the measured days there, so the
         frontend can show the previous period's coverage when it is
         incomplete (P3-4, review).
+
+        ``since_day`` (v1.9.16): days before it are ignored, so two
+        sources (house and pump) can be compared over the same days.
         """
         if column not in _KWH_WINDOW_COLUMNS:
             raise ValueError(f"Unknown kWh window column: {column!r}")
@@ -853,6 +868,8 @@ class HistoryStore:
             for back in range(back_from, back_from + total):
                 day_str = (today - timedelta(days=back)).strftime("%Y-%m-%d")
                 val, cost = by_day.get(day_str, (None, None))
+                if since_day and day_str < since_day:
+                    val, cost = None, None
                 if val is not None:
                     measured += 1
                     total_kwh += float(val)
