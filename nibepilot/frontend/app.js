@@ -303,6 +303,14 @@
     "away_mode_entity",
   ]);
 
+  // v1.9.22: zero-hit text; names the number of disabled Nibe entities
+  // in HA when the backend could count them via the entity registry.
+  function discoverNoneText(disc) {
+    const d = disc && disc.disabled_pump_entities;
+    const n = d && Number.isFinite(Number(d.total)) ? Number(d.total) : 0;
+    return n > 0 ? t("discover_none_pump_disabled").replace("{n}", String(n)) : t("discover_none_pump");
+  }
+
   function mergeDiscoveredEntities(matched, options = {}) {
     const { state } = NP;
     if (!state.config) return { totalMatched: 0, pumpMatched: 0 };
@@ -695,7 +703,7 @@
       NP.renderFormsFromConfig();
       NP.refreshInactiveEntitiesBanner();
       if (stats.pumpMatched === 0) {
-        showToast(t("discover_none_pump"));
+        showToast(discoverNoneText(disc));
       } else {
         showToast(t("discover_done_count").replace("{n}", String(stats.totalMatched)));
       }
@@ -924,7 +932,7 @@
       NP.renderWizardQuickEntities();
       document.getElementById("wizDiscoverStatus").textContent =
         stats.pumpMatched === 0
-          ? t("discover_none_pump")
+          ? discoverNoneText(disc)
           : t("discover_done_count").replace("{n}", String(stats.totalMatched));
     });
 
@@ -1204,17 +1212,19 @@
     const { state, t, fmt, escapeHtml } = NP;
     const qm = (state.config && state.config.quick_modes) || {};
     const awayEval = (state.evaluation && state.evaluation.away) || {};
-    const summerOn = Boolean(qm.summer_mode_enabled);
-    // 1.9.22: Allow heating (47371) only acts in Manual / Add. heat only.
-    // With the pump's operating mode (47137, read only) mapped, say plainly
-    // whether summer mode does anything; otherwise keep the general text.
+    // v1.9.22: summer mode is gone. This tile shows the pump's own
+    // operating mode (47137, read only) and recommends Auto.
     const pumpOpMode = state.telemetry ? state.telemetry.pump_operating_mode : null;
-    const summerSub =
-      pumpOpMode === "auto"
-        ? t(summerOn ? "qm_summer_sub_auto_on" : "qm_summer_sub_auto")
-        : pumpOpMode === "manual" || pumpOpMode === "add_heat_only"
-          ? t(summerOn ? "qm_summer_sub_on_manual" : "qm_summer_sub_off_manual")
-          : t(summerOn ? "qm_summer_sub_on" : "qm_summer_sub_off");
+    const opIsAuto = pumpOpMode === "auto";
+    const opIsManual = pumpOpMode === "manual" || pumpOpMode === "add_heat_only";
+    const opTitle = opIsAuto
+      ? t("op_mode_title_auto")
+      : opIsManual
+        ? t(pumpOpMode === "manual" ? "op_mode_title_manual" : "op_mode_title_addheat")
+        : t("op_mode_title");
+    const opSub = opIsAuto ? t("op_mode_sub_auto") : opIsManual ? t("op_mode_sub_manual") : t("op_mode_sub_unknown");
+    const opPill = opIsAuto ? "✓" : opIsManual ? "!" : "?";
+    const opCls = opIsAuto ? "is-op-auto" : opIsManual ? "is-op-manual" : "";
     const awayOn = awayEval.phase
       ? Boolean(awayEval.active)
       : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
@@ -1239,13 +1249,13 @@
     }
 
     const buildCardHtml = (includeHwBoost) => `
-      <button type="button" class="quick-mode-btn ${summerOn ? "is-summer-on" : ""}" data-qm-toggle="summer_mode_enabled">
+      <div class="quick-mode-btn quick-mode-info ${opCls}" role="status">
         <div>
-          <div class="quick-mode-title">☀️ ${escapeHtml(t("qm_summer_title"))}</div>
-          <div class="quick-mode-sub">${escapeHtml(summerSub)}</div>
+          <div class="quick-mode-title">⚙️ ${escapeHtml(opTitle)}</div>
+          <div class="quick-mode-sub">${escapeHtml(opSub)}</div>
         </div>
-        <span class="quick-mode-pill">${escapeHtml(summerOn ? t("lbl_on_short") : t("lbl_off_short"))}</span>
-      </button>
+        <span class="quick-mode-pill">${escapeHtml(opPill)}</span>
+      </div>
       <button type="button" class="quick-mode-btn ${awayOn ? "is-away-on" : ""}" data-qm-toggle="away_mode_enabled">
         <div>
           <div class="quick-mode-title">🧳 ${escapeHtml(t("qm_away_title"))}</div>
@@ -1297,7 +1307,7 @@
     const priceOn = Boolean(c.price && c.price.enabled);
     const hwOn = Boolean(c.hotwater && c.hotwater.enabled);
     const fanOn = Boolean(c.fan && c.fan.enabled);
-    const qmOn = Boolean(qm.summer_mode_enabled || qm.away_mode_enabled);
+    const qmOn = Boolean(qm.away_mode_enabled);
 
     // v1.9.13 (P3-20): the #overviewModuleCards strip no longer exists in
     // index.html — only the nav-tab dots below are live. The dead pill
@@ -2767,9 +2777,6 @@
     chipsHtml += `<span class="chip" style="border-color: #ff9f0a; color: #ff9f0a;">${escapeHtml(t("lbl_hw_chip"))}: ${escapeHtml(
       hwModeName(hw.demand_mode || "normal")
     )}</span>`;
-    if (comb.summer_mode_active) {
-      chipsHtml += `<span class="chip" style="border-color: var(--green); color: var(--green);">☀️ ${escapeHtml(t("qm_summer_title"))}</span>`;
-    }
     if (comb.away_mode_active) {
       chipsHtml += `<span class="chip" style="border-color: var(--amber); color: var(--amber);">🧳 ${escapeHtml(t("qm_away_title"))}</span>`;
     }

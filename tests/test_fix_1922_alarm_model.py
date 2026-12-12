@@ -306,6 +306,42 @@ class TestPerModelMappingAudit(unittest.TestCase):
             self.assertEqual(got, want, state)
         self.assertIsNone(ha._pump_operating_mode({}, {}, set()))
 
+    def test_summer_mode_removed_migration(self):
+        import json as _json
+        import tempfile
+        from pathlib import Path
+        from backend.config_store import ConfigStore
+
+        for was_on in (True, False):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "config.json").write_text(_json.dumps({"quick_modes": {"summer_mode_enabled": was_on, "away_mode_enabled": False}}))
+                store = ConfigStore(data_dir=d)
+                cfg = store.get()
+                self.assertNotIn("summer_mode_enabled", cfg["quick_modes"])
+                self.assertIs(cfg["allow_heating_restore_pending"], was_on)
+                self.assertFalse(any("summer" in w for w in store.load_warnings), store.load_warnings)
+
+
+class TestAutoConnectionClimateSystem(unittest.TestCase):
+    def test_s_modbus_climate_system_entities_not_myuplink(self):
+        """Kristian's S1256: HA nibe_heatpump (Modbus TCP) creates
+        climate.climate_system_s1 and *_climate_system_1_40031; auto must
+        still pick modbus_tcp, not call it ambiguous with myUplink."""
+        import asyncio
+
+        ha = HomeAssistantClient()
+        ents = [
+            {"entity_id": "climate.climate_system_s1", "friendly_name": "Climate System S1", "state": "heat", "domain": "climate"},
+            {"entity_id": "number.heat_offset_climate_system_1_40031", "friendly_name": "Heat offset climate system 1", "state": "0", "domain": "number"},
+            {"entity_id": "sensor.current_outd_temp_bt1_30002", "friendly_name": "Current outd temp (BT1)", "state": "3.1", "domain": "sensor"},
+            {"entity_id": "sensor.supply_line_bt2_30006", "friendly_name": "Supply line (BT2)", "state": "33.0", "domain": "sensor"},
+        ]
+        res = asyncio.run(ha.auto_discover(connection_type="auto", pump_series="s_series", model_id="s1256", climate_systems=1, entities=ents))
+        self.assertEqual(res.get("detected_connection"), "modbus_tcp", res)
+        m = res.get("matched_entities") or {}
+        self.assertEqual(m.get("curve_offset_s1"), "number.heat_offset_climate_system_1_40031")
+        self.assertEqual(m.get("outdoor_temp"), "sensor.current_outd_temp_bt1_30002")
+
 
 if __name__ == "__main__":
     unittest.main()

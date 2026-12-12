@@ -1276,6 +1276,9 @@ _NIBEGW_AUTO_WRITE_KEYS: Tuple[str, ...] = (
     "hotwater_temp_lux",
     "hotwater_period",
     "fan_speed_mode",
+    # v1.9.22: only for restoring Allow heating to ON (one-time after the
+    # summer-mode removal, and the backup restore when leaving Active
+    # control). The automation never turns it OFF.
     "allow_heating_switch",
     "rmu40_sensor_s1",
     "rmu40_sensor_s2",

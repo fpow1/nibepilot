@@ -15,8 +15,12 @@
   - S-serien: *mer varmvatten* kopplas till läget `40698`, inte antal minuter `40226`. Fläktläget är `40105` (ventilationsläge), inte en givare för fläktvarv. BT16 tas från utedelen (`31623`) eller S735 (`31625`), aldrig från frånluftsmodulen S135 (`30363`).
   - S-serien: rättade givaralternativ (BT10/BT11, BT6/BT7 var omkastade) och nya register för beräknad framledning, kompressorfrekvens, tillsatseffekt och GP1/GP2.
   - F2040/F2050/F2120 med VVM eller SMO 40: BT16 från utedelen `44363`.
-- **Driftläge Auto rekommenderas, och Sommarläget säger när det behövs.** Enligt NIBE:s registerlista verkar *Tillåt värme* (`47371`) bara i driftläge *Manuellt*. I *Auto* stoppar pumpen själv värmen vid stopptemperaturen, så Sommarläget behövs bara för den som kör Manuellt. App, manual och README rekommenderar Auto.
-- **Ny valfri entitet: pumpens driftläge** (`47137` *Operational mode*, F-serien via NibeGW). **Läses bara, skrivs aldrig.** När den är kopplad visar Sommarläge-brickan om pumpen står i Auto eller Manuellt. Tryck *Sök & fyll i automatiskt* och *Spara* för att koppla den.
+- **Sommarläget är borttaget, driftläge Auto rekommenderas.** Enligt NIBE:s registerlista verkar *Tillåt värme* (`47371`) bara i driftläge *Manuellt*. I *Auto* (rekommenderat, meny 4.2) stoppar pumpen själv värmen vid stopptemperaturen, så Sommarläget gjorde ingen nytta. En skrivning mindre till pumpen.
+  - Brickan där Sommarläget satt visar nu **pumpens driftläge** och ett tips om att byta till Auto om pumpen står i Manuellt.
+  - **Ny valfri entitet:** `47137` *Operational mode* (F-serien via NibeGW). **Läses bara, skrivs aldrig.** Tryck *Sök & fyll i automatiskt* och *Spara* för att koppla den.
+  - NibePilot stänger aldrig av *Tillåt värme*. Hade du Sommarläget på före uppdateringen slår NibePilot på *Tillåt värme* igen en gång i Skarp drift och skriver det i loggen. Gamla inställningar läses in utan varningar.
+- **Rätt anslutning hittas automatiskt för S-pumpar via Modbus TCP.** Nibe-integrationen skapar entiteter som `climate.climate_system_s1`, och de räknades felaktigt som tecken på myUplink. Då blev valet "oklart" och inget kopplades. När inga entiteter alls hittas visar appen nu steg för steg hur du aktiverar de avstängda entiteterna i Home Assistant, och hur många Nibe-entiteter som är avstängda där (läses via Home Assistants entitetsregister, bara läsning).
+- **Färre och rätt förslag i "entiteter som kan kopplas"** under *System & entiteter*: bara platser som passar din pump och inställning. Inga förslag om borrhål 2 med ett borrhål, och inga CO₂- eller fuktgivare från huset när pumpen saknar ventilation. Raden med valfria platser är kortare.
 - **Rådgivaren kallar sina kurvintervall för tumregel**, inte "Nibes manual", eftersom de inte kommer från NIBE.
 - **Genomgång av alla sidor** på mobil, surfplatta och dator, på svenska och engelska:
   - Ingen sida är längre bredare än skärmen på mobil (beslutsloggen sköt ut 5 px).

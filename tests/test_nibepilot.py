@@ -712,14 +712,11 @@ class NibePilotEngineTests(unittest.TestCase):
             for i in range(12)
         ]
 
-        # 1. Sommarläge forces heating off & DM override = 100.0
-        cfg_sum = copy.deepcopy(DEFAULT_CONFIG)
-        cfg_sum["quick_modes"]["summer_mode_enabled"] = True
-        res_sum = self.engine.evaluate(cfg_sum, tel_base, forecast, prices, now_ts=float(base_hr + 600))
-        self.assertTrue(res_sum["combined"]["summer_mode_active"])
-        self.assertTrue(res_sum["combined"]["heating_stopped"])
-        self.assertFalse(res_sum["combined"]["allow_heating"])
-        self.assertEqual(res_sum["combined"]["dm_override"], 100.0)
+        # 1. v1.9.22: summer mode removed; nothing in the result asks to
+        # turn Allow heating off any more.
+        res_sum = self.engine.evaluate(copy.deepcopy(DEFAULT_CONFIG), tel_base, forecast, prices, now_ts=float(base_hr + 600))
+        self.assertNotIn("summer_mode_active", res_sum["combined"])
+        self.assertNotIn("allow_heating", res_sum["combined"])
 
         # 2. Bortaläge lowers curve by away_curve_drop_k when indoor.enabled is False
         cfg_away = copy.deepcopy(DEFAULT_CONFIG)
@@ -785,9 +782,10 @@ class NibePilotEngineTests(unittest.TestCase):
                     json.dumps({"summer_mode_enabled": True, "away_mode_enabled": True}).encode("utf-8"),
                 )
                 body = json.loads(raw.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
-                self.assertTrue(body["config"]["quick_modes"]["summer_mode_enabled"])
-                self.assertTrue(body["evaluation"]["combined"]["summer_mode_active"])
-                self.assertTrue(any("Sommarläge" in row["msg_sv"] for row in body["logs"]))
+                # v1.9.22: an old client's summer_mode_enabled is ignored.
+                self.assertNotIn("summer_mode_enabled", body["config"]["quick_modes"])
+                self.assertTrue(body["config"]["quick_modes"]["away_mode_enabled"])
+                self.assertTrue(any("Bortaläge" in row["msg_sv"] for row in body["logs"]))
 
         asyncio.run(_run_qm_api())
 
@@ -4024,7 +4022,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 await app.initialize()
                 orig_qm = copy.deepcopy(app.config_store.get()["quick_modes"])
 
-                for field in ("summer_mode_enabled", "away_mode_enabled", "away_preheat_enabled"):
+                for field in ("away_mode_enabled", "away_preheat_enabled"):
                     for bad_val in ("false", "true", "0", "1", 0, 1, None, []):
                         raw = await route_request(
                             app,
@@ -4072,14 +4070,12 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     "/api/quick_modes",
                     {},
                     json.dumps({
-                        "summer_mode_enabled": True,
                         "away_mode_enabled": True,
                         "away_preheat_enabled": True,
                     }).encode("utf-8"),
                 )
                 self.assertTrue(raw_on.startswith(b"HTTP/1.1 200"))
                 qm_on = json.loads(raw_on.split(b"\r\n\r\n", 1)[1].decode("utf-8"))["config"]["quick_modes"]
-                self.assertIs(qm_on["summer_mode_enabled"], True)
                 self.assertIs(qm_on["away_mode_enabled"], True)
                 self.assertIs(qm_on["away_preheat_enabled"], True)
 
@@ -4089,14 +4085,12 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     "/api/quick_modes",
                     {},
                     json.dumps({
-                        "summer_mode_enabled": False,
                         "away_mode_enabled": False,
                         "away_preheat_enabled": False,
                     }).encode("utf-8"),
                 )
                 self.assertTrue(raw_off.startswith(b"HTTP/1.1 200"))
                 qm_off = json.loads(raw_off.split(b"\r\n\r\n", 1)[1].decode("utf-8"))["config"]["quick_modes"]
-                self.assertIs(qm_off["summer_mode_enabled"], False)
                 self.assertIs(qm_off["away_mode_enabled"], False)
                 self.assertIs(qm_off["away_preheat_enabled"], False)
 
@@ -4329,7 +4323,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                         b'{"away_curve_drop_k": NaN}',
                         b'{"away_curve_drop_k": Infinity}',
                         b'{"away_curve_drop_k": -Infinity}',
-                        b'{"summer_mode_enabled": "false"}',
+                        b'{"away_mode_enabled": "false"}',
                     ):
                         r_qm = await route_request(app, "POST", "/api/quick_modes", {}, raw_nan)
                         self.assertTrue(r_qm.startswith(b"HTTP/1.1 400"), f"Expected 400 for {raw_nan!r}")

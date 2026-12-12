@@ -25,7 +25,7 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 
 **Simulering** fungerar för alla pumpar och anslutningar utan beta: NibePilot skriver i loggen vad den skulle ha gjort, men inget skickas till pumpen. Betan och Skarp drift behövs bara för att faktiskt styra. Appen visar bara den beta som hör till din anslutning.
 
-**Driftläge: Auto rekommenderas.** Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pumpen själv värmen när det är varmt ute (stopptemperatur för värme, normalt 17 °C), och NibePilot styr via kurvjusteringen. **Sommarläget behövs bara om du kör pumpen i Manuellt**, eftersom värmespärren (`47371`) enligt NIBE bara verkar där. Koppla `Operational mode` (`47137`) så visar NibePilot vilket läge pumpen står i. Den läses bara, och skrivs aldrig.
+**Driftläge: Auto rekommenderas.** Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pumpen själv värmen när det är varmt ute (stopptemperatur för värme, normalt 17 °C), och NibePilot styr via kurvjusteringen. NibePilot har därför inget eget Sommarläge längre (borttaget i 1.9.22): värmespärren `47371` verkar enligt NIBE bara i driftläge Manuellt. Kör du Manuellt visar NibePilot ett tips om att byta till Auto. Koppla `Operational mode` (`47137`) så visar NibePilot vilket läge pumpen står i. Den läses bara, och skrivs aldrig.
 
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Dem kan du ändra själv, se *Ändra pumpens inställningar* nedan. Gradminuter skrivs aldrig. NibeGW och Modbus beskrivs här nedanför.
 
@@ -124,8 +124,8 @@ Under **Konfiguration**, slå på de här. Kolumnen *Skriver* visar vilka NibePi
 | `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge: Ekonomi, Normal, Lyx | **Skriver** |
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta extra varmvatten** | **Skriver** |
 | `Period HW` | `number.period_hw_47134` | Paus i varmvattnet vid högt elpris | **Skriver** |
-| `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen (verkar bara i driftläge Manuellt; i Auto styr stopptemperaturen) | **Skriver** |
-| `Operational mode` | `select.nibe_operational_mode_47137` | Pumpens driftläge (Auto/Manuellt/Endast tillsats). Visar om Sommarläget behövs | Läser (skriver aldrig) |
+| `Allow Heating` | `switch.allow_heating_47371` | Tillåt värme. Valfri. NibePilot stänger aldrig av den, och slår bara på den igen om ett äldre Sommarläge lämnat den avslagen | Läser |
+| `Operational mode` | `select.nibe_operational_mode_47137` | Pumpens driftläge (Auto/Manuellt/Endast tillsats). Auto rekommenderas | Läser (skriver aldrig) |
 | `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter. Ändras aldrig | Läser |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras bara när du själv bekräftar | Läser (manuellt) |
@@ -171,7 +171,7 @@ Minst det här, annars blir översikten och styrningen tom:
 - Varmvatten topp (BT7) och laddning (BT6)
 - Gradminuter
 - Kurvjustering S1 och värmekurva S1
-- Varmvattenläge och Tillåt värme (sommarläge)
+- Varmvattenläge
 - Kompressor: status om pumpen är on/off, frekvens i Hz om den är inverter
 - Larm
 
@@ -230,7 +230,7 @@ När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då t
 
 När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Skarp drift styr bara på F-serien via NibeGW. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den. Misslyckas ett värde fortsätter de andra, och loggen visar vilka som inte kom tillbaka.
 
-Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempel via myUplink, skrivs **Ekonomi** så pumpen inte ligger kvar i Lyx under den dyraste timmen. Extra varmvatten, direktreglage och sommarläge använder samma skrivskydd som den vanliga cykeln: bara Skarp drift, ingen annan styrning aktiv, och inget larm.
+Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempel via myUplink, skrivs **Ekonomi** så pumpen inte ligger kvar i Lyx under den dyraste timmen. Extra varmvatten och direktreglage använder samma skrivskydd som den vanliga cykeln: bara Skarp drift, ingen annan styrning aktiv, och inget larm.
 
 **Larm och kvittering:** Ett aktivt larm – eller en kopplad larmgivare som svarar `unknown` eller `unavailable` – stoppar alltid skrivningar till pumpen. Om en numerisk larmgivare ger en känd eller kvarhängande felkod kan just den aktiva koden kvitteras direkt i larmbannern för pågående händelse (och återaktiveras under *Diagnostik*). Kvitteringen nollställs automatiskt när givaren återgår till OK, och nya eller andra larmkoder stoppar alltid driften. Binära larmgivare (`binary_sensor`) kan inte kvitteras.
 

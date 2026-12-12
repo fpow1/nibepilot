@@ -127,7 +127,6 @@ class NibePilotApp:
             or bool(cfg.get("solar", {}).get("enabled"))
             or bool(cfg.get("price", {}).get("peak_shaving_enabled"))
             or bool(qm.get("away_mode_enabled"))
-            or bool(qm.get("summer_mode_enabled"))
         )
         ps_patch: Dict[str, Any] = {}
 
@@ -324,6 +323,13 @@ class NibePilotApp:
                     # (any write failed or backoff-skipped) withholds it
                     # and retries next cycle despite the interval.
                     any_failed = bool(getattr(self.ha, "last_apply_any_failed", False))
+                    if cfg.get("allow_heating_restore_pending") and getattr(self.ha, "allow_heating_restored", False):
+                        self.config_store.update({"allow_heating_restore_pending": False})
+                        self.history_store.log_decision(
+                            "active", "control",
+                            "Sommarläget är borttaget. Tillåt värme (47371) är På igen i pumpen.",
+                            "Summer mode was removed. Allow heating (47371) is On again in the pump.",
+                        )
                     self._write_retry_pending = any_failed
                     if actions:
                         wrote_physically = True
@@ -549,7 +555,7 @@ class NibePilotApp:
         if safety.get("watchdog_enabled", True) is False:
             return
         comb = evaluation.get("combined") or {}
-        if comb.get("away_mode_active") or comb.get("summer_mode_active") or comb.get("heating_stopped"):
+        if comb.get("away_mode_active") or comb.get("heating_stopped"):
             return
         indoor = evaluation.get("indoor") or {}
         if not indoor.get("enabled"):
@@ -1337,11 +1343,8 @@ async def route_request(
             cfg_cur = app.config_store.get()
             tz_name = cfg_cur.get("location", {}).get("time_zone")
             clean_patch: Dict[str, Any] = {}
-            if "summer_mode_enabled" in payload:
-                clean_patch["summer_mode_enabled"] = _parse_strict_bool(
-                    payload["summer_mode_enabled"],
-                    "summer_mode_enabled",
-                )
+            # v1.9.22: summer mode was removed; an old client sending it
+            # is ignored rather than rejected.
             if "away_mode_enabled" in payload:
                 clean_patch["away_mode_enabled"] = _parse_strict_bool(
                     payload["away_mode_enabled"],
@@ -1381,10 +1384,6 @@ async def route_request(
         if clean_patch:
             await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
             op_mode = updated.get("operation_mode", "simulation")
-            if "summer_mode_enabled" in clean_patch:
-                on_off_sv = "aktiverat (endast varmvatten)" if clean_patch["summer_mode_enabled"] else "avaktiverat"
-                on_off_en = "enabled (hot water only)" if clean_patch["summer_mode_enabled"] else "disabled"
-                app.history_store.log_decision(op_mode, "control", f"Sommarläge {on_off_sv}.", f"Summer mode {on_off_en}.")
             if "away_mode_enabled" in clean_patch:
                 ret_txt = str(updated.get("quick_modes", {}).get("away_return_at") or "").strip().replace("T", " ")
                 ret_sv = f" (hemkomst {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
@@ -1615,6 +1614,10 @@ async def route_request(
         # whose "auto" was migrated to modbus_tcp by v1.9.8). Detection only
         # returns a single unambiguous candidate, so this cannot flip a
         # genuinely local setup to myUplink.
+        # v1.9.22: tell the user how many Nibe entities are disabled in HA
+        # (only REST-invisible registry entries). None = unknown.
+        if isinstance(result, dict):
+            result["disabled_pump_entities"] = await app.ha.disabled_pump_entity_counts()
         detected = str(result.get("detected_connection") or "")
         stored_conn = str(prof.get("connection_type") or "").strip().lower()
         if (

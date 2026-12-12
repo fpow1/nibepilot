@@ -1121,6 +1121,21 @@ class HomeAssistantClient:
     async def _http(self, method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 8.0) -> Any:
         return await asyncio.to_thread(self._http_sync, method, path, payload, timeout)
 
+    async def disabled_pump_entity_counts(self) -> Optional[Dict[str, int]]:
+        """v1.9.22: Nibe/myUplink entities disabled in HA's entity registry.
+
+        Read-only WebSocket call (config/entity_registry/list). Returns None
+        in demo mode or on any failure, so callers fall back to generic text.
+        """
+        if not self.is_connected_to_ha:
+            return None
+        try:
+            from backend import ha_ws
+            return await asyncio.to_thread(ha_ws.disabled_pump_entity_counts, self.base_url, self.token, 6.0)
+        except Exception as exc:
+            logger.info("Could not count disabled Nibe entities via WebSocket: %s", exc)
+            return None
+
     async def fetch_ha_config(self) -> Dict[str, Any]:
         if not self.is_connected_to_ha:
             return {
@@ -1303,7 +1318,17 @@ class HomeAssistantClient:
                 if _s_modbus_sig_re.search(txt_l) or "modbus_tcp" in txt_l:
                     has_s_modbus_sig = True
                 nibe_ent = is_nibe_entity(ent)
-                if "myuplink" in txt_l or "climate_system_" in txt_l or (
+                # v1.9.22: the official Nibe Heat Pump integration (Modbus
+                # TCP) also creates climate.climate_system_s1 and
+                # number.heat_offset_climate_system_1_40031, so
+                # "climate_system_" is a myUplink hint only on non-climate
+                # entities without a 5-digit register.
+                cs_myuplink = (
+                    "climate_system_" in eid_l
+                    and not eid_l.startswith("climate.")
+                    and not _reg5_re.search(txt_l)
+                )
+                if "myuplink" in txt_l or cs_myuplink or (
                     eid_l.startswith("binary_sensor.") and nibe_ent and "alarm" in eid_l
                 ):
                     has_explicit_myuplink = True
@@ -1334,7 +1359,11 @@ class HomeAssistantClient:
             txt = f"{eid} {fname}"
             is_nibe = is_nibe_entity(ent)
             has_reg5 = bool(_reg5_re.search(eid) or _reg5_re.search(fname))
-            is_myuplink_hint = bool("myuplink" in txt or "climate_system_" in eid or (is_nibe and not has_reg5))
+            is_myuplink_hint = bool(
+                "myuplink" in txt
+                or ("climate_system_" in eid and not eid.startswith("climate.") and not has_reg5)
+                or (is_nibe and not has_reg5)
+            )
 
             score = 2 if is_nibe else 1
             if active_rule_profile_id == "nibegw":
@@ -1547,8 +1576,10 @@ class HomeAssistantClient:
           with no candidate at all — shown muted as a voluntary slot,
           never as an error.
 
-        What is deliberately NOT listed: already-mapped keys; gated-off
-        keys with no candidate (e.g. S4 fields with one climate system —
+        What is deliberately NOT listed: already-mapped keys; since
+        v1.9.22 every gated-off key, with or without a candidate (it
+        suggested a second borehole on one-borehole pumps and house CO2 /
+        humidity sensors without ventilation); gated-off keys with no candidate (e.g. S4 fields with one climate system —
         normal to lack); gate-active keys outside OPTIONAL_ENTITY_KEYS
         with no candidate (a missing core sensor is a setup matter, not
         something to "turn on", and the empty field already shows it).
@@ -1561,8 +1592,9 @@ class HomeAssistantClient:
         banner. What the banner CAN see is an entity that exists in the
         state machine but reports unavailable — that is labelled
         "unavailable", never "disabled", because the two are not the
-        same thing. A future step could add a minimal WebSocket client
-        for the registry to also list registry-disabled candidates.
+        same thing. Since v1.9.22 /api/discover adds a count of
+        registry-disabled Nibe entities (backend/ha_ws.py) for the
+        zero-hit message; the banner still lists only what /states shows.
         """
         prof = config.get("pump_profile") if isinstance(config.get("pump_profile"), dict) else {}
         entities = await self.list_entities()
@@ -1580,10 +1612,14 @@ class HomeAssistantClient:
         matched = result.get("matched_entities", {}) or {}
         gated = result.get("gated_matched_entities", {}) or {}
         items: List[Dict[str, Any]] = []
-        for key in sorted(set(matched) | set(gated)):
+        # v1.9.22: only suggest slots whose function is on for this pump
+        # and setup. Gated-off slots (a second borehole with one borehole,
+        # CO2/humidity without ventilation) only added noise and pulled in
+        # unrelated house sensors.
+        for key in sorted(set(matched)):
             if str(stored.get(key) or "").strip():
                 continue  # already mapped
-            is_gated = key in gated
+            is_gated = False
             eid = str((gated if is_gated else matched)[key])
             state = states.get(eid, "").strip().lower()
             items.append({
@@ -2384,28 +2420,32 @@ class HomeAssistantClient:
                     entity_key="fan_speed_mode",
                 )
 
-        # 6. Summer mode allow_heating_switch (47371 Allow Heating only; never 47137 Operational mode, which is Auto/Manual/Add. heat only)
+        # 6. v1.9.22: summer mode is removed and Allow heating (47371) is
+        # never turned OFF by the automation. Only a one-time restore: an
+        # older version with summer mode ON may have left it OFF, so turn
+        # it back ON once (config.allow_heating_restore_pending, set by
+        # the config migration) and report it so main can clear the flag.
+        self.allow_heating_restored = False
         allow_eid = ent.get("allow_heating_switch") or ""
-        if SafetyValidator.entity_target_allowed(
+        if config.get("allow_heating_restore_pending") and not any_failed and not any_skipped and SafetyValidator.entity_target_allowed(
             "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
         ):
-            allow_heat = bool(comb.get("allow_heating", True))
             if allow_eid.startswith("select."):
-                opt_val = "auto" if allow_heat else "hot_water_only"
                 await _try_write(
                     allow_eid,
-                    opt_val,
-                    lambda target=allow_eid, val=opt_val: self._select_option_fuzzy_if_changed(target, val),
+                    "auto",
+                    lambda target=allow_eid: self._select_option_fuzzy_if_changed(target, "auto"),
                     entity_key="allow_heating_switch",
                 )
             else:
-                state_val = "on" if allow_heat else "off"
                 await _try_write(
                     allow_eid,
-                    state_val,
-                    lambda target=allow_eid, on=allow_heat: self._trigger_entity_if_changed(target, on),
+                    "on",
+                    lambda target=allow_eid: self._trigger_entity_if_changed(target, True),
                     entity_key="allow_heating_switch",
                 )
+            # Done when the write went through or the switch was already ON.
+            self.allow_heating_restored = not any_failed and not any_skipped
 
         # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink & S-series)
         rmu_res = evaluation.get("rmu40", {})
@@ -2820,27 +2860,10 @@ class HomeAssistantClient:
         changed_qm: Dict[str, Any],
         telemetry: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Immediately mirror Sommarläge / Bortaläge switches to Home Assistant when in active mode."""
+        """Immediately mirror the Bortaläge switch to Home Assistant when in active mode."""
         if SafetyValidator.manual_write_block_reason(config, telemetry) or not self.is_connected_to_ha:
             return
         ent = config.get("entities", {})
-        allow_eid = ent.get("allow_heating_switch", "")
-        if "summer_mode_enabled" in changed_qm and SafetyValidator.entity_target_allowed(
-            "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
-        ):
-            allow_heat = not bool(changed_qm["summer_mode_enabled"])
-            token = _WRITE_CTX.set(("allow_heating_switch", config))
-            try:
-                if allow_eid.startswith("select."):
-                    await self._select_option_fuzzy_if_changed(
-                        allow_eid, "auto" if allow_heat else "hot_water_only"
-                    )
-                else:
-                    await self._trigger_entity_if_changed(allow_eid, allow_heat)
-            except Exception as exc:
-                logger.warning("Failed syncing allow_heating_switch %s: %s", allow_eid, exc)
-            finally:
-                _WRITE_CTX.reset(token)
         if "away_mode_enabled" in changed_qm and ent.get("away_mode_entity"):
             away_eid = ent["away_mode_entity"]
             if away_eid.startswith(("switch.", "input_boolean.")):
@@ -3213,10 +3236,8 @@ class HomeAssistantClient:
         sup_s1 = round(calc_sup + 0.6 * wave, 1)
         ret_temp = round(sup_s1 - 5.4 - 0.5 * abs(wave), 1)
         cpr_type = config.get("pump_profile", {}).get("compressor_type", "on_off")
-        qm = config.get("quick_modes", {})
-        summer_active = bool(qm.get("summer_mode_enabled", False))
         hw_active_demo = (t < self._sim_hw_boost_until) or (slow_wave > 0.82)
-        is_running = ((outdoor < stop_heat_c) and not summer_active) or hw_active_demo
+        is_running = (outdoor < stop_heat_c) or hw_active_demo
         cpr_freq = (
             round((68.0 if hw_active_demo else 48.0 + 14.0 * abs(wave)), 0)
             if (cpr_type == "inverter" and is_running)
@@ -3228,10 +3249,6 @@ class HomeAssistantClient:
             calc_sup = 54.5
             sup_s1 = round(54.2 + 0.4 * wave, 1)
             ret_temp = round(47.8 + 0.3 * wave, 1)
-        elif summer_active:
-            calc_sup = min_sup
-            sup_s1 = round(min_sup + 1.4, 1)
-            ret_temp = round(min_sup + 0.8, 1)
 
         return {
             "outdoor_temp": outdoor,
@@ -3267,8 +3284,9 @@ class HomeAssistantClient:
             "heater_power": 0.0,
             "house_power_kw": round(3.4 + 1.2 * abs(wave), 2),
             "pump_power_kw": round(1.78 + 0.12 * abs(wave), 2) if is_running else 0.06,
-            "priority_mode": ("hotwater" if hw_active_demo else ("standby" if summer_active else "heating")),
+            "priority_mode": ("hotwater" if hw_active_demo else ("heating" if is_running else "standby")),
             "alarm_entity": "",
+            "pump_operating_mode": "auto",
             "alarm_active": False,
             "alarm_acknowledged": False,
             "alarm_can_acknowledge": False,
@@ -3317,7 +3335,8 @@ class HomeAssistantClient:
             ("number.nibe_degree_minutes_43005", "Gradminuter Skrivbar (43005)", "-145", "GM"),
             ("select.nibe_hot_water_demand_47041", "Varmvattenbehov (47041)", "normal", ""),
             ("switch.nibe_temporary_lux_48132", "Tillfällig Lyx (48132)", "off", ""),
-            ("switch.nibe_allow_heating_47371", "Tillåt värme / Sommarläge (47371)", "on", ""),
+            ("switch.nibe_allow_heating_47371", "Tillåt värme (47371)", "on", ""),
+            ("select.nibe_operational_mode_47137", "Driftläge (47137)", "Auto", ""),
             ("number.nibe_rmu40_s1_10060", "RMU-40 Rumsgivare S1 (10060)", "21.2", "°C"),
             ("select.nibe_fan_speed_47260", "Fläkthastighet (47260)", "normal", ""),
             ("sensor.vardagsrum_temperatur", "Vardagsrum Temperatur", "21.2", "°C"),

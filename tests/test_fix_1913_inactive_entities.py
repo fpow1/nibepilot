@@ -144,9 +144,9 @@ class TestInactiveEntities(unittest.TestCase):
         self.assertNotIn("outdoor_temp", keys)
         self.assertNotIn("brine_in", keys)
 
-    def test_gated_co2_with_candidate(self):
-        # Ventilation is off, but a real indoor CO2 sensor exists in HA:
-        # the banner must show it as gated, with the requirement text.
+    def test_gated_slots_not_suggested(self):
+        # v1.9.22: with ventilation off (F1245 without FLM) the banner must
+        # not suggest CO2/humidity house sensors, available or not.
         res = self._find(
             _f1245_config(
                 {
@@ -155,32 +155,30 @@ class TestInactiveEntities(unittest.TestCase):
                 }
             )
         )
-        by_key = {it["key"]: it for it in res["items"]}
-        self.assertIn("co2_sensor", by_key)
-        item = by_key["co2_sensor"]
-        self.assertEqual(item["entity_id"], "sensor.co2_indoor_ppm")
-        self.assertEqual(item["status"], "available")
-        self.assertTrue(item["gated"])
-        self.assertEqual(item["requirement"], "kräver ventilation (frånluft/FLM)")
+        keys = {it["key"] for it in res["items"]}
+        self.assertNotIn("co2_sensor", keys)
+        self.assertNotIn("humidity_sensor", keys)
+        self.assertFalse(any(it["gated"] for it in res["items"]))
 
-    def test_unavailable_candidate_separate_category(self):
-        res = self._find(
-            _f1245_config(
-                {
-                    "outdoor_temp": "sensor.nibe_f1245_utomhustemperatur_bt1",
-                    "brine_in": "sensor.nibe_f1245_bt10_koldbarare_in",
-                }
-            )
-        )
+    def test_unavailable_active_slot(self):
+        # An active slot whose only candidate is unavailable in HA is
+        # listed as "unavailable", not offered as ready to map.
+        ents = copy.deepcopy(FAKE_ENTITIES)
+        for e in ents:
+            if e["entity_id"] == "number.nibe_start_compressor_gm_47206":
+                e["state"] = "unavailable"
+        ha = HomeAssistantClient()
+
+        async def fake_list():
+            return ents
+
+        ha.list_entities = fake_list  # type: ignore[method-assign]
+        res = asyncio.run(ha.find_inactive_entities(_f1245_config({
+            "outdoor_temp": "sensor.nibe_f1245_utomhustemperatur_bt1",
+            "brine_in": "sensor.nibe_f1245_bt10_koldbarare_in",
+        })))
         by_key = {it["key"]: it for it in res["items"]}
-        self.assertIn("humidity_sensor", by_key)
-        item = by_key["humidity_sensor"]
-        self.assertEqual(item["entity_id"], "sensor.badrum_luftfuktighet")
-        # Gated (ventilation off) AND unavailable in HA: the HA problem
-        # wins the status, the function requirement stays visible.
-        self.assertEqual(item["status"], "unavailable")
-        self.assertTrue(item["gated"])
-        self.assertEqual(item["requirement"], "kräver ventilation (frånluft/FLM)")
+        self.assertEqual(by_key["dm_start_heating"]["status"], "unavailable")
 
     def test_s4_keys_never_listed(self):
         res = self._find(
@@ -313,9 +311,8 @@ class TestInactiveEntities(unittest.TestCase):
                 data = json.loads(body.decode("utf-8"))
                 by_key = {it["key"]: it for it in data["items"]}
                 self.assertEqual(by_key["dm_start_heating"]["status"], "available")
-                self.assertEqual(by_key["co2_sensor"]["status"], "available")
-                self.assertTrue(by_key["co2_sensor"]["gated"])
-                self.assertEqual(by_key["humidity_sensor"]["status"], "unavailable")
+                self.assertNotIn("co2_sensor", by_key)
+                self.assertNotIn("humidity_sensor", by_key)
                 self.assertIn("extra_room_1", {it["key"] for it in data["optional"]})
 
         asyncio.run(_run())

@@ -999,7 +999,6 @@ class ControlEngine:
             away_state = self._eval_away_state(
                 config, tel, now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
             )
-        summer_mode = bool(qm.get("summer_mode_enabled", False))
         away_mode = bool(away_state.get("effective_away_heating", False))
         away_any = bool(away_state.get("active", False))
         preheat_heating = bool(away_state.get("preheat_heating", False))
@@ -1012,7 +1011,7 @@ class ControlEngine:
         solar = solar_res if solar_res is not None else {}
         heater_blocks_solar = False
 
-        # Check summer heating stop indicator (outdoor threshold OR manual Sommarläge)
+        # Check summer heating stop indicator (outdoor threshold)
         outdoor = tel.get("outdoor_temp")
         stop_heat_c = float(ps.get("stop_heating_outdoor_c", 17.0))
         heating_stopped_by_outdoor = outdoor is not None and float(outdoor) >= stop_heat_c
@@ -1054,7 +1053,7 @@ class ControlEngine:
             or bool(price_res.get("enabled"))
         )
         away_curve_adj = 0.0
-        if away_mode and not summer_mode and not bool(indoor_res.get("enabled")):
+        if away_mode and not bool(indoor_res.get("enabled")):
             away_drop_k = float(qm.get("away_curve_drop_k", 2.0))
             if away_drop_k > 0:
                 away_curve_adj = -away_drop_k
@@ -1062,7 +1061,7 @@ class ControlEngine:
                 if not guard_sv:
                     guard_sv = f"Bortaläge aktivt (−{away_drop_k:.1f} K)"
                     guard_en = f"Away mode active (−{away_drop_k:.1f} K)"
-        elif preheat_heating and not summer_mode:
+        elif preheat_heating:
             has_auto_mod = True
             if not bool(indoor_res.get("enabled")):
                 hours_left_ret = float(away_state.get("hours_until_return") or 0.0)
@@ -1079,7 +1078,7 @@ class ControlEngine:
         # The boost is the larger of the price boost and the surplus boost, never the sum.
         solar_active = bool(solar.get("active"))
         solar_boost_k = float(solar.get("boost_k") or 0.0)
-        if solar_active and not summer_mode and not away_mode:
+        if solar_active and not away_mode:
             p_off = max(0.0, p_off)
             applied = 0.0
             if not heater_blocks_solar and solar_boost_k > 0:
@@ -1102,7 +1101,7 @@ class ControlEngine:
         peak_curve_adj = 0.0
         house_kw = tel.get("house_power_kw")
         pump_kw = tel.get("pump_power_kw")
-        if pr_cfg.get("peak_shaving_enabled", False) and house_kw is not None and not summer_mode:
+        if pr_cfg.get("peak_shaving_enabled", False) and house_kw is not None:
             limit_kw = float(pr_cfg.get("peak_limit_kw", 6.0))
             p_start = int(pr_cfg.get("peak_start_hour", 7))
             p_end = int(pr_cfg.get("peak_end_hour", 21))
@@ -1184,16 +1183,10 @@ class ControlEngine:
             else price_res.get("dm_override")
         )
         heating_stopped = heating_stopped_by_outdoor
-        if summer_mode:
-            heating_stopped = True
-            # P3-11 (documented, deliberate, v1.9.13): dm_override 100 is
-            # the intended summer value — it stops heating by pushing
-            # degree minutes far above any start threshold.
-            dm_override_final = 100.0
-            final_s1 = _round_step(min_off, step) if has_auto_mod else base_s1
-            guard_sv = "Sommarläge aktivt – Endast varmvatten (värme stoppad)"
-            guard_en = "Summer mode active – Hot water only (heating stopped)"
-        elif heating_stopped_by_outdoor and not guard_sv:
+        # v1.9.22: the separate summer mode is gone. In the recommended
+        # Auto operating mode the pump stops heating itself at its stop
+        # temperature, and Allow heating (47371) only acted in Manual.
+        if heating_stopped_by_outdoor and not guard_sv:
             guard_sv = f"Sommarstopp aktivt (Ute {float(outdoor):.1f}°C ≥ stoppgräns {stop_heat_c:.1f}°C)"
             guard_en = f"Summer heating stop active (Outdoor {float(outdoor):.1f}°C ≥ stop {stop_heat_c:.1f}°C)"
 
@@ -1220,7 +1213,7 @@ class ControlEngine:
             guard_en = f"Safety pause due to Nibe alarm ({detail}) — automatic writes paused"
 
         return {
-            "auto_heating_enabled": has_auto_mod or summer_mode,
+            "auto_heating_enabled": has_auto_mod,
             "alarm_paused": alarm_paused,
             "base_offset_s1": base_s1,
             "base_offset_s2": base_s2,
@@ -1232,10 +1225,8 @@ class ControlEngine:
             "offset_s3": final_s3,
             "offset_s4": final_s4,
             "heating_stopped": heating_stopped,
-            "summer_mode_active": summer_mode,
             "away_mode_active": away_any,
             "away_preheat_active": bool(away_state.get("preheat_active", False)),
-            "allow_heating": not summer_mode,
             "heater_guard_active": guard_active,
             "peak_shaving_active": peak_shaving_active,
             "solar_active": solar_active,

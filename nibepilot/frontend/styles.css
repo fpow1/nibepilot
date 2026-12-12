@@ -2092,9 +2092,11 @@ input[type="range"].apple-range::-moz-range-thumb {
   transform: translateY(-1px);
 }
 
-.quick-mode-btn.is-summer-on {
-  border-color: rgba(48, 209, 88, 0.55);
-  background: rgba(48, 209, 88, 0.12);
+.quick-mode-info { cursor: default; }
+.quick-mode-info:hover { border-color: var(--border); transform: none; }
+.quick-mode-btn.is-op-manual {
+  border-color: rgba(255, 159, 10, 0.55);
+  background: rgba(255, 159, 10, 0.10);
 }
 
 .quick-mode-btn.is-away-on {
@@ -2123,9 +2125,14 @@ input[type="range"].apple-range::-moz-range-thumb {
   white-space: nowrap;
 }
 
-.quick-mode-btn.is-summer-on .quick-mode-pill {
+.quick-mode-btn.is-op-auto .quick-mode-pill {
   background: rgba(48, 209, 88, 0.22);
   color: var(--green);
+}
+
+.quick-mode-btn.is-op-manual .quick-mode-pill {
+  background: rgba(255, 159, 10, 0.22);
+  color: var(--amber);
 }
 
 .quick-mode-btn.is-away-on .quick-mode-pill {

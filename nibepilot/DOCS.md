@@ -60,7 +60,7 @@ NibePilot kopplar varje funktion till ett **registernummer** som finns i en namn
 
 ### Driftläge: Auto rekommenderas
 
-Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pumpen själv värmen vid stopptemperaturen för värme. Sommarläget i NibePilot behövs bara om pumpen körs i **Manuellt**, eftersom värmespärren (`47371`) enligt NIBE bara verkar där. Koppla `Operational mode` (`47137`) så visar NibePilot läget. Det läses bara och skrivs aldrig.
+Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pumpen själv värmen vid stopptemperaturen för värme. NibePilot har därför inget eget Sommarläge längre, och värmespärren (`47371`) verkar enligt NIBE bara i **Manuellt**. Koppla `Operational mode` (`47137`) så visar NibePilot läget. Det läses bara och skrivs aldrig.
 
 ### Kom igång
 
@@ -96,7 +96,7 @@ Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pump
 | `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge Ekonomi/Normal/Lyx | **Skriver** |
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen *Starta extra varmvatten* | **Skriver** |
 | `Period HW` | `number.period_hw_47134` | Paus i varmvattnet vid högt elpris | **Skriver** |
-| `Allow Heating` | `switch.allow_heating_47371` | Sommarläge | **Skriver** |
+| `Allow Heating` | `switch.allow_heating_47371` | Tillåt värme (valfri, stängs aldrig av) | Läser |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Min Supply System 1` | `number.min_supply_system_1_47015` | Min framledning S1. Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |

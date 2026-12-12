@@ -213,7 +213,7 @@
       "heat_curve_write_s4": "Heating curve S4",
       "stop_heating_write": "Stop heating / summer limit",
       "stop_additive_write": "Stop additional heat",
-      "allow_heating_switch": "Allow heating / summer mode",
+      "allow_heating_switch": "Allow heating",
       "pump_operating_mode": "Pump operating mode (Auto/Manual)",
       "degree_minutes_write": "Degree minutes (writable)",
       "fan_speed_mode": "Fan speed (select)",
@@ -287,7 +287,7 @@
       ["writes", "heat_curve_write_s4", withHint("heat_curve_write_s4", "Värmekurva S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("heat_curve_write_s4")],
       ["writes", "stop_heating_write", withHint("stop_heating_write", "Stopp av värme / Sommargräns"), true],
       ["writes", "stop_additive_write", withHint("stop_additive_write", "Stopp av tillsats"), true],
-      ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme / Sommarläge", req("verkar bara i driftläge Manuellt", "only in Manual mode")), true],
+      ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme", req("valfri; läses, NibePilot stänger aldrig av den", "optional; read, NibePilot never turns it off")), true],
       ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter (skrivbar)"), true],
       ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläktläge", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
       ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],
@@ -309,7 +309,7 @@
       ["pumps", "compressor_freq", withHint("compressor_freq", "Kompressorfrekvens Hz", req("kräver inverterkompressor", "requires inverter compressor")), cprType === "inverter" || mapped("compressor_freq")],
       ["pumps", "heater_power", withHint("heater_power", "Tillsatseffekt / Elpatron kW"), true],
       ["pumps", "priority_mode", withHint("priority_mode", "Prioritet / Växelventil"), true],
-      ["pumps", "pump_operating_mode", withHint("pump_operating_mode", "Pumpens driftläge (Auto/Manuellt)", req("läses bara, skrivs aldrig; visar om Sommarläget verkar", "read only, never written; shows whether summer mode has an effect")), (effSeries !== "s_series" && connType === "nibegw") || mapped("pump_operating_mode")],
+      ["pumps", "pump_operating_mode", withHint("pump_operating_mode", "Pumpens driftläge (Auto/Manuellt)", req("läses bara, skrivs aldrig; Auto rekommenderas", "read only, never written; Auto recommended")), (effSeries !== "s_series" && connType === "nibegw") || mapped("pump_operating_mode")],
       ["pumps", "alarm_number", withHint("alarm_number", "Larmstatus / Alarm"), true],
       ["pumps", "alarm_class1", withHint("alarm_class1", "Larm klass 1 (S-serien, 32196)", req("valfri, skiljer larm från meddelanden", "optional, tells alarms from notices")), effSeries === "s_series" || connType !== "nibegw" || mapped("alarm_class1")],
       ["pumps", "defrosting", withHint("defrosting", "Avfrostning EB100-EP14 (S-serien, 31820)", req("valfri, kod 221 under avfrostning är inget larm", "optional, code 221 during defrost is not an alarm")), effSeries === "s_series" || connType !== "nibegw" || mapped("defrosting")],
@@ -537,14 +537,16 @@
           </div>`;
       })
       .join("");
+    // v1.9.22: one short line; labels without their (hints).
+    const shortLabel = (k) => String(NP.entityLabelForKey(k)).replace(/\s*\(.*\)\s*$/, "");
     const optLine = optional.length
       ? `<div class="inactive-optional">${escapeHtml(t("banner_inactive_optional_title"))}: ${optional
-          .map((it) => escapeHtml(NP.entityLabelForKey(it.key)))
-          .join(", ")} — ${escapeHtml(t("banner_inactive_optional_note"))}</div>`
+          .map((it) => escapeHtml(shortLabel(it.key)))
+          .join(", ")}.</div>`
       : "";
     el.innerHTML = `
       <div class="inactive-banner">
-        <div class="inactive-banner-title">💡 ${escapeHtml(t("banner_inactive_title").replace("{n}", String(items.length)))}</div>
+        ${items.length ? `<div class="inactive-banner-title">💡 ${escapeHtml(t("banner_inactive_title").replace("{n}", String(items.length)))}</div>` : ""}
         ${rows}
         ${optLine}
       </div>`;
@@ -593,7 +595,7 @@
     const hwStrategy = c.hotwater.strategy || "vv_ai";
 
     // ----------------------------------------------------------------
-    // 0. QUICK MODES SETTINGS (Sommarläge & Bortaläge setback options)
+    // 0. QUICK MODES SETTINGS (Bortaläge setback options)
     // ----------------------------------------------------------------
     const qm = c.quick_modes || {};
     const qmEl = document.getElementById("formQuickModes");
