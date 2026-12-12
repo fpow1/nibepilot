@@ -1408,19 +1408,35 @@
       { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: formatPriceLevel(pRes.hw_level), cls: lvlColor(pRes.hw_level) },
       { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
       { label: t("lbl_price_part"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
-      // v1.9.15: show which price source is really used, and why another was skipped.
+      // v1.9.15: show which price source is really used (short); the reason
+      // another source was skipped goes in a full-width note under the strip.
       {
         label: state.lang === "en" ? "Price source" : "Priskälla",
         val: ({
-          tibber_api: "Tibber API",
+          tibber_api: "Tibber",
           ha_sensor: state.lang === "en" ? "HA sensor" : "HA-sensor",
-          spot_api: state.lang === "en" ? "elprisetjustnu.se (spot price)" : "elprisetjustnu.se (spotpris)",
-          demo: state.lang === "en" ? "Demo prices (simulation)" : "Demopriser (simulering)",
+          spot_api: "elprisetjustnu.se",
+          demo: state.lang === "en" ? "Demo prices" : "Demopriser",
           none: state.lang === "en" ? "No prices" : "Inga priser",
         })[pRes.source] || "—",
-        sub: (state.lang === "en" ? pRes.source_note_en : pRes.source_note_sv) || "",
+        sub: pRes.source === "spot_api" ? (state.lang === "en" ? "Spot price" : "Spotpris") : "",
       },
     ]);
+    {
+      const strip = document.getElementById("priceLiveStrip");
+      let note = document.getElementById("priceSourceNote");
+      const noteText = (state.lang === "en" ? pRes.source_note_en : pRes.source_note_sv) || "";
+      if (strip && !note) {
+        note = document.createElement("div");
+        note.id = "priceSourceNote";
+        note.className = "price-source-note";
+        strip.insertAdjacentElement("afterend", note);
+      }
+      if (note) {
+        note.textContent = noteText;
+        note.hidden = !noteText;
+      }
+    }
     if (c.solar && c.solar.enabled) {
       const sol = ev.solar || {};
       const phaseKey = {

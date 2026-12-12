@@ -2646,3 +2646,18 @@ input[type="range"].apple-range::-moz-range-thumb {
   background: var(--bg-panel-alt);
   text-align: center;
 }
+
+/* v1.9.15: price source note under the price strip */
+.price-source-note {
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-panel-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  font-size: 0.85rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.price-source-note[hidden] { display: none; }
+.live-mini-sub { overflow-wrap: anywhere; }

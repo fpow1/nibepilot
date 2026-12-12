@@ -96,12 +96,12 @@ class PriceProvider:
             # to read. Say so instead of failing silently.
             eid = str(ha_price_state.get("entity_id") or "")
             self.last_note_sv = (
-                f"Elprissensorn {eid} har ingen prislista för dagen (bara pris nu). "
-                "Home Assistants inbyggda Nord Pool och Tibber fungerar så. NibePilot använder en annan källa."
+                f"Din elprissensor ({eid}) visar bara priset just nu, inte dagens prislista. "
+                "Det gäller Home Assistants inbyggda Nord Pool och Tibber. NibePilot hämtar därför priserna från en annan källa."
             )
             self.last_note_en = (
-                f"Price sensor {eid} has no price list for the day (only the current price). "
-                "Home Assistant's built-in Nord Pool and Tibber work this way. NibePilot uses another source."
+                f"Your price sensor ({eid}) only shows the current price, not the day's price list. "
+                "That is how Home Assistant's built-in Nord Pool and Tibber work, so NibePilot gets prices from another source."
             )
             logger.info("Price sensor %s has no price list attributes; falling back", eid)
             if source == "ha_sensor" and area in ("SE1", "SE2", "SE3", "SE4"):
