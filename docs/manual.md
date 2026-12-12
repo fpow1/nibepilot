@@ -25,6 +25,8 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 
 **Simulering** fungerar för alla pumpar och anslutningar utan beta: NibePilot skriver i loggen vad den skulle ha gjort, men inget skickas till pumpen. Betan och Skarp drift behövs bara för att faktiskt styra. Appen visar bara den beta som hör till din anslutning.
 
+**Driftläge: Auto rekommenderas.** Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pumpen själv värmen när det är varmt ute (stopptemperatur för värme, normalt 17 °C), och NibePilot styr via kurvjusteringen. **Sommarläget behövs bara om du kör pumpen i Manuellt**, eftersom värmespärren (`47371`) enligt NIBE bara verkar där. Koppla `Operational mode` (`47137`) så visar NibePilot vilket läge pumpen står i. Den läses bara, och skrivs aldrig.
+
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Dem kan du ändra själv, se *Ändra pumpens inställningar* nedan. Gradminuter skrivs aldrig. NibeGW och Modbus beskrivs här nedanför.
 
 ## Vilken anslutning ska jag välja?
@@ -123,6 +125,7 @@ Under **Konfiguration**, slå på de här. Kolumnen *Skriver* visar vilka NibePi
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta extra varmvatten** | **Skriver** |
 | `Period HW` | `number.period_hw_47134` | Paus i varmvattnet vid högt elpris | **Skriver** |
 | `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen (verkar bara i driftläge Manuellt; i Auto styr stopptemperaturen) | **Skriver** |
+| `Operational mode` | `select.nibe_operational_mode_47137` | Pumpens driftläge (Auto/Manuellt/Endast tillsats). Visar om Sommarläget behövs | Läser (skriver aldrig) |
 | `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter. Ändras aldrig | Läser |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras bara när du själv bekräftar | Läser (manuellt) |

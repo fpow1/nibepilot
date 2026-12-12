@@ -58,6 +58,10 @@ NibePilot kopplar varje funktion till ett **registernummer** som finns i en namn
 
 *Bekräftad* betyder att någon har kört pumpen med NibePilot och sett rätt värden. *Bara dokumentation* betyder att registren kommer från källa A och B men att ingen har testat. Kör du en sådan pump: låt NibePilot gå i Simulering, jämför värdena med pumpens display och [rapportera](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) vad du ser, så flyttas modellen till *bekräftad*. Alla register per modell: [modellmatris.md](https://github.com/fpow1/nibepilot/blob/main/docs/modellmatris.md).
 
+### Driftläge: Auto rekommenderas
+
+Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pumpen själv värmen vid stopptemperaturen för värme. Sommarläget i NibePilot behövs bara om pumpen körs i **Manuellt**, eftersom värmespärren (`47371`) enligt NIBE bara verkar där. Koppla `Operational mode` (`47137`) så visar NibePilot läget. Det läses bara och skrivs aldrig.
+
 ### Kom igång
 
 1. Koppla in pumpen i Home Assistant med [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) (NibeGW byggs enklast med [ESPHome](https://github.com/elupus/esphome-nibe)) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/).

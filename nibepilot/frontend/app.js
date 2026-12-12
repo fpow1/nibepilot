@@ -1205,6 +1205,16 @@
     const qm = (state.config && state.config.quick_modes) || {};
     const awayEval = (state.evaluation && state.evaluation.away) || {};
     const summerOn = Boolean(qm.summer_mode_enabled);
+    // 1.9.22: Allow heating (47371) only acts in Manual / Add. heat only.
+    // With the pump's operating mode (47137, read only) mapped, say plainly
+    // whether summer mode does anything; otherwise keep the general text.
+    const pumpOpMode = state.telemetry ? state.telemetry.pump_operating_mode : null;
+    const summerSub =
+      pumpOpMode === "auto"
+        ? t(summerOn ? "qm_summer_sub_auto_on" : "qm_summer_sub_auto")
+        : pumpOpMode === "manual" || pumpOpMode === "add_heat_only"
+          ? t(summerOn ? "qm_summer_sub_on_manual" : "qm_summer_sub_off_manual")
+          : t(summerOn ? "qm_summer_sub_on" : "qm_summer_sub_off");
     const awayOn = awayEval.phase
       ? Boolean(awayEval.active)
       : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
@@ -1232,7 +1242,7 @@
       <button type="button" class="quick-mode-btn ${summerOn ? "is-summer-on" : ""}" data-qm-toggle="summer_mode_enabled">
         <div>
           <div class="quick-mode-title">☀️ ${escapeHtml(t("qm_summer_title"))}</div>
-          <div class="quick-mode-sub">${escapeHtml(summerOn ? t("qm_summer_sub_on") : t("qm_summer_sub_off"))}</div>
+          <div class="quick-mode-sub">${escapeHtml(summerSub)}</div>
         </div>
         <span class="quick-mode-pill">${escapeHtml(summerOn ? t("lbl_on_short") : t("lbl_off_short"))}</span>
       </button>

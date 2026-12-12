@@ -316,6 +316,7 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_period": [r"^number\..*(47134|period.*hw|hw_period|periodic.*interval)"],
     "fan_speed_mode": [r"(?<![0-9])47260(?![0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
     "allow_heating_switch": [r"^(switch|select)\..*(47371|allow.*heating|till.t.*v.rme)"],
+    "pump_operating_mode": [r"^(select|sensor)\..*(?<![0-9])47137(?![0-9])", r"^(select|sensor)\..*operational.?mode"],
     "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
@@ -831,6 +832,21 @@ class HomeAssistantClient:
         if not eid or eid not in by_id or key in (unverified or ()):
             return None
         return _state_bool(by_id[eid].get("state"))
+
+    def _pump_operating_mode(self, ent_map: Dict[str, str], by_id: Dict[str, Dict[str, Any]], unverified: Any) -> Optional[str]:
+        """F-series 47137 as "auto" / "manual" / "add_heat_only" (None when
+        unmapped or unknown). Read only; NibePilot never writes this."""
+        eid = ent_map.get("pump_operating_mode", "")
+        if not eid or eid not in by_id or "pump_operating_mode" in (unverified or ()):
+            return None
+        raw = str(by_id[eid].get("state") or "").strip().lower()
+        if raw in ("0", "auto", "automatic", "automatisk"):
+            return "auto"
+        if raw in ("1", "manual", "manuell", "manuellt"):
+            return "manual"
+        if raw in ("2",) or "add" in raw or "tillsats" in raw:
+            return "add_heat_only"
+        return None
 
     def _classify_alarm(self, tel: Dict[str, Any], ent_map: Dict[str, str], by_id: Dict[str, Dict[str, Any]], unverified: Any) -> None:
         """Split what the alarm entity shows into a real alarm, a pump notice
@@ -1993,6 +2009,7 @@ class HomeAssistantClient:
             tel["alarm_text"] = raw_alarm
 
         self._classify_alarm(tel, ent_map, by_id, unverified_keys)
+        tel["pump_operating_mode"] = self._pump_operating_mode(ent_map, by_id, unverified_keys)
 
         if tel["alarm_active"]:
             cur_code_l = str(tel.get("alarm_code") if tel.get("alarm_code") is not None else "").strip().lower()

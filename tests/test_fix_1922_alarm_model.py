@@ -285,6 +285,27 @@ class TestPerModelMappingAudit(unittest.TestCase):
             for key in table:
                 self.assertIn(key, es.ENTITY_SPECS)
 
+    def test_pump_operating_mode_read_only(self):
+        ents = _ents([
+            ("select", "47137", "Operational mode", "", {"options": ["Auto", "Manual", "Add. heat only"], "_state": "Auto"}),
+            ("switch", "47371", "Allow Heating", "", {"_state": "on"}),
+        ])
+        m = _discover(ents, "nibegw", "f_series", "f1245")
+        self.assertEqual(m.get("pump_operating_mode"), "select.operational_mode_47137")
+        self.assertEqual(m.get("allow_heating_switch"), "switch.allow_heating_47371")
+        from backend import entity_specs as es
+        self.assertEqual(es.ENTITY_SPECS["pump_operating_mode"]["access"], "read")
+        for name in dir(es):
+            val = getattr(es, name)
+            if "WRITE" in name.upper() and isinstance(val, (set, frozenset, tuple, list)):
+                self.assertNotIn("pump_operating_mode", val, name)
+        ha = HomeAssistantClient()
+        eid = "select.operational_mode_47137"
+        for state, want in (("Auto", "auto"), ("Manual", "manual"), ("Add. heat only", "add_heat_only"), ("weird", None)):
+            got = ha._pump_operating_mode({"pump_operating_mode": eid}, {eid: {"state": state}}, set())
+            self.assertEqual(got, want, state)
+        self.assertIsNone(ha._pump_operating_mode({}, {}, set()))
+
 
 if __name__ == "__main__":
     unittest.main()

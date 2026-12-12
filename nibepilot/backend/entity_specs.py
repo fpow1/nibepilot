@@ -285,6 +285,19 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         verified_registers={"f_series": ("45001",), "s_series": ("31976",)},
     ),
 
+    # v1.9.22: F-series 47137 "Operational mode" (Auto / Manual / Add. heat
+    # only). READ ONLY: NibePilot never writes it. Used to tell whether
+    # Allow Heating (47371, summer mode) has any effect: per NIBE's register
+    # list it only acts in Manual or Add. heat only.
+    "pump_operating_mode": _spec(
+        access="read",
+        domains=("select", "sensor"),
+        semantic_kind="generic",
+        forbidden_units=NON_DM_UNITS | DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        verified_registers={"f_series": ("47137",)},
+    ),
+
     # v1.9.22: S-series alarm model. 32196 "Class 1 alarm" (0/1) is the
     # pump's own "is there a real alarm" flag; 31976 "Alarm number" also
     # carries notices (Nibe: the lamp flashes white for a notice, red for
@@ -766,6 +779,7 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "hotwater_temp_lux",
     "fan_speed_mode",
     "alarm_class1", "defrosting",  # v1.9.22, S-series / myUplink
+    "pump_operating_mode",              # v1.9.22, F-series 47137, read only
 })
 
 
@@ -1332,6 +1346,7 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "hotwater_period": ("47134",),
     "fan_speed_mode": ("47260",),
     "allow_heating_switch": ("47371",),
+    "pump_operating_mode": ("47137",),
     "rmu40_sensor_s1": ("10060",),
     "rmu40_sensor_s2": ("10160",),
     "rmu40_sensor_s3": ("10260",),

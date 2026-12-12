@@ -112,6 +112,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "priority_mode": "",
         "alarm_number": "",
         "alarm_class1": "",
+        "pump_operating_mode": "",
         "defrosting": "",
         "curve_offset_s1": "",
         "curve_offset_s2": "",

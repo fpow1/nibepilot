@@ -60,8 +60,13 @@ window.NIBEPILOT_I18N = {
     sec_quick_modes_title: "Sommarläge & Bortaläge",
     sub_quick_modes_card: "Snabblägen med ett klick för varmvattendrift eller sänkt komfort när du reser bort.",
     qm_summer_title: "Sommarläge",
-    qm_summer_sub_on: "Aktivt — Tillåt värme är av (verkar i driftläge Manuellt)",
-    qm_summer_sub_off: "Stänger av värmen när pumpen står i Manuellt. I Auto sköter stopptemperaturen det",
+    qm_summer_sub_on: "Aktivt. Värmespärren verkar bara i driftläge Manuellt; i Auto sänks bara kurvjusteringen",
+    qm_summer_sub_off: "Behövs bara i driftläge Manuellt. Rekommenderat är Auto: då stoppar pumpen själv värmen vid stopptemperaturen",
+    qm_summer_sub_auto: "Pumpen står i Auto (rekommenderat). Behövs inte: pumpen stoppar själv värmen vid stopptemperaturen",
+    qm_summer_sub_auto_on: "På, men pumpen står i Auto: värmespärren verkar inte, bara kurvjusteringen sänks. Stopptemperaturen sköter resten",
+    qm_summer_sub_off_manual: "Stänger av värmen (pumpen står i Manuellt)",
+    qm_summer_sub_on_manual: "Aktivt — värmen är avstängd i pumpen",
+    lbl_pump_op_mode: "Pumpens driftläge",
     qm_away_title: "Bortaläge",
     qm_away_sub_on: "Aktivt — sänkt värme & eko-VV",
     qm_away_sub_off: "Tillfällig sänkning när huset står tomt",
@@ -778,8 +783,13 @@ window.NIBEPILOT_I18N = {
     sec_quick_modes_title: "Summer Mode & Away Mode",
     sub_quick_modes_card: "One-tap modes for summer hot-water-only operation or setback heating while away.",
     qm_summer_title: "Summer mode",
-    qm_summer_sub_on: "Active — Allow heating is off (works in Manual mode)",
-    qm_summer_sub_off: "Stops heating when the pump is in Manual mode. In Auto the stop temperature does this",
+    qm_summer_sub_on: "Active. The heating block only works in Manual mode; in Auto only the curve offset is lowered",
+    qm_summer_sub_off: "Only needed in Manual mode. Auto is recommended: the pump then stops heating itself at its stop temperature",
+    qm_summer_sub_auto: "The pump is in Auto (recommended). Not needed: the pump stops heating itself at its stop temperature",
+    qm_summer_sub_auto_on: "On, but the pump is in Auto: the heating block has no effect, only the curve offset is lowered. The stop temperature does the rest",
+    qm_summer_sub_off_manual: "Turns heating off (pump is in Manual)",
+    qm_summer_sub_on_manual: "Active — heating is off in the pump",
+    lbl_pump_op_mode: "Pump operating mode",
     qm_away_title: "Away / Vacation Mode",
     qm_away_sub_on: "Active — reduced curve & eco HW",
     qm_away_sub_off: "Temporary setback while away",
@@ -1641,10 +1651,10 @@ window.NIBEPILOT_HELP = {
     },
     "quick_modes.summer_mode_enabled": {
       title: "Sommarläge (Endast Varmvatten)",
-      what: "Stänger av all rumsuppvärmning så pumpen bara producerar varmvatten tills du slår av läget.",
-      on: "Värmeproduktion stoppas direkt (via reg. 47371 / GM-spärr) medan varmvatten fungerar som vanligt.",
+      what: "Stänger av rumsuppvärmningen så att pumpen bara gör varmvatten, tills du slår av läget. Behövs bara om pumpen står i driftläge Manuellt.",
+      on: "NibePilot slår av Tillåt värme (47371) och sänker kurvjusteringen till lägsta tillåtna. Enligt NIBE verkar 47371 bara i driftläge Manuellt eller Endast tillsats.",
       off: "Värmepumpen återgår till normal uppvärmning enligt värmekurva och aktiva moduler.",
-      tip: "Tips: Perfekt under vår/höst när solen värmer huset dagtid."
+      tip: "Rekommenderat: låt pumpen stå i driftläge Auto (meny 4.2 på F-serien). Då stoppar pumpen själv värmen när utetemperaturen når stopptemperaturen för värme, och Sommarläget behövs inte."
     },
     "quick_modes.away_mode_enabled": {
       title: "Bortaläge / Semester",
@@ -1889,10 +1899,10 @@ window.NIBEPILOT_HELP = {
     },
     "quick_modes.summer_mode_enabled": {
       title: "Summer Mode (Hot Water Only)",
-      what: "Stops all space heating so the pump produces hot water only until you turn it off.",
-      on: "Space heating stops right away (via register 47371 / DM cap) while hot water keeps running normally.",
+      what: "Stops space heating so the pump makes hot water only, until you turn it off. Only needed when the pump is in Manual operating mode.",
+      on: "NibePilot turns Allow heating (47371) off and lowers the curve offset to the minimum allowed. Per NIBE, 47371 only acts in Manual or Add. heat only mode.",
       off: "Heat pump resumes normal space heating following your curve and enabled modules.",
-      tip: "Tip: Great in spring/autumn when daytime sun warms the house."
+      tip: "Recommended: leave the pump in Auto operating mode (menu 4.2 on F-series). The pump then stops heating itself when the outdoor temperature reaches the stop temperature for heating, and summer mode is not needed."
     },
     "quick_modes.away_mode_enabled": {
       title: "Away / Vacation Mode",
