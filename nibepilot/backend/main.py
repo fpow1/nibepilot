@@ -491,7 +491,12 @@ class NibePilotApp:
         cfg = self.config_store.get()
         hist_7d = self.history_store.get_history(hours=168)
         stats_24 = self._stats_24h()
-        return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24)
+        try:
+            tz = (cfg.get("location") or {}).get("time_zone")
+            daily_rows = self.history_store.get_daily_history(days=400, tz_name=tz).get("days", [])
+        except Exception:  # health check is advisory; never break the advisor
+            daily_rows = []
+        return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24, daily_rows=daily_rows)
 
     async def get_bootstrap(self) -> Dict[str, Any]:
         if not self.latest_evaluation:
