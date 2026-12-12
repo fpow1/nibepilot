@@ -1,5 +1,7 @@
 # Manual: koppla in pumpen och husets enheter
 
+> **Beta under utveckling.** Byggd för och testad på en F1245 (bergvärme). Hittar du fel: [rapportera på GitHub](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) med pumpmodell, anslutning, version och loggen.
+
 NibePilot läser och skriver **entiteter som redan finns i Home Assistant**. Den hämtar inte data från Nibe eller myUplink på egen hand. Ordningen är därför alltid densamma: först integrationen i Home Assistant, sedan startguiden i NibePilot.
 
 Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, registerkällor och verifieringsnivå: [modellmatris.md](modellmatris.md). NibeGW-listan visas även under **Dokumentation** på tillägget i Home Assistant.
@@ -13,7 +15,15 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 | [myUplink](https://www.home-assistant.io/integrations/myuplink/) (moln) | **myUplink** |
 | Osäker *(kräver att modell/serie kan bekräftas innan Skarp drift tillåts)* | **Auto** |
 
-myUplink kräver Premium (*Ändra inställningar*) om NibePilot ska få skriva kurva och varmvatten. NibeGW och Modbus beskrivs här nedanför.
+**Vad NibePilot kan göra beror på anslutningen:**
+
+| Anslutning | NibePilot kan |
+| :--- | :--- |
+| NibeGW / MODBUS 40 (F-serien) | Övervaka och styra kurvjustering och varmvattenläge |
+| Modbus TCP (S-serien) | Bara övervaka, tills registren är bekräftade på riktiga pumpar |
+| myUplink | Bara övervaka. NibePilot styr aldrig via myUplink, inte heller med Premium |
+
+NibePilot ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. NibeGW och Modbus beskrivs här nedanför.
 
 ## NibeGW
 
@@ -60,35 +70,33 @@ Beroende på pump:
 - **Fler klimatsystem:** framledning och kurvjustering för S2–S4.
 - **Två borrhål:** hål 2 är oftast en egen givare i Home Assistant. Peka ut den under System när **Antal borrhål** står på 2.
 
-### Konfiguration (skrivning)
+### Konfiguration (reglage)
 
-Under **Konfiguration**, slå på reglagen NibePilot ska få skriva till.
+Under **Konfiguration**, slå på de här. Kolumnen *Skriver* visar vilka NibePilot ändrar i Skarp drift. Resten läses bara och visas.
 
-| Namn i Home Assistant | `entity_id` | I NibePilot |
-| :--- | :--- | :--- |
-| `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på |
-| `Heat Offset S1` | `number.heat_offset_s1_47011` | Kurvjustering S1, huvudstyrningen. Oftast redan på |
-| `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter, skrivbar (snabbstart och elspetsvakt) |
-| `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme |
-| `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Stopp av tillsats |
-| `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen |
-| `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge: Ekonomi, Normal, Lyx |
-| `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta extra varmvatten** |
-| `Period HW` | `number.period_hw_47134` | VV-blockering vid högt elpris |
-| `Stop temperature HW Economy` | `number.stop_temperature_hw_economy_47049` | Stopptemp Ekonomi (valfri, VV-AI) |
-| `Stop temperature HW Normal` | `number.stop_temperature_hw_normal_47048` | Stopptemp Normal (valfri, VV-AI) |
-| `Stop temperature HW Luxury` | `number.stop_temperature_hw_luxury_47047` | Stopptemp Lyx (valfri, VV-AI) |
-| `DM start heating` | `number.dm_start_heating_47206` | Start-gradminuter (valfri, läses av rådgivaren) |
+| Namn i Home Assistant | `entity_id` | I NibePilot | |
+| :--- | :--- | :--- | :--- |
+| `Heat Offset S1` | `number.heat_offset_s1_47011` | Kurvjustering S1, huvudstyrningen. Oftast redan på | **Skriver** |
+| `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge: Ekonomi, Normal, Lyx | **Skriver** |
+| `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta extra varmvatten** | **Skriver** |
+| `Period HW` | `number.period_hw_47134` | Paus i varmvattnet vid högt elpris | **Skriver** |
+| `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen | **Skriver** |
+| `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på | Läser |
+| `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter. Ändras aldrig | Läser |
+| `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras aldrig | Läser |
+| `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Stopp av tillsats. Ändras aldrig | Läser |
+| `Stop temperature HW Economy/Normal/Luxury` | `number.stop_temperature_hw_*_4704x` | Varmvattnets stopptemperaturer (valfria) | Läser |
+| `DM start heating` | `number.dm_start_heating_47206` | Start-gradminuter (valfri, rådgivaren) | Läser |
 
 När entiteterna är på: **NibePilot → System & Entiteter → Sök & fyll i Nibe-entiteter automatiskt → Spara ändringar**.
 
 ## S-pumpar och andra med Modbus TCP
 
-S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) och en del nyare moduler har **Modbus TCP** i pumpen (meny `7.5.9`, port `502`). Den vägen ger fler värden än myUplink: värmekurva, stopp av värme, stopp av tillsats, tillåt värme och köldbärare.
+S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) och en del nyare moduler har **Modbus TCP** i pumpen (meny `7.5.9`, port `502`). Den vägen ger fler och snabbare värden än myUplink. **NibePilot övervakar bara S-serien just nu.** Styrning via Modbus TCP kommer som beta när registren är bekräftade på riktiga pumpar.
 
 1. Slå på Modbus TCP i pumpen. Nibe beskriver det i dokument M12676.
 2. I Home Assistant: lägg till [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) och välj Modbus, adressen `tcp://pumpens-ip`.
-3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Från 1.9.15 skriver NibePilot inget till S-serien eller via myUplink, bara övervakning).
+3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Från 1.9.15 skriver NibePilot inget till S-serien eller via myUplink, bara övervakning.
 4. Välj din S-modell i NibePilots modellväljare först – då anpassas registertips och auto-upptäckt automatiskt till S-seriens register. Välj **Modbus TCP (S-serie)** och kör **Sök & fyll i automatiskt**.
 
 Kör du S-serien via **myUplink** prioriterar NibePilot `binary_sensor.*_alarm` före `sensor.*_alarm_number`, godkänner S1256 `sensor.degree_minutes_40012` (`DM`) och väljer `calculated_supply_climate_system_1` framför `maximum_allowable_calculated_supply`, medan `40159`-switchar och `Hz`-sensorer blockeras från `dm_start_heating` (dold som standard på inverter). RMU-40 över UDP gäller bara F-serien med NibeGW – S-serien använder RMU S40.
@@ -114,7 +122,7 @@ Minst det här, annars blir översikten och styrningen tom:
 
 - Ute (BT1), framledning (BT2) och retur (BT3)
 - Varmvatten topp (BT7) och laddning (BT6)
-- Gradminuter, både avläsning och det skrivbara värdet
+- Gradminuter
 - Kurvjustering S1 och värmekurva S1
 - Varmvattenläge och Tillåt värme (sommarläge)
 - Kompressor: status om pumpen är on/off, frekvens i Hz om den är inverter
@@ -124,7 +132,7 @@ Bergvärme behöver också köldbärare in och ut (BT10, BT11) och köldbärarpu
 
 Om **Nibe rumsgivarstyrning** (`47394`) står på sköter pumpen den zonen själv. På F-serien och äldre gäller det när **Nibe rumsgivarfaktor** (`47402`) är över 0. På S-serien finns ingen faktor, så på eller av räcker. NibePilot skriver då inte kurvjusteringen dit, för pumpen tar tillbaka den. Sätt rumsgivaren på Från om kurvan ska få styra. På F-serien går det också att sätta faktorn på 0. Varmvatten och gradminuter påverkas inte. *Obs:* Fälten för `47394`/`47402` ligger under **3. Pumpar, Kompressor & Drift** (valfri spärrkontroll) — lämna dem tomma om du inte använder Nibes egen rumsgivare och lägg aldrig din vanliga `°C`-termometer där (NibePilot ignorerar `°C`-givare i de fälten och varnar under *Diagnostik*).
 
-På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink finns färre skrivbara fält. Tomma rutor för kurva, stopp av värme, stopp av tillsats och varmvattenperiod är då väntat, och de hoppas över.
+På NibeGW och Modbus är den fullständiga listan tabellerna ovan. På myUplink finns färre fält. Tomma rutor för kurva, stopp av värme, stopp av tillsats och varmvattenperiod är då väntat, och de hoppas över.
 
 ## 3. Startguiden i NibePilot
 
@@ -167,11 +175,11 @@ I **Skarp drift** används bara riktiga priser och prognoser, eller den cache so
 
 Stå kvar i **Simulering**. Översikten ska visa ute, framledning, varmvatten och elpris. Beslutsloggen skriver vad NibePilot *skulle* göra. Inget skickas till pumpen.
 
-Under **Översikt** finns en energiöverblick (vecka/månad/6 månader/år) för elpatron, hus och pump: mätt kWh, kostnad i kronor och jämförelse med föregående period. Elpatronen syns också som valbar serie i 24h/7d-diagrammet, och starter/stopp loggas i beslutsloggen. Saknas mätning för en del döljs den tyst — har du ingen elmätare mappad visas ingen förbrukning, utan varning. Konfigurationsvarningar vid laddning (t.ex. rensade mappningar, okända nycklar) visas som lista under **Diagnostik & Logg**.
+Under **Översikt** finns kortet **Energi och kostnad** för elpatron, hus och pump: mätt kWh, kostnad i kronor och jämförelse med föregående period. Har du både husmätare och pumpmätare räknas de från samma dag, så att de går att jämföra. **Nollställ från idag** gör att summorna börjar om i dag, och **Visa all historik** tar tillbaka allt. Ingen data raderas, och CSV-exporten under *Diagnostik och logg* innehåller alltid alla dygn. Fönster som bara skulle upprepa samma siffror visas inte förrän det finns mer historik. Saknas mätning för en del döljs den, aldrig som 0. Konfigurationsvarningar vid laddning (t.ex. rensade mappningar, okända nycklar) visas som lista under **Diagnostik & Logg**.
 
 När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då töms loggen och den nya körningen börjar på en tom lista. Kryssar du inte i rutan ligger den gamla loggen kvar.
 
-När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den. Misslyckas ett värde fortsätter de andra, och loggen visar vilka som inte kom tillbaka.
+När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Skarp drift styr bara på F-serien via NibeGW. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den. Misslyckas ett värde fortsätter de andra, och loggen visar vilka som inte kom tillbaka.
 
 Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempel via myUplink, skrivs **Ekonomi** så pumpen inte ligger kvar i Lyx under den dyraste timmen. Extra varmvatten, direktreglage och sommarläge använder samma skrivskydd som den vanliga cykeln: bara Skarp drift, ingen annan styrning aktiv, och inget larm.
 
@@ -179,8 +187,6 @@ Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempe
 
 Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två system till samma register.
 
-På myUplink kan det gå upp till 15 minuter mellan vanliga skrivningar. En grön prick som inte byter värde direkt efter Skarp drift är oftast det skyddet.
-
-**Skrivskydd & felsökning (`HTTP 500`):** Numeriska värden begränsas automatiskt till entitetens tillåtna `min`/`max` och `step` via en fail-closed entitetscache (`300 s`), och både `unavailable`- och `unknown`-entiteter hoppas över. Overifierade skrivmål (t.ex. okända `number.*`-val ur fliken *Alla*, förväxlade klimatsystem `S1`–`S4` eller okänd profil/pumpserie) blockeras alltid fail-closed på serversidan med `0` HA-skrivningar, och manuell backupåterställning respekterar single-writer-/larmspärrar utan att aktivera Skarp drift automatiskt. Ogiltiga config-uppdateringar och ogiltiga boolean/API-värden avvisas med `HTTP 400`, trasig eller ogiltig `config.json` säkerhetskopieras som `config.corrupt.<tidsstämpel>.json` med bevarade giltiga inställningar, och ohanterade `500`-svar döljer interna feltexter. Misslyckas en enskild skrivning fortsätter övriga kontroller, och den felande entiteten pausas med backoff (2–15 min) medan exakt entitet och HA-feltext visas i loggen/Diagnostik (nollställs direkt när du sparar ändringar). Om gradminuter bara läses från en skrivbar `number.*`-entitet markeras de som omätta (`~... GM`) i gränssnittet och används inte för automatiska GM-triggers eller historik (historik- och inomhusgrafer visar luckor vid saknad data i stället för `0`).
+**Skrivskydd och felsökning:** En ändring är högst 1 K åt gången. Ett värde utanför entitetens `min`/`max` avvisas och loggas, det skrivs aldrig till gränsen. Både `unavailable`- och `unknown`-entiteter hoppas över. Overifierade skrivmål (t.ex. okända `number.*`-val ur fliken *Alla*, förväxlade klimatsystem `S1`–`S4` eller okänd profil/pumpserie) blockeras alltid fail-closed på serversidan med `0` HA-skrivningar, och manuell backupåterställning respekterar single-writer-/larmspärrar utan att aktivera Skarp drift automatiskt. Ogiltiga config-uppdateringar och ogiltiga boolean/API-värden avvisas med `HTTP 400`, trasig eller ogiltig `config.json` säkerhetskopieras som `config.corrupt.<tidsstämpel>.json` med bevarade giltiga inställningar, och ohanterade `500`-svar döljer interna feltexter. Misslyckas en enskild skrivning fortsätter övriga kontroller, och den felande entiteten pausas med backoff (2–15 min) medan exakt entitet och HA-feltext visas i loggen/Diagnostik (nollställs direkt när du sparar ändringar). Om gradminuter bara läses från en skrivbar `number.*`-entitet markeras de som omätta (`~... GM`) i gränssnittet och används inte för automatiska GM-triggers eller historik (historik- och inomhusgrafer visar luckor vid saknad data i stället för `0`).
 
 **Uppdatera tillägget:** Ser du inte en ny version direkt i Home Assistant, gå till **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Sök efter uppdateringar** (*Check for updates*).
