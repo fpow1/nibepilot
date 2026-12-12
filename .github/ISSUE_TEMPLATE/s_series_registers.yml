@@ -1,0 +1,86 @@
+name: "S-serien: kontrollera register / S-series: check registers"
+description: "Hjälp oss bekräfta att NibePilot läser rätt värden från din S-pump / Help confirm NibePilot reads the right values from your S pump"
+labels: ["s-series", "register-check"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tack! NibePilot kan bara testas på en F1245, så vi behöver er hjälp för S-serien. Jämför värdet **i NibePilot (eller HA)** med värdet **på pumpens display** samtidigt. Ingenting här ändrar din pump.
+        Thanks! NibePilot can only be tested on an F1245, so we need your help for the S-series. Compare the value **in NibePilot (or HA)** with the value **on the pump display** at the same time. Nothing here changes your pump.
+  - type: input
+    id: model
+    attributes:
+      label: "Pumpmodell / Heat pump model"
+      placeholder: "S1255, S735, S2125 + VVM S325, F2050 + VVM S325 …"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: "Firmware-version i pumpen / Pump firmware version"
+      placeholder: "t.ex. / e.g. 9686R7"
+  - type: dropdown
+    id: connection
+    attributes:
+      label: "Anslutning / Connection"
+      options:
+        - "Modbus TCP (Nibe Heat Pump)"
+        - "myUplink"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "NibePilot-version / NibePilot version"
+      placeholder: "1.9.17"
+    validations:
+      required: true
+  - type: textarea
+    id: compare
+    attributes:
+      label: "Jämförelse NibePilot/HA mot pumpens display / Comparison NibePilot/HA vs pump display"
+      description: "Fyll i båda värdena och entity_id om du ser det. Lämna tomt det du inte hittar. / Fill in both values and the entity_id if you see it. Leave blank what you can't find."
+      value: |
+        | Värde / Value | NibePilot/HA | Pumpens display / Pump display | entity_id |
+        | :--- | :--- | :--- | :--- |
+        | Utetemperatur BT1 (30002) | | | |
+        | Framledning BT2 (30006) | | | |
+        | Returledning BT3 (30008) | | | |
+        | Varmvatten topp BT7 (30009) | | | |
+        | Gradminuter (40012) | | | |
+        | Värmekurva S1 (40027) | | | |
+        | Kurvjustering/förskjutning S1 (40031) | | | |
+        | Varmvattenläge (40057) | | | |
+        | Max framledning S1 (40039) | | | |
+        | Min framledning S1 (40035) | | | |
+    validations:
+      required: true
+  - type: dropdown
+    id: dm40019
+    attributes:
+      label: "Finns 40019 i HA, och visar den samma som gradminuterna? / Does 40019 exist in HA, and does it equal degree minutes?"
+      options:
+        - "Finns inte / Doesn't exist"
+        - "Finns, visar något annat (t.ex. en gräns) / Exists, shows something else (e.g. a limit)"
+        - "Finns, samma som gradminuter / Exists, same as degree minutes"
+        - "Vet inte / Don't know"
+  - type: dropdown
+    id: changed_1914
+    attributes:
+      label: "Ändrade NibePilot 1.9.14 någon inställning i pumpen? / Did NibePilot 1.9.14 change a pump setting?"
+      options:
+        - "Nej / No"
+        - "Ja, max eller min framledning / Yes, max or min supply"
+        - "Ja, något annat (beskriv nedan) / Yes, something else (describe below)"
+        - "Körde aldrig 1.9.14 / Never ran 1.9.14"
+  - type: checkboxes
+    id: beta
+    attributes:
+      label: "Testa styrning (beta) / Test control (beta)"
+      options:
+        - label: "Jag kan testa S-styrningen via Modbus TCP när den finns (bara kurvjustering först) / I can test S control via Modbus TCP when it's ready (curve offset only at first)"
+  - type: textarea
+    id: notes
+    attributes:
+      label: "Övrigt, skärmdumpar eller registerexport / Other, screenshots or register export"
+      description: "En CSV-export av pumpens register (som från myUplink eller Modbus-verktyg) hjälper mycket. / A CSV export of the pump's registers helps a lot."
