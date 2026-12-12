@@ -27,6 +27,7 @@ if str(_APP_ROOT) not in sys.path:
 from backend.config_store import ConfigStore
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
+from backend.engine.explain import explain_cycle
 from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
     export_connection_profiles_for_client,
@@ -319,12 +320,8 @@ class NibePilotApp:
                         wrote_physically = True
                         if not any_failed:
                             self._last_write_ts = now
-                            self.history_store.log_decision(
-                                "active",
-                                "control",
-                                f"Skarp styrning S1={new_s1:+.1f}: {evaluation['summary_sv']}",
-                                f"Active control S1={new_s1:+.1f}: {evaluation['summary_en']}",
-                            )
+                            exp_sv, exp_en = explain_cycle("active", telemetry, evaluation, actions)
+                            self.history_store.log_decision("active", "control", exp_sv, exp_en)
                         else:
                             self.history_store.log_decision(
                                 "active",
@@ -353,14 +350,23 @@ class NibePilotApp:
                         f"[Safety Validator] {saf_en}",
                     )
             elif op_mode == "simulation":
-                act_off = telemetry.get("current_offset_s1")
-                cmp_txt = f" (Pump nu={act_off:+.1f})" if act_off is not None else ""
+                exp_sv, exp_en = explain_cycle("simulation", telemetry, evaluation)
                 self.history_store.log_decision(
                     "simulation",
                     "simulation",
-                    f"[Simulering] Förslag S1={new_s1:+.1f}{cmp_txt}: {evaluation['summary_sv']}",
-                    f"[Simulation] Proposed S1={new_s1:+.1f}{cmp_txt}: {evaluation['summary_en']}",
+                    f"[Simulering] {exp_sv}",
+                    f"[Simulation] {exp_en}",
                 )
+
+            # v1.9.17: plain-language "what is happening now" for the UI.
+            now_sv, now_en = explain_cycle(
+                "active" if op_mode == "active" else "simulation",
+                telemetry,
+                evaluation,
+                [{"target": "x"}] if wrote_physically else None,
+            )
+            evaluation["explain_sv"] = now_sv
+            evaluation["explain_en"] = now_en
 
             evaluation["simulation_comparison"] = SafetyValidator.build_simulation_comparison(
                 cfg, telemetry, evaluation, approved, saf_sv, saf_en, wrote_physically

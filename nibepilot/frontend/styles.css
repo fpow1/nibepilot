@@ -2700,3 +2700,12 @@ input[type="range"].apple-range::-moz-range-thumb {
   background: rgba(255, 159, 10, 0.12);
   border: 1px solid rgba(255, 159, 10, 0.4);
 }
+
+/* v1.9.17: plain-language "what is happening now" line */
+.decision-now {
+  margin-top: 6px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.decision-now[hidden] { display: none; }

@@ -2514,6 +2514,13 @@
       `${t("lbl_hw_chip")} ${hwModeName(hw.demand_mode || "normal")}`,
     ].filter(Boolean);
     document.getElementById("decisionSummaryText").textContent = shortParts.join(" · ");
+    // v1.9.17: "what is happening now" in plain language (from the backend).
+    const nowEl = document.getElementById("decisionNowText");
+    if (nowEl) {
+      const nowTxt = (isEn ? ev.explain_en : ev.explain_sv) || "";
+      nowEl.textContent = nowTxt;
+      nowEl.hidden = !nowTxt;
+    }
 
     const ind = (ev.indoor && ev.indoor.offset_s1) || 0;
     const wea = (ev.weather && ev.weather.offset) || 0;
