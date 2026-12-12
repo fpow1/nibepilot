@@ -79,8 +79,8 @@ class TestWriteGate1915(unittest.TestCase):
         self.assertEqual(regs["heat_curve_s1"], ("40027",))
         self.assertEqual(regs["curve_offset_s1"], ("40031",))
         self.assertEqual(regs["hotwater_demand_mode"], ("40057",))
-        self.assertEqual(regs["degree_minutes"], ("40019", "40012"))
-        for wrong in ("30005", "40026", "40030", "40056", "40940"):
+        self.assertEqual(regs["degree_minutes"], ("40012",))
+        for wrong in ("30005", "40019", "40026", "40030", "40056", "40940"):
             for key, vals in regs.items():
                 self.assertNotIn(wrong, vals, f"{wrong} must not be verified for {key}")
 

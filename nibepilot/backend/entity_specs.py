@@ -1332,7 +1332,11 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "extract_temp": ("30021",),
     "priority_mode": ("31029",),
     "alarm_number": ("31976",),
-    "degree_minutes": ("40019", "40012"),
+    # Oscar's VVM S325 register export (2026-10-10): Nibe ID 11 = Gradminuter
+    # (HA 40012), but ID 18 (HA 40019) is "Begränsning GM" (DM limit) on his
+    # firmware, although yozik04/nibe calls 40019 "Degree minutes (16 bit)".
+    # Only 40012 is accepted until that conflict is settled.
+    "degree_minutes": ("40012",),
     "heat_curve_s1": ("40027",),
     "curve_offset_s1": ("40031",),
     "hotwater_demand_mode": ("40057",),
