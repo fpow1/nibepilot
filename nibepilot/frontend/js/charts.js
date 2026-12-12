@@ -4,6 +4,16 @@
 
   const NP = (window.NibePilot = window.NibePilot || {});
 
+  // v1.9.16: 24-hour clock in both languages (sv-SE / en-GB), never AM/PM.
+  function fmtTime(ts) {
+    const loc = NP.state && NP.state.lang === "en" ? "en-GB" : "sv-SE";
+    return new Date(ts * 1000).toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" });
+  }
+  // How many x labels fit without overlapping (labelPx = label width + gap).
+  function xLabelCount(cw, wanted, labelPx) {
+    return Math.max(2, Math.min(wanted, Math.floor(cw / labelPx)));
+  }
+
   function prepareCanvas(canvas) {
     const rect = canvas.parentElement.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -214,7 +224,7 @@
     ctx.setLineDash([]);
 
     // Small rounded "Nu HH:MM" badge clamped inside chart bounds
-    const timeStr = new Date(nowSec * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const timeStr = fmtTime(nowSec);
     const label = `${lang === "en" ? "Now" : "Nu"} ${timeStr}`;
     ctx.font = "600 10.5px sans-serif";
     const textW = ctx.measureText(label).width;
@@ -315,8 +325,8 @@
         ctx.fillRect(x, y, barW, barH);
       }
 
-      if (idx % Math.max(1, Math.floor(sched.length / 8)) === 0) {
-        const lbl = new Date(s.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      if (idx % Math.max(1, Math.ceil(sched.length / xLabelCount(cw, 8, 58))) === 0) {
+        const lbl = fmtTime(s.ts);
         ctx.fillStyle = muted;
         ctx.fillText(lbl, x, h - 8);
       }
@@ -360,7 +370,7 @@
       }
       const idx = Math.min(sched.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * sched.length)));
       const item = sched[idx];
-      const tm = new Date(item.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const tm = fmtTime(item.ts);
       const hwText = `${hwModeName(item.hw_mode_code)}${item.hw_target_temp > 0 ? ` (${fmt(item.hw_target_temp, 0)}°C)` : ""}`;
       const pv = priceOf(item);
       const unknown = item.price_unknown === true || pv === null;
@@ -678,10 +688,13 @@
     // a red area along the bottom (max 28% of chart height) so it
     // never collides with the °C / GM / K axes. Straight line segments
     // between samples — not a stepped area (P3-9, review).
-    if (vis.heater_power) {
-      const kws = hist
-        .filter((p) => p.heater_power !== null && p.heater_power !== undefined && Number.isFinite(Number(p.heater_power)))
-        .map((p) => Number(p.heater_power));
+    // v1.9.16: an aux heater that never ran in the window is not drawn
+    // (a flat red line at 0 only adds noise).
+    const heaterKws = hist
+      .filter((p) => p.heater_power !== null && p.heater_power !== undefined && Number.isFinite(Number(p.heater_power)))
+      .map((p) => Number(p.heater_power));
+    if (vis.heater_power && heaterKws.some((kw) => kw > 0.05)) {
+      const kws = heaterKws;
       const maxKw = Math.max(3, Math.ceil(Math.max(0, ...kws)));
       const areaH = ch * 0.28;
       const yKw = (kw) => pad.t + ch - (Math.max(0, kw) / maxKw) * areaH;
@@ -740,15 +753,16 @@
     }
 
     const multiDay = Number(state.historyHours || 24) > 24;
-    for (let i = 0; i <= 6; i++) {
-      const ts = t0 + ((t1 - t0) * i) / 6;
+    const histLabels = xLabelCount(cw, 6, multiDay ? 86 : 58);
+    for (let i = 0; i <= histLabels; i++) {
+      const ts = t0 + ((t1 - t0) * i) / histLabels;
       const x = xForTs(ts);
       const dObj = new Date(ts * 1000);
       const lbl = multiDay
         ? dObj.toLocaleDateString(state.lang === "en" ? "en-GB" : "sv-SE", { weekday: "short" }) +
           " " +
-          dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          fmtTime(ts)
+        : fmtTime(ts);
       ctx.fillStyle = muted;
       ctx.fillText(lbl, x - (multiDay ? 22 : 14), h - 8);
     }
@@ -764,7 +778,7 @@
       const tsAt = t0 + ((mx - pad.l) / cw) * tSpan;
       const idx = nearestIdxByTs(tsAt);
       const p = hist[idx];
-      const tm = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const tm = fmtTime(p.ts);
       const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined ? `${Number(p.offset_s1) >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K` : "—";
       // P3-16: tooltip shows only the series that are currently enabled.
       const lines = [`<strong>${escapeHtml(tm)}</strong>`];
@@ -880,10 +894,11 @@
     drawLine(() => yT(target), "#ff9f0a", 1.8, true);
     drawLine((p) => (p.indoor_temp_s1 !== null && p.indoor_temp_s1 !== undefined ? yT(Number(p.indoor_temp_s1)) : null), "#30d158", 2.6, false);
 
-    for (let i = 0; i <= 5; i++) {
-      const ts = t0 + ((t1 - t0) * i) / 5;
+    const indoorLabels = xLabelCount(cw, 5, 58);
+    for (let i = 0; i <= indoorLabels; i++) {
+      const ts = t0 + ((t1 - t0) * i) / indoorLabels;
       const x = xForTs(ts);
-      const lbl = new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const lbl = fmtTime(ts);
       ctx.fillStyle = muted;
       ctx.fillText(lbl, x - 14, h - 8);
     }
@@ -896,7 +911,7 @@
       const tsAt = t0 + ((mx - pad.l) / cw) * tSpan;
       const idx = nearestIdxByTs(tsAt);
       const p = hist[idx];
-      const tm = new Date(p.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const tm = fmtTime(p.ts);
       const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1))
         ? `${Number(p.offset_s1) >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K`
         : "—";
@@ -959,8 +974,8 @@
       const windH = (Math.max(0, Number(s.wind_ms || 0)) / Math.max(18, maxT)) * (ch * 0.55);
       ctx.fillStyle = "rgba(10, 132, 255, 0.25)";
       ctx.fillRect(x, pad.t + ch - windH, barW, windH);
-      if (idx % Math.max(1, Math.floor(sched.length / 7)) === 0) {
-        const lbl = new Date(s.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      if (idx % Math.max(1, Math.ceil(sched.length / xLabelCount(cw, 7, 58))) === 0) {
+        const lbl = fmtTime(s.ts);
         ctx.fillStyle = muted;
         ctx.fillText(lbl, x, h - 8);
       }
@@ -1018,7 +1033,7 @@
       if (mx < pad.l || mx > w - pad.r) { tip.style.display = "none"; return; }
       const idx = Math.min(sched.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * sched.length)));
       const it = sched[idx];
-      const tm = new Date(it.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const tm = fmtTime(it.ts);
       const wOff = numOrNull(it.weather_offset);
       tip.innerHTML =
         `<strong>${escapeHtml(tm)}</strong><br/>` +
