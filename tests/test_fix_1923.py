@@ -19,22 +19,18 @@ class TestAdvisorGp1(unittest.TestCase):
         cfg["house_profile"] = {"floors": "3", "emitter_sizing": "modern_rad", "heated_area_m2": 260}
         return evaluate_advisor(cfg, tel, {"price": {"avg_price": 1.0}}, [], stats)
 
-    def test_gp1_standby_is_info_without_score(self):
-        base = {"total_hours": 24.0, "heating_hours": 8.0, "compressor_starts": 8}
-        quiet = self._adv({"supply_pump_speed": 20.0, "compressor_running": False}, base)
-        loud = self._adv({"supply_pump_speed": 44.0, "compressor_running": False}, base)
-        card = next(c for c in loud["cards"] if c["id"] == "gp1_standby")
-        self.assertEqual(card["level"], "info")
-        self.assertEqual(card["saving_kr_yr"], 0)
-        self.assertIn("inte viloläge-inställningen", card["body_sv"])
-        self.assertEqual(quiet["health_score"], loud["health_score"])
-
-    def test_low_vb_dt_defers_to_nibe(self):
-        adv = self._adv({}, {"total_hours": 24.0, "heating_hours": 8.0, "median_vb_dt": 3.0})
-        card = next(c for c in adv["cards"] if c["id"] == "vb_dt")
-        self.assertEqual(card["level"], "info")
-        self.assertIn("Auto", card["body_sv"])
-        self.assertNotIn("sänka GP1", card["body_sv"])
+    def test_no_gp1_card_and_no_low_dt_card(self):
+        # v1.9.25: GP1 setting and mode are not readable -> no GP1 card;
+        # low/normal ΔT -> no card (NIBE's Auto sets its own ΔT).
+        base = {"total_hours": 24.0, "heating_hours": 8.0, "compressor_starts": 8, "median_vb_dt": 3.0}
+        adv = self._adv({"supply_pump_speed": 44.0, "compressor_running": False}, base)
+        ids = {c["id"] for c in adv["cards"]}
+        self.assertNotIn("gp1_standby", ids)
+        self.assertNotIn("vb_dt", ids)
+        high = self._adv({}, {**base, "median_vb_dt": 12.0})
+        card = next(c for c in high["cards"] if c["id"] == "vb_dt")
+        self.assertEqual(card["level"], "warn")
+        self.assertIn("5.1.14", card["body_sv"])
 
 
 class TestWeatherOffShowsForecast(unittest.TestCase):

@@ -397,7 +397,7 @@ class NibePilotServerIntegrationTests1(unittest.TestCase):
             "outdoor_temp": 2.0,
             "indoor_temp_s1": 21.5,
             "extra_room_1": 19.2,  # 2.3 C spread -> triggers room_balance tip
-            "supply_pump_speed": 40.0,  # 40% in standby on 2-floor house -> triggers gp1_standby tip
+            "supply_pump_speed": 40.0,  # v1.9.25: no GP1 standby card any more
             "compressor_running": False,
         }
         hist = [
@@ -423,9 +423,9 @@ class NibePilotServerIntegrationTests1(unittest.TestCase):
         self.assertGreater(adv["energy"]["saved_pct"], 25.0)
         self.assertEqual(len(adv["temp_scale"]["rows"]), 5)
         card_ids = {c["id"] for c in adv["cards"]}
-        self.assertIn("gp1_standby", card_ids)
+        self.assertNotIn("gp1_standby", card_ids)
         self.assertIn("room_balance", card_ids)
-        self.assertIn("curve_manual", card_ids)
+        self.assertIn("curve_fit", card_ids)  # v1.9.25: measured, not a table
 
     def test_p0_safety_validator_single_writer_sentinel_and_intelligent_compressor_advisor(self) -> None:
         from backend.engine.advisor import evaluate_advisor
@@ -977,7 +977,10 @@ class NibePilotServerIntegrationTests1(unittest.TestCase):
                     conn.execute("DELETE FROM daily_summary")
 
                 now = time.time()
-                day_9_ago = now - 9 * 86400.0
+                # Midday, so the two samples 30 min apart never straddle
+                # midnight (the test failed when run between 23:30 and 00:00).
+                import datetime as _dt
+                day_9_ago = _dt.datetime.fromtimestamp(now - 9 * 86400.0).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
                 today_ts = now - 600.0
 
                 # Insert raw telemetry across 2 days: 9 days ago (beyond 7d retention) & today

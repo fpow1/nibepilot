@@ -325,59 +325,28 @@ def evaluate_advisor(
         vb_dt_avg = vb_dt_med
     gp1_now = telemetry.get("supply_pump_speed")
     cpr_running_now = bool(telemetry.get("compressor_running"))
-    # v1.9.23: NibePilot reads GP1's live speed (43437), not the standby
-    # setting in menu 5.1.11, and the floor ranges are a NibePilot rule
-    # of thumb. A higher standby speed is often deliberate (tall houses,
-    # long loops), so this is an observation only: no score, no saving.
-    if gp1_now is not None and not cpr_running_now and float(gp1_now) > rec_gp1_max + 5:
-        cards.append({
-            "id": "gp1_standby",
-            "level": "info",
-            "saving_kr_yr": 0,
-            "title_sv": f"GP1 går på cirka {float(gp1_now):.0f} % i viloläge just nu",
-            "title_en": f"GP1 at about {float(gp1_now):.0f}% in standby right now",
-            "body_sv": f"Värdet är pumpens aktuella fart, inte viloläge-inställningen i meny 5.1.11, så det kan avvika något från det du ställt in. Tumregel för ett {floors_key}-planshus: {rec_gp1_min}–{rec_gp1_max} %. En högre inställning kan vara medveten, till exempel i hus med flera plan; ändra bara om värmen räcker ändå.",
-            "body_en": f"This is the pump's live speed, not the standby setting in menu 5.1.11, so it can differ slightly from what you set. Rule of thumb for a {floors_key}-floor house: {rec_gp1_min}–{rec_gp1_max}%. A higher setting can be deliberate, for example in houses with several floors; only change it if the heat still reaches every room.",
-        })
+    # v1.9.25: no GP1 standby card. NibePilot reads GP1's live speed, not
+    # the standby setting (menu 5.1.11), so it cannot judge the setting.
+    _ = (gp1_now, cpr_running_now)
 
-    # v1.9.23: with GP1 in Auto (the default) the pump sets the heating
-    # medium flow itself. NibePilot cannot read GP1's mode, so the ΔT is
-    # reported as an observation and Nibe's own regulation is trusted:
-    # no "lower/raise GP1" advice and no score for a low ΔT. A high ΔT
-    # still points at flow restrictions (strainer, closed valves).
+    # v1.9.25: NIBE: in Auto GP1 sets its own speed for the best
+    # supply/return difference (F series: temperature differential in
+    # menu 5.1.14). NibePilot cannot read GP1's mode or that setting, so
+    # a low or normal ΔT gets no card. Only a high ΔT is shown: it points
+    # at too little flow (strainer, closed valves) whatever the mode.
     vb_low, vb_high = (3.0, 5.5) if emitter_sizing == "floor" else (5.0, 9.0)
-    if vb_dt_avg is not None:
-        if float(vb_dt_avg) < vb_low:
-            cards.append({
-                "id": "vb_dt",
-                "level": "info",
-                "saving_kr_yr": 0,
-                "title_sv": f"Värmebärar-ΔT {float(vb_dt_avg):.1f} K (lågt)",
-                "title_en": f"Heating medium ΔT {float(vb_dt_avg):.1f} K (low)",
-                "body_sv": f"Tumregeln är {vb_low:.0f}–{vb_high:.0f} K. Går GP1 i Auto styr pumpen flödet själv efter sitt eget mål, och då är det Nibes inställning som gäller; ingen åtgärd behövs. Bara om GP1 står i manuellt läge kan ett lägre flöde vara värt att prova.",
-                "body_en": f"The rule of thumb is {vb_low:.0f}–{vb_high:.0f} K. With GP1 in Auto the pump sets the flow itself towards its own target, so Nibe's setting applies and nothing needs to change. Only with GP1 in manual mode may a lower flow be worth trying.",
-            })
-        elif float(vb_dt_avg) > vb_high:
-            score -= 10
-            cards.append({
-                "id": "vb_dt",
-                "level": "warn",
-                "saving_kr_yr": 0,
-                "title_sv": f"Högt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
-                "title_en": f"High heating medium ΔT ({float(vb_dt_avg):.1f} K)",
-                "body_sv": f"Tumregeln är {vb_low:.0f}–{vb_high:.0f} K. Ett högt ΔT tyder ofta på för lite flöde: kontrollera smutsfiltret på värmesidan och att termostatventilerna är öppna. Går GP1 i Auto, låt Nibe sköta farten.",
-                "body_en": f"The rule of thumb is {vb_low:.0f}–{vb_high:.0f} K. A high ΔT often means too little flow: check the heating-side strainer and that the radiator valves are open. With GP1 in Auto, let Nibe handle the speed.",
-            })
-        else:
-            cards.append({
-                "id": "vb_dt",
-                "level": "ok",
-                "saving_kr_yr": 0,
-                "title_sv": f"Värmebärar-ΔT {float(vb_dt_avg):.1f} K",
-                "title_en": f"Heating medium ΔT {float(vb_dt_avg):.1f} K",
-                "body_sv": f"Inom tumregeln {vb_low:.0f}–{vb_high:.0f} K.",
-                "body_en": f"Inside the {vb_low:.0f}–{vb_high:.0f} K rule of thumb.",
-            })
+    _ = vb_low
+    if vb_dt_avg is not None and float(vb_dt_avg) > vb_high:
+        score -= 10
+        cards.append({
+            "id": "vb_dt",
+            "level": "warn",
+            "saving_kr_yr": 0,
+            "title_sv": f"Högt värmebärar-ΔT ({float(vb_dt_avg):.1f} K)",
+            "title_en": f"High heating medium ΔT ({float(vb_dt_avg):.1f} K)",
+            "body_sv": f"Över {vb_high:.0f} K mellan framledning och retur tyder ofta på för lite flöde. Kontrollera smutsfiltret på värmesidan och att termostatventilerna är öppna. I läge Auto styr pumpen själv GP1 mot sitt eget ΔT (NIBE, meny 5.1.14 på F-serien), så ändra inte farten för hand.",
+            "body_en": f"More than {vb_high:.0f} K between supply and return often means too little flow. Check the heating-side strainer and that the radiator valves are open. In Auto the pump sets GP1 itself towards its own ΔT (NIBE, menu 5.1.14 on the F series), so do not change the speed by hand.",
+        })
 
     # Rule 3: Ground-source Brine ΔT (BT10 - BT11)
     if ptype == "ground" and kb_dt_avg is not None:
@@ -390,10 +359,10 @@ def evaluate_advisor(
                 "saving_kr_yr": 180,
                 "title_sv": f"Lågt köldbärar-ΔT ({float(kb_dt_avg):.1f} K)",
                 "title_en": f"Low brine ΔT ({float(kb_dt_avg):.1f} K)",
-                "body_sv": "Optimalt KB ΔT under drift är 2,5–4,0 K. GP2 går onödigt fort — att sänka GP2 något sparar pumpel.",
-                "body_en": "Optimal brine ΔT is 2.5–4.0 K. Reducing GP2 speed slightly saves pump electricity.",
+                "body_sv": "NIBE anger 2–5 K mellan köldbärare in och ut (BT10/BT11). Under 2 K går GP2 troligen onödigt fort; låt pumpen styra GP2 automatiskt eller sänk farten något.",
+                "body_en": "NIBE gives 2–5 K between brine in and out (BT10/BT11). Below 2 K GP2 probably runs faster than needed; let the pump control GP2 automatically or lower the speed slightly.",
             })
-        elif float(kb_dt_avg) > 4.8:
+        elif float(kb_dt_avg) > 5.0:
             score -= 10
             extra_potential_yr += 350
             cards.append({
@@ -402,44 +371,20 @@ def evaluate_advisor(
                 "saving_kr_yr": 350,
                 "title_sv": f"Högt köldbärar-ΔT ({float(kb_dt_avg):.1f} K)",
                 "title_en": f"High brine ΔT ({float(kb_dt_avg):.1f} K)",
-                "body_sv": "Optimalt KB ΔT är 2,5–4,0 K. Rengör smutsfilter på köldbärarsidan eller öka GP2 för bättre COP.",
-                "body_en": "Optimal brine ΔT is 2.5–4.0 K. Clean the brine strainer or increase GP2 speed for better COP.",
+                "body_sv": "NIBE anger 2–5 K mellan köldbärare in och ut (BT10/BT11). Över 5 K: rengör smutsfiltret på köldbärarsidan och kontrollera trycket; låt pumpen styra GP2 automatiskt.",
+                "body_en": "NIBE gives 2–5 K between brine in and out (BT10/BT11). Above 5 K: clean the brine strainer and check the pressure; let the pump control GP2 automatically.",
             })
 
-    # Rule 4: Nibe Manual Curve Match (Energy Class + Emitter Sizing)
-    if cur_curve > rec_curve_max + 1:
-        score -= 8
-        save_c = round(cost_year_sek * 0.04, 0)
-        extra_potential_yr += save_c
-        cards.append({
-            "id": "curve_manual",
-            "level": "tip",
-            "saving_kr_yr": save_c,
-            "title_sv": f"Värmekurva {cur_curve:.0f} ligger över tumregeln ({rec_curve_min}–{rec_curve_max})",
-            "title_en": f"Heat curve {cur_curve:.0f} above the rule of thumb ({rec_curve_min}–{rec_curve_max})",
-            "body_sv": f"För Energiklass {energy_class} och ditt värmesystem brukar kurva {rec_curve_min}–{rec_curve_max} räcka (NibePilots tumregel, inte ett NIBE-värde; rätt kurva är den lägsta som håller värmen). En lägre kurva med öppna termostater ger högre COP.",
-            "body_en": f"For Energy Class {energy_class} and your emitters, curve {rec_curve_min}–{rec_curve_max} is typical. A flatter curve with open valves improves COP.",
-        })
-    elif cur_curve < rec_curve_min - 1:
-        cards.append({
-            "id": "curve_manual",
-            "level": "tip",
-            "saving_kr_yr": 0,
-            "title_sv": f"Värmekurva {cur_curve:.0f} är lägre än tumregeln ({rec_curve_min}–{rec_curve_max})",
-            "title_en": f"Heat curve {cur_curve:.0f} below the rule of thumb ({rec_curve_min}–{rec_curve_max})",
-            "body_sv": "Håller huset värmen vid minusgrader har du en superfin, energieffektiv kurva! Annars höj lutningen +1 steg.",
-            "body_en": "If the house stays warm in frost, great! Otherwise raise curve slope by +1.",
-        })
-    else:
-        cards.append({
-            "id": "curve_manual",
-            "level": "ok",
-            "saving_kr_yr": 0,
-            "title_sv": f"Värmekurva {cur_curve:.0f} ligger inom tumregeln ({rec_curve_min}–{rec_curve_max})",
-            "title_en": f"Heat curve {cur_curve:.0f} within the rule of thumb ({rec_curve_min}–{rec_curve_max})",
-            "body_sv": f"Stämmer med NibePilots tumregel för energiklass {energy_class} och din radiatortyp/golvvärme. Rätt kurva är den lägsta som håller huset varmt.",
-            "body_en": f"Matches NibePilot's rule of thumb for energy class {energy_class} and your emitters. The right curve is the lowest one that keeps the house warm.",
-        })
+    # Rule 4 (v1.9.25): curve advice from measured data, not a table.
+    # NIBE: if the room temperature changes with the outdoor temperature,
+    # change the curve slope one step; if it is consistently too cold or
+    # too warm, change the offset one step; wait 24 h between changes.
+    curve_fit = _curve_fit(history_rows, config, cur_curve)
+    fit_card = _curve_fit_card(curve_fit, cur_curve, str(prof.get("pump_series") or ""))
+    if fit_card:
+        if fit_card["level"] == "tip":
+            score -= 5
+        cards.append(fit_card)
 
     # Rule 5: Thermal Mass vs Electricity Price Horizon Tuning
     if pr_cfg.get("enabled", False):
@@ -560,6 +505,7 @@ def evaluate_advisor(
         "savings_estimated": True,
         "savings_note_sv": "Alla besparingar (kr/år) är uppskattningar enligt schabloner, inte uppmätta värden.",
         "savings_note_en": "All savings (SEK/year) are template estimates, not measured values.",
+        "curve_fit": curve_fit,
         "recommended_curve_min": rec_curve_min,
         "recommended_curve_max": rec_curve_max,
         "recommended_gp1_standby_min": rec_gp1_min,
@@ -597,6 +543,134 @@ def evaluate_advisor(
         },
         "room_readings": [{"name": n, "temp_c": round(v, 1)} for n, v in room_readings],
         "cards": cards,
+    }
+
+
+CURVE_FIT_MIN_DAYS = 5.0
+CURVE_FIT_MIN_HOURS = 60.0
+CURVE_FIT_SLOPE_K = 1.5
+CURVE_FIT_OFFSET_K = 1.0
+CURVE_FIT_SHARE = 0.7
+CURVE_FIT_MIN_SPREAD_C = 5.0
+
+
+def _curve_fit(history_rows: List[Dict[str, Any]], config: Dict[str, Any], cur_curve: float) -> Dict[str, Any]:
+    """v1.9.25: does the heating curve fit the house? From the last 7 days.
+
+    For every heating sample (outdoor below the heating stop, not hot
+    water) the extra offset the house needed beyond the base offset is
+    (live offset - base offset) + (target - indoor): one offset step moves
+    the room roughly 1 °C. If that need grows as it gets colder, the
+    slope is wrong (curve); if it is steady, the offset is wrong.
+    """
+    ps = config.get("pump_settings") or {}
+    target = float((config.get("indoor") or {}).get("target_s1", 21.0))
+    stop = float(ps.get("stop_heating_outdoor_c", 17.0) or 17.0)
+    base = float(ps.get("base_offset_s1", 0.0) or 0.0)
+    out: Dict[str, Any] = {"status": "no_data", "days": 0.0, "hours": 0.0}
+    rows = [r for r in (history_rows or []) if isinstance(r, dict) and r.get("ts") is not None]
+    if len(rows) < 2:
+        return out
+    rows.sort(key=lambda r: float(r["ts"]))
+    gaps = sorted(float(b["ts"]) - float(a["ts"]) for a, b in zip(rows, rows[1:]))
+    step = max(60.0, min(3600.0, gaps[len(gaps) // 2] if gaps else 600.0))
+    if not any(r.get("indoor_temp_s1") is not None for r in rows):
+        out["status"] = "no_indoor"
+        return out
+    heat = [
+        r for r in rows
+        if r.get("indoor_temp_s1") is not None and r.get("offset_s1") is not None
+        and r.get("outdoor_temp") is not None and float(r["outdoor_temp"]) < stop - 1.0
+        and str(r.get("priority_mode") or "") != "hotwater"
+    ]
+    days = (float(rows[-1]["ts"]) - float(rows[0]["ts"])) / 86400.0
+    hours = len(heat) * step / 3600.0
+    out.update({"days": round(days, 1), "hours": round(hours, 0)})
+    if days < CURVE_FIT_MIN_DAYS or hours < CURVE_FIT_MIN_HOURS:
+        out["status"] = "too_little"
+        return out
+    devs = [(float(r["offset_s1"]) - base) + (target - float(r["indoor_temp_s1"])) for r in heat]
+    mean_dev = sum(devs) / len(devs)
+    share_pos = sum(1 for d in devs if d > 0.5) / len(devs)
+    share_neg = sum(1 for d in devs if d < -0.5) / len(devs)
+    by_out = sorted(zip((float(r["outdoor_temp"]) for r in heat), devs))
+    third = max(1, len(by_out) // 3)
+    cold, mild = by_out[:third], by_out[-third:]
+    cold_out = sum(o for o, _ in cold) / len(cold)
+    mild_out = sum(o for o, _ in mild) / len(mild)
+    slope = sum(d for _, d in cold) / len(cold) - sum(d for _, d in mild) / len(mild)
+    spread = mild_out - cold_out
+    status = "ok"
+    if spread >= CURVE_FIT_MIN_SPREAD_C and slope >= CURVE_FIT_SLOPE_K:
+        status = "raise_curve"
+    elif spread >= CURVE_FIT_MIN_SPREAD_C and slope <= -CURVE_FIT_SLOPE_K:
+        status = "lower_curve"
+    elif mean_dev >= CURVE_FIT_OFFSET_K and share_pos >= CURVE_FIT_SHARE:
+        status = "raise_offset"
+    elif mean_dev <= -CURVE_FIT_OFFSET_K and share_neg >= CURVE_FIT_SHARE:
+        status = "lower_offset"
+    out.update({
+        "status": status,
+        "mean_extra_k": round(mean_dev, 1),
+        "slope_k": round(slope, 1),
+        "cold_out_c": round(cold_out, 1),
+        "mild_out_c": round(mild_out, 1),
+        "spread_c": round(spread, 1),
+        "base_offset": base,
+        "curve": cur_curve,
+    })
+    return out
+
+
+def _curve_fit_card(fit: Dict[str, Any], cur_curve: float, series: str) -> Optional[Dict[str, Any]]:
+    st = fit.get("status")
+    menu = "1.30.1" if series == "s_series" else "1.9.1"
+    nibe_sv = f"NIBE: ändras innetemperaturen med utetemperaturen, ändra kurvans lutning ett steg; är det jämnt för kallt eller varmt, ändra förskjutningen ett steg. Vänta ett dygn mellan ändringar (meny {menu})."
+    nibe_en = f"NIBE: if the room temperature changes with the outdoor temperature, change the curve slope one step; if it is consistently too cold or too warm, change the offset one step. Wait a day between changes (menu {menu})."
+    c = f"{cur_curve:.0f}"
+    if st in ("no_data", "no_indoor"):
+        return {
+            "id": "curve_fit", "level": "info", "saving_kr_yr": 0,
+            "title_sv": f"Värmekurva {c}: ingen bedömning än",
+            "title_en": f"Heating curve {c}: no assessment yet",
+            "body_sv": "NibePilot bedömer kurvan från innetemperaturen. Koppla en innegivare (Inne S1) så kommer en bedömning efter några dygn.",
+            "body_en": "NibePilot judges the curve from the indoor temperature. Map an indoor sensor (Indoor S1) and an assessment follows after a few days.",
+        }
+    if st == "too_little":
+        return {
+            "id": "curve_fit", "level": "info", "saving_kr_yr": 0,
+            "title_sv": f"Värmekurva {c}: samlar mätdata",
+            "title_en": f"Heating curve {c}: collecting data",
+            "body_sv": f"Bedömningen kräver minst {CURVE_FIT_MIN_DAYS:.0f} dygn och {CURVE_FIT_MIN_HOURS:.0f} värmetimmar. Hittills {fit.get('days', 0):.1f} dygn och {fit.get('hours', 0):.0f} timmar.",
+            "body_en": f"The assessment needs at least {CURVE_FIT_MIN_DAYS:.0f} days and {CURVE_FIT_MIN_HOURS:.0f} heating hours. So far {fit.get('days', 0):.1f} days and {fit.get('hours', 0):.0f} hours.",
+        }
+    extra = float(fit.get("mean_extra_k", 0.0))
+    slope = float(fit.get("slope_k", 0.0))
+    cold_o, mild_o = fit.get("cold_out_c"), fit.get("mild_out_c")
+    if st == "ok":
+        return {
+            "id": "curve_fit", "level": "ok", "saving_kr_yr": 0,
+            "title_sv": f"Värmekurva {c} passar huset",
+            "title_en": f"Heating curve {c} fits the house",
+            "body_sv": f"Senaste veckan höll huset måltemperaturen utan att NibePilot behövde lägga till mer än ±1 K i snitt (nu {extra:+.1f} K), både när det var kallt och milt. Behåll kurvan.",
+            "body_en": f"Last week the house held its target without NibePilot adding more than ±1 K on average (now {extra:+.1f} K), in cold and mild weather alike. Keep the curve.",
+        }
+    if st in ("raise_curve", "lower_curve"):
+        up = st == "raise_curve"
+        return {
+            "id": "curve_fit", "level": "tip", "saving_kr_yr": 0,
+            "title_sv": f"Värmekurva {c}: prova {'ett steg högre' if up else 'ett steg lägre'}",
+            "title_en": f"Heating curve {c}: try one step {'higher' if up else 'lower'}",
+            "body_sv": f"Huset behövde {abs(slope):.1f} K {'mer' if up else 'mindre'} tillägg vid kallt väder (snitt {cold_o} °C) än vid milt (snitt {mild_o} °C). Det tyder på att kurvans lutning är för {'flack' if up else 'brant'}. {nibe_sv}",
+            "body_en": f"The house needed {abs(slope):.1f} K {'more' if up else 'less'} extra in cold weather (average {cold_o} °C) than in mild weather (average {mild_o} °C). That points to a curve slope that is too {'flat' if up else 'steep'}. {nibe_en}",
+        }
+    up = st == "raise_offset"
+    return {
+        "id": "curve_fit", "level": "tip", "saving_kr_yr": 0,
+        "title_sv": f"Kurvan passar, men grundförskjutningen bör {'höjas' if up else 'sänkas'} ett steg",
+        "title_en": f"The curve fits, but the base offset should go one step {'up' if up else 'down'}",
+        "body_sv": f"Huset behövde i snitt {extra:+.1f} K utöver grundförskjutningen, lika mycket i kallt som milt väder. Då är lutningen rätt och det är förskjutningen som ska ändras (Grundförskjutning S1 på sidan Värmekurva). {nibe_sv}",
+        "body_en": f"The house needed {extra:+.1f} K beyond the base offset on average, the same in cold and mild weather. The slope is right; it is the offset that should change (Base offset S1 on the Heating curve page). {nibe_en}",
     }
 
 

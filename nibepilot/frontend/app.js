@@ -1865,6 +1865,20 @@
   }
 
 
+  // v1.9.25: one line on what the curve assessment is based on.
+  NP.curveFitLine = function curveFitLine(adv, isEn) {
+    const f = (adv && adv.curve_fit) || {};
+    if (f.status === "no_data" || f.status === "no_indoor" || !f.status) {
+      return isEn ? "Curve assessment needs an indoor sensor" : "Kurvbedömning kräver en innegivare";
+    }
+    if (f.status === "too_little") {
+      return isEn ? `Curve assessment: collecting data (${f.days} of 5 days)` : `Kurvbedömning: samlar mätdata (${f.days} av 5 dygn)`;
+    }
+    return isEn
+      ? `Curve judged from ${f.days} days of measurements`
+      : `Kurvan bedömd från ${f.days} dygns mätdata`;
+  };
+
   NP.renderAll = function renderAll() {
     const { state, t } = NP;
     document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -2064,9 +2078,7 @@
       {
         label: isEn ? "System Health" : "Anläggningshälsa",
         val: `<span style="color:${scoreColor}">${adv.health_score} / 100</span>`,
-        sub: isEn
-          ? `Curve guide ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 idle ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`
-          : `Riktkurva ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 vila ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`,
+        sub: NP.curveFitLine(adv, isEn),
       },
       {
         label:
@@ -2116,9 +2128,10 @@
     if (chip) chip.textContent = `${adv.health_score} / 100`;
     const sub = document.getElementById("advisorCurveGuideSub");
     if (sub) {
-      sub.textContent = isEn
-        ? `Rule of thumb: curve ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 standby ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`
-        : `Tumregel: kurva ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 viloläge ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`;
+      // v1.9.25: the curve is judged from measured data (NIBE's own
+      // rule: slope if the room follows the weather, offset if it is
+      // consistently off), not from a fixed rule-of-thumb range.
+      sub.textContent = NP.curveFitLine(adv, isEn);
     }
     const listEl = document.getElementById("advisorCardsList");
     if (listEl) {
