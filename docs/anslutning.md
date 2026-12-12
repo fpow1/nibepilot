@@ -2,11 +2,11 @@
 
 NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home Assistant-entiteter. Välj samma anslutningsprofil i startguiden som du redan använder i Home Assistant (**NibeGW / MODBUS40**, **Modbus TCP** eller **myUplink**). Steg för steg, inklusive husets givare: [manual.md](manual.md). Modellmatris och verifierade källor: [modellmatris.md](modellmatris.md).
 
-| Sätt | När | Var det sätts upp |
-| :--- | :--- | :--- |
-| **NibeGW / MODBUS40** (UDP, lokalt) | F-serien med RS485/RCU, till exempel F1145, F1245, F1155, F1255, F370, F470, F750 | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) → anslutning **NibeGW** |
-| **Modbus TCP** (S-serie, lokalt) | S-serien och SMO S40 / VVM S med inbyggd nätverks-Modbus (port `502`, M12676) | Samma integration → **Modbus** (`tcp://pumpens-ip`) |
-| **myUplink** (moln / distans) | F- & S-serie via molnet | [myUplink](https://www.home-assistant.io/integrations/myuplink/). Skrivning kräver Premium (*Ändra inställningar*) |
+| Sätt | När | Var det sätts upp | NibePilot kan |
+| :--- | :--- | :--- | :--- |
+| **NibeGW / MODBUS40** (UDP, lokalt) | F-serien med RS485/RCU, till exempel F1145, F1245, F1155, F1255, F370, F470, F750 | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) → anslutning **NibeGW** | Övervaka och styra |
+| **Modbus TCP** (S-serie, lokalt) | S-serien och SMO S40 / VVM S med inbyggd nätverks-Modbus (port `502`, M12676) | Samma integration → **Modbus** (`tcp://pumpens-ip`) | Bara övervaka (styrning kommer som beta) |
+| **myUplink** (moln / distans) | F- & S-serie via molnet | [myUplink](https://www.home-assistant.io/integrations/myuplink/) | Bara övervaka, aldrig styra |
 
 > **Separat anslutningsprofil & fail-closed:** NibePilot blandar aldrig F-serieregister, S-seriens Modbus TCP-register och myUplink-namn. Kör du **Anpassad modell (`custom`)** med **Auto-serie** måste du välja `F-serie` eller `S-serie` för lokal NibeGW/Modbus TCP — annars förblir profilen overifierad (`0` HA-skrivningar).
 
@@ -34,8 +34,8 @@ Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/
 
 Byter du mellan myUplink och NibeGW/Modbus senare räcker det att aktivera de nya entiteterna i Home Assistant och klicka **Sök & fyll i Nibe-entiteter automatiskt** i NibePilot — listan från HA hämtas om på nytt och pumpentiteterna byts ut automatiskt utan att röra husets givare.
 
-Rutinmässiga skrivningar väntar minst 15 minuter. Sommarläge följer **Allow heating**, inte `op. mode`. RMU-40 över UDP används bara med NibeGW.
+NibePilot skriver ingenting via myUplink, inte heller med Premium. Du ser allt i översikten, historiken och rådgivaren, men pumpen styrs av sina egna inställningar. Appen visar det tydligt när du väljer myUplink.
 
 ## Innan Skarp drift
 
-Låt **Simulering** vara på och läs beslutsloggen. Första gången du slår på **Skarp drift** sparas pumpens nuvarande kurva, offset, varmvattenläge och värmespärr. Paus, simulering och avstängning lägger tillbaka den backupen. Ett aktivt larm, eller en larmgivare som inte svarar, pausar skrivningarna. En aktiv numerisk larmkod kan kvitteras för pågående händelse och nollställs automatiskt när larmet försvinner (binära `binary_sensor`-larm kan inte kvitteras). Ett avbrott i elpris eller väder styr inte pumpen på en påhittad kurva.
+Låt **Simulering** vara på och läs beslutsloggen. Första gången du slår på **Skarp drift** sparas pumpens nuvarande kurva, offset, varmvattenläge och värmespärr. Paus, simulering och avstängning lägger tillbaka den backupen. Skarp drift styr bara på F-serien via NibeGW. Ett aktivt larm, eller en larmgivare som inte svarar, pausar skrivningarna. En aktiv numerisk larmkod kan kvitteras för pågående händelse och nollställs automatiskt när larmet försvinner (binära `binary_sensor`-larm kan inte kvitteras). Ett avbrott i elpris eller väder styr inte pumpen på en påhittad kurva.
