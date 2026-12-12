@@ -46,8 +46,9 @@ from backend.history_store import HistoryStore
 from backend.pump_models import cop_available, export_catalog_for_client, pump_self_measures_consumption
 from backend.providers.price_provider import PriceProvider
 from backend.providers.weather_provider import WeatherProvider
-from backend.tz_util import configure_logging, set_default_timezone
+from backend.tz_util import configure_logging, local_dt, set_default_timezone
 from backend import weekly_report
+from backend.engine import compressor_health
 
 logger = configure_logging()
 
@@ -244,7 +245,16 @@ class NibePilotApp:
         _key, _f, _l, start_ts, end_ts = weekly_report.previous_week(now, tz)
         rows = self.history_store.get_daily_history(days=16, tz_name=tz).get("days", [])
         counts = self.history_store.count_decisions(start_ts, end_ts)
-        return weekly_report.build_report(rows, counts, cfg, now)
+        comp = None
+        try:
+            comp_days = self.history_store.compressor_days(16)
+            first, last = _f, _l
+            this_w = [d for d in comp_days if first <= d["day"] <= last]
+            prev_w = [d for d in comp_days if d["day"] < first][-7:]
+            comp = {"this": compressor_health.week_summary(this_w), "prev": compressor_health.week_summary(prev_w)}
+        except Exception:
+            comp = None
+        return weekly_report.build_report(rows, counts, cfg, now, compressor=comp)
 
     async def send_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
         rep = self.build_weekly_report(now_ts)
@@ -538,7 +548,22 @@ class NibePilotApp:
             daily_rows = self.history_store.get_daily_history(days=400, tz_name=tz).get("days", [])
         except Exception:  # health check is advisory; never break the advisor
             daily_rows = []
-        return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24, daily_rows=daily_rows)
+        adv = evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24, daily_rows=daily_rows)
+        # v1.9.22: compressor health from the pump's own log (read only).
+        try:
+            comp = self.compressor_health()
+            adv["compressor"] = comp
+            adv.setdefault("cards", []).extend(comp.get("cards") or [])
+        except Exception as exc:  # advisory only
+            logger.info("Compressor health skipped: %s", exc)
+        return adv
+
+    def compressor_health(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        cfg = self.config_store.get()
+        tz = (cfg.get("location") or {}).get("time_zone")
+        now = time.time() if now_ts is None else float(now_ts)
+        today = local_dt(now, tz).strftime("%Y-%m-%d")
+        return compressor_health.evaluate(self.history_store.compressor_days(15), self.latest_telemetry or {}, today)
 
     async def get_bootstrap(self) -> Dict[str, Any]:
         if not self.latest_evaluation:

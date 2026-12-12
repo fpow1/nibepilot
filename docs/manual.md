@@ -255,6 +255,8 @@ Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två sys
 
 **Borrhålskoll:** För bergvärme jämför rådgivningen köldbäraren in (BT10) de senaste 14 dygnen med samma period i fjol, när det finns ett års egen historik, och varnar också om köldbäraren gått ner till −5 °C.
 
+**Hälsokoll med kompressorloggen (från 1.9.22, F-serien via NibeGW):** Slå på `Compressor starts EB100-EP14` (43416), `Tot. op.time compr. EB100-EP14` (43420), `Tot. HW op.time compr. EB100-EP14` (43424), `BT14 Hot Gas Temp` (40018), `BT17 Suction` (40022) och `BT12 Condensor Out` (40017) i Home Assistant och tryck *Sök & fyll i automatiskt*. Inget av dem skrivs. Efter några dygn visar *Rådgivning* starter per dag och minuter per start, med varning vid korta cykler (tumregel: under 20 minuter per start eller fler än 24 starter per dygn), och högsta hetgas senaste veckan jämfört med veckan innan. Pumpen har eget skydd och larm för hetgas, så NibePilot visar bara trenden.
+
 **Veckorapport (från 1.9.22):** Varje måndag kl. 08 skickar NibePilot en sammanfattning av förra veckan som en avisering i Home Assistant: ute- och innetemperatur, drifttimmar och starter, el och kostnad, elpatron, elpris när pumpen gick, lägsta köldbärare och hur många beslut NibePilot tog. Den nya ersätter förra veckans, och inget skrivs till pumpen. Under *Diagnostik och logg* ser du hur rapporten ser ut, kan stänga av den eller trycka *Skicka nu*.
 
 **Diagnostik till felrapporter:** *Ladda ner diagnostik* under *Diagnostik och logg* sparar inställningar, entiteter, skrivkontroller och de senaste 100 loggraderna i en fil. Token döljs och positionen avrundas. Bifoga filen i ditt ärende på GitHub.

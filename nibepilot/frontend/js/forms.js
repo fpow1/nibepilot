@@ -214,6 +214,12 @@
       "stop_heating_write": "Stop heating / summer limit",
       "stop_additive_write": "Stop additional heat",
       "min_supply_s1_write": "Min supply S1",
+      "compressor_starts_total": "Compressor starts (total)",
+      "compressor_hours_total": "Compressor run time (h)",
+      "compressor_hours_hw": "Hot-water run time (h)",
+      "hot_gas_temp": "BT14 Hot gas",
+      "suction_gas_temp": "BT17 Suction gas",
+      "condenser_out_temp": "BT12 Condenser out",
       "max_supply_s1_write": "Max supply S1",
       "allow_heating_switch": "Allow heating",
       "pump_operating_mode": "Pump operating mode (Auto/Manual)",
@@ -258,6 +264,8 @@
       return parts.length ? `${baseLabel} (${parts.join(" · ")})` : baseLabel;
     }
 
+    // v1.9.22: compressor log rows (health check) exist for F-series via NibeGW.
+    const fGw = effSeries !== "s_series" && connType === "nibegw";
     const defs = [
       // Category 1: Temperature Sensors
       ["temps", "outdoor_temp", withHint("outdoor_temp", "BT1 Utetemperatur"), true],
@@ -314,6 +322,12 @@
       ["pumps", "heater_power", withHint("heater_power", "Tillsatseffekt / Elpatron kW"), true],
       ["pumps", "priority_mode", withHint("priority_mode", "Prioritet / Växelventil"), true],
       ["pumps", "pump_operating_mode", withHint("pump_operating_mode", "Pumpens driftläge (Auto/Manuellt)", req("läses bara, skrivs aldrig; Auto rekommenderas", "read only, never written; Auto recommended")), (effSeries !== "s_series" && connType === "nibegw") || mapped("pump_operating_mode")],
+      ["pumps", "compressor_starts_total", withHint("compressor_starts_total", "Kompressorstarter (totalt)", req("valfri, hälsokoll", "optional, health check")), fGw || mapped("compressor_starts_total")],
+      ["pumps", "compressor_hours_total", withHint("compressor_hours_total", "Kompressorns drifttid (h)", req("valfri, hälsokoll", "optional, health check")), fGw || mapped("compressor_hours_total")],
+      ["pumps", "compressor_hours_hw", withHint("compressor_hours_hw", "Drifttid varmvatten (h)", req("valfri, hälsokoll", "optional, health check")), fGw || mapped("compressor_hours_hw")],
+      ["temps", "hot_gas_temp", withHint("hot_gas_temp", "BT14 Hetgas", req("valfri, hälsokoll", "optional, health check")), fGw || mapped("hot_gas_temp")],
+      ["temps", "suction_gas_temp", withHint("suction_gas_temp", "BT17 Suggas", req("valfri, hälsokoll", "optional, health check")), fGw || mapped("suction_gas_temp")],
+      ["temps", "condenser_out_temp", withHint("condenser_out_temp", "BT12 Kondensor ut", req("valfri, hälsokoll", "optional, health check")), fGw || mapped("condenser_out_temp")],
       ["pumps", "alarm_number", withHint("alarm_number", "Larmstatus / Alarm"), true],
       ["pumps", "alarm_class1", withHint("alarm_class1", "Larm klass 1 (S-serien, 32196)", req("valfri, skiljer larm från meddelanden", "optional, tells alarms from notices")), effSeries === "s_series" || connType !== "nibegw" || mapped("alarm_class1")],
       ["pumps", "defrosting", withHint("defrosting", "Avfrostning EB100-EP14 (S-serien, 31820)", req("valfri, kod 221 under avfrostning är inget larm", "optional, code 221 during defrost is not an alarm")), effSeries === "s_series" || connType !== "nibegw" || mapped("defrosting")],

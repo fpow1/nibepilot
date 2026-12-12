@@ -73,6 +73,7 @@ def build_report(
     decision_counts: Dict[str, int],
     cfg: Dict[str, Any],
     now_ts: float,
+    compressor: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     tz_name = (cfg.get("location") or {}).get("time_zone")
     lang = report_language(cfg)
@@ -108,11 +109,14 @@ def build_report(
     safety = int(decision_counts.get("safety", 0))
     simulation = str(cfg.get("operation_mode") or "simulation") != "active"
 
+    # v1.9.22: when the pump's own compressor log is mapped, its start
+    # count is used instead of NibePilot's own counting.
+    has_log = bool(compressor and (compressor.get("this") or {}).get("starts") is not None)
     lines: List[str] = []
     if sv:
         lines.append(f"**{first} – {last}** ({len(rows)} dagar med data)")
         lines.append(f"- Ute: snitt {n(out_avg)} °C, lägst {n(out_min)} °C" + (f". Inne: {n(indoor)} °C" if indoor is not None else ""))
-        lines.append(f"- Kompressor: {n(heat_h)} h värme, {n(hw_h)} h varmvatten, {starts} starter ({n(starts / len(rows), 0)} per dag)")
+        lines.append(f"- Kompressor: {n(heat_h)} h värme, {n(hw_h)} h varmvatten" + ("" if has_log else f", {starts} starter ({n(starts / len(rows), 0)} per dag)"))
         if pump_kwh is not None:
             lines.append(f"- Pumpens el: {n(pump_kwh)} kWh" + (f", {n(pump_cost, 0)} kr" if pump_cost is not None else ""))
         if house_kwh is not None:
@@ -123,6 +127,7 @@ def build_report(
             lines.append(f"- Elpris: snitt {n(p_avg, 2)} kr/kWh, när pumpen gick {n(p_run, 2)} kr/kWh ({n(saving, 0)} % lägre)")
         if brine_min is not None:
             lines.append(f"- Köldbärare in, lägst: {n(brine_min)} °C")
+        lines.extend(_compressor_lines(compressor, "sv", n))
         lines.append(
             f"- NibePilot: {actions} beslut" + (" i simulering (inget skrevs till pumpen)" if simulation else "")
             + (f", {safety} säkerhetshändelser" if safety else "")
@@ -133,7 +138,7 @@ def build_report(
     else:
         lines.append(f"**{first} – {last}** ({len(rows)} days with data)")
         lines.append(f"- Outdoor: avg {n(out_avg)} °C, min {n(out_min)} °C" + (f". Indoor: {n(indoor)} °C" if indoor is not None else ""))
-        lines.append(f"- Compressor: {n(heat_h)} h heating, {n(hw_h)} h hot water, {starts} starts ({n(starts / len(rows), 0)} per day)")
+        lines.append(f"- Compressor: {n(heat_h)} h heating, {n(hw_h)} h hot water" + ("" if has_log else f", {starts} starts ({n(starts / len(rows), 0)} per day)"))
         if pump_kwh is not None:
             lines.append(f"- Pump electricity: {n(pump_kwh)} kWh" + (f", {n(pump_cost, 0)} SEK" if pump_cost is not None else ""))
         if house_kwh is not None:
@@ -144,6 +149,7 @@ def build_report(
             lines.append(f"- Price: avg {n(p_avg, 2)} SEK/kWh, while running {n(p_run, 2)} SEK/kWh ({n(saving, 0)} % lower)")
         if brine_min is not None:
             lines.append(f"- Brine in, lowest: {n(brine_min)} °C")
+        lines.extend(_compressor_lines(compressor, "en", n))
         lines.append(
             f"- NibePilot: {actions} decisions" + (" in simulation (nothing written to the pump)" if simulation else "")
             + (f", {safety} safety events" if safety else "")
@@ -154,3 +160,29 @@ def build_report(
     # Keep a number and its unit together on narrow screens.
     msg = re.sub(r"(\d) (°C|kWh|kr/kWh|SEK/kWh|kr|SEK|h|%)(?=[\s,.)]|$)", "\\1\u00a0\\2", "\n".join(lines))
     return {"week": key, "title": title, "message": msg, "days": len(rows), "lang": lang}
+
+
+def _compressor_lines(comp: Optional[Dict[str, Any]], lang: str, n) -> List[str]:
+    """v1.9.22: compressor log lines (only when the counters are mapped)."""
+    if not comp or not (comp.get("this") or {}).get("days"):
+        return []
+    cur, prev = comp["this"], comp.get("prev") or {}
+    sv = lang == "sv"
+
+    def vs(key: str, digits: int = 0) -> str:
+        if prev.get(key) is None:
+            return ""
+        return (" (förra veckan " if sv else " (week before ") + n(prev[key], digits) + ")"
+
+    out: List[str] = []
+    if cur.get("starts") is not None:
+        out.append(("- Kompressorloggen: " if sv else "- Compressor log: ")
+                   + n(cur["starts"], 0) + (" starter" if sv else " starts") + vs("starts")
+                   + (", " + n(cur["hours"], 1) + " h" + vs("hours", 1) if cur.get("hours") is not None else ""))
+    if cur.get("min_per_start") is not None:
+        out.append(("- Drifttid per start: " if sv else "- Run time per start: ") + n(cur["min_per_start"], 0) + " min" + vs("min_per_start"))
+    if cur.get("hw_share_pct") is not None:
+        out.append(("- Varmvattnets andel av drifttiden: " if sv else "- Hot-water share of run time: ") + n(cur["hw_share_pct"], 0) + " %" + vs("hw_share_pct"))
+    if cur.get("hot_gas_max") is not None:
+        out.append(("- Hetgas BT14, högst: " if sv else "- Hot gas BT14, highest: ") + n(cur["hot_gas_max"], 0) + " °C" + vs("hot_gas_max"))
+    return out

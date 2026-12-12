@@ -291,6 +291,13 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
     "fan_speed_mode": [r"(?<![0-9])47260(?![0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
     "allow_heating_switch": [r"^(switch|select)\..*(47371|allow.*heating|till.t.*v.rme)"],
     "pump_operating_mode": [r"^(select|sensor)\..*(?<![0-9])47137(?![0-9])", r"^(select|sensor)\..*operational.?mode"],
+    # v1.9.22 compressor log: register numbers only (EP15 / EB10x look alike).
+    "compressor_starts_total": [r"^sensor\..*(?<![0-9])(43416|44069)(?![0-9])"],
+    "compressor_hours_total": [r"^sensor\..*(?<![0-9])(43420|44071)(?![0-9])"],
+    "compressor_hours_hw": [r"^sensor\..*(?<![0-9])(43424|44073)(?![0-9])"],
+    "hot_gas_temp": [r"^sensor\..*(?<![0-9])(40018|44059)(?![0-9])"],
+    "suction_gas_temp": [r"^sensor\..*(?<![0-9])(40022|44061)(?![0-9])"],
+    "condenser_out_temp": [r"^sensor\..*(?<![0-9])(40017|44058)(?![0-9])"],
     "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],

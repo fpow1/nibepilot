@@ -285,6 +285,37 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         verified_registers={"f_series": ("45001",), "s_series": ("31976",)},
     ),
 
+    # v1.9.22: compressor log for the health check (read only, never
+    # written). EB100-EP14 on F11xx/F12xx/F13xx/F370/F470/F730/F750
+    # (yozik04/nibe), EB101-EP14 on VVM/SMO with an F2040/F2120 outdoor unit.
+    "compressor_starts_total": _spec(
+        access="read",
+        domains=("sensor",),
+        forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "%", "h"),
+        forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
+        value_range=(0.0, 10_000_000.0),
+        verified_registers={"f_series": ("43416", "44069")},
+    ),
+    "compressor_hours_total": _spec(
+        access="read",
+        domains=("sensor",),
+        forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "%"),
+        forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
+        value_range=(0.0, 1_000_000.0),
+        verified_registers={"f_series": ("43420", "44071")},
+    ),
+    "compressor_hours_hw": _spec(
+        access="read",
+        domains=("sensor",),
+        forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "%"),
+        forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
+        value_range=(0.0, 1_000_000.0),
+        verified_registers={"f_series": ("43424", "44073")},
+    ),
+    "hot_gas_temp": _temp_spec(value_range=(-50.0, 180.0), verified_registers={"f_series": ("40018", "44059")}),
+    "suction_gas_temp": _temp_spec(verified_registers={"f_series": ("40022", "44061")}),
+    "condenser_out_temp": _temp_spec(verified_registers={"f_series": ("40017", "44058")}),
+
     # v1.9.22: F-series 47137 "Operational mode" (Auto / Manual / Add. heat
     # only). READ ONLY: NibePilot never writes it. Used to tell whether
     # Allow Heating (47371) has any effect: per NIBE's register
@@ -780,6 +811,8 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "fan_speed_mode",
     "alarm_class1", "defrosting",  # v1.9.22, S-series / myUplink
     "pump_operating_mode",              # v1.9.22, F-series 47137, read only
+    "compressor_starts_total", "compressor_hours_total", "compressor_hours_hw",  # v1.9.22 health
+    "hot_gas_temp", "suction_gas_temp", "condenser_out_temp",
 })
 
 
@@ -1350,6 +1383,12 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "fan_speed_mode": ("47260",),
     "allow_heating_switch": ("47371",),
     "pump_operating_mode": ("47137",),
+    "compressor_starts_total": ("43416", "44069"),
+    "compressor_hours_total": ("43420", "44071"),
+    "compressor_hours_hw": ("43424", "44073"),
+    "hot_gas_temp": ("40018", "44059"),
+    "suction_gas_temp": ("40022", "44061"),
+    "condenser_out_temp": ("40017", "44058"),
     "rmu40_sensor_s1": ("10060",),
     "rmu40_sensor_s2": ("10160",),
     "rmu40_sensor_s3": ("10260",),
