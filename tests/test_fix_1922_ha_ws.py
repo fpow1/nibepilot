@@ -120,6 +120,21 @@ class TestHaWs(unittest.TestCase):
         ha.base_url, ha.token = "http://127.0.0.1:1/api", "x"
         self.assertIsNone(asyncio.run(ha.disabled_pump_entity_counts()))
 
+    def test_route_returns_null_counts_in_demo(self):
+        import asyncio
+        import tempfile
+        from backend.main import NibePilotApp, route_request
+
+        async def _run():
+            with tempfile.TemporaryDirectory() as d:
+                app = NibePilotApp(data_dir=d)
+                raw = await route_request(app, "GET", "/api/disabled_pump_entities", {}, b"")
+                head, body = raw.split(b"\r\n\r\n", 1)
+                self.assertIn(b"200 OK", head)
+                self.assertEqual(json.loads(body.decode("utf-8")), {"counts": None})
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

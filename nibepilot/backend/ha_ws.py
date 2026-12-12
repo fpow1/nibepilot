@@ -53,7 +53,7 @@ class _Conn:
             raw = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
         self.sock = raw
         self.sock.settimeout(timeout)
-        self._buf = b""
+        self._buf = bytearray()
         key = base64.b64encode(os.urandom(16)).decode()
         host_hdr = u.netloc
         req = (
@@ -77,13 +77,16 @@ class _Conn:
             if len(self._buf) > 65536:
                 raise ConnectionError("WebSocket handshake too long")
             self._buf += self._recv()
-        head, self._buf = self._buf.split(marker, 1)
+        idx = self._buf.index(marker)
+        head = bytes(self._buf[:idx])
+        del self._buf[: idx + len(marker)]
         return head
 
     def _read_exact(self, n: int) -> bytes:
         while len(self._buf) < n:
             self._buf += self._recv()
-        out, self._buf = self._buf[:n], self._buf[n:]
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
         return out
 
     def send_json(self, obj: Dict[str, Any]) -> None:

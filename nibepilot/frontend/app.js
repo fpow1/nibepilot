@@ -304,10 +304,17 @@
   ]);
 
   // v1.9.22: zero-hit text; names the number of disabled Nibe entities
-  // in HA when the backend could count them via the entity registry.
-  function discoverNoneText(disc) {
-    const d = disc && disc.disabled_pump_entities;
-    const n = d && Number.isFinite(Number(d.total)) ? Number(d.total) : 0;
+  // in HA when the backend can count them via the entity registry. Only
+  // asked after a zero-hit search, so a normal search stays fast.
+  async function discoverNoneText() {
+    let n = 0;
+    try {
+      const r = await api("disabled_pump_entities");
+      const c = r && r.counts;
+      n = c && Number.isFinite(Number(c.total)) ? Number(c.total) : 0;
+    } catch (_) {
+      n = 0;
+    }
     return n > 0 ? t("discover_none_pump_disabled").replace("{n}", String(n)) : t("discover_none_pump");
   }
 
@@ -703,7 +710,7 @@
       NP.renderFormsFromConfig();
       NP.refreshInactiveEntitiesBanner();
       if (stats.pumpMatched === 0) {
-        showToast(discoverNoneText(disc));
+        showToast(await discoverNoneText());
       } else {
         showToast(t("discover_done_count").replace("{n}", String(stats.totalMatched)));
       }
@@ -932,7 +939,7 @@
       NP.renderWizardQuickEntities();
       document.getElementById("wizDiscoverStatus").textContent =
         stats.pumpMatched === 0
-          ? discoverNoneText(disc)
+          ? await discoverNoneText()
           : t("discover_done_count").replace("{n}", String(stats.totalMatched));
     });
 

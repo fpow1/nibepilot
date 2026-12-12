@@ -1579,8 +1579,8 @@ class HomeAssistantClient:
         What is deliberately NOT listed: already-mapped keys; since
         v1.9.22 every gated-off key, with or without a candidate (it
         suggested a second borehole on one-borehole pumps and house CO2 /
-        humidity sensors without ventilation); gated-off keys with no candidate (e.g. S4 fields with one climate system —
-        normal to lack); gate-active keys outside OPTIONAL_ENTITY_KEYS
+        humidity sensors without ventilation; S4 fields with one climate
+        system are normal to lack); gate-active keys outside OPTIONAL_ENTITY_KEYS
         with no candidate (a missing core sensor is a setup matter, not
         something to "turn on", and the empty field already shows it).
 

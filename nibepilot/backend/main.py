@@ -1553,6 +1553,11 @@ async def route_request(
             "logs": app.history_store.get_logs(limit=35),
 }, cycle_error))
 
+    if path == "/api/disabled_pump_entities" and method == "GET":
+        # v1.9.22: asked only after a discovery found no pump entities.
+        # Read-only entity-registry count; null when unknown (demo, no WS).
+        return _json_response({"counts": await app.ha.disabled_pump_entity_counts()})
+
     if path == "/api/entities" and method == "GET":
         return _json_response({"entities": await app.ha.list_entities()})
 
@@ -1614,10 +1619,6 @@ async def route_request(
         # whose "auto" was migrated to modbus_tcp by v1.9.8). Detection only
         # returns a single unambiguous candidate, so this cannot flip a
         # genuinely local setup to myUplink.
-        # v1.9.22: tell the user how many Nibe entities are disabled in HA
-        # (only REST-invisible registry entries). None = unknown.
-        if isinstance(result, dict):
-            result["disabled_pump_entities"] = await app.ha.disabled_pump_entity_counts()
         detected = str(result.get("detected_connection") or "")
         stored_conn = str(prof.get("connection_type") or "").strip().lower()
         if (
