@@ -27,6 +27,46 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Dem kan du ändra själv, se *Ändra pumpens inställningar* nedan. Gradminuter skrivs aldrig. NibeGW och Modbus beskrivs här nedanför.
 
+## Vilken anslutning ska jag välja?
+
+Kort svar: **F-pump med NibeGW/MODBUS 40 om du kan, S-pump med Modbus TCP, myUplink bara om inget lokalt går.** NibeGW och Modbus TCP är lokala (snabba, fungerar utan internet och utan abonnemang). myUplink går via Nibes moln, uppdateras långsammare och skrivningar kan kräva myUplink Premium.
+
+| Din pump | Rekommenderat | Integration i Home Assistant | Varför |
+| :--- | :--- | :--- | :--- |
+| F-serien med RS-485 (F1145/F1245/F1345/F1355, F1155/F1255, F370/F470, F730/F750, VVM 225–500, SMO 20/40) | **NibeGW / MODBUS 40** | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/), läge *NibeGW* (ESP32/ESPHome-gateway) eller *RCU/seriell* | Enda sättet där NibePilot styr fullt utan beta. Kräver en liten gateway på pumpens RS-485-buss och att MODBUS 40 aktiveras i pumpen |
+| S-serien (S1155/S1255, S1156/S1256, S735, VVM S320/S325, SMO S40) | **Modbus TCP** | Samma integration, läge *Modbus* (`tcp://pumpens-ip`). Slå på i pumpen: meny `7.5.9` (NIBE M12676), port `502` | Lokalt, inget abonnemang, ingen extra hårdvara. Styrning via S-betan (bara kurvjustering S1) |
+| F eller S där du inte kan eller vill koppla lokalt | **myUplink** | [myUplink](https://www.home-assistant.io/integrations/myuplink/) (Home Assistants egen) | Ingen hårdvara, men molnberoende och fördröjning på 1–2 minuter. Styrning bara med myUplink-betan |
+| Äldre F-pumpar utan RS-485/nätverk (t.ex. F1226) | Stöds inte ännu | [ha-nibe-service-usb](https://github.com/tumik/ha-nibe-service-usb) finns som eget projekt (USB-serviceporten) | Andra entitetsnamn och ingen register-ID. NibePilot har inte kartlagt den |
+
+Andra integrationer, som den egna myUplink-integrationen [jaroschek/home-assistant-myuplink](https://github.com/jaroschek/home-assistant-myuplink), namnger entiteterna på sitt eget sätt. NibePilot är byggd för Home Assistants inbyggda myUplink-integration. Med en annan integration kan auto-upptäckten missa entiteter, och då väljer du dem själv i listan. [nibe-heatpump-card](https://github.com/supersonical/nibe-heatpump-card) är bara ett visningskort och använder samma S-register som NibePilot (`30002`, `30006`, `30008`, `30009`, `30010`, `31029`, `31047`, `40027`).
+
+## Vilka pumpar är kartlagda, och på vilken dokumentation?
+
+NibePilot kopplar varje funktion till ett **registernummer** som finns i en namngiven källa. Där ingen källa finns lämnas fältet tomt och du väljer själv; ett skrivmål utan verifierat register blockeras alltid.
+
+**Källor:**
+
+- **A. yozik04/nibe 2.27.0** – registerfilerna som Home Assistants Nibe Heat Pump-integration själv använder (en fil per modellfamilj). Samma nummer som blir slutet på entitets-ID:t i Home Assistant.
+- **B. NIBE:s egna dokument** – *MODBUS 40 installatörsmanual* (F-serien, RS-485), *Modbus TCP/IP for S-series* (M12676, meny `7.5.9`, port `502`), NIBE:s S-seriens Modbus-registerlista (larm, avfrostning) och *NIBE Alarm List* (larm 183, 221, 228).
+- **C. Riktiga användare** – registerexport eller entitetslista från en pump i drift.
+
+| Modell i NibePilot | Anslutning | Registerfil (källa A) | NIBE-dokument (B) | Bekräftad på riktig pump (C) |
+| :--- | :--- | :--- | :--- | :--- |
+| F1245 | NibeGW | `f1145_f1245_f1345_f1355` | MODBUS 40 | **Ja**, utvecklarens egen pump i Skarp drift (läsning och styrning) |
+| F1145, F1345, F1355 | NibeGW | `f1145_f1245_f1345_f1355` | MODBUS 40 | Nej, samma registerfil som F1245 |
+| F1155, F1255 | NibeGW | `f1155_f1255` | MODBUS 40 | Nej, bara dokumentation |
+| F370, F470 | NibeGW | `f370_f372_f470` | MODBUS 40 | Delvis: en F370-användare (läsning, BT16) |
+| F730, F750 | NibeGW | `f730_f750` | MODBUS 40 | Nej, bara dokumentation |
+| F2040/F2050/F2120 + VVM, SMO 20/40 | NibeGW | `vvm225_vvm310_vvm320_vvm325_vvm500`, `smo40` | MODBUS 40 | Nej via NibeGW. En F2120-användare kör via myUplink (läsning) |
+| S1155, S1255 | Modbus TCP | `s1155_s1255` | M12676 + registerlista | Nej, bara dokumentation |
+| S1156, S1256 | Modbus TCP / myUplink | `s1156_s1256` | M12676 + registerlista | Delvis: entitetslista från en S1256-användare |
+| S735 | Modbus TCP / myUplink | `s735` | M12676 + registerlista | Delvis: en S735-användare via myUplink (läsning, larm/avfrostning, myUplink-beta) |
+| VVM S320/S325 (F2050/S2125) | Modbus TCP | `vvms320_vvms325` | M12676 + registerlista | **Ja** för registren: registerexport från en VVM S325-användare (gradminuter `40012`, kurva `40027`, offset `40031`) |
+| SMO S40 | Modbus TCP | `smos40` | M12676 + registerlista | Nej, bara dokumentation |
+| Alla via myUplink | myUplink | Namn i klartext, inte registerfiler | – | Delvis (S735, F2120, S1256). Namnen kan skilja mellan pumpar och språk |
+
+*Bekräftad* betyder att någon har kört pumpen med NibePilot och sett rätt värden. *Bara dokumentation* betyder att registren kommer från källa A och B men att ingen har testat. Kör du en sådan pump: låt NibePilot gå i Simulering, jämför värdena med pumpens display och [rapportera](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) vad du ser, så flyttas modellen till *bekräftad*. Alla register per modell: [modellmatris.md](modellmatris.md).
+
 ## NibeGW
 
 NibeGW är en liten gateway på pumpens RS485. Den svarar pumpen och skickar registren vidare med UDP till Home Assistant. Den passar F-serien med RS485, till exempel F1145, F1245, F1155, F1255, F370, F470 och F750.

@@ -9,6 +9,13 @@
 - **Tydligt vilken beta som behövs:** NibeGW (F-serien) behöver ingen beta. Modbus TCP (S-serien) behöver S-betan och myUplink (F och S) behöver myUplink-betan, plus Skarp drift. Appen visar bara betan för din anslutning, med en rad som säger exakt detta. Samma tabell i README och manualen.
 - **Simulering för alla:** etiketten visar "Simulering" på alla anslutningar, även utan beta. NibePilot loggar då vad den skulle ha gjort.
 - **BT16 förångare för frånluftspumpar (#29):** F370, F470, F730, F750 och S735 kan nu koppla `40020` BT16, inte bara luft/vatten.
+- **Genomgång av mappningen för varje modell** mot Home Assistants registerfiler (yozik04/nibe 2.27.0) och NIBE:s Modbus-dokument:
+  - *Tillåt värme / Sommarläge* kunde kopplas mot `47137` **Driftläge** (Auto/Manuellt/Endast tillsats) i stället för `47371` **Tillåt värme**. Nu bara `47371`. Har du `47137` i det fältet: tryck *Sök & fyll i automatiskt* och *Spara*.
+  - Solcells- och EME 20-värden (`42035`, `32177`, `32179`) kopplas inte längre som husets effekt, och pumpens egna prisregister (`41427` m.fl.) inte som elpris.
+  - S-serien: *mer varmvatten* kopplas till läget `40698`, inte antal minuter `40226`. Fläktläget är `40105` (ventilationsläge), inte en givare för fläktvarv. BT16 tas från utedelen (`31623`) eller S735 (`31625`), aldrig från frånluftsmodulen S135 (`30363`).
+  - S-serien: rättade givaralternativ (BT10/BT11, BT6/BT7 var omkastade) och nya register för beräknad framledning, kompressorfrekvens, tillsatseffekt och GP1/GP2.
+  - F2040/F2050/F2120 med VVM eller SMO 40: BT16 från utedelen `44363`.
+- **Manualen och README säger vilken anslutning du ska välja** för din pump och visar vilka modeller som är kartlagda, på vilken dokumentation, och vilka som är bekräftade på en riktig pump.
 
 ## 1.9.21 (2026-12-12) — Styrning via myUplink som beta
 

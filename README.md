@@ -40,6 +40,10 @@ NibePilot startar alltid i **Simulering** och skriver ingenting till pumpen för
 
 **Automatiken** ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Värden utanför entitetens gränser avvisas, en ändring är högst 1 K, varje skrivning kontrolleras mot pumpen efteråt och det finns tak per dygn. Kurvlutning, stopptemperaturer och min/max framledning kan **du** ändra själv under *Värmekurva & Läge* (F-serien via NibeGW, Skarp drift), med bekräftelse och logg. Gradminuter skrivs aldrig.
 
+**Vilken anslutning?** F-pump: NibeGW/MODBUS 40 om du kan. S-pump: Modbus TCP (meny `7.5.9` i pumpen). myUplink bara om inget lokalt går, eftersom den går via molnet, är långsammare och skrivningar kan kräva Premium.
+
+**Vilka pumpar är kartlagda?** Alla modeller i startguiden har register från Home Assistants egna registerfiler (yozik04/nibe 2.27.0) och NIBE:s Modbus-dokument. På riktig pump bekräftat: **F1245** (NibeGW, läsning och styrning) och registren för **VVM S325** (registerexport). Delvis bekräftat av användare: F370, S735, S1256 och F2120 via myUplink. Övriga bygger bara på dokumentation. Hela tabellen med källa per modell: [manualen](docs/manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
+
 ## Kom igång
 
 1. Koppla in pumpen i Home Assistant med [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) (NibeGW eller Modbus TCP) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/), och slå på entiteterna. Listan finns i [manualen](docs/manual.md).
@@ -83,6 +87,8 @@ NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, 
 **One controller per pump.** The wizard asks who controls the pump and a badge always shows it. With myUplink you control in myUplink and follow the pump in NibePilot. If the curve offset is changed outside NibePilot while it controls, NibePilot pauses there for 6 hours.
 
 The **automation** never changes curve slope, stop temperatures, min/max supply or degree minutes; out-of-range values are rejected, one change is at most 1 K, every write is verified afterwards and there are daily caps. **You** can change curve slope, stop temperatures and min/max supply yourself under *Heating curve & mode* (F-series via NibeGW, Active control), with a confirmation and a log entry. Degree minutes are never written.
+
+**Which connection?** F-series: NibeGW/MODBUS 40 if you can. S-series: Modbus TCP (menu `7.5.9` on the pump). myUplink only if nothing local works: it goes through the cloud, is slower and writes may need Premium. **Which pumps are mapped?** Every model in the wizard uses registers from Home Assistant's own register files (yozik04/nibe 2.27.0) and NIBE's Modbus documents. Confirmed on a real pump: **F1245** (NibeGW, read and control) and the **VVM S325** registers (register export). Partly confirmed by users: F370, S735, S1256 and F2120 via myUplink. The rest rely on documentation only. Full table with the source per model: [manual](docs/manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
 
 Install: add `https://github.com/fpow1/nibepilot` as an add-on repository, install **NibePilot**, open it from the sidebar and follow the setup wizard. Report bugs on [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) with pump model, connection, version and the log. Support the project: [buy me a coffee ☕](https://buymeacoffee.com/S9awGNtJrJ).
 
