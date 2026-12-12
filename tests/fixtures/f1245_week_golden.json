@@ -1,0 +1,1514 @@
+[
+{
+"min": 0,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 60,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 120,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 180,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 240,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 300,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 360,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 420,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 480,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 540,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 600,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 660,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 720,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 780,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 840,
+"offset_s1": 3.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 900,
+"offset_s1": 3.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 960,
+"offset_s1": 3.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 1020,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 1080,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 1140,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 1200,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 1260,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 1320,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 1380,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 1440,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 1500,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 1560,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 1620,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 1680,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 1740,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 1800,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 1860,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 1920,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 1980,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2040,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2100,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2160,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2220,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2280,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2340,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2400,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2460,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2520,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 2580,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 2641,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 2701,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2761,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2821,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 2881,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 2941,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3001,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3061,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3121,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3182,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3242,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3302,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3362,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3422,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3482,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3542,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3602,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3662,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3722,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 3782,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3842,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3902,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 3962,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4022,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4082,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4142,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4202,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4262,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 4322,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 4382,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 4442,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4502,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 4562,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4622,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4682,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4742,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4802,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4862,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4922,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 4982,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 5042,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 5102,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 5162,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 5222,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 5282,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5342,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5402,
+"offset_s1": -2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5462,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5523,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5583,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5643,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5703,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5763,
+"offset_s1": -1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5823,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "expensive"
+},
+{
+"min": 5883,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 5943,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6003,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6063,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6123,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6183,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6243,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6304,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6364,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6424,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6484,
+"offset_s1": 2.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6544,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "cheap"
+},
+{
+"min": 6604,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6664,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6724,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6784,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6844,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6904,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 6964,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7024,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7084,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7144,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7204,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7264,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7324,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7385,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7445,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7505,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7565,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7625,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7685,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7745,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7805,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7865,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7925,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 7985,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8045,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8105,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8165,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8225,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8285,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8345,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8405,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8465,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8525,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8585,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8645,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8705,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8765,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8825,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8885,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 8945,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9005,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9065,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9125,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9185,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9245,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9305,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9365,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9425,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9485,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9545,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9605,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9665,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9725,
+"offset_s1": 1.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9785,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9845,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9905,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 9965,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+},
+{
+"min": 10025,
+"offset_s1": 0.0,
+"heating_stopped": false,
+"dm_override": null,
+"hw_mode": "normal",
+"hw_block": false,
+"price_level": "normal"
+}
+]
