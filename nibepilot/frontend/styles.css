@@ -2649,7 +2649,7 @@ input[type="range"].apple-range::-moz-range-thumb {
 
 /* v1.9.15: price source note under the price strip */
 .price-source-note {
-  margin: 10px 0 0;
+  margin: -6px 0 16px;
   padding: 10px 14px;
   border-radius: 12px;
   background: var(--bg-panel-alt);
@@ -2661,3 +2661,13 @@ input[type="range"].apple-range::-moz-range-thumb {
 }
 .price-source-note[hidden] { display: none; }
 .live-mini-sub { overflow-wrap: anywhere; }
+
+/* v1.9.16: connection capability notice spans the whole form row */
+.form-grid > .conn-capability {
+  grid-column: 1 / -1;
+  order: 99;
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}

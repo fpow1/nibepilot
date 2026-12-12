@@ -92,6 +92,38 @@
     window.addEventListener("resize", redrawVisibleCharts);
   }
 
+  // Balance tile strips so rows are even (6 tiles -> 3+3, not 4+2 with
+  // empty cells). Columns = fewest rows that fit, spread evenly.
+  const STRIP_MIN_TILE = 145;
+  const STRIP_GAP = 10;
+  function balanceStrip(el) {
+    const n = el.children.length;
+    const w = el.clientWidth;
+    if (!n || !w) return;
+    const maxCols = Math.max(1, Math.floor((w + STRIP_GAP) / (STRIP_MIN_TILE + STRIP_GAP)));
+    const rows = Math.ceil(n / maxCols);
+    const cols = Math.ceil(n / rows);
+    el.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  }
+  const stripObserver = typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver((entries) => entries.forEach((e) => balanceStrip(e.target)))
+    : null;
+  let stripBalanceQueued = false;
+  NP.queueStripBalance = () => {
+    if (stripBalanceQueued) return;
+    stripBalanceQueued = true;
+    requestAnimationFrame(() => {
+      stripBalanceQueued = false;
+      document.querySelectorAll(".live-mini-strip").forEach((el) => {
+        if (stripObserver && !el.dataset.balanced) {
+          el.dataset.balanced = "1";
+          stripObserver.observe(el);
+        }
+        balanceStrip(el);
+      });
+    });
+  };
+
   function redrawVisibleCharts() {
     NP.drawCurvePreviewChart();
     NP.drawScheduleChart();
@@ -1343,6 +1375,7 @@
           </div>`
         )
         .join("");
+      NP.queueStripBalance();
     };
 
     const indRes = ev.indoor || {};
