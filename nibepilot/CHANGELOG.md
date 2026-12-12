@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.9.19 (2026-12-12) — Grön prick för Värmekurva och värden på en rad
+
+- **Värmekurva & Läge får grön prick när NibePilot styr** (Skarp drift på en anslutning som skriver, t.ex. NibeGW). Allt NibePilot gör med värmen går via kurvjusteringen, så en grå prick där var missvisande. Väderprognos är fortfarande grå när vädermodulen är avstängd.
+- Värden som "13 °C" i brickorna under Värmekurva & Läge bryts inte längre på två rader; är brickan smal hamnar plus/minus under värdet i stället.
+
 ## 1.9.18 (2026-12-12) — Ändra pumpens inställningar med bekräftelse
 
 - **Inställningar i pumpen går att ändra från NibePilot igen** (F-serien via NibeGW, i Skarp drift): värmekurva S1–S4, stopp värme, stopp tillsats och nu också min och max framledning S1. Varje ändring visar en bekräftelse ("Ändra Max framledning S1 från 55 till 54 °C?"), loggas på svenska och engelska och kontrolleras mot pumpens värde efter en minut. Sedan 1.9.15 sparade knapparna bara värdet i NibePilot utan att skriva till pumpen; det är rättat.
