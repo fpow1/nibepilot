@@ -87,7 +87,10 @@
     "47048", "47049", "47134", "47137", "47206", "47260", "47371", "47375", "47376",
     "47391", "47392", "47393", "47394", "47399", "47400", "47401", "47402", "48132",
   ]);
-  const S_SERIES_ONLY_REGS = new Set(["40056", "40697", "40940", "40159", "40063"]);
+  // S-only holding registers (HA suffixes; the old 40026/40030 are
+  // deliberately NOT here: 40026 is also the F-series NibeGW extract
+  // register). 40027/40031/40057 are the real HA suffixes (off-by-one).
+  const S_SERIES_ONLY_REGS = new Set(["40027", "40031", "40056", "40057", "40697", "40940", "40159", "40063"]);
   const UNVERIFIED_BARE_REGS = new Set(["40159", "40063"]);
 
   const MYUPLINK_FORBIDDEN_REGS = new Set(["10060", "10160", "10260", "10360", "47134", "40159", "40063"]);
@@ -266,8 +269,8 @@
       if (/myuplink|modbus_tcp/.test(txt)) return false;
       if (entKey === "alarm_number" && dom !== "sensor") return false;
       if (reg5.some((r) => r.startsWith("3") || S_SERIES_ONLY_REGS.has(r))) return false;
-      if (entKey.startsWith("curve_offset_") && reg5.includes("40030")) return false;
-      if (entKey.startsWith("heat_curve") && reg5.includes("40026")) return false;
+      if (entKey.startsWith("curve_offset_") && (reg5.includes("40030") || reg5.includes("40031"))) return false;
+      if (entKey.startsWith("heat_curve") && (reg5.includes("40026") || reg5.includes("40027"))) return false;
       if (entKey.startsWith("degree_minutes") && (reg5.includes("40012") || reg5.includes("40018"))) return false;
       const fAllowed = spec && spec.verified_registers && spec.verified_registers.f_series;
       if (reg5.length > 0 && Array.isArray(fAllowed) && fAllowed.length > 0 && !reg5.some((r) => fAllowed.includes(r))) {
@@ -293,8 +296,8 @@
       if (effSeries === "s_series" && reg5.some((r) => NIBEGW_ONLY_REGS.has(r))) return false;
       if (effSeries === "f_series") {
         if (reg5.some((r) => r.startsWith("3") || S_SERIES_ONLY_REGS.has(r))) return false;
-        if (entKey.startsWith("curve_offset_") && reg5.includes("40030")) return false;
-        if (entKey.startsWith("heat_curve") && reg5.includes("40026")) return false;
+        if (entKey.startsWith("curve_offset_") && (reg5.includes("40030") || reg5.includes("40031"))) return false;
+        if (entKey.startsWith("heat_curve") && (reg5.includes("40026") || reg5.includes("40027"))) return false;
         if (entKey.startsWith("degree_minutes") && (reg5.includes("40012") || reg5.includes("40018"))) return false;
       }
       return true;
