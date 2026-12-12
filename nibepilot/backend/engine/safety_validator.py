@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from backend.entity_specs import (
     CONNECTION_PROFILES,
     get_writable_entity_domains,
+    physical_write_allowed,
     resolve_mapping_profile,
     validate_write_target,
 )
@@ -50,10 +51,18 @@ class SafetyValidator:
         eid = str(entity_id or "").strip()
         if not any(eid.startswith(prefix) for prefix in WRITABLE_ENTITY_DOMAINS.get(entity_key, ())):
             return False
-        profile = resolve_mapping_profile(config) if config is not None else None
+        if config is None:
+            # v1.9.15: no config means no profile, and no profile means no write.
+            return False
+        profile = resolve_mapping_profile(config)
         target_obj = entity_obj if entity_obj is not None else {"entity_id": eid}
         ok, _reason = validate_write_target(entity_key, target_obj, profile)
-        return ok
+        if not ok:
+            return False
+        ok_gate, reason_gate = physical_write_allowed(entity_key, target_obj, profile)
+        if not ok_gate:
+            logger.info("Write gate: %s", reason_gate)
+        return ok_gate
 
     @staticmethod
     def manual_write_block_reason(config: Dict[str, Any], telemetry: Optional[Dict[str, Any]] = None) -> str:
@@ -308,8 +317,12 @@ class SafetyValidator:
 
         # 6. Per-write max offset step clamping across ALL climate systems S1..S4
         overrides: Dict[str, Any] = {}
-        max_step = float(saf.get("max_offset_change_per_write", 0.0))
-        if max_step > 0.0 and bool(comb.get("auto_heating_enabled")):
+        # v1.9.15: 0 no longer means "unlimited". The pump never gets more
+        # than 1 K per write unless the user sets a different step.
+        max_step = float(saf.get("max_offset_change_per_write", 1.0) or 0.0)
+        if max_step <= 0.0:
+            max_step = 1.0
+        if bool(comb.get("auto_heating_enabled")):
             ent = config.get("entities", {})
             blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
             for sys_idx in (1, 2, 3, 4):

@@ -183,11 +183,12 @@ class TestFix1914Supply30006(unittest.TestCase):
         self.assertEqual(matched.get("hotwater_charging"),
                          "sensor.hot_water_charging_bt6_30010")
 
-    def test_30005_still_wins_when_both_present(self):
-        """30005 keeps priority: when both registers exist, 30005 maps."""
+    def test_30006_wins_over_ep21_30005(self):
+        """v1.9.15: 30005 is EP21-BT2 (an accessory) in yozik04/nibe, so
+        BT2 at 30006 maps even when both exist."""
         res = _discover(_oscar_entities(with_30005=True))
         self.assertEqual(res["matched_entities"].get("supply_temp_s1"),
-                         "sensor.supply_line_ep21_bt2_30005")
+                         "sensor.supply_line_bt2_30006")
 
     def test_30006_only_setup_detects_modbus_tcp(self):
         """A pure-30006 setup still gives an S-Modbus signal, so auto
@@ -198,10 +199,10 @@ class TestFix1914Supply30006(unittest.TestCase):
         self.assertEqual(res["matched_entities"].get("supply_temp_s1"),
                          "sensor.supply_line_bt2_30006")
 
-    def test_old_input_registers_still_validate(self):
-        """Additive fix: the old suffixes (30001/30007/30008/30009 in
-        their old roles) still validate, so setups where they occur
-        do not break."""
+    def test_old_input_registers_rejected(self):
+        """v1.9.15: the off-by-one suffixes (30001/30007/30008/30009 in
+        their old roles) are other sensors or do not exist, so they are
+        rejected instead of silently mapped."""
         cases = [
             ("outdoor_temp", "sensor.outdoor_bt1_30001", "Outdoor (BT1)"),
             ("return_temp", "sensor.return_line_bt3_30007", "Return line (BT3)"),
@@ -214,7 +215,7 @@ class TestFix1914Supply30006(unittest.TestCase):
             with self.subTest(key=key):
                 ok, reason = validate_entity_for_profile(
                     key, {"entity_id": eid, "friendly_name": fname, "unit": "°C"}, prof)
-                self.assertTrue(ok, f"{key} {eid} rejected: {reason}")
+                self.assertFalse(ok, f"{key} {eid} accepted")
 
     def test_brine_30011_30012_validate_and_map_s1256(self):
         """Ground-source S1256: brine in 30011 / brine out 30012 pass
@@ -264,9 +265,9 @@ class TestFix1914Supply30006(unittest.TestCase):
         self.assertEqual(matched.get("hotwater_demand_mode"),
                          "select.hot_water_demand_mode_40057")
 
-    def test_old_holding_registers_still_validate(self):
-        """Additive fix: 40026 (curve), 40030 (offset) and 40056
-        (HW demand) still validate under modbus_tcp."""
+    def test_old_holding_registers_rejected(self):
+        """v1.9.15: 40026/40030 are climate system 2 and 40056 is the
+        external room-sensor adjustment, so none may map as S1."""
         prof = _modbus_profile()
         for key, eid, fname, unit in [
             ("heat_curve_s1", "number.heating_curve_climate_system_1_40026",
@@ -279,7 +280,7 @@ class TestFix1914Supply30006(unittest.TestCase):
             with self.subTest(key=key):
                 ok, reason = validate_entity_for_profile(
                     key, {"entity_id": eid, "friendly_name": fname, "unit": unit}, prof)
-                self.assertTrue(ok, f"{key} {eid} rejected: {reason}")
+                self.assertFalse(ok, f"{key} {eid} accepted")
 
     def test_new_s_registers_rejected_for_nibegw(self):
         """The new HA suffixes must not leak into F-series/NibeGW

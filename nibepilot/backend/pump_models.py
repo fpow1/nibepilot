@@ -473,7 +473,7 @@ _MODBUS_TCP_HINTS: Dict[str, str] = {
     "stop_additive_write": "Stopp tillsats",
     "allow_heating_switch": "Tillåt värme / Driftläge",
     "hotwater_demand_mode": "40056 / 40057",
-    "hotwater_temp_lux": "40697 / Extra VV",
+    "hotwater_temp_lux": "40698 / More hot water",
     "hw_stop_eco": "VV stopp Liten (overifierat reg.)",
     "hw_stop_normal": "VV stopp Medel (overifierat reg.)",
     "hw_stop_lux": "VV stopp Stor (overifierat reg.)",

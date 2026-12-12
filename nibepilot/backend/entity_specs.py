@@ -134,14 +134,14 @@ def _temp_spec(
 ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     # Read-only Nibe & house temperature sensors
     "outdoor_temp": _temp_spec(
-        verified_registers={"f_series": ("40004",), "s_series": ("30001", "30002")},
+        verified_registers={"f_series": ("40004",), "s_series": ("30002",)},
     ),
     "supply_temp_s1": _temp_spec(
-        verified_registers={"f_series": ("40008",), "s_series": ("30005", "30006")},
+        verified_registers={"f_series": ("40008",), "s_series": ("30006",)},
     ),
     "return_temp": _temp_spec(
         exclude_pattern=_RETURN_TEMP_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("40012",), "s_series": ("30007", "30008")},
+        verified_registers={"f_series": ("40012",), "s_series": ("30008",)},
     ),
     "calc_supply_s1": _temp_spec(verified_registers={"f_series": ("43009",)}),
     "supply_temp_s2": _temp_spec(verified_registers={"f_series": ("40007",)}),
@@ -190,7 +190,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         value_range=(0.0, 20.0),
         exclude_pattern=_HEAT_CURVE_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("47007",), "s_series": ("40026", "40027")},
+        verified_registers={"f_series": ("47007",), "s_series": ("40027",)},
     ),
     "degree_minutes": _spec(
         access="read",
@@ -281,7 +281,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=NON_DM_UNITS | DM_UNITS,
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         exclude_pattern=_ALARM_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("45001",), "s_series": ("31976", "1975")},
+        verified_registers={"f_series": ("45001",), "s_series": ("31976",)},
     ),
 
     # Writable control registers
@@ -294,7 +294,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"temperature"},
         value_range=(-15.0, 15.0),
         exclude_pattern=_CURVE_OFFSET_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("47011",), "s_series": ("40030", "40031")},
+        verified_registers={"f_series": ("47011",), "s_series": ("40031",)},
     ),
     "curve_offset_s2": _spec(
         access="read_write",
@@ -338,7 +338,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         value_range=(0.0, 20.0),
         exclude_pattern=_HEAT_CURVE_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("47007",), "s_series": ("40026", "40027")},
+        verified_registers={"f_series": ("47007",), "s_series": ("40027",)},
     ),
     "heat_curve_write_s2": _spec(
         access="read_write",
@@ -418,7 +418,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         domains=("select",),
         write_domains=("select.",),
         semantic_kind="select",
-        verified_registers={"f_series": ("47041",), "s_series": ("40056", "40057")},
+        verified_registers={"f_series": ("47041",), "s_series": ("40057",)},
     ),
     "hotwater_temp_lux": _spec(
         access="write",
@@ -426,7 +426,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         write_domains=("number.", "select.", "switch.", "button.", "input_boolean."),
         semantic_kind="hw_lux",
         forbidden_units=("°c", "c", "w", "kw", "kwh", "hz", "dm", "gm", "%"),
-        verified_registers={"f_series": ("48132",), "s_series": ("40697",)},
+        verified_registers={"f_series": ("48132",), "s_series": ("40698",)},
     ),
     "hotwater_period": _spec(
         access="read_write",
@@ -1215,6 +1215,42 @@ _COMMON_WRITABLE_KEYS: Tuple[str, ...] = (
     "allow_heating_switch",
 )
 
+# v1.9.15 write gate. "writable_keys" above only says which writable
+# entities may be MAPPED (and read back) for a profile. What NibePilot may
+# physically WRITE is much smaller: only what the optimisation needs, and
+# only on the combination verified on a real pump (F-series via NibeGW).
+# Heating curve slope, stop temperatures, min/max supply and degree minutes
+# are never written: an S735 field report ended with max supply S1 = 20 °C
+# and heating stopped. S-series (Modbus TCP) and myUplink are monitor-only
+# until a tester confirms the registers on a real pump.
+_NIBEGW_AUTO_WRITE_KEYS: Tuple[str, ...] = (
+    "curve_offset_s1",
+    "curve_offset_s2",
+    "curve_offset_s3",
+    "curve_offset_s4",
+    "hotwater_demand_mode",
+    "hotwater_temp_lux",
+    "hotwater_period",
+    "fan_speed_mode",
+    "allow_heating_switch",
+    "rmu40_sensor_s1",
+    "rmu40_sensor_s2",
+    "rmu40_sensor_s3",
+    "rmu40_sensor_s4",
+)
+
+NEVER_WRITTEN_KEYS: FrozenSet[str] = frozenset({
+    "heat_curve_write_s1",
+    "heat_curve_write_s2",
+    "heat_curve_write_s3",
+    "heat_curve_write_s4",
+    "stop_heating_write",
+    "stop_additive_write",
+    "min_supply_s1_write",
+    "max_supply_s1_write",
+    "degree_minutes_write",
+})
+
 _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "outdoor_temp": ("40004",),
     "supply_temp_s1": ("40008",),
@@ -1279,22 +1315,27 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
 }
 
 _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
-    "outdoor_temp": ("30001", "30002"),
-    "supply_temp_s1": ("30005", "30006"),
-    "return_temp": ("30007", "30008"),
-    "hotwater_top": ("30008", "30009"),
-    "hotwater_charging": ("30009", "30010"),
-    "brine_in": ("30010", "30011"),
-    "brine_out": ("30011", "30012"),
+    # v1.9.15: checked against yozik04/nibe nibe/data/s1155_s1255.json,
+    # s735.json, s320_s325.json and s2125.json (the files Home Assistant's
+    # Nibe Heat Pump integration uses). The HA entity suffix is the key in
+    # those files. 30005 = EP21-BT2 (accessory), 40026/40030 = climate
+    # system 2, 40056 = external adjustment with room sensor S1 and 40940 =
+    # EB103/104-GP12 on Modbus TCP, so none of those are accepted for S1.
+    "outdoor_temp": ("30002",),
+    "supply_temp_s1": ("30006",),
+    "return_temp": ("30008",),
+    "hotwater_top": ("30009",),
+    "hotwater_charging": ("30010",),
+    "brine_in": ("30011",),
+    "brine_out": ("30012",),
     "exhaust_temp": ("30020",),
     "extract_temp": ("30021",),
     "priority_mode": ("31029",),
-    "alarm_number": ("31976", "1975"),
-    "heat_curve_s1": ("40026", "40027"),
-    "heat_curve_write_s1": ("40026", "40027"),
-    "curve_offset_s1": ("40030", "40031"),
-    "hotwater_demand_mode": ("40056", "40057"),
-    "hotwater_temp_lux": ("40697",),
+    "alarm_number": ("31976",),
+    "degree_minutes": ("40019", "40012"),
+    "heat_curve_s1": ("40027",),
+    "curve_offset_s1": ("40031",),
+    "hotwater_demand_mode": ("40057",),
 }
 
 _NIBEGW_ONLY_REGISTERS: FrozenSet[str] = frozenset({
@@ -1306,7 +1347,7 @@ _S_SERIES_ONLY_REGISTERS: FrozenSet[str] = frozenset({
     # also the F-series (NibeGW) extract-air register, so rejecting it
     # here would break F1245 extract_temp. The new S-only registers
     # 40027/40031/40057 have no F-series use.
-    "40027", "40031", "40056", "40057", "40697", "40940", "40159", "40063",
+    "40027", "40031", "40056", "40057", "40697", "40698", "40940", "40159", "40063",
 })
 _UNVERIFIED_BARE_REGISTERS: FrozenSet[str] = frozenset({"40159", "40063"})
 
@@ -1326,6 +1367,7 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
             "rmu40_sensor_s3",
             "rmu40_sensor_s4",
         ),
+        "auto_write_keys": _NIBEGW_AUTO_WRITE_KEYS,
         "alarm_domains": ("sensor",),
         "verified_registers": _NIBEGW_VERIFIED_REGISTERS,
     },
@@ -1338,6 +1380,7 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "supports_hw_period": False,
         "min_write_interval_min": 1.0,
         "writable_keys": _COMMON_WRITABLE_KEYS,
+        "auto_write_keys": (),  # v1.9.15: monitor only until verified on a real S pump
         "alarm_domains": ("sensor",),
         "verified_registers": _MODBUS_TCP_VERIFIED_REGISTERS,
     },
@@ -1350,6 +1393,7 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "supports_hw_period": False,
         "min_write_interval_min": 15.0,
         "writable_keys": _COMMON_WRITABLE_KEYS,
+        "auto_write_keys": (),  # v1.9.15: monitor only, myUplink ids differ per model
         "alarm_domains": ("binary_sensor", "sensor"),
         "verified_registers": {},
     },
@@ -1471,6 +1515,7 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "supports_hw_period": bool(prof_def["supports_hw_period"]),
         "min_write_interval_min": float(prof_def["min_write_interval_min"]),
         "writable_keys": prof_def["writable_keys"],
+        "auto_write_keys": prof_def.get("auto_write_keys", ()),
         "alarm_domains": prof_def["alarm_domains"],
         "verified_registers": prof_def["verified_registers"],
     }
@@ -1840,3 +1885,40 @@ def export_entity_specs_for_client() -> Dict[str, Any]:
             },
         }
     return out
+
+
+def physical_write_allowed(
+    entity_key: str,
+    entity_obj: Any,
+    profile: Optional[Dict[str, Any]],
+) -> Tuple[bool, str]:
+    """v1.9.15 write gate: may NibePilot physically write this entity now?
+
+    Runs after validate_write_target. Fail-closed:
+    - a resolved, verified connection profile is required;
+    - the key must be in the profile's auto_write_keys (empty for
+      S-series Modbus TCP and myUplink) and never in NEVER_WRITTEN_KEYS;
+    - when the entity_id or name carries a register number, it must be
+      the verified register for the key (a renamed entity without a
+      number still relies on validate_write_target's semantic checks).
+    """
+    if entity_key in NEVER_WRITTEN_KEYS:
+        return False, f"'{entity_key}' is never written by NibePilot"
+    prof = profile or {}
+    if not prof.get("verified"):
+        return False, f"unverified connection profile ({prof.get('reason') or 'unknown'})"
+    if entity_key not in (prof.get("auto_write_keys") or ()):
+        return False, f"'{entity_key}' is monitor-only for profile '{prof.get('id') or 'unknown'}'"
+    if isinstance(entity_obj, str):
+        obj: Dict[str, Any] = {"entity_id": entity_obj}
+    elif isinstance(entity_obj, dict):
+        obj = entity_obj
+    else:
+        return False, "invalid entity object"
+    eid, _domain, fname, _unit, _dc, _state, _attrs = _extract_meta(obj)
+    allowed_regs = (prof.get("verified_registers") or {}).get(entity_key) or ()
+    if allowed_regs:
+        hits = _REG5_RE.findall(f"{eid} {fname}".lower())
+        if hits and not any(r in allowed_regs for r in hits):
+            return False, f"'{eid}' carries register {'/'.join(hits)}, expected {'/'.join(allowed_regs)} for '{entity_key}'"
+    return True, ""
