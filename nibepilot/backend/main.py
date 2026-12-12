@@ -612,7 +612,8 @@ class NibePilotApp:
         mode = cfg.get("operation_mode", "simulation")
         for f in new:
             self.history_store.log_decision(mode, "safety", f.get("message_sv", ""), f.get("message_en", ""))
-        if resolve_mapping_profile(cfg).get("s_control_beta"):
+        beta = resolve_mapping_profile(cfg).get("control_beta")
+        if beta == "s_modbus":
             cfg = self.config_store.update({"pump_profile": {"s_control_beta": False}})
             self.history_store.log_decision(
                 mode,
@@ -621,6 +622,16 @@ class NibePilotApp:
                 "Rapportera gärna på GitHub med formuläret för S-serien.",
                 "S-series control (beta) was switched off automatically: the pump did not take the value NibePilot wrote. "
                 "Please report it on GitHub with the S-series form.",
+            )
+        elif beta == "myuplink":
+            cfg = self.config_store.update({"pump_profile": {"myuplink_control_beta": False}})
+            self.history_store.log_decision(
+                mode,
+                "safety",
+                "myUplink-styrningen (beta) stängdes av automatiskt: pumpen tog inte värdet inom 10 minuter. "
+                "Din pump kanske kräver myUplink Premium för ändringar. Rapportera gärna på GitHub med en diagnostikfil.",
+                "myUplink control (beta) was switched off automatically: the pump did not take the value within 10 minutes. "
+                "Your pump may need myUplink Premium for changes. Please report it on GitHub with a diagnostics file.",
             )
         return cfg
 
@@ -653,7 +664,7 @@ class NibePilotApp:
         ev = self.latest_evaluation or {}
         return {
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "mapping_profile": {k: mp.get(k) for k in ("id", "connection_type", "effective_series", "verified", "reason", "s_control_beta")}
+            "mapping_profile": {k: mp.get(k) for k in ("id", "connection_type", "effective_series", "verified", "reason", "s_control_beta", "myuplink_control_beta")}
             | {"auto_write_keys": list(mp.get("auto_write_keys") or ())},
             "config": cfg,
             "config_warnings": list(self.config_store.load_warnings),
@@ -692,7 +703,12 @@ class NibePilotApp:
             mode = "paused"
         else:
             mode = "simulation"
-        return {"mode": mode, "s_beta": bool(mp.get("s_control_beta")), "connection": mp.get("connection_type")}
+        return {
+            "mode": mode,
+            "s_beta": bool(mp.get("s_control_beta")),
+            "beta": mp.get("control_beta") or "",
+            "connection": mp.get("connection_type"),
+        }
 
     def _write_safety_state(self) -> Dict[str, Any]:
         """v1.9.17: read-back verification and daily caps, for the UI."""

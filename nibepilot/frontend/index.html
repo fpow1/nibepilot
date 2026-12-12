@@ -956,6 +956,24 @@
     </div>
   </div>
 
+  <!-- v1.9.21: big warning before the myUplink control beta is switched on -->
+  <div class="modal-backdrop" id="myuplinkBetaModal">
+    <div class="info-popup-card">
+      <h3 style="margin: 0 0 8px; font-size: 18px; color: var(--amber);" data-i18n="mu_beta_warn_title">⚠️ Testa styrning via myUplink (beta)</h3>
+      <p style="margin: 0; font-size: 14.5px; line-height: 1.55;" data-i18n="mu_beta_warn_body"></p>
+      <ul style="margin: 10px 0 0 18px; padding: 0; font-size: 14px; line-height: 1.55;">
+        <li data-i18n="mu_beta_warn_1"></li>
+        <li data-i18n="mu_beta_warn_2"></li>
+        <li data-i18n="mu_beta_warn_3"></li>
+        <li data-i18n="mu_beta_warn_4"></li>
+      </ul>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" class="btn" id="btnMuBetaNo" data-i18n="pump_change_no">Avbryt</button>
+        <button type="button" class="btn btn-primary" id="btnMuBetaYes" data-i18n="mu_beta_warn_yes">Jag förstår, slå på</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toastMsg"></div>
 
   <script src="./i18n.js"></script>

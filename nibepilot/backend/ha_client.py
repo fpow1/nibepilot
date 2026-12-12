@@ -21,6 +21,9 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
+    MYUPLINK_BETA_MAX_KELVIN_PER_DAY,
+    MYUPLINK_BETA_MAX_WRITES_PER_DAY,
+    MYUPLINK_BETA_VERIFY_GIVE_UP_SEC,
     ENTITY_GATE_REQUIREMENTS,
     ENTITY_SPECS,
     GRID_CO2_EXCLUDE_RE,
@@ -725,10 +728,15 @@ class HomeAssistantClient:
         safety = config.get("safety", {}) if isinstance(config, dict) else {}
         max_writes = int(safety.get("max_writes_per_entity_per_day") or 48)
         max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 16.0)
-        if resolve_mapping_profile(config).get("s_control_beta"):
+        beta = resolve_mapping_profile(config).get("control_beta")
+        if beta == "s_modbus":
             # S-series beta: tighter caps until confirmed on real pumps.
             max_writes = min(max_writes, 24)
             max_kelvin = min(max_kelvin, 6.0)
+        elif beta == "myuplink":
+            # v1.9.21 myUplink beta: cloud writes, tighter still.
+            max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)
+            max_kelvin = min(max_kelvin, MYUPLINK_BETA_MAX_KELVIN_PER_DAY)
         caps = self._caps_today()
         if int(caps["writes"].get(eid, 0)) >= max_writes:
             return f"{eid}: dagens tak på {max_writes} skrivningar är nått"
@@ -756,12 +764,51 @@ class HomeAssistantClient:
     VERIFY_GIVE_UP_SEC = 300.0
     VERIFY_PAUSE_SEC = 1800.0
 
-    def _queue_verify(self, eid: str, entity_key: Optional[str]) -> None:
+    def _queue_verify(self, eid: str, entity_key: Optional[str], give_up_sec: Optional[float] = None) -> None:
         st = self._last_states_cache.get(eid) or {}
         expected = st.get("state")
         if expected is None:
             return
-        self._pending_verify[eid] = {"expected": str(expected), "key": entity_key or "", "at": time.monotonic(), "checks": 0}
+        self._pending_verify[eid] = {
+            "expected": str(expected),
+            "key": entity_key or "",
+            "at": time.monotonic(),
+            "checks": 0,
+            "give_up": float(give_up_sec or self.VERIFY_GIVE_UP_SEC),
+        }
+
+    # --- v1.9.21: Smart price adaption guard for the myUplink beta ---------
+    SMART_PRICE_RE = re.compile(r"smart.?price|smart.?pris|prisanpass", re.IGNORECASE)
+    SMART_PRICE_REFRESH_SEC = 600.0
+
+    def smart_price_adaption_on(self) -> Optional[str]:
+        """Return the entity that shows Smart price adaption switched on,
+        from the last full state list, or None. Only on/true/1/active
+        counts as on; a price sensor (a number) never does."""
+        for eid, st in (self._last_states_cache or {}).items():
+            if not eid.split(".", 1)[0] in ("switch", "binary_sensor", "select", "sensor"):
+                continue
+            name = f"{eid} {(st.get('attributes') or {}).get('friendly_name', '')}"
+            if not self.SMART_PRICE_RE.search(name):
+                continue
+            state = str(st.get("state", "")).strip().lower()
+            if state in ("on", "true", "1", "active", "aktiv", "på"):
+                return eid
+        return None
+
+    async def refresh_smart_price_state(self, config: Dict[str, Any]) -> None:
+        """Re-read all HA states now and then while the myUplink beta is on,
+        so the Smart price adaption guard sees entities NibePilot does not map."""
+        if resolve_mapping_profile(config).get("control_beta") != "myuplink" or not self.is_connected_to_ha:
+            return
+        now = time.monotonic()
+        if now - float(getattr(self, "_smart_price_checked_at", 0.0)) < self.SMART_PRICE_REFRESH_SEC:
+            return
+        self._smart_price_checked_at = now
+        try:
+            await self.list_entities()
+        except Exception as exc:  # a failed refresh keeps the last known state
+            logger.warning("Smart prisanpassning: kunde inte läsa HA-tillstånd: %s", exc)
 
     @staticmethod
     def _states_match(actual: Any, expected: Any) -> bool:
@@ -794,7 +841,7 @@ class HomeAssistantClient:
                 self._pending_verify.pop(eid, None)
                 continue
             pend["checks"] = int(pend["checks"]) + 1
-            if age >= self.VERIFY_GIVE_UP_SEC and pend["checks"] >= 2:
+            if age >= float(pend.get("give_up", self.VERIFY_GIVE_UP_SEC)) and pend["checks"] >= 2:
                 self._pending_verify.pop(eid, None)
                 self._known_values[eid] = str(actual)
                 msg = (
@@ -1457,6 +1504,9 @@ class HomeAssistantClient:
                     elif err:
                         conn_errors.append(f"{eid}: {err}")
 
+        # v1.9.21: keep the Smart price adaption guard fresh for the myUplink beta.
+        await self.refresh_smart_price_state(config)
+
         # v1.9.17: check that earlier writes actually reached the pump.
         if self._pending_verify and by_id:
             self.verify_pending_writes(by_id)
@@ -1950,6 +2000,15 @@ class HomeAssistantClient:
                 any_skipped = True
                 return False
             new_num = _parse_float(value_desc)
+            is_myuplink_beta = resolve_mapping_profile(config).get("control_beta") == "myuplink"
+            if is_myuplink_beta:
+                sp = self.smart_price_adaption_on()
+                if sp:
+                    msg = f"myUplink-beta: Smart prisanpassning är på ({sp}). Stäng av den i pumpen eller myUplink, annars styr två system."
+                    if self.last_write_error != msg:
+                        logger.warning(msg)
+                    self.last_write_error = msg
+                    return False
             cap_reason = self.daily_cap_block_reason(eid, entity_key, new_num, config)
             if cap_reason:
                 caps = self._caps_today()
@@ -1966,7 +2025,7 @@ class HomeAssistantClient:
                 self._write_backoff_conn_error.discard(eid)
                 if changed:
                     self._record_daily_write(eid, entity_key, prev_num, self._cached_float(eid))
-                    self._queue_verify(eid, entity_key)
+                    self._queue_verify(eid, entity_key, MYUPLINK_BETA_VERIFY_GIVE_UP_SEC if is_myuplink_beta else None)
                     cached = (self._last_states_cache.get(eid) or {}).get("state")
                     if cached is not None:
                         self._known_values[eid] = str(cached)

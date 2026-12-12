@@ -1524,6 +1524,12 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "alarm_domains": prof_def["alarm_domains"],
         "verified_registers": prof_def["verified_registers"],
         "s_control_beta": _s_beta_on(conn_type, eff_series, prof),
+        "myuplink_control_beta": _myuplink_beta_on(conn_type, prof),
+        "control_beta": (
+            "s_modbus" if _s_beta_on(conn_type, eff_series, prof)
+            else "myuplink" if _myuplink_beta_on(conn_type, prof)
+            else ""
+        ),
     }
 
 
@@ -1547,6 +1553,14 @@ MANUAL_WRITE_MAX_DELTA: Dict[str, float] = {
 }
 MANUAL_WRITE_KEYS: FrozenSet[str] = frozenset(MANUAL_WRITE_MAX_DELTA)
 _MANUAL_WRITE: ContextVar[bool] = ContextVar("_nibepilot_manual_write", default=False)
+
+
+def _parse_float_attr(attrs: Any, key: str) -> Optional[float]:
+    try:
+        v = float((attrs or {}).get(key))
+    except (TypeError, ValueError):
+        return None
+    return v if v == v else None
 
 
 class manual_write_scope:
@@ -1582,9 +1596,27 @@ def _s_beta_on(conn_type: str, eff_series: str, prof: Any) -> bool:
     )
 
 
+# v1.9.21: myUplink control beta. Opt-in only, curve offset S1 only, via
+# the number entity Home Assistant's myUplink integration exposes. Some
+# pumps accept writes through myUplink without a subscription, others need
+# Premium; Home Assistant only creates a number entity when myUplink marks
+# the point writable. Tighter caps, a longer read-back window and an
+# automatic switch-off on the first failed read-back.
+MYUPLINK_BETA_WRITE_KEYS: Tuple[str, ...] = ("curve_offset_s1",)
+MYUPLINK_BETA_VERIFY_GIVE_UP_SEC = 600.0
+MYUPLINK_BETA_MAX_WRITES_PER_DAY = 12
+MYUPLINK_BETA_MAX_KELVIN_PER_DAY = 6.0
+
+
+def _myuplink_beta_on(conn_type: str, prof: Any) -> bool:
+    return conn_type == "myuplink" and isinstance(prof, dict) and prof.get("myuplink_control_beta") is True
+
+
 def _auto_write_keys_for(conn_type: str, eff_series: str, prof: Any, prof_def: Dict[str, Any]) -> Tuple[str, ...]:
     if _s_beta_on(conn_type, eff_series, prof):
         return S_BETA_WRITE_KEYS
+    if _myuplink_beta_on(conn_type, prof):
+        return MYUPLINK_BETA_WRITE_KEYS
     return tuple(prof_def.get("auto_write_keys", ()))
 
 
@@ -1995,6 +2027,14 @@ def physical_write_allowed(
         hits = _REG5_RE.findall(f"{eid} {fname}".lower())
         if not need or need not in hits:
             return False, f"S-beta: '{eid}' must be register {need or '?'} for '{entity_key}'"
+    if prof.get("myuplink_control_beta"):
+        # Beta: a number entity whose own range is the curve offset range
+        # (-10..10). Anything wider is not an offset and is refused.
+        if not eid.startswith("number."):
+            return False, f"myUplink-beta: '{eid}' is not a number entity"
+        mn, mx = _parse_float_attr(_attrs, "min"), _parse_float_attr(_attrs, "max")
+        if mn is None or mx is None or mn < -10.0 or mx > 10.0:
+            return False, f"myUplink-beta: '{eid}' range {mn}..{mx} is not a curve offset (-10..10)"
     allowed_regs = (prof.get("verified_registers") or {}).get(entity_key) or ()
     if allowed_regs:
         hits = _REG5_RE.findall(f"{eid} {fname}".lower())

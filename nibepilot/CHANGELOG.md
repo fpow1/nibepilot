@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.21 (2026-12-12) — Styrning via myUplink som beta
+
+- **Testa styrning via myUplink (beta)** under *System & entiteter*, för F- och S-serien. Avstängd från början, och en tydlig varning visas innan den slås på.
+- Bara **kurvjustering S1**, och bara om Home Assistant visar den som ett reglage med intervallet −10 till +10. Vissa pumpar tar emot ändringar via myUplink utan abonnemang, andra kräver Premium.
+- Högst 1 K per ändring, 12 ändringar och 6 K per dygn. Varje ändring kontrolleras inom 10 minuter; tar pumpen inte värdet stängs betan av automatiskt och det loggas.
+- Är *Smart prisanpassning* på skriver NibePilot ingenting. Ändras kurvjusteringen utanför NibePilot pausar den i 6 timmar (som tidigare).
+- Etiketten högst upp visar "NibePilot styr (myUplink-beta)".
+
 ## 1.9.20 (2026-12-12) — Inga radbrytningar i värden, tydligare knappar
 
 - **Värden bryts aldrig mitt i:** genomgång av alla sidor på dator, surfplatta och mobil. Tabellerna under *Diagnostik och logg* (dygnshistorik) och *Rådgivare* (innetemp och kostnad) håller varje värde på en rad och rullar i sidled i stället. Varmvattnets toppar per dag ("07:00, 20:00") och knapparna i grafernas förklaring bryts inte heller längre.

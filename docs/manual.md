@@ -21,7 +21,7 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 | :--- | :--- |
 | NibeGW / MODBUS 40 (F-serien) | Övervaka och styra kurvjustering och varmvattenläge |
 | Modbus TCP (S-serien) | Bara övervaka, tills registren är bekräftade på riktiga pumpar |
-| myUplink | Bara övervaka. NibePilot styr aldrig via myUplink, inte heller med Premium |
+| myUplink | Övervaka. Kurvjustering S1 som beta du själv slår på, se [anslutning.md](anslutning.md#myuplink) |
 
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Dem kan du ändra själv, se *Ändra pumpens inställningar* nedan. Gradminuter skrivs aldrig. NibeGW och Modbus beskrivs här nedanför.
 

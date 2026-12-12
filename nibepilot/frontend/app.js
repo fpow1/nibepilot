@@ -559,6 +559,18 @@
 
       if (el.dataset.cfgBool) {
         const path = el.dataset.cfgBool;
+        // v1.9.21: the myUplink control beta needs an explicit "I understand".
+        if (path === "pump_profile.myuplink_control_beta" && el.checked && !el.dataset.muBetaOk) {
+          el.checked = false;
+          NP.confirmMyuplinkBeta().then((ok) => {
+            if (!ok) return;
+            el.dataset.muBetaOk = "1";
+            el.checked = true;
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+            delete el.dataset.muBetaOk;
+          });
+          return;
+        }
         NP.syncDraftToStateConfig();
         if (!el.checked && MASTER_CASCADES[path]) {
           MASTER_CASCADES[path].forEach((childPath) => {
@@ -1083,7 +1095,12 @@
     if (mode !== "monitor") {
       mode = curMode === "active" ? "controls" : curMode === "paused" ? "paused" : "simulation";
     }
-    const labelKey = mode === "controls" && cm.s_beta ? "control_badge_controls_beta" : `control_badge_${mode}`;
+    const labelKey =
+      mode === "controls" && cm.beta === "myuplink"
+        ? "control_badge_controls_mu_beta"
+        : mode === "controls" && cm.s_beta
+          ? "control_badge_controls_beta"
+          : `control_badge_${mode}`;
     el.textContent = t(labelKey);
     el.title = t(`control_badge_title_${mode}`);
     el.className = `control-badge control-badge-${mode}`;
@@ -1314,6 +1331,24 @@
         .replace("{to}", toTxt);
       const yes = document.getElementById("btnPumpChangeYes");
       const no = document.getElementById("btnPumpChangeNo");
+      const done = (val) => {
+        modal.classList.remove("open");
+        yes.onclick = null;
+        no.onclick = null;
+        resolve(val);
+      };
+      yes.onclick = () => done(true);
+      no.onclick = () => done(false);
+      modal.classList.add("open");
+    });
+  };
+  // v1.9.21: big warning before the myUplink control beta is switched on.
+  NP.confirmMyuplinkBeta = function () {
+    return new Promise((resolve) => {
+      const modal = document.getElementById("myuplinkBetaModal");
+      if (!modal) return resolve(false);
+      const yes = document.getElementById("btnMuBetaYes");
+      const no = document.getElementById("btnMuBetaNo");
       const done = (val) => {
         modal.classList.remove("open");
         yes.onclick = null;

@@ -6,7 +6,7 @@ NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home A
 | :--- | :--- | :--- | :--- |
 | **NibeGW / MODBUS40** (UDP, lokalt) | F-serien med RS485/RCU, till exempel F1145, F1245, F1155, F1255, F370, F470, F750 | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) → anslutning **NibeGW** | Övervaka och styra |
 | **Modbus TCP** (S-serie, lokalt) | S-serien och SMO S40 / VVM S med inbyggd nätverks-Modbus (port `502`, M12676) | Samma integration → **Modbus** (`tcp://pumpens-ip`) | Bara övervaka (styrning kommer som beta) |
-| **myUplink** (moln / distans) | F- & S-serie via molnet | [myUplink](https://www.home-assistant.io/integrations/myuplink/) | Bara övervaka, aldrig styra |
+| **myUplink** (moln / distans) | F- & S-serie via molnet | [myUplink](https://www.home-assistant.io/integrations/myuplink/) | Övervaka. Kurvjustering S1 som beta (av från början) |
 
 > **Separat anslutningsprofil & fail-closed:** NibePilot blandar aldrig F-serieregister, S-seriens Modbus TCP-register och myUplink-namn. Kör du **Anpassad modell (`custom`)** med **Auto-serie** måste du välja `F-serie` eller `S-serie` för lokal NibeGW/Modbus TCP — annars förblir profilen overifierad (`0` HA-skrivningar).
 
@@ -34,7 +34,17 @@ Lägg till Home Assistants [myUplink-integration](https://www.home-assistant.io/
 
 Byter du mellan myUplink och NibeGW/Modbus senare räcker det att aktivera de nya entiteterna i Home Assistant och klicka **Sök & fyll i Nibe-entiteter automatiskt** i NibePilot — listan från HA hämtas om på nytt och pumpentiteterna byts ut automatiskt utan att röra husets givare.
 
-NibePilot skriver ingenting via myUplink, inte heller med Premium. Du ser allt i översikten, historiken och rådgivaren, men pumpen styrs av sina egna inställningar. Appen visar det tydligt när du väljer myUplink.
+Som standard skriver NibePilot ingenting via myUplink. Du ser allt i översikten, historiken och rådgivaren, men pumpen styrs av sina egna inställningar.
+
+**Styrning via myUplink (beta, från 1.9.21).** Under *System & entiteter* finns *Testa styrning via myUplink (beta)*. Den är avstängd från början och visar en varning innan den slås på. Då får NibePilot ändra **bara kurvjusteringen S1**, på F- och S-serien:
+
+- bara om Home Assistant visar kurvjusteringen som ett reglage (`number`) med intervallet −10 till +10. Vissa pumpar tar emot ändringar utan abonnemang, andra kräver myUplink Premium;
+- högst 1 K per ändring, högst 12 ändringar och 6 K per dygn;
+- varje ändring kontrolleras inom 10 minuter. Tar pumpen inte värdet stängs betan av automatiskt och det loggas;
+- är *Smart prisanpassning* på i pumpen eller myUplink skriver NibePilot ingenting;
+- ändras kurvjusteringen utanför NibePilot pausar den i 6 timmar.
+
+Kontrollera Max och Min framledning S1 först. Ser något konstigt ut: *Diagnostik och logg → Ladda ner diagnostik* och rapportera på [GitHub](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml).
 
 ## Innan Skarp drift
 

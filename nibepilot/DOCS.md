@@ -12,7 +12,7 @@ Fullständig manual: [docs/manual.md](https://github.com/fpow1/nibepilot/blob/ma
 | :--- | :--- |
 | **NibeGW / MODBUS 40** (F-serien) | Övervaka och styra kurvjustering och varmvattenläge |
 | **Modbus TCP** (S-serien) | Övervaka. Kurvjustering S1 (40031) som beta du själv slår på |
-| **myUplink** | Bara övervaka, aldrig styra |
+| **myUplink** | Övervaka. Kurvjustering S1 som beta du själv slår på (av från början) |
 
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Värden utanför gränserna avvisas, varje ändring är högst 1 K och kontrolleras mot pumpen efteråt. Kurvlutning, stopptemperaturer och min/max framledning kan du ändra själv under *Värmekurva & Läge* (F-serien via NibeGW, Skarp drift), med bekräftelse och logg. Gradminuter skrivs aldrig.
 
@@ -80,7 +80,7 @@ Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/
 | :--- | :--- |
 | **NibeGW / MODBUS 40** (F-series) | Monitor and control curve offset and hot water mode |
 | **Modbus TCP** (S-series) | Monitor. Curve offset S1 (40031) as an opt-in beta |
-| **myUplink** | Monitor only, never control |
+| **myUplink** | Monitor. Curve offset S1 as an opt-in beta (off by default) |
 
 The automation never changes curve slope, stop temperatures, min/max supply or degree minutes. Out-of-range values are rejected, every change is at most 1 K and is verified against the pump afterwards. You can change curve slope, stop temperatures and min/max supply yourself under *Heating curve & mode* (F-series via NibeGW, Active control), with a confirmation and a log entry. Degree minutes are never written. If the buttons are grey with "No entity mapped yet", enable the entity in Home Assistant (e.g. `Min Supply System 1`/`Max Supply System 1`), press Auto-fill under *System & entities* and Save.
 
