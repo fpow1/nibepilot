@@ -180,7 +180,7 @@
       <div class="card" id="chartCard24h">
         <div class="card-header">
           <div>
-            <h2 class="card-title" data-i18n="card_history_chart">Värmeinformation & Drifthistorik</h2>
+            <h2 class="card-title" data-i18n="card_history_chart">Drifthistorik</h2>
             <div class="card-subtitle" id="history24hSummarySub"></div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
@@ -197,32 +197,36 @@
         <div class="chart-caption" data-i18n="cap_history_chart"></div>
         <div class="chart-legend" id="historySeriesToggles">
           <button type="button" class="legend-toggle-pill" data-hseries="supply_temp_s1">
-            <span class="legend-line" style="background: #30d158;"></span>
-            <span data-i18n="leg_hist_supply">Framledning °C</span>
+            <span class="legend-line" data-ck="supply"></span>
+            <span data-i18n="leg_hist_supply">Framledning</span>
           </button>
           <button type="button" class="legend-toggle-pill" data-hseries="calc_supply_s1">
-            <span class="legend-line" style="background: #ff9f0a;"></span>
-            <span data-i18n="leg_hist_calc_supply">Börvärde S1 °C</span>
+            <span class="legend-line-dashed" data-ck="target"></span>
+            <span data-i18n="leg_hist_calc_supply">Börvärde</span>
           </button>
           <button type="button" class="legend-toggle-pill" data-hseries="return_temp">
-            <span class="legend-line" style="background: #0a84ff;"></span>
-            <span data-i18n="leg_hist_return">Returledning °C</span>
-          </button>
-          <button type="button" class="legend-toggle-pill" data-hseries="degree_minutes">
-            <span class="legend-line" style="background: #bf5af2;"></span>
-            <span data-i18n="leg_hist_dm">Gradminuter (höger)</span>
-          </button>
-          <button type="button" class="legend-toggle-pill is-off" data-hseries="outdoor_temp">
-            <span class="legend-line-dashed" style="border-top-color: #64d2ff;"></span>
-            <span data-i18n="leg_hist_outdoor">Utetemperatur °C</span>
+            <span class="legend-line" data-ck="ret"></span>
+            <span data-i18n="leg_hist_return">Retur</span>
           </button>
           <button type="button" class="legend-toggle-pill" data-hseries="offset_s1">
-            <span class="legend-line" style="background: #ffd60a;"></span>
-            <span data-i18n="leg_hist_offset">Kurvjustering K</span>
+            <span class="legend-line" data-ck="offset"></span>
+            <span data-i18n="leg_hist_offset">Kurvjustering</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-hseries="outdoor_temp">
+            <span class="legend-line" data-ck="outdoor"></span>
+            <span data-i18n="leg_hist_outdoor">Ute</span>
+          </button>
+          <button type="button" class="legend-toggle-pill is-off" data-hseries="degree_minutes">
+            <span class="legend-line" data-ck="dm"></span>
+            <span data-i18n="leg_hist_dm">Gradminuter</span>
           </button>
           <button type="button" class="legend-toggle-pill" data-hseries="heater_power">
-            <span class="legend-line" style="background: #ff453a;"></span>
-            <span data-i18n="leg_hist_heater">Elpatron kW</span>
+            <span class="legend-swatch" data-ck="heater"></span>
+            <span data-i18n="leg_hist_heater">Elpatron igång</span>
+          </button>
+          <button type="button" class="legend-toggle-pill" data-hseries="price_bg">
+            <span class="legend-swatch legend-swatch-price"></span>
+            <span data-i18n="leg_hist_price_bg">Billiga/dyra timmar</span>
           </button>
         </div>
         <div class="chart-container">
@@ -261,7 +265,7 @@
       <div class="card" style="margin-bottom: 18px;">
         <div class="card-header">
           <div>
-            <h2 class="card-title" data-i18n="card_direct_curve">Grundkurva, Kurvavvikelse & Stopptemperaturer</h2>
+            <h2 class="card-title" data-i18n="card_direct_curve">Värmekurva och gränser</h2>
             <div class="card-subtitle" data-i18n="sub_direct_curve">Dessa 4 reglage ändras direkt utan att du behöver klicka Spara – grafen visar framledningstemperaturen vid olika utetemperaturer.</div>
           </div>
           <span class="chip" data-i18n="save_direct">Sparas direkt</span>
@@ -270,9 +274,10 @@
           <div class="quick-controls-grid" id="directPumpControls"></div>
           <div>
             <div class="chart-legend" style="margin-bottom: 8px;">
-              <span class="legend-item"><span class="legend-line" style="background: #0a84ff;"></span><span data-i18n="leg_curve_base">Grundkurva (Framledning °C)</span></span>
-              <span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span><span data-i18n="leg_curve_active">Aktiv kurva inkl. smart styrning</span></span>
-              <span class="legend-item"><span class="legend-swatch" style="background: rgba(48,209,88,0.28);"></span><span data-i18n="leg_curve_stop">Sommarstopp (Värme AV)</span></span>
+              <span class="legend-item"><span class="legend-line" data-ck="supply"></span><span data-i18n="leg_curve_base">Värmekurva (framledning °C)</span></span>
+              <span class="legend-item" id="curveLegendActive"><span class="legend-line-dashed" data-ck="offset"></span><span data-i18n="leg_curve_active">Med NibePilots justering nu</span></span>
+              <span class="legend-item"><span class="legend-line-dashed" data-ck="target"></span><span data-i18n="leg_curve_limits">Min/max framledning</span></span>
+              <span class="legend-item"><span class="legend-swatch" data-ck="stopZone"></span><span data-i18n="leg_curve_stop">Värmestopp</span></span>
             </div>
             <div class="chart-container-compact">
               <canvas id="curvePreviewCanvas"></canvas>
@@ -339,10 +344,9 @@
             </div>
           </div>
           <div class="chart-legend" style="margin-bottom: 10px;">
-            <span class="legend-item"><span class="legend-line" style="background: #30d158;"></span><span data-i18n="leg_indoor_temp">Innetemp °C</span></span>
-            <span class="legend-item"><span class="legend-line-dashed" style="border-top-color: #ff9f0a;"></span><span data-i18n="leg_indoor_target">Måltemp °C</span></span>
-            <span class="legend-item"><span class="legend-line" style="background: #bf5af2;"></span><span data-i18n="leg_hist_offset">Kurvjustering K</span></span>
-            <span class="legend-item"><span class="legend-line-dashed" style="border-top-color: #64d2ff;"></span><span data-i18n="leg_hist_outdoor">Utetemp °C</span></span>
+            <span class="legend-item"><span class="legend-line" data-ck="supply"></span><span data-i18n="leg_indoor_temp">Inne °C</span></span>
+            <span class="legend-item"><span class="legend-line-dashed" data-ck="target"></span><span data-i18n="leg_indoor_target">Mål °C</span></span>
+            <span class="legend-item"><span class="legend-line" data-ck="offset"></span><span data-i18n="leg_hist_offset">Kurvjustering</span></span>
           </div>
           <div class="chart-container">
             <canvas id="indoorChartCanvas"></canvas>
@@ -383,9 +387,9 @@
             </div>
           </div>
           <div class="chart-legend" style="margin-bottom: 10px;">
-            <span class="legend-item"><span class="legend-line" style="background: #64d2ff;"></span><span data-i18n="leg_outdoor_fc">Uteprognos °C</span></span>
-            <span class="legend-item"><span class="legend-swatch" style="background: rgba(10,132,255,0.4);"></span><span data-i18n="leg_wind_ms">Vind m/s</span></span>
-            <span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span><span data-i18n="leg_weather_offset">Väderjustering K (höger)</span></span>
+            <span class="legend-item"><span class="legend-line" data-ck="outdoor"></span><span data-i18n="leg_outdoor_fc">Uteprognos °C</span></span>
+            <span class="legend-item"><span class="legend-swatch" data-ck="wind"></span><span data-i18n="leg_wind_ms">Vind m/s</span></span>
+            <span class="legend-item" id="weatherLegendOffset"><span class="legend-line" data-ck="offset"></span><span data-i18n="leg_weather_offset">Väderjustering K</span></span>
           </div>
           <div class="chart-container">
             <canvas id="weatherChartCanvas"></canvas>
@@ -414,10 +418,10 @@
         </div>
         <div class="chart-caption" data-i18n="cap_schedule_chart"></div>
         <div class="chart-legend">
-          <span class="legend-item"><span class="legend-swatch" style="background: rgba(48,209,88,0.65);"></span><span data-i18n="leg_price_low">Lågt elpris (förvärmer)</span></span>
-          <span class="legend-item"><span class="legend-swatch" style="background: rgba(10,132,255,0.45);"></span><span data-i18n="leg_price_norm">Normalt elpris</span></span>
-          <span class="legend-item"><span class="legend-swatch" style="background: rgba(255,69,58,0.65);"></span><span data-i18n="leg_price_high">Pristopp (sparar)</span></span>
-          <span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span><span data-i18n="leg_heat_offset">Värmekurva S1 (höger axel, K)</span></span>
+          <span class="legend-item"><span class="legend-swatch" data-ck="cheap"></span><span data-i18n="leg_price_low">Billig timme (förvärmer)</span></span>
+          <span class="legend-item"><span class="legend-swatch" data-ck="normal"></span><span data-i18n="leg_price_norm">Normalpris</span></span>
+          <span class="legend-item"><span class="legend-swatch" data-ck="expensive"></span><span data-i18n="leg_price_high">Pristopp (sparar)</span></span>
+          <span class="legend-item"><span class="legend-line" data-ck="offset"></span><span data-i18n="leg_heat_offset">Planerad kurvjustering</span></span>
         </div>
         <div class="chart-container">
           <canvas id="scheduleCanvas"></canvas>
@@ -490,28 +494,10 @@
         <!-- Collapsible Detailed 168h Chart -->
         <details class="adv-disclosure" id="vvAiChartDetails" style="margin-top: 14px;">
           <summary data-i18n="btn_show_vvai_chart">Visa detaljerad 168h veckograf (5 serier)</summary>
-          <!-- Clickable 5-Series NibePi Legend Controls -->
-          <div class="chart-legend" id="vvAiSeriesToggles" style="margin-top: 12px;">
-          <button type="button" class="legend-toggle-pill" data-vvseries="cheap_selected">
-            <span class="legend-swatch" style="background: rgba(48,209,88,0.75);"></span>
-            <span data-i18n="leg_vv_cheap">VV-pris billigast</span>
-          </button>
-          <button type="button" class="legend-toggle-pill" data-vvseries="plan_temp_c">
-            <span class="legend-swatch" style="background: rgba(255,159,10,0.52);"></span>
-            <span data-i18n="leg_vv_plan">VV-plan (°C)</span>
-          </button>
-          <button type="button" class="legend-toggle-pill" data-vvseries="profile_drop_c">
-            <span class="legend-line" style="background: #0a84ff;"></span>
-            <span data-i18n="leg_vv_profile">VV-profil (BT6)</span>
-          </button>
-          <button type="button" class="legend-toggle-pill" data-vvseries="mode">
-            <span class="legend-line" style="background: #bf5af2;"></span>
-            <span data-i18n="leg_vv_mode">VV-läge (0–3)</span>
-          </button>
-          <button type="button" class="legend-toggle-pill" data-vvseries="rel_price">
-            <span class="legend-line-dashed" style="border-top-color: #64d2ff;"></span>
-            <span data-i18n="leg_vv_rel_price">Elpris (relativ)</span>
-          </button>
+          <div class="chart-legend" style="margin-top: 12px;">
+          <span class="legend-item"><span class="legend-line" data-ck="ret"></span><span data-i18n="leg_vv_profile">Inlärd förbrukning</span></span>
+          <span class="legend-item"><span class="legend-swatch" data-ck="cheap"></span><span data-i18n="leg_vv_cheap">Valda billigaste laddtimmar</span></span>
+          <span class="legend-item"><span class="legend-swatch" data-ck="normal"></span><span data-i18n="leg_vv_plan">Övrig planerad laddning</span></span>
         </div>
         <div class="chart-container">
           <canvas id="vvAiCanvas"></canvas>

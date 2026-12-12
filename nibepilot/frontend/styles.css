@@ -766,6 +766,44 @@ body {
   white-space: nowrap;
 }
 
+/* v1.9.25: shared panel charts */
+.chart-crosshair {
+  position: absolute;
+  width: 1px;
+  pointer-events: none;
+  display: none;
+  z-index: 5;
+}
+.chart-tooltip strong { display: block; margin-bottom: 4px; }
+.tip-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.55;
+}
+.tip-key {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--k);
+  flex-shrink: 0;
+}
+.tip-key-dash {
+  height: 0;
+  background: none;
+  border-top: 2px dashed var(--k);
+}
+.tip-row b {
+  margin-left: auto;
+  padding-left: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.legend-swatch-price {
+  background: linear-gradient(90deg, rgba(46, 158, 79, 0.35) 50%, rgba(236, 70, 71, 0.35) 50%);
+}
+.chart-container { transition: height 0.15s ease; }
+
 /* Apple Inset-Grouped Settings Forms */
 .form-grid {
   display: grid;

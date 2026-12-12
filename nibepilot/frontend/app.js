@@ -399,15 +399,6 @@
       });
     });
 
-    document.querySelectorAll("#vvAiSeriesToggles [data-vvseries]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const key = btn.dataset.vvseries;
-        state.vvAiSeries[key] = !state.vvAiSeries[key];
-        btn.classList.toggle("is-off", !state.vvAiSeries[key]);
-        NP.drawVvAiChart();
-      });
-    });
-
     document.querySelectorAll("#logFilterSegmented .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.logFilter = btn.dataset.lfilter;
@@ -1854,12 +1845,12 @@
           <span><i class="legend-swatch" style="background: #30d158; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_hw"))}: <strong>${hwPct}%</strong> (${fmt(hwH, 1, "h")})</span>
           <span><i class="legend-swatch" style="background: rgba(142,150,168,0.4); width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_idle"))}: <strong>${idlePct}%</strong></span>
         </div>
-        <div class="runtime-dist-track" style="height: 6px; margin-top: 6px;">
-          ${heaterPct > 0 ? `<div class="runtime-dist-heater" style="width: ${heaterPct}%;"></div>` : ""}
+        ${heaterH > 0.05 ? `<div class="runtime-dist-track" style="height: 6px; margin-top: 6px;">
+          <div class="runtime-dist-heater" style="width: ${Math.max(1, heaterPct)}%;"></div>
         </div>
         <div class="runtime-dist-labels">
           <span><i class="legend-swatch" style="background: #ff453a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heater"))}: <strong>${heaterPct}%</strong> (${fmt(heaterH, 1, "h")})</span>
-        </div>`;
+        </div>` : ""}`;
     }
     NP.renderEnergyWindows();
   }

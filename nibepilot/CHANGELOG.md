@@ -1,5 +1,22 @@
 # Changelog – NibePilot
 
+## 1.9.25 (2026-12-12) — Kurvråd från dina mätdata och renare grafer
+
+- **Kurvrådet bygger på hur ditt hus beter sig, inte på en tabell.** Den gamla tumregeln ("kurva 6–7") kunde säga emot en kurva som fungerar bra, och "kurva 8 ligger inom 6–7" var ett fel. Nu tittar rådgivaren på de senaste 7 dygnens värmetimmar med innegivare: hur mycket extra NibePilot fick justera, och om det behovet växer när det blir kallare.
+  - Litet behov: *Värmekurva X passar huset*.
+  - Lika stort behov oavsett väder: höj eller sänk grundförskjutningen ett steg.
+  - Behovet växer med kylan: höj eller sänk kurvan ett steg.
+  - Det följer NIBE:s regel (förskjutning när det är fel oavsett väder, lutning när det följer utetemperaturen, ett steg i taget, vänta ett dygn). Utan innegivare eller med mindre än 5 dygns data ges inget kurvråd. NibePilot ändrar aldrig kurvan själv.
+- **Inga GP1-råd när pumpen sköter GP1 i Auto.** GP1-kortet och raden "GP1 viloläge 25–35 %" är borta. ΔT på värmebäraren visas bara när det är högt (smutsfilter, stängda ventiler), med hänvisning till NIBE:s meny 5.1.14. Köldbärarens gränser följer NIBE (2–5 K).
+- **Alla grafer har nytt utseende:** en tidsaxel, olika enheter i egna rutor under varandra (inga dubbla y-axlar), fasta färger (fram orange, retur blå, börvärde grå streckad, kurvjustering lila, ute grön-blå) och senaste värdet vid linjens slut. Ett hårkors går genom alla rutor och visar alla värden vid den tiden.
+  - *Drifthistorik:* temperaturer överst, kurvjustering och ute under. Gradminuter kan slås på. Billiga/dyra timmar som bakgrund och en röd remsa när elpatronen gick. Elpatronstapeln ovanför visas bara om elpatronen gått.
+  - *Inne:* innetemperatur mot målet på en tät skala, kurvjustering under.
+  - *Väder:* prognos, vind med egen skala, och väderjustering bara när modulen är på.
+  - *Elpris:* prisstaplar (grön billig, grå normal, röd pristopp) och planerad kurvjustering i egen ruta.
+  - *Varmvatten:* veckografen visar inlärd förbrukning och planerad laddning med de valda billiga timmarna i grönt.
+  - *Långtidshistorik:* dygnsmedel för köldbärare och ute överst, drifttimmar per dygn under.
+  - *Värmekurva:* min/max framledning visas som linjer, "Sommarstopp" heter "Värmestopp", och den aktiva kurvan visas bara när den skiljer sig från grundkurvan.
+
 ## 1.9.24 (2026-12-12) — Rätt väg till styrning: myUplink eller Modbus TCP
 
 - **NibePilot kollar själv om myUplink kan styra din pump.** Väljer du **myUplink** under *System & entiteter* letar NibePilot i Home Assistant efter reglaget *Heating offset climate system 1* (punkt `3671` på S-serien, `47011` på F-serien). Home Assistant gör det till ett reglage bara när myUplink tillåter ändringar, vilket beror på modell, tillverkare och ibland abonnemang. Kollen läser bara och ändrar inget.

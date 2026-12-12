@@ -26,6 +26,514 @@
     return { ctx, w, h };
   }
 
+  // ==================================================================
+  // v1.9.25: shared chart look. One time axis, stacked panels (one
+  // unit per panel, never two y-axes), fixed colours per quantity and
+  // labels at the end of each line instead of a long legend.
+  // ==================================================================
+  NP.chartColors = function chartColors() {
+    const light = !(NP.state && NP.state.theme !== "light");
+    return light
+      ? {
+          supply: "#e76624",
+          ret: "#257de0",
+          target: "#8a8a8e",
+          offset: "#6a4ce2",
+          outdoor: "#00a888",
+          heater: "#ec4647",
+          dm: "#6a4ce2",
+          wind: "rgba(110, 120, 140, 0.45)",
+          cheap: "rgba(46, 158, 79, 0.60)",
+          normal: "rgba(142, 150, 168, 0.45)",
+          expensive: "rgba(236, 70, 71, 0.62)",
+          cheapBand: "rgba(0, 138, 23, 0.08)",
+          expensiveBand: "rgba(236, 70, 71, 0.08)",
+          runBar: "rgba(37, 125, 224, 0.35)",
+          text: "#3a3a3c",
+          muted: "#6e6e73",
+          grid: "rgba(0, 0, 0, 0.07)",
+          zero: "rgba(0, 0, 0, 0.22)",
+          cross: "rgba(0, 0, 0, 0.35)",
+          past: "rgba(0, 0, 0, 0.035)",
+          stopZone: "rgba(0, 0, 0, 0.07)",
+          now: "#257de0",
+        }
+      : {
+          supply: "#f47230",
+          ret: "#338ced",
+          target: "#9a9aa0",
+          offset: "#8f76f0",
+          outdoor: "#00b894",
+          heater: "#ff5a5b",
+          dm: "#8f76f0",
+          wind: "rgba(160, 170, 190, 0.40)",
+          cheap: "rgba(60, 190, 100, 0.55)",
+          normal: "rgba(142, 150, 168, 0.40)",
+          expensive: "rgba(255, 90, 91, 0.58)",
+          cheapBand: "rgba(60, 190, 100, 0.10)",
+          expensiveBand: "rgba(255, 90, 91, 0.10)",
+          runBar: "rgba(51, 140, 237, 0.55)",
+          text: "#e5e7ee",
+          muted: "#8e96a8",
+          grid: "rgba(255, 255, 255, 0.07)",
+          zero: "rgba(255, 255, 255, 0.25)",
+          cross: "rgba(255, 255, 255, 0.45)",
+          past: "rgba(0, 0, 0, 0.14)",
+          stopZone: "rgba(255, 255, 255, 0.07)",
+          now: "rgba(255, 255, 255, 0.88)",
+        };
+  };
+
+  const finiteOrNull = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+  NP.chartNum = finiteOrNull;
+
+  // Nice round tick values for [min, max] with about `count` steps.
+  function niceTicks(min, max, count) {
+    const span = Math.max(1e-6, max - min);
+    const raw = span / Math.max(1, count);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const norm = raw / mag;
+    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    const out = [];
+    for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + 1e-9; v += step) out.push(Math.round(v * 1000) / 1000);
+    return { ticks: out, step };
+  }
+
+  function fmtTick(v, step, unit, signed) {
+    const dec = step < 1 ? (step < 0.5 ? 2 : 1) : 0;
+    const s = `${signed && v > 0 ? "+" : ""}${v.toFixed(dec)}`;
+    return unit ? `${s}${unit}` : s;
+  }
+
+  // Scale of one panel from its series (bars start at 0).
+  function panelScale(panel) {
+    if (panel.fixed) return { min: panel.fixed.min, max: panel.fixed.max };
+    let lo = Infinity;
+    let hi = -Infinity;
+    panel.series.forEach((s) => {
+      (s.points || []).forEach((pt) => {
+        const v = pt[1];
+        if (v === null) return;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      });
+      if (s.type === "bars") lo = Math.min(lo, 0);
+    });
+    (panel.hLines || []).forEach((hl) => {
+      lo = Math.min(lo, hl.v);
+      hi = Math.max(hi, hl.v);
+    });
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+      lo = panel.emptyMin !== undefined ? panel.emptyMin : 0;
+      hi = panel.emptyMax !== undefined ? panel.emptyMax : 1;
+    }
+    if (panel.includeZero) {
+      lo = Math.min(lo, 0);
+      hi = Math.max(hi, 0);
+    }
+    const minSpan = panel.minSpan || 1;
+    if (hi - lo < minSpan) {
+      const mid = (hi + lo) / 2;
+      lo = mid - minSpan / 2;
+      hi = mid + minSpan / 2;
+    }
+    const padV = (hi - lo) * 0.08;
+    const barsOnly = panel.series.every((s) => s.type === "bars");
+    return { min: barsOnly && lo >= 0 ? 0 : lo - padV, max: hi + (barsOnly ? padV * 2 : padV) };
+  }
+
+  function xTickLabel(ts, mode, lang) {
+    const loc = lang === "en" ? "en-GB" : "sv-SE";
+    const d = new Date(ts * 1000);
+    if (mode === "date") return d.toLocaleDateString(loc, { day: "numeric", month: "short" });
+    if (mode === "weekdayOnly") return d.toLocaleDateString(loc, { weekday: "short" });
+    if (mode === "weekday") return `${d.toLocaleDateString(loc, { weekday: "short" })} ${fmtTime(ts)}`;
+    return fmtTime(ts);
+  }
+
+  /**
+   * Draws stacked panels that share one time axis.
+   * opts: {
+   *   t0, t1 (seconds), xMode: "time"|"weekday"|"date", nowTs,
+   *   bands: [{t0, t1, fill}]            background behind all panels,
+   *   panels: [{weight, title, unit, signed, minSpan, includeZero, fixed,
+   *             hLines: [{v, color, dash}],
+   *             series: [{label, color, width, dash, type: "line"|"step"|"bars",
+   *                       points: [[ts, v|null]], slot (s, bars/step width),
+   *                       barColor(i) , endLabel (default true), valueFmt(v)}]}],
+   *   marks: [{t0, t1, color}]           thin strip under the first panel,
+   *   tooltipEl, tooltip(ts) -> html|null, emptyText
+   * }
+   */
+  NP.drawPanels = function drawPanels(canvas, opts) {
+    const { state } = NP;
+    const col = NP.chartColors();
+    const { ctx, w, h } = prepareCanvas(canvas);
+    ctx.clearRect(0, 0, w, h);
+    const narrow = w < 560;
+    const t0 = Number(opts.t0);
+    const t1 = Math.max(t0 + 1, Number(opts.t1));
+    const panels = (opts.panels || []).filter(Boolean);
+    const hasEndLabels = panels.some((p) => p.series.some((s) => s.endLabel !== false && s.type !== "bars"));
+    const pad = { l: 44, r: hasEndLabels ? (narrow ? 54 : 104) : 14, t: 20, b: 24 };
+    const titleH = 16;
+    const gap = 8;
+    const marksH = opts.marks && opts.marks.length ? 8 : 0;
+    const cw = w - pad.l - pad.r;
+    const totalWeight = panels.reduce((a, p) => a + (p.weight || 1), 0) || 1;
+    const usable = h - pad.t - pad.b - marksH - (panels.length - 1) * (gap + titleH);
+    const xForTs = (ts) => pad.l + ((Number(ts) - t0) / (t1 - t0)) * cw;
+    ctx.font = "11px sans-serif";
+    ctx.textBaseline = "alphabetic";
+
+    if (!panels.length || cw < 40) return null;
+
+    // Panel geometry.
+    let y = pad.t;
+    const geo = panels.map((p, i) => {
+      if (i > 0) y += gap + titleH;
+      const ph = Math.max(36, (usable * (p.weight || 1)) / totalWeight);
+      const g = { top: y, h: ph, scale: panelScale(p) };
+      y += ph;
+      if (i === 0) y += marksH;
+      return g;
+    });
+    const plotTop = geo[0].top;
+    const plotBottom = geo[geo.length - 1].top + geo[geo.length - 1].h;
+
+    // Background bands (price) and past tint.
+    (opts.bands || []).forEach((b) => {
+      const x0 = Math.max(pad.l, xForTs(b.t0));
+      const x1 = Math.min(pad.l + cw, xForTs(b.t1));
+      if (x1 <= x0) return;
+      ctx.fillStyle = b.fill;
+      geo.forEach((g) => ctx.fillRect(x0, g.top, x1 - x0, g.h));
+    });
+    const nowTs = finiteOrNull(opts.nowTs);
+    const xNow = nowTs !== null && nowTs > t0 && nowTs < t1 ? xForTs(nowTs) : null;
+    if (xNow !== null && opts.pastTint !== false) {
+      ctx.fillStyle = col.past;
+      geo.forEach((g) => ctx.fillRect(pad.l, g.top, xNow - pad.l, g.h));
+    }
+
+    const endLabels = [];
+    panels.forEach((p, pi) => {
+      const g = geo[pi];
+      const { min, max } = g.scale;
+      const yFor = (v) => g.top + ((max - v) / Math.max(1e-6, max - min)) * g.h;
+      g.yFor = yFor;
+
+      // Title above the panel, left aligned.
+      ctx.fillStyle = col.muted;
+      ctx.font = "600 11px sans-serif";
+      ctx.textAlign = "left";
+      if (p.title) ctx.fillText(p.title, pad.l, g.top - 5);
+
+      // Grid + y ticks.
+      ctx.font = "11px sans-serif";
+      let want = Math.max(1, Math.min(4, Math.floor(g.h / 26)));
+      let nt = niceTicks(min, max, want);
+      while (nt.ticks.length < 2 && want < 8) nt = niceTicks(min, max, ++want);
+      const { ticks, step } = nt;
+      ticks.forEach((tv) => {
+        const ty = yFor(tv);
+        ctx.strokeStyle = tv === 0 && min < 0 ? col.zero : col.grid;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad.l, Math.round(ty) + 0.5);
+        ctx.lineTo(pad.l + cw, Math.round(ty) + 0.5);
+        ctx.stroke();
+        ctx.fillStyle = col.muted;
+        ctx.textAlign = "right";
+        ctx.fillText(fmtTick(tv, step, p.unit || "", p.signed), pad.l - 6, ty + 4);
+      });
+      ctx.textAlign = "left";
+
+      (p.hLines || []).forEach((hl) => {
+        ctx.save();
+        ctx.strokeStyle = hl.color || col.target;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(hl.dash || [5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(pad.l, yFor(hl.v));
+        ctx.lineTo(pad.l + cw, yFor(hl.v));
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.l, g.top - 2, cw, g.h + 4);
+      ctx.clip();
+      p.series.forEach((s) => {
+        const pts = s.points || [];
+        if (s.type === "bars") {
+          const slot = s.slot || 3600;
+          const bw = Math.max(1, (slot / (t1 - t0)) * cw - (cw / ((t1 - t0) / slot) > 6 ? 2 : 0.5));
+          const base = yFor(Math.max(min, 0));
+          pts.forEach((pt, i) => {
+            const x = xForTs(pt[0]);
+            if (pt[1] === null) {
+              if (s.missingColor) {
+                ctx.fillStyle = s.missingColor;
+                ctx.fillRect(x, base - 2, bw, 2);
+              }
+              return;
+            }
+            const yv = yFor(pt[1]);
+            ctx.fillStyle = s.barColor ? s.barColor(i) : s.color;
+            const top = Math.min(yv, base);
+            const bh = Math.max(1, Math.abs(base - yv));
+            if (bh > 4 && bw > 4) {
+              const r = 2;
+              ctx.beginPath();
+              ctx.moveTo(x, top + bh);
+              ctx.lineTo(x, top + r);
+              ctx.arcTo(x, top, x + r, top, r);
+              ctx.lineTo(x + bw - r, top);
+              ctx.arcTo(x + bw, top, x + bw, top + r, r);
+              ctx.lineTo(x + bw, top + bh);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              ctx.fillRect(x, top, bw, bh);
+            }
+          });
+          return;
+        }
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.width || 2;
+        ctx.lineJoin = "round";
+        ctx.setLineDash(s.dash || []);
+        ctx.beginPath();
+        let started = false;
+        let last = null;
+        pts.forEach((pt, i) => {
+          if (pt[1] === null) {
+            started = false;
+            return;
+          }
+          const x = xForTs(pt[0]);
+          const yv = yFor(pt[1]);
+          if (!started) {
+            ctx.moveTo(x, yv);
+            started = true;
+          } else if (s.type === "step") {
+            ctx.lineTo(x, yFor(last[1]));
+            ctx.lineTo(x, yv);
+          } else {
+            ctx.lineTo(x, yv);
+          }
+          if (s.type === "step") {
+            const next = pts[i + 1];
+            if (!next || next[1] === null) ctx.lineTo(xForTs(next ? next[0] : pt[0] + (s.slot || 0)), yv);
+          }
+          last = pt;
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (s.endLabel !== false) {
+          let lastPt = null;
+          for (let i = pts.length - 1; i >= 0; i--) {
+            if (pts[i][1] !== null) {
+              lastPt = pts[i];
+              break;
+            }
+          }
+          if (lastPt) {
+            const vf = s.valueFmt || ((v) => `${v.toFixed(1)}${p.unit || ""}`);
+            endLabels.push({
+              panel: pi,
+              y: yFor(lastPt[1]),
+              color: s.color,
+              dash: s.dash,
+              text: narrow ? vf(lastPt[1]) : `${s.short || s.label} ${vf(lastPt[1])}`,
+            });
+          }
+        }
+      });
+      ctx.restore();
+    });
+
+    // End-of-line labels: coloured dash + text in text ink, pushed apart.
+    ctx.font = "11px sans-serif";
+    panels.forEach((p, pi) => {
+      const g = geo[pi];
+      const items = endLabels.filter((e) => e.panel === pi).sort((a, b) => a.y - b.y);
+      const minGap = 13;
+      for (let i = 1; i < items.length; i++) {
+        if (items[i].y - items[i - 1].y < minGap) items[i].y = items[i - 1].y + minGap;
+      }
+      const bottom = g.top + g.h + 4;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const lim = i === items.length - 1 ? bottom : items[i + 1].y - minGap;
+        if (items[i].y > lim) items[i].y = lim;
+      }
+      items.forEach((e) => {
+        const x = pad.l + cw + 6;
+        ctx.save();
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash(e.dash ? [3, 2] : []);
+        ctx.beginPath();
+        ctx.moveTo(x, e.y);
+        ctx.lineTo(x + 8, e.y);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = col.text;
+        ctx.textAlign = "left";
+        let txt = e.text;
+        const maxW = pad.r - 18;
+        while (txt.length > 3 && ctx.measureText(txt).width > maxW) txt = txt.slice(0, -1);
+        ctx.fillText(txt, x + 11, e.y + 4);
+      });
+    });
+
+    // Marks strip (aux heater) under the first panel.
+    if (marksH) {
+      const my = geo[0].top + geo[0].h + 2;
+      ctx.fillStyle = col.grid;
+      ctx.fillRect(pad.l, my, cw, marksH - 3);
+      opts.marks.forEach((m) => {
+        const x0 = Math.max(pad.l, xForTs(m.t0));
+        const x1 = Math.min(pad.l + cw, Math.max(x0 + 1.5, xForTs(m.t1)));
+        ctx.fillStyle = m.color || col.heater;
+        ctx.fillRect(x0, my, x1 - x0, marksH - 3);
+      });
+    }
+
+    // Now line.
+    if (xNow !== null) {
+      ctx.save();
+      ctx.strokeStyle = col.now;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(xNow, plotTop);
+      ctx.lineTo(xNow, plotBottom);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = col.now;
+      ctx.font = "600 10.5px sans-serif";
+      const lbl = `${state.lang === "en" ? "Now" : "Nu"} ${fmtTime(nowTs)}`;
+      const lw = ctx.measureText(lbl).width;
+      ctx.font = "600 11px sans-serif";
+      const titleW = panels[0].title ? ctx.measureText(panels[0].title).width : 0;
+      ctx.font = "600 10.5px sans-serif";
+      const lx = Math.max(pad.l, Math.min(pad.l + cw - lw, xNow - lw / 2));
+      if (lx < pad.l + titleW + 10) {
+        // Would collide with the panel title: put it inside, right of the line.
+        ctx.fillText(lbl, Math.min(pad.l + cw - lw - 2, xNow + 5), plotTop + 12);
+      } else {
+        ctx.fillText(lbl, lx, plotTop - 6);
+      }
+      ctx.font = "11px sans-serif";
+    }
+
+    // Shared x axis at the bottom.
+    const mode = opts.xMode || "time";
+    const lblW = mode === "weekday" ? 84 : mode === "date" ? 56 : 46;
+    const n = xLabelCount(cw, 6, lblW + 14);
+    ctx.fillStyle = col.muted;
+    ctx.font = "11px sans-serif";
+    if (mode === "weekdayOnly") {
+      // One label per day, centred, with a faint day separator.
+      for (let ts = t0; ts < t1; ts += 86400) {
+        const x = xForTs(ts);
+        if (ts > t0) {
+          ctx.fillStyle = col.grid;
+          geo.forEach((g) => ctx.fillRect(Math.round(x), g.top, 1, g.h));
+        }
+        ctx.fillStyle = col.muted;
+        ctx.textAlign = "center";
+        ctx.fillText(xTickLabel(ts, mode, state.lang), xForTs(ts + 43200), h - 7);
+      }
+    }
+    for (let i = 0; mode !== "weekdayOnly" && i <= n; i++) {
+      const ts = t0 + ((t1 - t0) * i) / n;
+      const x = xForTs(ts);
+      ctx.textAlign = i === 0 ? "left" : i === n ? "right" : "center";
+      ctx.fillText(xTickLabel(ts, mode, state.lang), x, h - 7);
+    }
+    ctx.textAlign = "left";
+
+    // Hover: crosshair across all panels + one tooltip.
+    const tip = opts.tooltipEl;
+    const host = canvas.parentElement;
+    let cross = host.querySelector(".chart-crosshair");
+    if (!cross) {
+      cross = document.createElement("div");
+      cross.className = "chart-crosshair";
+      host.appendChild(cross);
+    }
+    cross.style.top = `${plotTop}px`;
+    cross.style.height = `${plotBottom - plotTop}px`;
+    cross.style.background = col.cross;
+    cross.style.display = "none";
+    const hide = () => {
+      cross.style.display = "none";
+      if (tip) tip.style.display = "none";
+    };
+    canvas.onpointermove = (ev) => {
+      const r = canvas.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      if (mx < pad.l || mx > pad.l + cw) {
+        hide();
+        return;
+      }
+      const ts = t0 + ((mx - pad.l) / cw) * (t1 - t0);
+      const html = opts.tooltip ? opts.tooltip(ts) : null;
+      cross.style.left = `${Math.round(mx)}px`;
+      cross.style.display = "block";
+      if (!tip || !html) {
+        if (tip) tip.style.display = "none";
+        return;
+      }
+      tip.innerHTML = html;
+      tip.style.display = "block";
+      const tw = tip.offsetWidth || 200;
+      const left = mx + 14 + tw > w ? Math.max(4, mx - 14 - tw) : mx + 14;
+      tip.style.left = `${left}px`;
+      tip.style.top = `${Math.max(4, plotTop)}px`;
+    };
+    canvas.onpointerleave = hide;
+    canvas.onmousemove = null;
+    canvas.onmouseleave = null;
+    return { pad, geo, xForTs, cw };
+  };
+
+  // Index of the row closest in time (rows sorted by ts).
+  NP.nearestByTs = function nearestByTs(rows, ts, key = "ts") {
+    if (!rows.length) return -1;
+    let lo = 0;
+    let hi = rows.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (Number(rows[mid][key]) < ts) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && Math.abs(Number(rows[lo - 1][key]) - ts) < Math.abs(Number(rows[lo][key]) - ts)) return lo - 1;
+    return lo;
+  };
+
+  // Slot (start ts) containing ts, for hourly / 15-min schedules.
+  NP.slotAt = function slotAt(rows, ts) {
+    let idx = -1;
+    for (let i = 0; i < rows.length; i++) {
+      if (Number(rows[i].ts) <= ts) idx = i;
+      else break;
+    }
+    return idx;
+  };
+
+  // Median spacing between rows, used as bar/step slot width.
+  NP.slotSeconds = function slotSeconds(rows) {
+    const d = [];
+    for (let i = 1; i < rows.length && d.length < 50; i++) d.push(Number(rows[i].ts) - Number(rows[i - 1].ts));
+    d.sort((a, b) => a - b);
+    return d.length ? Math.max(60, d[Math.floor(d.length / 2)]) : 3600;
+  };
+
   NP.drawCurvePreviewChart = function drawCurvePreviewChart() {
     const { state, nibeSupplyAtOutdoor } = NP;
     const canvas = document.getElementById("curvePreviewCanvas");
@@ -55,14 +563,19 @@
     const xForOut = (outC) => pad.l + ((maxOut - outC) / (maxOut - minOut)) * cw;
     const yForSup = (supC) => pad.t + ((maxY - supC) / (maxY - minY)) * ch;
 
-    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
-    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
+    const col = NP.chartColors();
+    const muted = col.muted;
+    const gridCol = col.grid;
+    const isEnC = state.lang === "en";
+    NP.paintLegendKeys(canvas.closest(".grid-curve-control"));
+    const actLeg = document.getElementById("curveLegendActive");
+    if (actLeg) actLeg.style.display = Math.abs(activeOff - baseOff) >= 0.1 ? "" : "none";
 
     const stopX = Math.max(pad.l, Math.min(w - pad.r, xForOut(stopHeatC)));
     if (stopX > pad.l) {
-      ctx.fillStyle = "rgba(48, 209, 88, 0.11)";
+      ctx.fillStyle = col.stopZone;
       ctx.fillRect(pad.l, pad.t, stopX - pad.l, ch);
-      ctx.strokeStyle = "#30d158";
+      ctx.strokeStyle = col.target;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -95,8 +608,36 @@
       ctx.fillText(`${ov > 0 ? "+" : ""}${ov}°C`, x - 14, h - 8);
     });
 
+    // v1.9.25: the pump's min/max supply limits as grey dashed lines.
+    [
+      [minSup, isEnC ? "min" : "min"],
+      [maxSup, isEnC ? "max" : "max"],
+    ].forEach(([v, lbl]) => {
+      if (!Number.isFinite(v) || v < minY || v > maxY) return;
+      const y = yForSup(v);
+      ctx.save();
+      ctx.strokeStyle = col.target;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(w - pad.r, y);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText(`${lbl} ${v.toFixed(0)}°`, w - pad.r - 4, lbl === "max" ? y - 5 : y + 13);
+      ctx.textAlign = "left";
+    });
+    if (stopX > pad.l + 40) {
+      ctx.fillStyle = muted;
+      ctx.font = "11px sans-serif";
+      ctx.fillText(isEnC ? "Heating stop" : "Värmestopp", pad.l + 4, pad.t + 13);
+    }
+
     if (Math.abs(activeOff - baseOff) >= 0.1) {
-      ctx.strokeStyle = "#ff9f0a";
+      ctx.strokeStyle = col.offset;
       ctx.lineWidth = 2.2;
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
@@ -111,8 +652,8 @@
       ctx.setLineDash([]);
     }
 
-    ctx.strokeStyle = "#0a84ff";
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = col.supply;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     for (let outC = maxOut; outC >= minOut; outC -= 1) {
       const sup = outC >= stopHeatC ? minSup : nibeSupplyAtOutdoor(outC, slope, baseOff, minSup, maxSup);
@@ -131,11 +672,13 @@
           : nibeSupplyAtOutdoor(Number(outNow), slope, activeOff, minSup, maxSup);
       const px = xForOut(Number(outNow));
       const py = yForSup(supNow);
-      ctx.fillStyle = "rgba(10, 132, 255, 0.25)";
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = col.supply;
       ctx.beginPath();
       ctx.arc(px, py, 10, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "#0a84ff";
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = col.supply;
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -157,14 +700,18 @@
       const baseSup = stopped ? minSup : nibeSupplyAtOutdoor(outC, slope, baseOff, minSup, maxSup);
       const actSup = stopped ? minSup : nibeSupplyAtOutdoor(outC, slope, activeOff, minSup, maxSup);
       const isEn = state.lang === "en";
+      const head = `<strong>${isEn ? "Outdoor" : "Ute"} ${outC >= 0 ? "+" : ""}${outC.toFixed(1)} °C</strong>`;
       tip.innerHTML =
-        `<strong>${isEn ? "Outdoor" : "Utetemp"}: ${outC >= 0 ? "+" : ""}${outC.toFixed(1)} °C</strong><br/>` +
+        head +
         (stopped
-          ? `🌿 <strong>${isEn ? "Heating OFF" : "Värme avstängd"}</strong> (≥ ${stopHeatC}°C)`
-          : `🔵 ${isEn ? "Base supply" : "Grundframledning"}: <strong>${baseSup.toFixed(1)} °C</strong> (${slope}, ${baseOff >= 0 ? "+" : ""}${baseOff})<br/>` +
-            `🟠 ${isEn ? "Active supply" : "Aktiv framledning"}: <strong>${actSup.toFixed(1)} °C</strong>`);
+          ? NP.tipRow(col.target, isEn ? "Heating stop" : "Värmestopp", `≥ ${stopHeatC} °C`, true)
+          : NP.tipRow(col.supply, isEn ? `Curve ${slope}, offset ${baseOff >= 0 ? "+" : ""}${baseOff}` : `Kurva ${slope}, förskjutning ${baseOff >= 0 ? "+" : ""}${baseOff}`, `${baseSup.toFixed(1)} °C`) +
+            (Math.abs(activeOff - baseOff) >= 0.1
+              ? NP.tipRow(col.offset, isEn ? "With NibePilot now" : "Med NibePilot nu", `${actSup.toFixed(1)} °C`, true)
+              : ""));
       tip.style.display = "block";
-      tip.style.left = `${Math.min(w - 235, mx + 12)}px`;
+      const tw = tip.offsetWidth || 220;
+      tip.style.left = `${mx + 14 + tw > w ? Math.max(4, mx - 14 - tw) : mx + 14}px`;
       tip.style.top = "16px";
     };
     canvas.onmouseleave = () => {
@@ -172,1074 +719,559 @@
     };
   };
 
-  function drawScheduleNowLine(ctx, sched, pad, cw, ch, theme, lang) {
-    if (!sched || !sched.length) return;
-    const nowSec = Date.now() / 1000;
-    const slotBounds = sched.map((s, idx) => {
-      const start = Number(s.ts || 0);
-      let end = Number(s.end_ts || 0);
-      if (end <= start) {
-        if (idx + 1 < sched.length && Number(sched[idx + 1].ts || 0) > start) {
-          end = Number(sched[idx + 1].ts);
-        } else if (idx > 0 && Number(sched[idx - 1].ts || 0) < start) {
-          end = start + (start - Number(sched[idx - 1].ts));
-        } else {
-          end = start + 3600;
-        }
-      }
-      return { start, end };
-    });
-    const firstStart = slotBounds[0].start;
-    const lastEnd = slotBounds[slotBounds.length - 1].end;
-    if (nowSec < firstStart || nowSec > lastEnd) return;
-
-    let hitIdx = slotBounds.length - 1;
-    let frac = 1;
-    for (let i = 0; i < slotBounds.length; i++) {
-      const b = slotBounds[i];
-      if (nowSec <= b.end) {
-        hitIdx = i;
-        frac = Math.max(0, Math.min(1, (nowSec - b.start) / Math.max(1, b.end - b.start)));
-        break;
-      }
-    }
-    const xNow = pad.l + ((hitIdx + frac) / sched.length) * cw;
-    const isLight = theme === "light";
-
-    // Subtle past tint left of current time
-    if (xNow > pad.l + 1) {
-      ctx.fillStyle = isLight ? "rgba(0, 0, 0, 0.035)" : "rgba(0, 0, 0, 0.14)";
-      ctx.fillRect(pad.l, pad.t, xNow - pad.l, ch);
-    }
-
-    // Crisp vertical dashed marker line
-    ctx.save();
-    ctx.strokeStyle = isLight ? "#0a84ff" : "rgba(255, 255, 255, 0.88)";
-    ctx.lineWidth = 1.8;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(xNow, pad.t);
-    ctx.lineTo(xNow, pad.t + ch);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Small rounded "Nu HH:MM" badge clamped inside chart bounds
-    const timeStr = fmtTime(nowSec);
-    const label = `${lang === "en" ? "Now" : "Nu"} ${timeStr}`;
-    ctx.font = "600 10.5px sans-serif";
-    const textW = ctx.measureText(label).width;
-    const badgeW = Math.ceil(textW + 12);
-    const badgeH = 17;
-    const badgeX = Math.max(pad.l + 2, Math.min(pad.l + cw - badgeW - 2, xNow - badgeW / 2));
-    const badgeY = Math.max(2, pad.t - badgeH - 2);
-    const r = 5;
-
-    ctx.beginPath();
-    ctx.moveTo(badgeX + r, badgeY);
-    ctx.lineTo(badgeX + badgeW - r, badgeY);
-    ctx.arcTo(badgeX + badgeW, badgeY, badgeX + badgeW, badgeY + r, r);
-    ctx.lineTo(badgeX + badgeW, badgeY + badgeH - r);
-    ctx.arcTo(badgeX + badgeW, badgeY + badgeH, badgeX + badgeW - r, badgeY + badgeH, r);
-    ctx.lineTo(badgeX + r, badgeY + badgeH);
-    ctx.arcTo(badgeX, badgeY + badgeH, badgeX, badgeY + badgeH - r, r);
-    ctx.lineTo(badgeX, badgeY + r);
-    ctx.arcTo(badgeX, badgeY, badgeX + r, badgeY, r);
-    ctx.closePath();
-    ctx.fillStyle = isLight ? "#0a84ff" : "rgba(255, 255, 255, 0.92)";
-    ctx.fill();
-
-    ctx.fillStyle = isLight ? "#ffffff" : "#111318";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, badgeX + badgeW / 2, badgeY + badgeH / 2 + 0.5);
-    ctx.restore();
-  }
-
-  NP.drawScheduleChart = function drawScheduleChart() {
-    const { state, fmt, hwModeName, escapeHtml } = NP;
-    const canvas = document.getElementById("scheduleCanvas");
-    if (!canvas || canvas.offsetParent === null) return;
-    const sched = (state.evaluation && state.evaluation.schedule) || [];
-    const { ctx, w, h } = prepareCanvas(canvas);
-    ctx.clearRect(0, 0, w, h);
-    if (!sched.length) return;
-
-    const pad = { l: 52, r: 58, t: 24, b: 30 };
-    const cw = w - pad.l - pad.r;
-    const ch = h - pad.t - pad.b;
-
-    // P3-13: missing data stays null — never silently plotted as 0.
-    // P3-12: price_unknown slots (fabricated 0.85 kr/kWh) are marked.
-    const { t } = NP;
-    const priceOf = (s) => (s.price === null || s.price === undefined ? null : Number(s.price));
-    const offsetOf = (s) => (s.planned_offset_s1 === null || s.planned_offset_s1 === undefined ? null : Number(s.planned_offset_s1));
-    const prices = sched.map(priceOf).filter((v) => v !== null && Number.isFinite(v));
-    const maxP = Math.max(1.2, ...prices) * 1.15;
-    const offsets = sched.map(offsetOf).filter((v) => v !== null && Number.isFinite(v));
-    const minY2 = Math.min(-2, ...offsets) - 0.5;
-    const maxY2 = Math.max(2, ...offsets) + 0.5;
-
-    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
-    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
-
-    ctx.strokeStyle = gridCol;
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 4; i++) {
-      const y = pad.t + (ch * i) / 4;
-      ctx.beginPath();
-      ctx.moveTo(pad.l, y);
-      ctx.lineTo(w - pad.r, y);
-      ctx.stroke();
-
-      const pVal = maxP * (1 - i / 4);
-      ctx.fillStyle = muted;
-      ctx.font = "11px sans-serif";
-      ctx.fillText(`${pVal.toFixed(2)} kr`, 4, y + 4);
-
-      const tVal = maxY2 - ((maxY2 - minY2) * i) / 4;
-      ctx.fillText(`${tVal >= 0 ? "+" : ""}${tVal.toFixed(1)}`, w - pad.r + 6, y + 4);
-    }
-
-    const barW = Math.max(2, cw / sched.length - 1.2);
-    sched.forEach((s, idx) => {
-      const x = pad.l + (idx / sched.length) * cw;
-      const pv = priceOf(s);
-      const unknown = s.price_unknown === true || pv === null;
-      if (unknown) {
-        // Price-unknown hour: flat grey marker, never a fabricated bar.
-        ctx.fillStyle = "rgba(142, 150, 168, 0.45)";
-        ctx.fillRect(x, pad.t + ch - 3, barW, 3);
-        ctx.setLineDash([2, 2]);
-        ctx.strokeStyle = "rgba(142, 150, 168, 0.7)";
-        ctx.strokeRect(x + 0.5, pad.t + 0.5, barW - 1, ch - 1);
-        ctx.setLineDash([]);
-      } else {
-        const barH = (pv / maxP) * ch;
-        const y = pad.t + ch - barH;
-        ctx.fillStyle =
-          s.price_level === "cheap"
-            ? "rgba(48, 209, 88, 0.45)"
-            : s.price_level === "expensive"
-            ? "rgba(255, 69, 58, 0.48)"
-            : "rgba(10, 132, 255, 0.25)";
-        ctx.fillRect(x, y, barW, barH);
-      }
-
-      if (idx % Math.max(1, Math.ceil(sched.length / xLabelCount(cw, 8, 58))) === 0) {
-        const lbl = fmtTime(s.ts);
-        ctx.fillStyle = muted;
-        ctx.fillText(lbl, x, h - 8);
-      }
-    });
-
-    const yFor2 = (v) => pad.t + ((maxY2 - v) / (maxY2 - minY2)) * ch;
-
-    // Right axis is dedicated exclusively to Curve Offset S1 (K) — outdoor temp & HW mode shown cleanly in tooltip
-    ctx.strokeStyle = "#ff9f0a";
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    let offStarted = false;
-    sched.forEach((s, idx) => {
-      const ov = offsetOf(s);
-      if (ov === null || !Number.isFinite(ov)) {
-        offStarted = false;
-        return;
-      }
-      const x = pad.l + (idx / sched.length) * cw;
-      const xNext = pad.l + ((idx + 1) / sched.length) * cw;
-      const y = yFor2(ov);
-      if (!offStarted) {
-        ctx.moveTo(x, y);
-        offStarted = true;
-      } else {
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(xNext, y);
-    });
-    ctx.stroke();
-
-    drawScheduleNowLine(ctx, sched, pad, cw, ch, state.theme, state.lang);
-
-    const tip = document.getElementById("scheduleTooltip");
-    canvas.onmousemove = (ev) => {
-      const r = canvas.getBoundingClientRect();
-      const mx = ev.clientX - r.left;
-      if (mx < pad.l || mx > w - pad.r) {
-        tip.style.display = "none";
-        return;
-      }
-      const idx = Math.min(sched.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * sched.length)));
-      const item = sched[idx];
-      const tm = fmtTime(item.ts);
-      const hwText = `${hwModeName(item.hw_mode_code)}${item.hw_target_temp > 0 ? ` (${fmt(item.hw_target_temp, 0)}°C)` : ""}`;
-      const pv = priceOf(item);
-      const unknown = item.price_unknown === true || pv === null;
-      const offV = offsetOf(item);
-      tip.innerHTML =
-        `<strong>${escapeHtml(tm)}</strong> (${escapeHtml(item.heat_price_level || "NORMAL")})<br/>` +
-        (unknown
-          ? `⚡ ${escapeHtml(t("sched_price_unknown"))}<br/>`
-          : `⚡ ${fmt(pv, 2)} kr/kWh<br/>`) +
-        `🔥 Kurva S1: ${offV === null ? "—" : `${offV >= 0 ? "+" : ""}${fmt(offV, 1)} K`}<br/>` +
-        `🚿 VV: <strong>${escapeHtml(hwText)}</strong><br/>` +
-        `🌡 Ute: ${fmt(item.outdoor_forecast, 1)} °C`;
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
-      tip.style.top = "20px";
-    };
-    canvas.onmouseleave = () => {
-      tip.style.display = "none";
-    };
-  };
-
+  // VV-AI weekly view (Mon 00 – Sun 23): learned hot-water use on top,
+  // planned charge temperature per hour below. Chosen cheap charge hours
+  // are green in both panels.
   NP.drawVvAiChart = function drawVvAiChart() {
-    const { state, fmt, hwModeName, escapeHtml } = NP;
+    const { state, fmt, hwModeName } = NP;
     const canvas = document.getElementById("vvAiCanvas");
     if (!canvas || canvas.offsetParent === null) return;
     const vvai = (state.evaluation && state.evaluation.vv_ai) || {};
     const wk = vvai.weekly_chart || [];
-    const { ctx, w, h } = prepareCanvas(canvas);
-    ctx.clearRect(0, 0, w, h);
-    if (!wk.length) return;
-
-    const vis = state.vvAiSeries || {
-      cheap_selected: true,
-      plan_temp_c: true,
-      profile_drop_c: true,
-      mode: true,
-      rel_price: true,
-    };
-
-    const pad = { l: 46, r: 46, t: 20, b: 30 };
-    const cw = w - pad.l - pad.r;
-    const ch = h - pad.t - pad.b;
-    const maxTemp = 65.0;
-    const maxDrop = Math.max(8.0, ...wk.map((x) => Number(x.profile_drop_c || 0))) * 1.15;
-
-    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
-    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
-
-    ctx.strokeStyle = gridCol;
-    for (let i = 0; i <= 4; i++) {
-      const y = pad.t + (ch * i) / 4;
-      ctx.beginPath();
-      ctx.moveTo(pad.l, y);
-      ctx.lineTo(w - pad.r, y);
-      ctx.stroke();
-
-      const tv = maxTemp * (1 - i / 4);
-      ctx.fillStyle = muted;
-      ctx.font = "11px sans-serif";
-      ctx.fillText(`${tv.toFixed(0)}°C`, 6, y + 4);
-
-      const dv = maxDrop * (1 - i / 4);
-      ctx.fillText(`-${dv.toFixed(1)}°`, w - pad.r + 5, y + 4);
+    const isEn = state.lang === "en";
+    const col = NP.chartColors();
+    const num = finiteOrNull;
+    NP.paintLegendKeys(canvas.closest(".card"));
+    canvas.parentElement.style.height = "300px";
+    if (!wk.length) {
+      const { ctx, w, h } = prepareCanvas(canvas);
+      ctx.clearRect(0, 0, w, h);
+      return;
     }
-
-    // P3-17: weekday names from Intl, not hardcoded Swedish/English lists.
-    // 2026-01-05 is a Monday; the weekly chart always starts on Monday.
-    const _monday = new Date(2026, 0, 5);
-    const _locale = state.lang === "en" ? "en-GB" : "sv-SE";
-    const dayNames = Array.from({ length: 7 }, (_, d) => {
-      const dt = new Date(_monday);
-      dt.setDate(_monday.getDate() + d);
-      return dt.toLocaleDateString(_locale, { weekday: "short" });
-    });
-
-    const slotW = cw / 168;
-
-    for (let d = 0; d < 7; d++) {
-      const x = pad.l + d * 24 * slotW;
-      ctx.strokeStyle = gridCol;
-      ctx.beginPath();
-      ctx.moveTo(x, pad.t);
-      ctx.lineTo(x, pad.t + ch);
-      ctx.stroke();
-      ctx.fillStyle = muted;
-      ctx.fillText(dayNames[d], x + 8 * slotW, h - 8);
-    }
-
-    // Layers 1 & 2: Planned target bars (amber) + Cheapest selected slots (green)
+    // A fixed Monday 00:00 local as time origin; only weekday + hour are shown.
+    const monday = new Date(2026, 0, 5).getTime() / 1000;
+    const tsOf = (i) => monday + i * 3600;
+    const bands = [];
     wk.forEach((pt, i) => {
-      const x = pad.l + i * slotW;
-      if (pt.plan_temp_c > 0) {
-        if (pt.cheap_selected && vis.cheap_selected) {
-          const bh = (pt.plan_temp_c / maxTemp) * ch;
-          ctx.fillStyle = "rgba(48, 209, 88, 0.65)";
-          ctx.fillRect(x, pad.t + ch - bh, Math.max(1.5, slotW - 0.5), bh);
-        } else if (!pt.cheap_selected && vis.plan_temp_c) {
-          const bh = (pt.plan_temp_c / maxTemp) * ch;
-          ctx.fillStyle = "rgba(255, 159, 10, 0.30)";
-          ctx.fillRect(x, pad.t + ch - bh, Math.max(1.5, slotW - 0.5), bh);
-        }
-      }
+      if (pt.cheap_selected) bands.push({ t0: tsOf(i), t1: tsOf(i + 1), fill: col.cheapBand });
     });
-
-    // Layer 5: Relative weekly electricity price (dashed cyan curve, 0..1 scaled)
-    if (vis.rel_price) {
-      ctx.strokeStyle = "#64d2ff";
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      let startedPrice = false;
-      wk.forEach((pt, i) => {
-        if (pt.rel_price === null || pt.rel_price === undefined) return;
-        const x = pad.l + (i + 0.5) * slotW;
-        const y = pad.t + ch - Math.max(0, Math.min(1, Number(pt.rel_price))) * (ch * 0.85);
-        if (!startedPrice) {
-          ctx.moveTo(x, y);
-          startedPrice = true;
-        } else {
-          ctx.lineTo(x, y);
+    const curHow = Number(vvai.current_hour_of_week ?? -1);
+    NP.drawPanels(canvas, {
+      t0: monday,
+      t1: tsOf(wk.length),
+      xMode: "weekdayOnly",
+      pastTint: false,
+      nowTs: curHow >= 0 ? tsOf(curHow) + 1800 : null,
+      bands,
+      panels: [
+        {
+          weight: 1.4,
+          title: isEn ? "Learned hot-water use (BT6 drop) °C" : "Inlärd varmvattenförbrukning (BT6-fall) °C",
+          unit: "°",
+          minSpan: 2,
+          includeZero: true,
+          series: [{ label: isEn ? "Drop" : "Fall", color: col.ret, width: 2, points: wk.map((pt, i) => [tsOf(i) + 1800, num(pt.profile_drop_c)]), endLabel: false }],
+        },
+        {
+          weight: 1,
+          title: isEn ? "Planned charge temperature °C" : "Planerad laddtemperatur °C",
+          unit: "°",
+          minSpan: 10,
+          series: [
+            {
+              label: isEn ? "Plan" : "Plan",
+              type: "bars",
+              slot: 3600,
+              barColor: (i) => (wk[i].cheap_selected ? col.cheap : col.normal),
+              points: wk.map((pt, i) => [tsOf(i), Number(pt.plan_temp_c || 0) > 0 ? Number(pt.plan_temp_c) : null]),
+            },
+          ],
+        },
+      ],
+      tooltipEl: document.getElementById("vvAiTooltip"),
+      tooltip: (ts) => {
+        const idx = Math.max(0, Math.min(wk.length - 1, Math.floor((ts - monday) / 3600)));
+        const pt = wk[idx];
+        if (!pt) return null;
+        const d = new Date(tsOf(idx) * 1000);
+        const head = `${d.toLocaleDateString(isEn ? "en-GB" : "sv-SE", { weekday: "short" })} ${String(idx % 24).padStart(2, "0")}:00`;
+        const drop = num(pt.profile_drop_c);
+        let html = `<strong>${NP.escapeHtml(head)}</strong>`;
+        html += NP.tipRow(col.ret, isEn ? "Learned use (BT6 drop)" : "Inlärd förbrukning (BT6-fall)", drop === null ? "—" : `${drop.toFixed(1)} °C`);
+        html += NP.tipRow(pt.cheap_selected ? col.cheap : col.normal, isEn ? "Hot water mode" : "Varmvattenläge", `${hwModeName(pt.mode)}${pt.plan_temp_c > 0 ? ` (${fmt(pt.plan_temp_c, 0)} °C)` : ""}`);
+        if (pt.cheap_selected) html += NP.tipRow(col.cheap, isEn ? "Charge hour" : "Laddtimme", isEn ? "cheapest chosen" : "vald billigast");
+        const pr = num(pt.price);
+        if (pr !== null) {
+          const rel = num(pt.rel_price);
+          html += NP.tipRow(col.normal, isEn ? "Price" : "Elpris", `${pr.toFixed(2)} kr/kWh${rel !== null ? ` (${Math.round(rel * 100)} %)` : ""}`);
         }
-      });
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Layer 4: VV-läge (0-3 stepped purple line)
-    if (vis.mode) {
-      ctx.strokeStyle = "#bf5af2";
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      wk.forEach((pt, i) => {
-        const x = pad.l + i * slotW;
-        const xNext = pad.l + (i + 1) * slotW;
-        const mVal = Math.max(0, Math.min(3, Number(pt.mode || 0)));
-        const y = pad.t + ch - (mVal / 3.0) * (ch * 0.68);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-        ctx.lineTo(xNext, y);
-      });
-      ctx.stroke();
-    }
-
-    // Layer 3: Learned BT6 usage profile (smooth blue curve)
-    if (vis.profile_drop_c) {
-      ctx.strokeStyle = "#0a84ff";
-      ctx.lineWidth = 2.3;
-      ctx.beginPath();
-      wk.forEach((pt, i) => {
-        const x = pad.l + (i + 0.5) * slotW;
-        const y = pad.t + ch - (Number(pt.profile_drop_c || 0) / maxDrop) * ch;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-    }
-
-    const curHow = Number(vvai.current_hour_of_week ?? 0);
-    const nowX = pad.l + (curHow + 0.5) * slotW;
-    ctx.strokeStyle = "#ff453a";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(nowX, pad.t);
-    ctx.lineTo(nowX, pad.t + ch);
-    ctx.stroke();
-
-    const tip = document.getElementById("vvAiTooltip");
-    canvas.onmousemove = (ev) => {
-      const r = canvas.getBoundingClientRect();
-      const mx = ev.clientX - r.left;
-      if (mx < pad.l || mx > w - pad.r) {
-        tip.style.display = "none";
-        return;
-      }
-      const idx = Math.min(167, Math.max(0, Math.floor(((mx - pad.l) / cw) * 168)));
-      const pt = wk[idx];
-      const dName = dayNames[Math.floor(idx / 24)];
-      const hr = String(idx % 24).padStart(2, "0") + ":00";
-      const relStr = pt.rel_price !== null && pt.rel_price !== undefined ? ` (${Math.round(pt.rel_price * 100)}%)` : "";
-      tip.innerHTML =
-        `<strong>${escapeHtml(dName)} ${hr}</strong><br/>` +
-        `🚿 BT6: -${fmt(pt.profile_drop_c, 1)} °C<br/>` +
-        `🎯 VV-AI: <strong>${escapeHtml(hwModeName(pt.mode))}</strong>${pt.plan_temp_c > 0 ? ` (${fmt(pt.plan_temp_c, 0)}°C)` : ""}<br/>` +
-        (pt.cheap_selected ? `✅ <strong>${state.lang === "en" ? "Cheapest charge slot" : "Vald billigaste laddtimme"}</strong><br/>` : "") +
-        (pt.price !== null ? `⚡ ${fmt(pt.price, 2)} kr/kWh${escapeHtml(relStr)}` : "");
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(w - 235, mx + 12)}px`;
-      tip.style.top = "20px";
-    };
-    canvas.onmouseleave = () => {
-      tip.style.display = "none";
-    };
+        return html;
+      },
+    });
   };
 
+  // Tooltip row: coloured key + label in text ink + value.
+  NP.tipRow = function tipRow(color, label, value, dashed) {
+    const esc = NP.escapeHtml;
+    return (
+      `<div class="tip-row"><i class="tip-key${dashed ? " tip-key-dash" : ""}" style="--k:${color}"></i>` +
+      `<span>${esc(label)}</span><b>${esc(value)}</b></div>`
+    );
+  };
+
+  // Paints legend keys marked data-ck="<colour key>" with the theme colour.
+  NP.paintLegendKeys = function paintLegendKeys(root) {
+    const col = NP.chartColors();
+    (root || document).querySelectorAll("[data-ck]").forEach((el) => {
+      const c = col[el.dataset.ck];
+      if (!c) return;
+      if (el.classList.contains("legend-line-dashed")) el.style.borderTopColor = c;
+      else el.style.background = c;
+    });
+  };
+
+  const signedK = (v, dec = 1) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(dec)} K`);
+  const degC = (v, dec = 1) => (v === null ? "—" : `${v.toFixed(dec)} °C`);
+
   NP.drawHistoryChart = function drawHistoryChart() {
-    const { state, fmt, escapeHtml } = NP;
+    const { state } = NP;
     const canvas = document.getElementById("historyCanvas");
     if (!canvas || canvas.offsetParent === null) return;
     const hist = state.history || [];
-    const { ctx, w, h } = prepareCanvas(canvas);
-    ctx.clearRect(0, 0, w, h);
-    if (hist.length < 2) return;
+    const isEn = state.lang === "en";
+    const col = NP.chartColors();
+    NP.paintLegendKeys(document.getElementById("historySeriesToggles"));
+    const vis = state.historySeries || {};
+    const num = finiteOrNull;
+    const host = canvas.parentElement;
+    const small = ["offset_s1", "outdoor_temp", "degree_minutes"].filter((k) => vis[k]).length;
+    host.style.height = `${230 + small * 86}px`;
+    if (hist.length < 2) {
+      const { ctx, w, h } = prepareCanvas(canvas);
+      ctx.clearRect(0, 0, w, h);
+      return;
+    }
+    const pts = (key) => hist.map((p) => [Number(p.ts), num(p[key])]);
+    const slot = NP.slotSeconds(hist);
+    const main = [];
+    if (vis.supply_temp_s1) main.push({ label: isEn ? "Supply" : "Fram", color: col.supply, width: 2.2, points: pts("supply_temp_s1") });
+    if (vis.calc_supply_s1) main.push({ label: isEn ? "Target" : "Börv", color: col.target, width: 1.6, dash: [5, 4], points: pts("calc_supply_s1") });
+    if (vis.return_temp) main.push({ label: isEn ? "Return" : "Retur", color: col.ret, width: 2.2, points: pts("return_temp") });
 
-    const vis = state.historySeries || {
-      supply_temp_s1: true,
-      calc_supply_s1: true,
-      return_temp: true,
-      degree_minutes: true,
-      outdoor_temp: false,
-      offset_s1: false,
-      heater_power: true,
-    };
+    const panels = [
+      { weight: 3, title: isEn ? "Heating system °C" : "Värmesystem °C", unit: "°", minSpan: 8, emptyMin: 20, emptyMax: 40, series: main },
+    ];
+    if (vis.offset_s1) {
+      panels.push({
+        weight: 1,
+        title: isEn ? "Curve offset (NibePilot) K" : "Kurvjustering (NibePilot) K",
+        signed: true,
+        includeZero: true,
+        minSpan: 2,
+        series: [{ label: isEn ? "Offset" : "Just.", color: col.offset, width: 2, type: "step", slot, points: pts("offset_s1"), valueFmt: (v) => signedK(v) }],
+      });
+    }
+    if (vis.outdoor_temp) {
+      panels.push({
+        weight: 1,
+        title: isEn ? "Outdoor °C" : "Ute °C",
+        unit: "°",
+        minSpan: 4,
+        series: [{ label: isEn ? "Out" : "Ute", color: col.outdoor, width: 2, points: pts("outdoor_temp"), valueFmt: (v) => `${v.toFixed(1)}°` }],
+      });
+    }
+    if (vis.degree_minutes) {
+      panels.push({
+        weight: 1,
+        title: isEn ? "Degree minutes" : "Gradminuter",
+        includeZero: true,
+        minSpan: 60,
+        series: [{ label: isEn ? "DM" : "GM", color: col.dm, width: 1.8, points: pts("degree_minutes"), valueFmt: (v) => v.toFixed(0) }],
+      });
+    }
+    main.forEach((s) => (s.valueFmt = (v) => `${v.toFixed(1)}°`));
 
-    const pad = { l: 46, r: 48, t: 20, b: 30 };
-    const cw = w - pad.l - pad.r;
-    const ch = h - pad.t - pad.b;
+    // Aux heater: red marks under the main panel where it ran.
+    const marks = [];
+    if (vis.heater_power) {
+      hist.forEach((p, i) => {
+        const kw = num(p.heater_power);
+        if (kw !== null && kw > 0.05) {
+          const next = hist[i + 1];
+          marks.push({ t0: Number(p.ts), t1: next ? Number(next.ts) : Number(p.ts) + slot, color: col.heater });
+        }
+      });
+    }
 
-    // P3-14: time-based x-axis (not index-based) so gaps in sampling show
-    // as real time gaps instead of being compressed away.
-    const t0 = Number(hist[0].ts || 0);
-    const t1 = Number(hist[hist.length - 1].ts || 0);
-    const tSpan = Math.max(1, t1 - t0);
-    const xForTs = (ts) => pad.l + ((Number(ts || 0) - t0) / tSpan) * cw;
-    const nearestIdxByTs = (ts) => {
-      let lo = 0;
-      let hi = hist.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (Number(hist[mid].ts || 0) < ts) lo = mid + 1;
-        else hi = mid;
+    // Price as background: cheapest / dearest quarter of the window.
+    const bands = [];
+    if (vis.price_bg) {
+      const prices = hist.map((p) => num(p.price)).filter((v) => v !== null).sort((a, b) => a - b);
+      if (prices.length >= 8 && prices[prices.length - 1] - prices[0] > 0.05) {
+        const q1 = prices[Math.floor(prices.length * 0.25)];
+        const q3 = prices[Math.floor(prices.length * 0.75)];
+        hist.forEach((p, i) => {
+          const pr = num(p.price);
+          if (pr === null) return;
+          const fill = pr <= q1 ? col.cheapBand : pr >= q3 ? col.expensiveBand : null;
+          if (!fill) return;
+          const next = hist[i + 1];
+          bands.push({ t0: Number(p.ts), t1: next ? Number(next.ts) : Number(p.ts) + slot, fill });
+        });
       }
-      if (lo > 0 && Math.abs(Number(hist[lo - 1].ts || 0) - ts) < Math.abs(Number(hist[lo].ts || 0) - ts)) return lo - 1;
-      return lo;
-    };
+    }
 
-    const temps = [];
-    hist.forEach((p) => {
-      if (vis.supply_temp_s1 && p.supply_temp_s1 !== null && p.supply_temp_s1 !== undefined) temps.push(Number(p.supply_temp_s1));
-      if (vis.calc_supply_s1 && p.calc_supply_s1 !== null && p.calc_supply_s1 !== undefined) temps.push(Number(p.calc_supply_s1));
-      if (vis.return_temp && p.return_temp !== null && p.return_temp !== undefined) temps.push(Number(p.return_temp));
-      if (vis.outdoor_temp && p.outdoor_temp !== null && p.outdoor_temp !== undefined) temps.push(Number(p.outdoor_temp));
+    NP.drawPanels(canvas, {
+      t0: Number(hist[0].ts),
+      t1: Number(hist[hist.length - 1].ts),
+      xMode: Number(state.historyHours || 24) > 24 ? "weekday" : "time",
+      panels,
+      marks,
+      bands,
+      tooltipEl: document.getElementById("historyTooltip"),
+      tooltip: (ts) => {
+        const p = hist[NP.nearestByTs(hist, ts)];
+        if (!p) return null;
+        const d = new Date(Number(p.ts) * 1000);
+        const head = Number(state.historyHours || 24) > 24
+          ? `${d.toLocaleDateString(isEn ? "en-GB" : "sv-SE", { weekday: "short", day: "numeric", month: "short" })} ${fmtTime(p.ts)}`
+          : fmtTime(p.ts);
+        const rows = [`<strong>${NP.escapeHtml(head)}</strong>`];
+        rows.push(NP.tipRow(col.supply, isEn ? "Supply" : "Framledning", degC(num(p.supply_temp_s1))));
+        rows.push(NP.tipRow(col.target, isEn ? "Target supply" : "Börvärde", degC(num(p.calc_supply_s1)), true));
+        rows.push(NP.tipRow(col.ret, isEn ? "Return" : "Retur", degC(num(p.return_temp))));
+        rows.push(NP.tipRow(col.offset, isEn ? "Curve offset" : "Kurvjustering", signedK(num(p.offset_s1))));
+        rows.push(NP.tipRow(col.outdoor, isEn ? "Outdoor" : "Ute", degC(num(p.outdoor_temp))));
+        const dm = num(p.degree_minutes);
+        rows.push(NP.tipRow(col.dm, isEn ? "Degree minutes" : "Gradminuter", dm === null ? "—" : dm.toFixed(0)));
+        const kw = num(p.heater_power);
+        if (kw !== null && kw > 0.05) rows.push(NP.tipRow(col.heater, isEn ? "Aux heater" : "Elpatron", `${kw.toFixed(1)} kW`));
+        const pr = num(p.price);
+        if (pr !== null) rows.push(NP.tipRow(col.normal, isEn ? "Price" : "Elpris", `${pr.toFixed(2)} kr/kWh`));
+        return rows.join("");
+      },
     });
-    const minT = temps.length ? Math.floor(Math.min(...temps) - 2) : -5;
-    const maxT = temps.length ? Math.ceil(Math.max(...temps) + 3) : 50;
-
-    const dms = hist
-      .filter((p) => p.degree_minutes !== null && p.degree_minutes !== undefined && Number.isFinite(Number(p.degree_minutes)))
-      .map((p) => Number(p.degree_minutes));
-    const minDm = (dms.length ? Math.min(-450, ...dms) : -450) - 30;
-    const maxDm = (dms.length ? Math.max(50, ...dms) : 50) + 20;
-
-    const offs = hist
-      .filter((p) => p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1)))
-      .map((p) => Number(p.offset_s1));
-    const minOff = (offs.length ? Math.min(-4, ...offs) : -4) - 0.5;
-    const maxOff = (offs.length ? Math.max(4, ...offs) : 4) + 0.5;
-
-    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
-    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
-
-    ctx.strokeStyle = gridCol;
-    for (let i = 0; i <= 4; i++) {
-      const y = pad.t + (ch * i) / 4;
-      ctx.beginPath();
-      ctx.moveTo(pad.l, y);
-      ctx.lineTo(w - pad.r, y);
-      ctx.stroke();
-
-      ctx.fillStyle = muted;
-      ctx.font = "11px sans-serif";
-      const tv = maxT - ((maxT - minT) * i) / 4;
-      ctx.fillText(`${tv.toFixed(0)}°`, 8, y + 4);
-
-      if (vis.degree_minutes || !vis.offset_s1) {
-        const dv = maxDm - ((maxDm - minDm) * i) / 4;
-        ctx.fillText(`${dv.toFixed(0)}`, w - pad.r + 6, y + 4);
-      } else {
-        const ov = maxOff - ((maxOff - minOff) * i) / 4;
-        ctx.fillText(`${ov >= 0 ? "+" : ""}${ov.toFixed(1)}K`, w - pad.r + 4, y + 4);
-      }
-    }
-
-    const drawSeries = (key, color, minV, maxV, width = 2, dashed = false) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.setLineDash(dashed ? [5, 4] : []);
-      ctx.beginPath();
-      let started = false;
-      hist.forEach((p) => {
-        if (p[key] === null || p[key] === undefined || !Number.isFinite(Number(p[key]))) {
-          started = false;
-          return;
-        }
-        const x = xForTs(p.ts);
-        const y = pad.t + ((maxV - Number(p[key])) / Math.max(1e-6, maxV - minV)) * ch;
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
-      });
-      ctx.stroke();
-      ctx.setLineDash([]);
-    };
-
-    if (vis.degree_minutes) drawSeries("degree_minutes", "rgba(191, 90, 242, 0.8)", minDm, maxDm, 1.8, false);
-    if (vis.offset_s1) drawSeries("offset_s1", "#ffd60a", minOff, maxOff, 2.0, false);
-    if (vis.outdoor_temp) drawSeries("outdoor_temp", "#64d2ff", minT, maxT, 1.8, true);
-    if (vis.return_temp) drawSeries("return_temp", "#0a84ff", minT, maxT, 2.0, false);
-    if (vis.calc_supply_s1) drawSeries("calc_supply_s1", "#ff9f0a", minT, maxT, 2.2, false);
-    if (vis.supply_temp_s1) drawSeries("supply_temp_s1", "#30d158", minT, maxT, 2.5, false);
-
-    // P1-3/E1: heater_power as a selectable series. Own kW scale drawn as
-    // a red area along the bottom (max 28% of chart height) so it
-    // never collides with the °C / GM / K axes. Straight line segments
-    // between samples — not a stepped area (P3-9, review).
-    // v1.9.16: an aux heater that never ran in the window is not drawn
-    // (a flat red line at 0 only adds noise).
-    const heaterKws = hist
-      .filter((p) => p.heater_power !== null && p.heater_power !== undefined && Number.isFinite(Number(p.heater_power)))
-      .map((p) => Number(p.heater_power));
-    if (vis.heater_power && heaterKws.some((kw) => kw > 0.05)) {
-      const kws = heaterKws;
-      const maxKw = Math.max(3, Math.ceil(Math.max(0, ...kws)));
-      const areaH = ch * 0.28;
-      const yKw = (kw) => pad.t + ch - (Math.max(0, kw) / maxKw) * areaH;
-      ctx.beginPath();
-      let started = false;
-      let lastX = pad.l;
-      hist.forEach((p) => {
-        if (p.heater_power === null || p.heater_power === undefined || !Number.isFinite(Number(p.heater_power))) {
-          started = false;
-          return;
-        }
-        const x = xForTs(p.ts);
-        const y = yKw(Number(p.heater_power));
-        if (!started) {
-          ctx.moveTo(x, pad.t + ch);
-          ctx.lineTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
-        lastX = x;
-      });
-      if (started) {
-        ctx.lineTo(lastX, pad.t + ch);
-        ctx.closePath();
-        ctx.fillStyle = "rgba(255, 69, 58, 0.18)";
-        ctx.fill();
-      }
-      ctx.strokeStyle = "#ff453a";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      started = false;
-      hist.forEach((p) => {
-        if (p.heater_power === null || p.heater_power === undefined || !Number.isFinite(Number(p.heater_power))) {
-          started = false;
-          return;
-        }
-        const x = xForTs(p.ts);
-        const y = yKw(Number(p.heater_power));
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
-      });
-      ctx.stroke();
-      // P3-9 (review): the "max X kW" scale label is only drawn when
-      // there is heater data at all — with no data it used to claim
-      // "max 3 kW" over an empty area (maxKw defaults to 3).
-      if (kws.length > 0) {
-        ctx.fillStyle = "#ff453a";
-        ctx.font = "11px sans-serif";
-        ctx.fillText(`⚡ max ${maxKw} kW`, pad.l + 4, pad.t + ch - areaH - 4);
-      }
-    }
-
-    const multiDay = Number(state.historyHours || 24) > 24;
-    const histLabels = xLabelCount(cw, 6, multiDay ? 86 : 58);
-    for (let i = 0; i <= histLabels; i++) {
-      const ts = t0 + ((t1 - t0) * i) / histLabels;
-      const x = xForTs(ts);
-      const dObj = new Date(ts * 1000);
-      const lbl = multiDay
-        ? dObj.toLocaleDateString(state.lang === "en" ? "en-GB" : "sv-SE", { weekday: "short" }) +
-          " " +
-          fmtTime(ts)
-        : fmtTime(ts);
-      ctx.fillStyle = muted;
-      ctx.fillText(lbl, x - (multiDay ? 22 : 14), h - 8);
-    }
-
-    const tip = document.getElementById("historyTooltip");
-    canvas.onmousemove = (ev) => {
-      const r = canvas.getBoundingClientRect();
-      const mx = ev.clientX - r.left;
-      if (mx < pad.l || mx > w - pad.r) {
-        tip.style.display = "none";
-        return;
-      }
-      const tsAt = t0 + ((mx - pad.l) / cw) * tSpan;
-      const idx = nearestIdxByTs(tsAt);
-      const p = hist[idx];
-      const tm = fmtTime(p.ts);
-      const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined ? `${Number(p.offset_s1) >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K` : "—";
-      // P3-16: tooltip shows only the series that are currently enabled.
-      const lines = [`<strong>${escapeHtml(tm)}</strong>`];
-      if (vis.supply_temp_s1) lines.push(`🟢 Fram: ${fmt(p.supply_temp_s1, 1)} °C`);
-      if (vis.calc_supply_s1) lines.push(`🟠 Börv: ${fmt(p.calc_supply_s1, 1)} °C`);
-      if (vis.return_temp) lines.push(`🔵 Retur: ${fmt(p.return_temp, 1)} °C`);
-      if (vis.outdoor_temp) lines.push(`❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C`);
-      if (vis.degree_minutes) lines.push(`🟣 GM: ${fmt(p.degree_minutes, 0)}`);
-      if (vis.offset_s1) lines.push(`🟡 Kurva: ${escapeHtml(offStr)}`);
-      if (vis.heater_power) {
-        lines.push(
-          `🔴 Elpatron: ${p.heater_power !== null && p.heater_power !== undefined ? `${fmt(p.heater_power, 1)} kW` : "—"}`
-        );
-      }
-      tip.innerHTML = lines.join("<br/>");
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
-      tip.style.top = "20px";
-    };
-    canvas.onmouseleave = () => {
-      tip.style.display = "none";
-    };
   };
 
   NP.drawIndoorChart = function drawIndoorChart() {
-    const { state, fmt, escapeHtml } = NP;
+    const { state } = NP;
     const canvas = document.getElementById("indoorChartCanvas");
     if (!canvas || canvas.offsetParent === null) return;
     const hist = state.history || [];
-    const { ctx, w, h } = prepareCanvas(canvas);
-    ctx.clearRect(0, 0, w, h);
-    if (hist.length < 2) return;
-
-    const target = Number((state.evaluation && state.evaluation.indoor && state.evaluation.indoor.target_s1) ?? (state.config && state.config.indoor && state.config.indoor.target_s1) ?? 21.0);
-    const pad = { l: 44, r: 44, t: 24, b: 30 };
-    const cw = w - pad.l - pad.r;
-    const ch = h - pad.t - pad.b;
-
-    // P3-14: time-based x-axis (see drawHistoryChart).
-    const t0 = Number(hist[0].ts || 0);
-    const t1 = Number(hist[hist.length - 1].ts || 0);
-    const tSpan = Math.max(1, t1 - t0);
-    const xForTs = (ts) => pad.l + ((Number(ts || 0) - t0) / tSpan) * cw;
-    const nearestIdxByTs = (ts) => {
-      let lo = 0;
-      let hi = hist.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (Number(hist[mid].ts || 0) < ts) lo = mid + 1;
-        else hi = mid;
-      }
-      if (lo > 0 && Math.abs(Number(hist[lo - 1].ts || 0) - ts) < Math.abs(Number(hist[lo].ts || 0) - ts)) return lo - 1;
-      return lo;
-    };
-
-    const temps = hist.flatMap((p) => {
-      const arr = [];
-      if (p.indoor_temp_s1 !== null && p.indoor_temp_s1 !== undefined) arr.push(Number(p.indoor_temp_s1));
-      if (p.outdoor_temp !== null && p.outdoor_temp !== undefined) arr.push(Number(p.outdoor_temp));
-      return arr;
-    });
-    temps.push(target);
-    const minT = Math.floor(Math.min(...temps) - 2);
-    const maxT = Math.ceil(Math.max(...temps) + 2);
-    const offs = hist
-      .filter((p) => p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1)))
-      .map((p) => Number(p.offset_s1));
-    const minOff = (offs.length ? Math.min(-4, ...offs) : -4) - 0.5;
-    const maxOff = (offs.length ? Math.max(4, ...offs) : 4) + 0.5;
-
-    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
-    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
-
-    ctx.strokeStyle = gridCol;
-    for (let i = 0; i <= 4; i++) {
-      const y = pad.t + (ch * i) / 4;
-      ctx.beginPath();
-      ctx.moveTo(pad.l, y);
-      ctx.lineTo(w - pad.r, y);
-      ctx.stroke();
-      ctx.fillStyle = muted;
-      ctx.font = "11px sans-serif";
-      const tv = maxT - ((maxT - minT) * i) / 4;
-      ctx.fillText(`${tv.toFixed(0)}°`, 8, y + 4);
-      const ov = maxOff - ((maxOff - minOff) * i) / 4;
-      ctx.fillText(`${ov >= 0 ? "+" : ""}${ov.toFixed(1)}K`, w - pad.r + 4, y + 4);
-    }
-
-    const drawLine = (fn, color, width = 2, dashed = false) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.setLineDash(dashed ? [5, 4] : []);
-      ctx.beginPath();
-      let started = false;
-      hist.forEach((p) => {
-        const yVal = fn(p);
-        if (yVal === null || yVal === undefined || !Number.isFinite(yVal)) {
-          started = false;
-          return;
-        }
-        const x = xForTs(p.ts);
-        if (!started) { ctx.moveTo(x, yVal); started = true; } else ctx.lineTo(x, yVal);
-      });
-      ctx.stroke();
-      ctx.setLineDash([]);
-    };
-
-    const yT = (v) => pad.t + ((maxT - v) / Math.max(1e-6, maxT - minT)) * ch;
-    const yO = (v) => pad.t + ((maxOff - v) / Math.max(1e-6, maxOff - minOff)) * ch;
-
-    drawLine((p) => (p.outdoor_temp !== null && p.outdoor_temp !== undefined ? yT(Number(p.outdoor_temp)) : null), "#64d2ff", 1.7, true);
-    drawLine((p) => (p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1)) ? yO(Number(p.offset_s1)) : null), "#bf5af2", 2.0, false);
-    drawLine(() => yT(target), "#ff9f0a", 1.8, true);
-    drawLine((p) => (p.indoor_temp_s1 !== null && p.indoor_temp_s1 !== undefined ? yT(Number(p.indoor_temp_s1)) : null), "#30d158", 2.6, false);
-
-    const indoorLabels = xLabelCount(cw, 5, 58);
-    for (let i = 0; i <= indoorLabels; i++) {
-      const ts = t0 + ((t1 - t0) * i) / indoorLabels;
-      const x = xForTs(ts);
-      const lbl = fmtTime(ts);
-      ctx.fillStyle = muted;
-      ctx.fillText(lbl, x - 14, h - 8);
-    }
-
-    const tip = document.getElementById("indoorChartTooltip");
-    canvas.onmousemove = (ev) => {
-      const r = canvas.getBoundingClientRect();
-      const mx = ev.clientX - r.left;
-      if (mx < pad.l || mx > w - pad.r) { tip.style.display = "none"; return; }
-      const tsAt = t0 + ((mx - pad.l) / cw) * tSpan;
-      const idx = nearestIdxByTs(tsAt);
-      const p = hist[idx];
-      const tm = fmtTime(p.ts);
-      const offStr = p.offset_s1 !== null && p.offset_s1 !== undefined && Number.isFinite(Number(p.offset_s1))
-        ? `${Number(p.offset_s1) >= 0 ? "+" : ""}${fmt(p.offset_s1, 1)} K`
-        : "—";
-      tip.innerHTML =
-        `<strong>${escapeHtml(tm)}</strong><br/>` +
-        `🟢 Inne: ${fmt(p.indoor_temp_s1, 1)} °C (Mål ${fmt(target, 1)} °C)<br/>` +
-        `🟣 Kurva: ${escapeHtml(offStr)} • ❄️ Ute: ${fmt(p.outdoor_temp, 1)} °C`;
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(w - 220, mx + 12)}px`;
-      tip.style.top = "18px";
-    };
-    canvas.onmouseleave = () => { tip.style.display = "none"; };
-  };
-
-  NP.drawWeatherChart = function drawWeatherChart() {
-    const { state, fmt, escapeHtml } = NP;
-    const canvas = document.getElementById("weatherChartCanvas");
-    if (!canvas || canvas.offsetParent === null) return;
-    const sched = (state.evaluation && state.evaluation.schedule) || [];
-    const { ctx, w, h } = prepareCanvas(canvas);
-    ctx.clearRect(0, 0, w, h);
-    if (!sched.length) return;
-
-    const pad = { l: 44, r: 44, t: 24, b: 30 };
-    const cw = w - pad.l - pad.r;
-    const ch = h - pad.t - pad.b;
-
-    // P3-13: missing forecast/offset stays null and breaks the line —
-    // never plotted as 0 °C / 0 K.
-    const numOrNull = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
-    const temps = sched.map((s) => numOrNull(s.outdoor_forecast)).filter((v) => v !== null);
-    const winds = sched.map((s) => Number(s.wind_ms || 0));
-    const offs = sched.map((s) => numOrNull(s.weather_offset)).filter((v) => v !== null);
-    const minT = Math.min(-10, ...temps) - 2;
-    const maxT = Math.max(15, ...temps, ...winds) + 2;
-    const minO = Math.min(-3.5, ...offs) - 0.5;
-    const maxO = Math.max(3.5, ...offs) + 0.5;
-
-    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
-    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
-
-    ctx.strokeStyle = gridCol;
-    for (let i = 0; i <= 4; i++) {
-      const y = pad.t + (ch * i) / 4;
-      ctx.beginPath();
-      ctx.moveTo(pad.l, y);
-      ctx.lineTo(w - pad.r, y);
-      ctx.stroke();
-      ctx.fillStyle = muted;
-      ctx.font = "11px sans-serif";
-      const tv = maxT - ((maxT - minT) * i) / 4;
-      ctx.fillText(`${tv.toFixed(0)}°`, 8, y + 4);
-      const ov = maxO - ((maxO - minO) * i) / 4;
-      ctx.fillText(`${ov >= 0 ? "+" : ""}${ov.toFixed(1)}K`, w - pad.r + 4, y + 4);
-    }
-
-    const barW = Math.max(2, cw / sched.length - 1.5);
-    sched.forEach((s, idx) => {
-      const x = pad.l + (idx / sched.length) * cw;
-      const windH = (Math.max(0, Number(s.wind_ms || 0)) / Math.max(18, maxT)) * (ch * 0.55);
-      ctx.fillStyle = "rgba(10, 132, 255, 0.25)";
-      ctx.fillRect(x, pad.t + ch - windH, barW, windH);
-      if (idx % Math.max(1, Math.ceil(sched.length / xLabelCount(cw, 7, 58))) === 0) {
-        const lbl = fmtTime(s.ts);
-        ctx.fillStyle = muted;
-        ctx.fillText(lbl, x, h - 8);
-      }
-    });
-
-    const yT = (v) => pad.t + ((maxT - v) / Math.max(1e-6, maxT - minT)) * ch;
-    const yO = (v) => pad.t + ((maxO - v) / Math.max(1e-6, maxO - minO)) * ch;
-
-    ctx.strokeStyle = "#ff9f0a";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    let offStarted = false;
-    sched.forEach((s, idx) => {
-      const ov = numOrNull(s.weather_offset);
-      if (ov === null) {
-        offStarted = false;
-        return;
-      }
-      const x = pad.l + (idx / sched.length) * cw;
-      const xNext = pad.l + ((idx + 1) / sched.length) * cw;
-      const y = yO(ov);
-      if (!offStarted) {
-        ctx.moveTo(x, y);
-        offStarted = true;
-      } else ctx.lineTo(x, y);
-      ctx.lineTo(xNext, y);
-    });
-    ctx.stroke();
-
-    ctx.strokeStyle = "#64d2ff";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    let tempStarted = false;
-    sched.forEach((s, idx) => {
-      const tv = numOrNull(s.outdoor_forecast);
-      if (tv === null) {
-        tempStarted = false;
-        return;
-      }
-      const x = pad.l + ((idx + 0.5) / sched.length) * cw;
-      const y = yT(tv);
-      if (!tempStarted) {
-        ctx.moveTo(x, y);
-        tempStarted = true;
-      } else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-
-    drawScheduleNowLine(ctx, sched, pad, cw, ch, state.theme, state.lang);
-
-    const tip = document.getElementById("weatherChartTooltip");
-    canvas.onmousemove = (ev) => {
-      const r = canvas.getBoundingClientRect();
-      const mx = ev.clientX - r.left;
-      if (mx < pad.l || mx > w - pad.r) { tip.style.display = "none"; return; }
-      const idx = Math.min(sched.length - 1, Math.max(0, Math.floor(((mx - pad.l) / cw) * sched.length)));
-      const it = sched[idx];
-      const tm = fmtTime(it.ts);
-      const wOff = numOrNull(it.weather_offset);
-      tip.innerHTML =
-        `<strong>${escapeHtml(tm)}</strong><br/>` +
-        `❄️ Ute: ${fmt(it.outdoor_forecast, 1)} °C • 💨 Vind: ${fmt(it.wind_ms, 1)} m/s<br/>` +
-        `☀️ Sol: ${fmt(it.solar_wm2, 0)} W/m² • 🟠 Väder: ${wOff === null ? "—" : `${wOff >= 0 ? "+" : ""}${fmt(wOff, 1)} K`}`;
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(w - 225, mx + 12)}px`;
-      tip.style.top = "18px";
-    };
-    canvas.onmouseleave = () => { tip.style.display = "none"; };
-  };
-
-  // ==================================================================
-  // 6. Long-Term Daily History & Borehole Trend Chart (Multi-Year SQLite)
-  // ==================================================================
-  NP.drawDailyHistoryChart = function drawDailyHistoryChart() {
-    const { state, fmt, escapeHtml } = NP;
-    const canvas = document.getElementById("dailyHistoryCanvas");
-    if (!canvas || canvas.offsetParent === null) return;
-    const { ctx, w, h } = prepareCanvas(canvas);
-    ctx.clearRect(0, 0, w, h);
-
-    const days = (state.dailyHistory && state.dailyHistory.days) || [];
-    const muted = state.theme === "light" ? "#6e6e73" : "#8e96a8";
-    const gridCol = state.theme === "light" ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.07)";
-
-    if (!days.length) {
-      ctx.fillStyle = muted;
+    const isEn = state.lang === "en";
+    const col = NP.chartColors();
+    const num = finiteOrNull;
+    NP.paintLegendKeys(canvas.closest(".card"));
+    const hasIndoor = hist.some((p) => num(p.indoor_temp_s1) !== null);
+    if (hist.length < 2 || !hasIndoor) {
+      const { ctx, w, h } = prepareCanvas(canvas);
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = col.muted;
       ctx.font = "13px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(
-        state.lang === "en" ? "Collecting daily history..." : "Samlar in dygnsdata...",
-        w / 2,
-        h / 2
-      );
+      ctx.fillText(isEn ? "No indoor sensor data yet" : "Ingen data från innegivare ännu", w / 2, h / 2);
       ctx.textAlign = "left";
       return;
     }
-
-    const prof = (state.config && state.config.pump_profile) || {};
-    const ptype = prof.pump_type || "ground";
-    const boreholes = Number(prof.boreholes || 1);
-    const hasHole2 =
-      ptype === "ground" &&
-      boreholes >= 2 &&
-      days.some((d) => d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined);
-
-    const pad = { l: 48, r: 44, t: 18, b: 28 };
-    const cw = w - pad.l - pad.r;
-    const ch = h - pad.t - pad.b;
-
-    const tempVals = [];
-    days.forEach((d) => {
-      if (d.outdoor_avg !== null && d.outdoor_avg !== undefined) tempVals.push(Number(d.outdoor_avg));
-      if (ptype === "ground") {
-        if (d.brine_in_avg !== null && d.brine_in_avg !== undefined) tempVals.push(Number(d.brine_in_avg));
-        if (d.brine_out_avg !== null && d.brine_out_avg !== undefined) tempVals.push(Number(d.brine_out_avg));
-        if (hasHole2 && d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined) {
-          tempVals.push(Number(d.brine_in_2_avg));
-        }
-      } else if (d.supply_avg !== null && d.supply_avg !== undefined) {
-        tempVals.push(Number(d.supply_avg));
-      }
+    const target = Number(
+      (state.evaluation && state.evaluation.indoor && state.evaluation.indoor.target_s1) ??
+        (state.config && state.config.indoor && state.config.indoor.target_s1) ??
+        21.0
+    );
+    const slot = NP.slotSeconds(hist);
+    const pts = (key) => hist.map((p) => [Number(p.ts), num(p[key])]);
+    NP.drawPanels(canvas, {
+      t0: Number(hist[0].ts),
+      t1: Number(hist[hist.length - 1].ts),
+      xMode: Number(state.historyHours || 24) > 24 ? "weekday" : "time",
+      panels: [
+        {
+          weight: 2.4,
+          title: isEn ? "Indoor °C" : "Inne °C",
+          unit: "°",
+          minSpan: 2,
+          series: [
+            { label: isEn ? "Target" : "Mål", color: col.target, width: 1.6, dash: [5, 4], points: [[Number(hist[0].ts), target], [Number(hist[hist.length - 1].ts), target]], valueFmt: (v) => `${v.toFixed(1)}°` },
+            { label: isEn ? "Indoor" : "Inne", color: col.supply, width: 2.4, points: pts("indoor_temp_s1"), valueFmt: (v) => `${v.toFixed(1)}°` },
+          ],
+        },
+        {
+          weight: 1,
+          title: isEn ? "Curve offset (NibePilot) K" : "Kurvjustering (NibePilot) K",
+          signed: true,
+          includeZero: true,
+          minSpan: 2,
+          series: [{ label: isEn ? "Offset" : "Just.", color: col.offset, width: 2, type: "step", slot, points: pts("offset_s1"), valueFmt: (v) => signedK(v) }],
+        },
+      ],
+      tooltipEl: document.getElementById("indoorChartTooltip"),
+      tooltip: (ts) => {
+        const p = hist[NP.nearestByTs(hist, ts)];
+        if (!p) return null;
+        return (
+          `<strong>${NP.escapeHtml(fmtTime(p.ts))}</strong>` +
+          NP.tipRow(col.supply, isEn ? "Indoor" : "Inne", degC(num(p.indoor_temp_s1))) +
+          NP.tipRow(col.target, isEn ? "Target" : "Mål", degC(target), true) +
+          NP.tipRow(col.offset, isEn ? "Curve offset" : "Kurvjustering", signedK(num(p.offset_s1))) +
+          NP.tipRow(col.outdoor, isEn ? "Outdoor" : "Ute", degC(num(p.outdoor_temp)))
+        );
+      },
     });
-    const minT = tempVals.length ? Math.min(-5, ...tempVals) - 2 : -10;
-    const maxT = tempVals.length ? Math.max(10, ...tempVals) + 2 : 15;
-    const maxH = 24;
+  };
 
-    ctx.strokeStyle = gridCol;
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 4; i++) {
-      const y = pad.t + (ch * i) / 4;
-      ctx.beginPath();
-      ctx.moveTo(pad.l, y);
-      ctx.lineTo(w - pad.r, y);
-      ctx.stroke();
-
-      const tVal = maxT - ((maxT - minT) * i) / 4;
-      ctx.fillStyle = muted;
-      ctx.font = "11px sans-serif";
-      ctx.fillText(`${tVal.toFixed(0)}°C`, 6, y + 4);
-
-      const hVal = maxH * (1 - i / 4);
-      ctx.fillText(`${hVal.toFixed(0)}h`, w - pad.r + 6, y + 4);
+  NP.drawWeatherChart = function drawWeatherChart() {
+    const { state } = NP;
+    const canvas = document.getElementById("weatherChartCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const sched = (state.evaluation && state.evaluation.schedule) || [];
+    const isEn = state.lang === "en";
+    const col = NP.chartColors();
+    const num = finiteOrNull;
+    NP.paintLegendKeys(canvas.closest(".card"));
+    const weatherOn = Boolean(state.config && state.config.weather && state.config.weather.enabled);
+    const host = canvas.parentElement;
+    host.style.height = weatherOn ? "330px" : "260px";
+    const offWrap = document.getElementById("weatherLegendOffset");
+    if (offWrap) offWrap.style.display = weatherOn ? "" : "none";
+    if (!sched.length) {
+      const { ctx, w, h } = prepareCanvas(canvas);
+      ctx.clearRect(0, 0, w, h);
+      return;
     }
-
-    // P3-14: time-based x-axis from the day dates (not index-based).
-    const dayMs = days.map((d) => Date.parse(`${d.day}T12:00:00`));
-    const d0 = Math.min(...dayMs);
-    const d1 = Math.max(...dayMs);
-    const dSpan = Math.max(86400000, d1 - d0);
-    const xForDay = (ms) => pad.l + ((ms - d0) / dSpan) * cw;
-    const barW = Math.max(2, (86400000 / dSpan) * cw - 2);
-    days.forEach((d, idx) => {
-      const x = xForDay(dayMs[idx]) - barW / 2;
-      const runH = Math.min(24, Number(d.heating_hours || 0) + Number(d.hotwater_hours || 0));
-      const auxH = Math.min(runH > 0 ? runH : 24, Number(d.heater_hours || 0));
-      const barH = (runH / maxH) * ch;
-      ctx.fillStyle = "rgba(48, 209, 88, 0.25)";
-      ctx.fillRect(x, pad.t + ch - barH, barW, barH);
-      if (auxH > 0.05) {
-        const auxPx = (auxH / maxH) * ch;
-        ctx.fillStyle = "rgba(255, 69, 58, 0.65)";
-        ctx.fillRect(x, pad.t + ch - auxPx, barW, auxPx);
-      }
-
-      const labelEvery = Math.max(1, Math.ceil(days.length / 7));
-      if (idx % labelEvery === 0 || idx === days.length - 1) {
-        ctx.fillStyle = muted;
-        ctx.font = "10.5px sans-serif";
-        ctx.fillText(String(d.day || "").slice(5), x, h - 8);
-      }
-    });
-
-    const xAt = (idx) => xForDay(dayMs[idx]);
-    const yT = (v) => pad.t + ((maxT - v) / Math.max(1e-6, maxT - minT)) * ch;
-
-    const drawLine = (key, color, width = 2.2, dashed = false) => {
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.setLineDash(dashed ? [5, 4] : []);
-      ctx.beginPath();
-      let started = false;
-      days.forEach((d, idx) => {
-        const v = d[key];
-        if (v === null || v === undefined) {
-          started = false;
-          return;
-        }
-        const x = xAt(idx);
-        const y = yT(Number(v));
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
-      });
-      ctx.stroke();
-      ctx.restore();
-    };
-
-    drawLine("outdoor_avg", "#bf5af2", 1.8, true);
-    if (ptype === "ground") {
-      drawLine("brine_in_avg", "#38bdf8", 2.4, false);
-      drawLine("brine_out_avg", "#60a5fa", 2.0, false);
-      if (hasHole2) {
-        drawLine("brine_in_2_avg", "#2dd4bf", 2.0, true);
-      }
-    } else {
-      drawLine("supply_avg", "#ff9f0a", 2.4, false);
-    }
-
-    const tip = document.getElementById("dailyHistoryTooltip");
-    if (!tip) return;
-    canvas.onmousemove = (ev) => {
-      const r = canvas.getBoundingClientRect();
-      const mx = ev.clientX - r.left;
-      if (mx < pad.l || mx > w - pad.r) {
-        tip.style.display = "none";
-        return;
-      }
-      const msAt = d0 + ((mx - pad.l) / cw) * dSpan;
-      let idx = 0;
-      let bestDiff = Infinity;
-      dayMs.forEach((ms, i) => {
-        const diff = Math.abs(ms - msAt);
-        if (diff < bestDiff) {
-          bestDiff = diff;
-          idx = i;
-        }
-      });
-      const d = days[idx];
-      const isEn = state.lang === "en";
-      let html = `<strong>${escapeHtml(d.day)}</strong><br/>`;
-      html += `${isEn ? "Outdoor" : "Ute"}: ${fmt(d.outdoor_avg, 1)} °C (min ${fmt(d.outdoor_min, 1)} °C)<br/>`;
-      if (ptype === "ground") {
-        html += `KB 1: ${fmt(d.brine_in_avg, 1)} / ${fmt(d.brine_out_avg, 1)} °C (min ${fmt(d.brine_in_min, 1)} / ${fmt(d.brine_out_min, 1)})<br/>`;
-        if (hasHole2 && d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined) {
-          html += `KB 2: ${fmt(d.brine_in_2_avg, 1)} / ${fmt(d.brine_out_2_avg, 1)} °C<br/>`;
-        }
-        html += `ΔT: KB ${fmt(d.kb_dt_avg, 1)} K • VB ${fmt(d.vb_dt_avg, 1)} K<br/>`;
+    const slot = NP.slotSeconds(sched);
+    const t0 = Number(sched[0].ts);
+    const t1 = Number(sched[sched.length - 1].ts) + slot;
+    // The forecast is hourly: with 15-min slots, plot one point per hour
+    // (at its middle) so the line is smooth instead of a staircase.
+    const forecastPts = [];
+    let lastHour = null;
+    sched.forEach((s) => {
+      const ts = Number(s.ts);
+      if (slot < 3600) {
+        const hourStart = Math.floor(ts / 3600) * 3600;
+        if (hourStart === lastHour) return;
+        lastHour = hourStart;
+        forecastPts.push([Math.max(t0, Math.min(t1, hourStart + 1800)), num(s.outdoor_forecast)]);
       } else {
-        html += `${isEn ? "Supply avg" : "Framledn."}: ${fmt(d.supply_avg, 1)} °C • VB ΔT ${fmt(d.vb_dt_avg, 1)} K<br/>`;
+        forecastPts.push([ts + slot / 2, num(s.outdoor_forecast)]);
       }
-      html += `${isEn ? "Heat" : "Värme"} ${fmt(d.heating_hours, 1)}h · VV ${fmt(d.hotwater_hours, 1)}h`;
-      if (Number(d.heater_hours || 0) > 0.05) {
-        html += ` · ⚡ ${fmt(d.heater_hours, 1)}h`;
-      }
-      // E3: measured aux-heater energy for the day (null = not measured).
-      // Daily values are measured only — no "(uppskattat)" marker (P3-2).
-      if (d.heater_kwh !== null && d.heater_kwh !== undefined) {
-        html += `<br/>⚡ ${isEn ? "Aux heater" : "Elpatron"}: ${fmt(d.heater_kwh, 1)} kWh`;
-      }
-      html += ` · ${Number(d.compressor_starts || 0)} ${isEn ? "starts" : "starter"}`;
-      if (d.price_avg !== null && d.price_avg !== undefined) {
-        html += `<br/>${isEn ? "Price avg / run" : "Elpris snitt / drift"}: ${fmt(d.price_avg, 2)} / ${fmt(d.price_run_avg, 2)} kr`;
-      }
-      tip.innerHTML = html;
-      tip.style.display = "block";
-      tip.style.left = `${Math.min(w - 255, Math.max(8, mx + 12))}px`;
-      tip.style.top = "14px";
+    });
+    const panels = [
+      {
+        weight: 2,
+        title: isEn ? "Outdoor forecast °C" : "Uteprognos °C",
+        unit: "°",
+        minSpan: 4,
+        series: [{ label: isEn ? "Out" : "Ute", color: col.outdoor, width: 2.2, points: forecastPts, valueFmt: (v) => `${v.toFixed(1)}°` }],
+      },
+      {
+        weight: 1,
+        title: isEn ? "Wind m/s" : "Vind m/s",
+        minSpan: 4,
+        series: [{ label: isEn ? "Wind" : "Vind", type: "bars", slot, color: col.wind, points: sched.map((s) => [Number(s.ts), num(s.wind_ms)]) }],
+      },
+    ];
+    if (weatherOn) {
+      panels.push({
+        weight: 1,
+        title: isEn ? "Weather adjustment K" : "Väderjustering K",
+        signed: true,
+        includeZero: true,
+        minSpan: 2,
+        series: [{ label: isEn ? "Adj." : "Just.", color: col.offset, width: 2, type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.weather_offset)]), valueFmt: (v) => signedK(v) }],
+      });
+    }
+    NP.drawPanels(canvas, {
+      t0,
+      t1,
+      nowTs: Date.now() / 1000,
+      panels,
+      tooltipEl: document.getElementById("weatherChartTooltip"),
+      tooltip: (ts) => {
+        const s = sched[NP.slotAt(sched, ts)];
+        if (!s) return null;
+        const wind = num(s.wind_ms);
+        const sun = num(s.solar_wm2);
+        let html =
+          `<strong>${NP.escapeHtml(fmtTime(s.ts))}</strong>` +
+          NP.tipRow(col.outdoor, isEn ? "Outdoor" : "Ute", degC(num(s.outdoor_forecast))) +
+          NP.tipRow(col.wind, isEn ? "Wind" : "Vind", wind === null ? "—" : `${wind.toFixed(1)} m/s`) +
+          NP.tipRow(col.target, isEn ? "Sun" : "Sol", sun === null ? "—" : `${sun.toFixed(0)} W/m²`);
+        if (weatherOn) html += NP.tipRow(col.offset, isEn ? "Weather adjustment" : "Väderjustering", signedK(num(s.weather_offset)));
+        return html;
+      },
+    });
+  };
+
+  NP.drawScheduleChart = function drawScheduleChart() {
+    const { state, fmt, hwModeName, t } = NP;
+    const canvas = document.getElementById("scheduleCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const sched = (state.evaluation && state.evaluation.schedule) || [];
+    const isEn = state.lang === "en";
+    const col = NP.chartColors();
+    const num = finiteOrNull;
+    NP.paintLegendKeys(canvas.closest(".card"));
+    canvas.parentElement.style.height = "320px";
+    if (!sched.length) {
+      const { ctx, w, h } = prepareCanvas(canvas);
+      ctx.clearRect(0, 0, w, h);
+      return;
+    }
+    const slot = NP.slotSeconds(sched);
+    const t0 = Number(sched[0].ts);
+    const t1 = Number(sched[sched.length - 1].ts) + slot;
+    // P3-12: price_unknown slots (fabricated 0.85 kr/kWh) are never drawn as bars.
+    const priceOf = (s) => (s.price_unknown === true ? null : num(s.price));
+    const barColor = (i) => {
+      const lvl = sched[i].price_level;
+      return lvl === "cheap" ? col.cheap : lvl === "expensive" ? col.expensive : col.normal;
     };
-    canvas.onmouseleave = () => {
-      tip.style.display = "none";
+    NP.drawPanels(canvas, {
+      t0,
+      t1,
+      nowTs: Date.now() / 1000,
+      panels: [
+        {
+          weight: 2,
+          title: isEn ? "Electricity price kr/kWh" : "Elpris kr/kWh",
+          minSpan: 0.5,
+          series: [{ label: isEn ? "Price" : "Elpris", type: "bars", slot, barColor, missingColor: col.normal, points: sched.map((s) => [Number(s.ts), priceOf(s)]) }],
+        },
+        {
+          weight: 1,
+          title: isEn ? "Planned curve offset K" : "Planerad kurvjustering K",
+          signed: true,
+          includeZero: true,
+          minSpan: 2,
+          series: [{ label: isEn ? "Plan" : "Plan", color: col.offset, width: 2.2, type: "step", slot, points: sched.map((s) => [Number(s.ts), num(s.planned_offset_s1)]), valueFmt: (v) => signedK(v) }],
+        },
+      ],
+      tooltipEl: document.getElementById("scheduleTooltip"),
+      tooltip: (ts) => {
+        const item = sched[NP.slotAt(sched, ts)];
+        if (!item) return null;
+        const pv = priceOf(item);
+        const lvl = item.price_level === "cheap" ? (isEn ? "cheap" : "billig") : item.price_level === "expensive" ? (isEn ? "expensive" : "dyr") : isEn ? "normal" : "normal";
+        const hwText = `${hwModeName(item.hw_mode_code)}${item.hw_target_temp > 0 ? ` (${fmt(item.hw_target_temp, 0)} °C)` : ""}`;
+        return (
+          `<strong>${NP.escapeHtml(fmtTime(item.ts))}</strong>` +
+          NP.tipRow(barColor(sched.indexOf(item)), isEn ? `Price (${lvl})` : `Elpris (${lvl})`, pv === null ? t("sched_price_unknown") : `${pv.toFixed(2)} kr/kWh`) +
+          NP.tipRow(col.offset, isEn ? "Planned offset" : "Planerad justering", signedK(num(item.planned_offset_s1))) +
+          NP.tipRow(col.target, isEn ? "Hot water" : "Varmvatten", hwText) +
+          NP.tipRow(col.outdoor, isEn ? "Outdoor" : "Ute", degC(num(item.outdoor_forecast)))
+        );
+      },
+    });
+  };
+
+  // ==================================================================
+  // Long-term daily history (multi-year SQLite): temperatures + run hours
+  // ==================================================================
+  NP.drawDailyHistoryChart = function drawDailyHistoryChart() {
+    const { state } = NP;
+    const canvas = document.getElementById("dailyHistoryCanvas");
+    if (!canvas || canvas.offsetParent === null) return;
+    const days = (state.dailyHistory && state.dailyHistory.days) || [];
+    const isEn = state.lang === "en";
+    const col = NP.chartColors();
+    const num = finiteOrNull;
+    canvas.parentElement.style.height = "330px";
+    if (!days.length) {
+      const { ctx, w, h } = prepareCanvas(canvas);
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = col.muted;
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(isEn ? "Collecting daily history..." : "Samlar in dygnsdata...", w / 2, h / 2);
+      ctx.textAlign = "left";
+      return;
+    }
+    const prof = (state.config && state.config.pump_profile) || {};
+    const ground = (prof.pump_type || "ground") === "ground";
+    const hasHole2 = ground && Number(prof.boreholes || 1) >= 2 && days.some((d) => num(d.brine_in_2_avg) !== null);
+    const dayStart = days.map((d) => Date.parse(`${d.day}T00:00:00`) / 1000);
+    const DAY = 86400;
+    // Line points at midday; a missing day breaks the line.
+    const linePts = (key) => {
+      const out = [];
+      days.forEach((d, i) => {
+        if (i > 0 && dayStart[i] - dayStart[i - 1] > 1.5 * DAY) out.push([dayStart[i - 1] + DAY, null]);
+        out.push([dayStart[i] + DAY / 2, num(d[key])]);
+      });
+      return out;
     };
+    const deg = (v) => `${v.toFixed(1)}°`;
+    const tempSeries = [];
+    if (ground) {
+      tempSeries.push({ label: isEn ? "Brine in" : "KB in", color: col.ret, width: 2.2, points: linePts("brine_in_avg"), valueFmt: deg });
+      tempSeries.push({ label: isEn ? "Brine out" : "KB ut", color: col.supply, width: 2, points: linePts("brine_out_avg"), valueFmt: deg });
+      if (hasHole2) tempSeries.push({ label: isEn ? "Hole 2 in" : "Hål 2 in", color: col.ret, width: 1.8, dash: [5, 4], points: linePts("brine_in_2_avg"), valueFmt: deg });
+    } else {
+      tempSeries.push({ label: isEn ? "Supply" : "Fram", color: col.supply, width: 2.2, points: linePts("supply_avg"), valueFmt: deg });
+    }
+    tempSeries.push({ label: isEn ? "Out" : "Ute", color: col.outdoor, width: 1.8, points: linePts("outdoor_avg"), valueFmt: deg });
+
+    const runPts = days.map((d, i) => [dayStart[i], Math.min(24, Number(d.heating_hours || 0) + Number(d.hotwater_hours || 0))]);
+    const auxPts = days.map((d, i) => {
+      const v = Number(d.heater_hours || 0);
+      return [dayStart[i], v > 0.05 ? Math.min(24, v) : null];
+    });
+
+    const legEl = document.getElementById("dailyChartLegend");
+    if (legEl) {
+      const key = (ck, label, dashed) =>
+        `<span class="legend-item"><span class="${dashed ? "legend-line-dashed" : "legend-line"}" data-ck="${ck}"></span>${NP.escapeHtml(label)}</span>`;
+      const sw = (ck, label) => `<span class="legend-item"><span class="legend-swatch" data-ck="${ck}"></span>${NP.escapeHtml(label)}</span>`;
+      const items = [];
+      if (ground) {
+        items.push(key("ret", isEn ? "Brine in (avg)" : "KB in (snitt)"));
+        items.push(key("supply", isEn ? "Brine out (avg)" : "KB ut (snitt)"));
+        if (hasHole2) items.push(key("ret", isEn ? "Hole 2 in" : "Hål 2 in", true));
+      } else {
+        items.push(key("supply", isEn ? "Supply (avg)" : "Framledning (snitt)"));
+      }
+      items.push(key("outdoor", isEn ? "Outdoor (avg)" : "Ute (snitt)"));
+      items.push(sw("runBar", isEn ? "Compressor hours" : "Kompressortimmar"));
+      items.push(sw("heater", isEn ? "Aux heater hours" : "Elpatrontimmar"));
+      legEl.innerHTML = items.join("");
+      NP.paintLegendKeys(legEl);
+    }
+
+    NP.drawPanels(canvas, {
+      t0: dayStart[0],
+      t1: dayStart[dayStart.length - 1] + DAY,
+      xMode: "date",
+      panels: [
+        { weight: 2, title: isEn ? "Daily average °C" : "Dygnsmedel °C", unit: "°", minSpan: 6, series: tempSeries },
+        {
+          weight: 1,
+          title: isEn ? "Run hours per day" : "Drifttimmar per dygn",
+          unit: "h",
+          fixed: { min: 0, max: 24 },
+          series: [
+            { label: isEn ? "Compressor" : "Kompressor", type: "bars", slot: DAY, color: col.runBar, points: runPts },
+            { label: isEn ? "Aux heater" : "Elpatron", type: "bars", slot: DAY, color: col.heater, points: auxPts },
+          ],
+        },
+      ],
+      tooltipEl: document.getElementById("dailyHistoryTooltip"),
+      tooltip: (ts) => {
+        let idx = -1;
+        for (let i = 0; i < days.length; i++) if (dayStart[i] <= ts) idx = i;
+        if (idx < 0 || ts > dayStart[idx] + DAY) return null;
+        const d = days[idx];
+        const f = (v, dec = 1) => (num(v) === null ? "—" : Number(v).toFixed(dec));
+        let html = `<strong>${NP.escapeHtml(d.day)}</strong>`;
+        html += NP.tipRow(col.outdoor, isEn ? "Outdoor avg / min" : "Ute snitt / min", `${f(d.outdoor_avg)} / ${f(d.outdoor_min)} °C`);
+        if (ground) {
+          html += NP.tipRow(col.ret, isEn ? "Brine in avg / min" : "KB in snitt / min", `${f(d.brine_in_avg)} / ${f(d.brine_in_min)} °C`);
+          html += NP.tipRow(col.supply, isEn ? "Brine out avg / min" : "KB ut snitt / min", `${f(d.brine_out_avg)} / ${f(d.brine_out_min)} °C`);
+          if (hasHole2 && num(d.brine_in_2_avg) !== null) html += NP.tipRow(col.ret, isEn ? "Hole 2 in / out" : "Hål 2 in / ut", `${f(d.brine_in_2_avg)} / ${f(d.brine_out_2_avg)} °C`, true);
+          html += NP.tipRow(col.target, "ΔT KB / VB", `${f(d.kb_dt_avg)} / ${f(d.vb_dt_avg)} K`);
+        } else {
+          html += NP.tipRow(col.supply, isEn ? "Supply avg" : "Framledning snitt", `${f(d.supply_avg)} °C`);
+          html += NP.tipRow(col.target, "ΔT VB", `${f(d.vb_dt_avg)} K`);
+        }
+        html += NP.tipRow(col.runBar, isEn ? "Heating / hot water" : "Värme / varmvatten", `${f(d.heating_hours)} / ${f(d.hotwater_hours)} h`);
+        if (Number(d.heater_hours || 0) > 0.05 || num(d.heater_kwh) !== null) {
+          const kwh = num(d.heater_kwh) !== null ? ` · ${f(d.heater_kwh)} kWh` : "";
+          html += NP.tipRow(col.heater, isEn ? "Aux heater" : "Elpatron", `${f(d.heater_hours)} h${kwh}`);
+        }
+        html += NP.tipRow(col.target, isEn ? "Compressor starts" : "Kompressorstarter", String(Number(d.compressor_starts || 0)));
+        if (num(d.price_avg) !== null) html += NP.tipRow(col.normal, isEn ? "Price avg / run" : "Elpris snitt / drift", `${f(d.price_avg, 2)} / ${f(d.price_run_avg, 2)} kr`);
+        return html;
+      },
+    });
   };
 })();
