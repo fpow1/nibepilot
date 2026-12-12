@@ -202,7 +202,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         value_range=(-5000.0, 2000.0),
         exclude_pattern=_DM_CURRENT_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("43005",)},
+        verified_registers={"f_series": ("43005",), "s_series": ("40012",)},
     ),
     "dm_start_heating": _spec(
         access="read",
@@ -1388,6 +1388,7 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     # Only 40012 is accepted until that conflict is settled.
     "degree_minutes": ("40012",),
     "heat_curve_s1": ("40027",),
+    "heat_curve_write_s1": ("40027",),
     "curve_offset_s1": ("40031",),
     "hotwater_demand_mode": ("40057",),
 }

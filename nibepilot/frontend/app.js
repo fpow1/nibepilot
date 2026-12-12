@@ -1687,7 +1687,7 @@
       { label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme", val: formatPriceLevel(pRes.heat_level), cls: lvlColor(pRes.heat_level) },
       { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: formatPriceLevel(pRes.hw_level), cls: lvlColor(pRes.hw_level) },
       { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
-      { label: t("lbl_price_part"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
+      { label: t("lbl_price_offset_k"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
       // v1.9.15: show which price source is really used (short); the reason
       // another source was skipped goes in a full-width note under the strip.
       {
@@ -2445,9 +2445,13 @@
           day: "numeric",
           month: "short",
         });
-        const timeStr = dObj.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        const msg = state.lang === "en" ? row.msg_en : row.msg_sv;
-        return `<tr><td style="white-space: nowrap;">${escapeHtml(dateStr + " " + timeStr)}</td><td><span class="chip">${escapeHtml(row.mode)}</span></td><td>${escapeHtml(msg)}</td></tr>`;
+        // 1.9.22: 24-hour clock in both languages, and the mode as words.
+        const timeStr = dObj.toLocaleTimeString(state.lang === "en" ? "en-GB" : "sv-SE", { hour: "2-digit", minute: "2-digit", hour12: false });
+        // The mode chip already says simulation; drop the repeated prefix.
+        const msg = String((state.lang === "en" ? row.msg_en : row.msg_sv) || "").replace(/^\[(Simulering|Simulation)\]\s*/, "");
+        const modeKey = `mode_${row.mode}`;
+        const modeLbl = t(modeKey) !== modeKey ? t(modeKey) : row.mode;
+        return `<tr><td style="white-space: nowrap;">${escapeHtml(dateStr + " " + timeStr)}</td><td><span class="chip nowrap">${escapeHtml(modeLbl)}</span></td><td class="log-msg">${escapeHtml(msg)}</td></tr>`;
       })
       .join("");
     const logNoteEl = document.getElementById("decisionLogNote");
@@ -2519,7 +2523,7 @@
           // P3-2 (review): daily heater_kwh is measured only — the
           // "(uppskattat)" marker could never appear here, so it is
           // gone. Only the 24h KPI shows an estimate (marked).
-          return `${base} · ${t("heater_kwh_24h")}: ${fmt(totalKwh, 1)} kWh}`;
+          return `${base} · ${t("heater_kwh_period")}: ${fmt(totalKwh, 1)} kWh`;
         })(),
       });
       const savTxt =
@@ -2795,7 +2799,7 @@
     if (snap.hotwater_demand_mode) parts.push(`VV: ${snap.hotwater_demand_mode}`);
     if (snap.hotwater_period !== undefined) parts.push(`${state.lang === "en" ? "HW period" : "Period"}: ${snap.hotwater_period}`);
     if (snap.allow_heating !== undefined) parts.push(`${state.lang === "en" ? "Heating" : "Värme"}: ${snap.allow_heating}`);
-    const dtStr = new Date(snap.captured_at).toLocaleString();
+    const dtStr = new Date(snap.captured_at).toLocaleString(NP.state.lang === "en" ? "en-GB" : "sv-SE", { hour12: false });
     box.innerHTML = `<strong>💾 ${escapeHtml(state.lang === "en" ? "Saved" : "Sparad")} ${escapeHtml(dtStr)}:</strong> ${escapeHtml(parts.join(" · "))}`;
   }
 
@@ -2881,8 +2885,8 @@
     const sub = document.getElementById("advisorCurveGuideSub");
     if (sub) {
       sub.textContent = isEn
-        ? `Nibe guide: curve ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 standby ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`
-        : `Nibe riktvärde: kurva ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 viloläge ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`;
+        ? `Rule of thumb: curve ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 standby ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`
+        : `Tumregel: kurva ${adv.recommended_curve_min}–${adv.recommended_curve_max} • GP1 viloläge ${adv.recommended_gp1_standby_min}–${adv.recommended_gp1_standby_max}%`;
     }
     const listEl = document.getElementById("advisorCardsList");
     if (listEl) {

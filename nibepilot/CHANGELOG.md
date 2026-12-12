@@ -15,6 +15,19 @@
   - S-serien: *mer varmvatten* kopplas till läget `40698`, inte antal minuter `40226`. Fläktläget är `40105` (ventilationsläge), inte en givare för fläktvarv. BT16 tas från utedelen (`31623`) eller S735 (`31625`), aldrig från frånluftsmodulen S135 (`30363`).
   - S-serien: rättade givaralternativ (BT10/BT11, BT6/BT7 var omkastade) och nya register för beräknad framledning, kompressorfrekvens, tillsatseffekt och GP1/GP2.
   - F2040/F2050/F2120 med VVM eller SMO 40: BT16 från utedelen `44363`.
+- **Sommarläget säger hur det fungerar:** enligt NIBE:s registerlista verkar *Tillåt värme* (`47371`) bara när pumpens driftläge är *Manuellt*. I *Auto* stoppar pumpen själv värmen vid stopptemperaturen. Texten på brickan och i entitetslistan säger nu detta.
+- **Rådgivaren kallar sina kurvintervall för tumregel**, inte "Nibes manual", eftersom de inte kommer från NIBE.
+- **Genomgång av alla sidor** på mobil, surfplatta och dator, på svenska och engelska:
+  - Ingen sida är längre bredare än skärmen på mobil (beslutsloggen sköt ut 5 px).
+  - Beslutsloggen visar 24-timmarsklocka, läget i ord ("Simuleringsläge") och inte "[Simulering]" två gånger.
+  - Hjälptexter (t.ex. under *Planerad hemkomst*) hade ingen stil och visades i brödtextstorlek. Nu små och grå som övriga.
+  - Värmekurvans graf fyller höjden bredvid reglagen i stället för att lämna en tom yta.
+  - Pumpprofil och husprofil: valen kapas inte längre, och rutnätet går jämnt ut.
+  - Alla entitetsnamn finns på engelska. "Single-writer-skydd" heter "Skydd mot dubbel styrning", "Fläkthastighet Select" heter "Fläktläge".
+  - Rådgivarens rubrik och utfällbara tabeller har samma stil som övriga sidor.
+  - Elpris-sidan: brickan "Elpris +0,00 K" heter "Kurvjustering från elpris".
+  - Långtidshistoriken visade elpatronenergin för hela perioden med etiketten "24h" och en lös klammer. Rättat.
+  - Startguiden nämner myUplink-betan under "Jag styr i myUplink".
 - **Manualen och README säger vilken anslutning du ska välja** för din pump och visar vilka modeller som är kartlagda, på vilken dokumentation, och vilka som är bekräftade på en riktig pump.
 
 ## 1.9.21 (2026-12-12) — Styrning via myUplink som beta

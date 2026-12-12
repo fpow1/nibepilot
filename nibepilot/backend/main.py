@@ -306,7 +306,6 @@ class NibePilotApp:
             now = time.time()
             comb = evaluation.get("combined", {})
             self._apply_house_watchdog(cfg, telemetry, evaluation)
-            new_s1 = comb.get("offset_s1")
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
                 cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=(force_write or self._write_retry_pending)
@@ -314,7 +313,6 @@ class NibePilotApp:
             if overrides:
                 for ok_k, ok_v in overrides.items():
                     comb[ok_k] = ok_v
-                new_s1 = comb.get("offset_s1")
 
             wrote_physically = False
             if op_mode == "active":

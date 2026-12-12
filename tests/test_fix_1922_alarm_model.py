@@ -271,6 +271,20 @@ class TestPerModelMappingAudit(unittest.TestCase):
             m = _discover(ents, "nibegw", "f_series", model)
             self.assertEqual(m.get("evaporator_temp"), "sensor.eb101_ep14_bt16_evaporator_44363", model)
 
+    def test_register_tables_agree(self):
+        """ENTITY_SPECS and the connection profiles list the same verified
+        registers; drift between the two copies caused the 1.9.21 S mix-ups."""
+        from backend import entity_specs as es
+
+        for series, table in (("f_series", es._NIBEGW_VERIFIED_REGISTERS),
+                              ("s_series", es._MODBUS_TCP_VERIFIED_REGISTERS)):
+            for key, spec in es.ENTITY_SPECS.items():
+                a = set((spec.get("verified_registers") or {}).get(series, ()) or ())
+                b = set(table.get(key, ()) or ())
+                self.assertEqual(a, b, f"{series} {key}")
+            for key in table:
+                self.assertIn(key, es.ENTITY_SPECS)
+
 
 if __name__ == "__main__":
     unittest.main()

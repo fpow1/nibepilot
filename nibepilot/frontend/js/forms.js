@@ -189,7 +189,67 @@
     const req = (sv, en) => (NP.state.lang === "en" ? en : sv);
     const mapped = (k) => Boolean((c.entities && c.entities[k] || "").trim());
 
+    // 1.9.22: English base labels; Swedish stays the default.
+    const ENT_LABEL_EN = {
+      "outdoor_temp": "BT1 Outdoor temperature",
+      "supply_temp_s1": "BT2 Supply S1",
+      "return_temp": "BT3 Return",
+      "calc_supply_s1": "Calculated supply S1",
+      "supply_temp_s2": "BT2 Supply S2",
+      "calc_supply_s2": "Calculated supply S2",
+      "supply_temp_s3": "BT2 Supply S3",
+      "calc_supply_s3": "Calculated supply S3",
+      "supply_temp_s4": "BT2 Supply S4",
+      "calc_supply_s4": "Calculated supply S4",
+      "exhaust_temp": "BT20 Exhaust air",
+      "extract_temp": "BT21 Extract air",
+      "curve_offset_s1": "Curve offset S1",
+      "curve_offset_s2": "Curve offset S2",
+      "curve_offset_s3": "Curve offset S3",
+      "curve_offset_s4": "Curve offset S4",
+      "heat_curve_write_s1": "Heating curve S1",
+      "heat_curve_write_s2": "Heating curve S2",
+      "heat_curve_write_s3": "Heating curve S3",
+      "heat_curve_write_s4": "Heating curve S4",
+      "stop_heating_write": "Stop heating / summer limit",
+      "stop_additive_write": "Stop additional heat",
+      "allow_heating_switch": "Allow heating / summer mode",
+      "degree_minutes_write": "Degree minutes (writable)",
+      "fan_speed_mode": "Fan speed (select)",
+      "rmu40_sensor_s1": "Virtual RMU-40 S1",
+      "rmu40_sensor_s2": "Virtual RMU-40 S2",
+      "rmu40_sensor_s3": "Virtual RMU-40 S3",
+      "rmu40_sensor_s4": "Virtual RMU-40 S4",
+      "degree_minutes": "Degree minutes (sensor)",
+      "dm_start_heating": "Compressor start DM",
+      "supply_pump_speed": "GP1 heating medium pump %",
+      "brine_pump_speed": "GP2 brine pump %",
+      "compressor_state": "Compressor on/off EP14",
+      "compressor_freq": "Compressor frequency Hz",
+      "heater_power": "Additional heat / immersion heater kW",
+      "priority_mode": "Priority / reversing valve",
+      "alarm_number": "Alarm status",
+      "alarm_class1": "Class 1 alarm (S-series, 32196)",
+      "defrosting": "Defrosting EB100-EP14 (S-series, 31820)",
+      "room_sensor_use_s1": "Nibe room sensor control S1",
+      "room_sensor_factor_s1": "Nibe room sensor factor S1",
+      "room_sensor_use_s2": "Nibe room sensor control S2",
+      "room_sensor_factor_s2": "Nibe room sensor factor S2",
+      "room_sensor_use_s3": "Nibe room sensor control S3",
+      "room_sensor_factor_s3": "Nibe room sensor factor S3",
+      "room_sensor_use_s4": "Nibe room sensor control S4",
+      "room_sensor_factor_s4": "Nibe room sensor factor S4",
+      "hotwater_top": "BT7 Hot water top",
+      "hotwater_charging": "BT6 Hot water charging",
+      "hotwater_demand_mode": "Hot water mode (select)",
+      "hotwater_temp_lux": "Temporary lux / more hot water",
+      "hotwater_period": "HW period time / block",
+      "hw_stop_eco": "HW stop temp economy",
+      "hw_stop_normal": "HW stop temp normal",
+      "hw_stop_lux": "HW stop temp luxury"
+    };
     function withHint(key, baseLabel, extraNote = "") {
+      if (NP.state.lang === "en" && ENT_LABEL_EN[key]) baseLabel = ENT_LABEL_EN[key];
       const hint = NP.getRegisterHint(key, effSeries, connType);
       const parts = [hint, extraNote].filter(Boolean);
       return parts.length ? `${baseLabel} (${parts.join(" · ")})` : baseLabel;
@@ -207,13 +267,13 @@
       ["temps", "calc_supply_s3", withHint("calc_supply_s3", "Beräknad framledning S3", req("kräver klimatsystem 3", "requires climate system 3")), systemsCount >= 3 || mapped("calc_supply_s3")],
       ["temps", "supply_temp_s4", withHint("supply_temp_s4", "BT2 Framledning S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("supply_temp_s4")],
       ["temps", "calc_supply_s4", withHint("calc_supply_s4", "Beräknad framledning S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("calc_supply_s4")],
-      ["temps", "brine_in", withHint("brine_in", boreholes >= 2 ? "Borrhål 1 in / BT10" : "BT10 Köldbärare In", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_in")],
-      ["temps", "brine_out", withHint("brine_out", boreholes >= 2 ? "Borrhål 1 ut / BT11" : "BT11 Köldbärare Ut", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_out")],
+      ["temps", "brine_in", withHint("brine_in", boreholes >= 2 ? req("Borrhål 1 in / BT10", "Borehole 1 in / BT10") : req("BT10 Köldbärare In", "BT10 Brine in"), req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_in")],
+      ["temps", "brine_out", withHint("brine_out", boreholes >= 2 ? req("Borrhål 1 ut / BT11", "Borehole 1 out / BT11") : req("BT11 Köldbärare Ut", "BT11 Brine out"), req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_out")],
       ["temps", "brine_in_2", t("ent_brine_in_2"), (ptype === "ground" && boreholes >= 2) || mapped("brine_in_2")],
       ["temps", "brine_out_2", t("ent_brine_out_2"), (ptype === "ground" && boreholes >= 2) || mapped("brine_out_2")],
       ["temps", "exhaust_temp", withHint("exhaust_temp", "BT20 Frånluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("exhaust_temp")],
       ["temps", "extract_temp", withHint("extract_temp", "BT21 Avluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("extract_temp")],
-      ["temps", "evaporator_temp", withHint("evaporator_temp", ptype === "exhaust" ? "BT16 Förångare (frånluft)" : "BT16 Förångare / Utedel", req("kräver luft/vatten eller frånluft", "requires air/water or exhaust air")), ptype === "air_water" || ptype === "exhaust" || mapped("evaporator_temp")],
+      ["temps", "evaporator_temp", withHint("evaporator_temp", ptype === "exhaust" ? req("BT16 Förångare (frånluft)", "BT16 Evaporator (exhaust air)") : req("BT16 Förångare / Utedel", "BT16 Evaporator / outdoor unit"), req("kräver luft/vatten eller frånluft", "requires air/water or exhaust air")), ptype === "air_water" || ptype === "exhaust" || mapped("evaporator_temp")],
 
       // Category 2: Writable Nibe Control Registers
       ["writes", "curve_offset_s1", withHint("curve_offset_s1", "Kurvjustering S1"), true],
@@ -226,16 +286,16 @@
       ["writes", "heat_curve_write_s4", withHint("heat_curve_write_s4", "Värmekurva S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("heat_curve_write_s4")],
       ["writes", "stop_heating_write", withHint("stop_heating_write", "Stopp av värme / Sommargräns"), true],
       ["writes", "stop_additive_write", withHint("stop_additive_write", "Stopp av tillsats"), true],
-      ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme / Sommarläge", req("verkar bara när pumpens driftläge är Manuellt; i Auto stoppar pumpen själv värmen vid stopptemperaturen", "only takes effect when the pump's operating mode is Manual; in Auto the pump stops heating itself at its stop temperature")), true],
-      ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter Skrivbar"), true],
-      ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläkthastighet Select", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
+      ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme / Sommarläge", req("verkar bara i driftläge Manuellt", "only in Manual mode")), true],
+      ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter (skrivbar)"), true],
+      ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläktläge", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
       ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],
       ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2", req("kräver RMU-40 aktiverad + klimatsystem 2", "requires RMU-40 enabled + climate system 2")), (rmuEnabled && systemsCount >= 2) || mapped("rmu40_sensor_s2")],
       ["writes", "rmu40_sensor_s3", withHint("rmu40_sensor_s3", "Virtuell RMU-40 S3", req("kräver RMU-40 aktiverad + klimatsystem 3", "requires RMU-40 enabled + climate system 3")), (rmuEnabled && systemsCount >= 3) || mapped("rmu40_sensor_s3")],
       ["writes", "rmu40_sensor_s4", withHint("rmu40_sensor_s4", "Virtuell RMU-40 S4", req("kräver RMU-40 aktiverad + klimatsystem 4", "requires RMU-40 enabled + climate system 4")), (rmuEnabled && systemsCount >= 4) || mapped("rmu40_sensor_s4")],
 
       // Category 3: Pumps, Compressor & Runtime
-      ["pumps", "degree_minutes", withHint("degree_minutes", "Gradminuter Sensor"), true],
+      ["pumps", "degree_minutes", withHint("degree_minutes", "Gradminuter (givare)"), true],
       [
         "pumps",
         "dm_start_heating",
@@ -263,7 +323,7 @@
       // Category 4: Hot Water
       ["hw", "hotwater_top", withHint("hotwater_top", "BT7 Varmvatten Topp", extHwNote), true],
       ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
-      ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge Select"), true],
+      ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge"), true],
       ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
       ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("kräver VV-AI + NibeGW", "requires VV-AI + NibeGW")), hwStrategy === "vv_ai" && (connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim()))],
       ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_eco")],
@@ -369,7 +429,7 @@
                       ${entityStatusBadgeHtml(curVal)}
                     </div>
                     <div class="ent-picker" data-ent-key="${escapeHtml(ek)}">
-                      <input type="text" class="ent-picker-input" autocomplete="off" spellcheck="false" data-cfg-str="entities.${escapeHtml(ek)}" value="${escapeHtml(curVal)}" placeholder="Sök eller klistra in entity_id..." />
+                      <input type="text" class="ent-picker-input" autocomplete="off" spellcheck="false" data-cfg-str="entities.${escapeHtml(ek)}" value="${escapeHtml(curVal)}" placeholder="${escapeHtml(NP.state.lang === "en" ? "Search or paste entity_id..." : "Sök eller klistra in entity_id...")}" />
                       <button type="button" class="ent-picker-clear" aria-label="Rensa" title="Rensa" style="${curVal ? "" : "display:none;"}">×</button>
                       <button type="button" class="ent-picker-toggle" aria-label="Visa entiteter" title="Visa entiteter">▾</button>
                     </div>
@@ -419,7 +479,15 @@
     const defs = NP.getEntityDefs ? NP.getEntityDefs() : [];
     const hit = defs.find(([, ek]) => ek === key);
     if (hit) return hit[2];
-    return key;
+    // 1.9.22: keys without a mapping row still get a readable name.
+    const en = NP.state.lang === "en";
+    const extra = {
+      heat_curve_s1: en ? "Heating curve S1 (read)" : "Värmekurva S1 (läsning)",
+      evaporator_temp: en ? "BT16 Evaporator" : "BT16 Förångare",
+      min_supply_s1_write: en ? "Min supply S1" : "Min framledning S1",
+      max_supply_s1_write: en ? "Max supply S1" : "Max framledning S1",
+    };
+    return extra[key] || key;
   };
 
   NP.renderInactiveEntitiesBanner = function renderInactiveEntitiesBanner(data) {
@@ -968,13 +1036,13 @@
     const activeProf = NP.getActiveConnectionProfile(prof);
     const effSeries = activeProf.effective_series || NP.getEffectivePumpSeries(prof);
     const connProfileHint = !activeProf.verified
-      ? `<div class="helper-note" style="margin-top: 10px; border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">⚠️ ${escapeHtml(t("conn_profile_unverified_note"))}</div>`
+      ? `<div class="helper-note warn-note" style="margin-top: 10px;">⚠️ ${escapeHtml(t("conn_profile_unverified_note"))}</div>`
       : connType === "myuplink"
       ? `<div class="helper-note" style="margin-top: 10px;">☁️ ${escapeHtml(t("myuplink_info_note"))}</div>`
       : connType === "modbus_tcp"
       ? `<div class="helper-note" style="margin-top: 10px;">🔌 ${escapeHtml(t("modbus_tcp_info_note"))}</div>`
       : "";
-    const seriesLabel = effSeries === "s_series" ? "S-serie" : effSeries === "f_series" ? "F-serie" : "Auto";
+    const seriesLabel = effSeries === "s_series" ? (NP.state.lang === "en" ? "S-series" : "S-serie") : effSeries === "f_series" ? (NP.state.lang === "en" ? "F-series" : "F-serie") : "Auto";
     const badgeParts = [
       seriesLabel,
       cprType === "inverter" ? "Inverter" : "On/Off",
