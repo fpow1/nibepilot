@@ -141,5 +141,46 @@ class TestEvaporatorForExhaustAir(unittest.TestCase):
         self.assertFalse(entity_gate_active("pump_power_sensor_2", {"pump_type": "exhaust"}))
 
 
+class TestSSeriesMappingAudit(unittest.TestCase):
+    """Register names straight from yozik04/nibe s1155_s1255.json."""
+
+    def test_s1255_modbus_full_mapping(self):
+        import asyncio
+
+        names = {
+            "30002": ("Current outdoor temperature (BT1)", "°C"), "30006": ("Supply line (BT2)", "°C"),
+            "30008": ("Return line (BT3)", "°C"), "30009": ("Hot water top (BT7)", "°C"),
+            "30010": ("Hot water charging (BT6)", "°C"), "30011": ("Brine in (BT10)", "°C"),
+            "30012": ("Brine out (BT11)", "°C"), "31018": ("Calculated supply climate system 1", "°C"),
+            "31028": ("Power internal additional heat", "kW"), "31047": ("Compressor frequency, current", "Hz"),
+            "30141": ("Requested compressor frequency", "Hz"), "31103": ("Heating medium pump speed (GP1)", "%"),
+            "31105": ("Brine pump speed (GP2)", "%"),
+        }
+        ents = []
+        for reg, (name, unit) in names.items():
+            slug = name.lower().replace(" ", "_").replace("(", "").replace(")", "").replace(",", "")
+            ents.append({"entity_id": f"sensor.{slug}_{reg}", "friendly_name": name, "state": "1", "domain": "sensor",
+                         "unit": unit, "attributes": {"unit_of_measurement": unit}})
+        ha = HomeAssistantClient()
+        res = asyncio.run(ha.auto_discover(connection_type="modbus_tcp", pump_series="s_series", model_id="s1255",
+                                           climate_systems=1, entities=ents))
+        m = {**(res.get("matched_entities") or {}), **(res.get("gated_matched_entities") or {})}
+        expect = {
+            "brine_in": "30011", "brine_out": "30012", "hotwater_top": "30009", "hotwater_charging": "30010",
+            "return_temp": "30008", "supply_temp_s1": "30006", "calc_supply_s1": "31018", "heater_power": "31028",
+            "compressor_freq": "31047", "supply_pump_speed": "31103", "brine_pump_speed": "31105",
+        }
+        for key, reg in expect.items():
+            self.assertTrue(str(m.get(key, "")).endswith("_" + reg), f"{key}: {m.get(key)}")
+
+    def test_s_series_spec_has_no_swapped_alternatives(self):
+        from backend.entity_specs import ENTITY_SPECS
+
+        self.assertEqual(ENTITY_SPECS["brine_in"]["verified_registers"]["s_series"], ("30011",))
+        self.assertEqual(ENTITY_SPECS["brine_out"]["verified_registers"]["s_series"], ("30012",))
+        self.assertEqual(ENTITY_SPECS["hotwater_top"]["verified_registers"]["s_series"], ("30009",))
+        self.assertEqual(ENTITY_SPECS["hotwater_charging"]["verified_registers"]["s_series"], ("30010",))
+
+
 if __name__ == "__main__":
     unittest.main()

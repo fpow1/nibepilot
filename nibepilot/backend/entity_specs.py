@@ -144,22 +144,22 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         exclude_pattern=_RETURN_TEMP_EXCLUDE_PATTERN,
         verified_registers={"f_series": ("40012",), "s_series": ("30008",)},
     ),
-    "calc_supply_s1": _temp_spec(verified_registers={"f_series": ("43009",)}),
+    "calc_supply_s1": _temp_spec(verified_registers={"f_series": ("43009",), "s_series": ("31018",)}),
     "supply_temp_s2": _temp_spec(verified_registers={"f_series": ("40007",)}),
     "calc_supply_s2": _temp_spec(verified_registers={"f_series": ("43008",)}),
     "supply_temp_s3": _temp_spec(verified_registers={"f_series": ("40006",)}),
     "calc_supply_s3": _temp_spec(verified_registers={"f_series": ("43007",)}),
     "supply_temp_s4": _temp_spec(verified_registers={"f_series": ("40005",)}),
     "calc_supply_s4": _temp_spec(verified_registers={"f_series": ("43006",)}),
-    "brine_in": _temp_spec(verified_registers={"f_series": ("40015",), "s_series": ("30010", "30011")}),
-    "brine_out": _temp_spec(verified_registers={"f_series": ("40016",), "s_series": ("30011", "30012")}),
+    "brine_in": _temp_spec(verified_registers={"f_series": ("40015",), "s_series": ("30011",)}),
+    "brine_out": _temp_spec(verified_registers={"f_series": ("40016",), "s_series": ("30012",)}),
     "brine_in_2": _temp_spec(),
     "brine_out_2": _temp_spec(),
     "exhaust_temp": _temp_spec(verified_registers={"f_series": ("40025",), "s_series": ("30020",)}),
     "extract_temp": _temp_spec(verified_registers={"f_series": ("40026",), "s_series": ("30021",)}),
     "evaporator_temp": _temp_spec(verified_registers={"f_series": ("40020",)}),
-    "hotwater_top": _temp_spec(verified_registers={"f_series": ("40013",), "s_series": ("30008", "30009")}),
-    "hotwater_charging": _temp_spec(verified_registers={"f_series": ("40014",), "s_series": ("30009", "30010")}),
+    "hotwater_top": _temp_spec(verified_registers={"f_series": ("40013",), "s_series": ("30009",)}),
+    "hotwater_charging": _temp_spec(verified_registers={"f_series": ("40014",), "s_series": ("30010",)}),
     "indoor_temp_s1": _temp_spec(profile_scoped=False),
     "indoor_temp_s2": _temp_spec(profile_scoped=False),
     "indoor_temp_s3": _temp_spec(profile_scoped=False),
@@ -224,7 +224,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         expected_device_classes=("frequency",),
         forbidden_device_classes=("temperature", "power", "energy", "humidity", "carbon_dioxide", "monetary"),
         value_range=(0.0, 180.0),
-        verified_registers={"f_series": ("43136", "41778")},
+        verified_registers={"f_series": ("43136", "41778"), "s_series": ("31047", "31804")},
     ),
     "compressor_state": _spec(
         access="read",
@@ -242,7 +242,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "ppm", "bar"),
         forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
         value_range=(0.0, 100.0),
-        verified_registers={"f_series": ("43437",)},
+        verified_registers={"f_series": ("43437",), "s_series": ("31103",)},
     ),
     "brine_pump_speed": _spec(
         access="read",
@@ -252,7 +252,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "ppm", "bar"),
         forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
         value_range=(0.0, 100.0),
-        verified_registers={"f_series": ("43439",)},
+        verified_registers={"f_series": ("43439",), "s_series": ("31105",)},
     ),
     "heater_power": _spec(
         access="read",
@@ -264,7 +264,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=("temperature", "frequency", "energy", "humidity", "carbon_dioxide", "monetary"),
         value_range=(0.0, 50000.0),
         exclude_pattern=r"including|includ|kwh|of which|varav|(?<![a-z0-9])bt63(?![a-z0-9])",
-        verified_registers={"f_series": ("43084",)},
+        verified_registers={"f_series": ("43084",), "s_series": ("31028",)},
     ),
     "priority_mode": _spec(
         access="read",
@@ -1362,6 +1362,15 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "alarm_number": ("31976",),
     "alarm_class1": ("32196",),
     "defrosting": ("31820",),
+    # v1.9.22 mapping audit (yozik04/nibe 2.27.0: s1155_s1255, s1156_s1256,
+    # s735, s320_s325): calculated supply, current compressor frequency
+    # (31804 on VVM S320/S325 with an outdoor unit), internal additional
+    # heat power and the GP1/GP2 pump speeds.
+    "calc_supply_s1": ("31018",),
+    "compressor_freq": ("31047", "31804"),
+    "heater_power": ("31028",),
+    "supply_pump_speed": ("31103",),
+    "brine_pump_speed": ("31105",),
     # Oscar's VVM S325 register export (2026-10-10): Nibe ID 11 = Gradminuter
     # (HA 40012), but ID 18 (HA 40019) is "Begränsning GM" (DM limit) on his
     # firmware, although yozik04/nibe calls 40019 "Degree minutes (16 bit)".
