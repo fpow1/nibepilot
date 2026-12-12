@@ -213,7 +213,7 @@
       ["temps", "brine_out_2", t("ent_brine_out_2"), (ptype === "ground" && boreholes >= 2) || mapped("brine_out_2")],
       ["temps", "exhaust_temp", withHint("exhaust_temp", "BT20 Frånluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("exhaust_temp")],
       ["temps", "extract_temp", withHint("extract_temp", "BT21 Avluft", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("extract_temp")],
-      ["temps", "evaporator_temp", withHint("evaporator_temp", "BT16 Förångare / Utedel", req("kräver luft/vatten", "requires air/water")), ptype === "air_water" || mapped("evaporator_temp")],
+      ["temps", "evaporator_temp", withHint("evaporator_temp", ptype === "exhaust" ? "BT16 Förångare (frånluft)" : "BT16 Förångare / Utedel", req("kräver luft/vatten eller frånluft", "requires air/water or exhaust air")), ptype === "air_water" || ptype === "exhaust" || mapped("evaporator_temp")],
 
       // Category 2: Writable Nibe Control Registers
       ["writes", "curve_offset_s1", withHint("curve_offset_s1", "Kurvjustering S1"), true],
@@ -394,6 +394,7 @@
     "kräver bergvärme, 2 borrhål": "requires ground source, 2 boreholes",
     "kräver ventilation (frånluft/FLM)": "requires ventilation (exhaust air/FLM)",
     "kräver luft/vatten": "requires air/water",
+    "kräver luft/vatten eller frånluft": "requires air/water or exhaust air",
     "kräver on/off-kompressor": "requires on/off compressor",
     "kräver inverterkompressor": "requires inverter compressor",
     "kräver on/off-kompressor eller snabbstart": "requires on/off compressor or fast start",
@@ -1026,6 +1027,10 @@
               ? t(prof.myuplink_control_beta ? "cap_myuplink_beta" : "cap_myuplink")
               : t("cap_auto"),
       ) +
+      // v1.9.22: one line on exactly what is needed to control on this connection.
+      (["nibegw", "modbus_tcp", "myuplink"].includes(connType)
+        ? `<br><strong>${escapeHtml(t(`beta_rule_${connType}`))}</strong>`
+        : "") +
       `</div>` +
       selectField("pump_profile.pump_type", "lbl_pump_type", ptype, [
         ["ground", t("opt_ground")],

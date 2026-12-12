@@ -1092,8 +1092,10 @@
       return;
     }
     let mode = cm.mode;
-    if (mode !== "monitor") {
-      mode = curMode === "active" ? "controls" : curMode === "paused" ? "paused" : "simulation";
+    if (curMode === "simulation") {
+      mode = "simulation"; // v1.9.22: simulation works everywhere, no beta needed
+    } else if (mode !== "monitor") {
+      mode = curMode === "active" ? "controls" : "paused";
     }
     const labelKey =
       mode === "controls" && cm.beta === "myuplink"

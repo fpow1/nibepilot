@@ -14,6 +14,8 @@ Fullständig manual: [docs/manual.md](https://github.com/fpow1/nibepilot/blob/ma
 | **Modbus TCP** (S-serien) | Övervaka. Kurvjustering S1 (40031) som beta du själv slår på |
 | **myUplink** | Övervaka. Kurvjustering S1 som beta du själv slår på (av från början) |
 
+*Simulering fungerar för alla anslutningar utan beta. För att styra: NibeGW behöver ingen beta, Modbus TCP behöver S-betan och myUplink behöver myUplink-betan, och sedan Skarp drift.*
+
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Värden utanför gränserna avvisas, varje ändring är högst 1 K och kontrolleras mot pumpen efteråt. Kurvlutning, stopptemperaturer och min/max framledning kan du ändra själv under *Värmekurva & Läge* (F-serien via NibeGW, Skarp drift), med bekräftelse och logg. Gradminuter skrivs aldrig.
 
 ### Kom igång

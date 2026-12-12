@@ -4458,10 +4458,11 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertNotIn("dm_start_heating", m_s1256)
             self.assertNotIn("hw_stop_normal", m_s1256)
 
-            # F370 (F Exhaust On/Off): skips brine & evaporator, keeps exhaust/extract & compressor_state
+            # F370 (F Exhaust On/Off): skips brine, keeps exhaust/extract & compressor_state.
+            # v1.9.22 (#29): exhaust-air pumps have an evaporator BT16 (40020) too.
             m_f370 = (await ha.auto_discover("nibegw", "f_series", "f370"))["matched_entities"]
             self.assertNotIn("brine_in", m_f370)
-            self.assertNotIn("evaporator_temp", m_f370)
+            self.assertEqual(m_f370.get("evaporator_temp"), "sensor.nibe_40020")
             self.assertEqual(m_f370.get("compressor_state"), "sensor.compressor_state_43427")
 
             # S735 (S Exhaust Inverter, Modbus TCP): skips brine & rmu40, does not match bare unverified 32134 without fan/GQ2 name

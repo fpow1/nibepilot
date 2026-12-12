@@ -116,5 +116,30 @@ class TestAlarmDiscovery(unittest.TestCase):
             self.assertEqual(m.get("defrosting"), "sensor.defrosting_eb100_ep14_31820", conn)
 
 
+class TestSimulationEverywhere(unittest.TestCase):
+    def test_simulation_badge_without_beta(self):
+        import tempfile
+        from backend.main import NibePilotApp
+
+        for conn, series in (("myuplink", "s_series"), ("modbus_tcp", "s_series"), ("myuplink", "f_series"), ("nibegw", "f_series")):
+            with tempfile.TemporaryDirectory() as d:
+                app = NibePilotApp(data_dir=d)
+                app.config_store.update({"pump_profile": {"connection_type": conn, "pump_series": series}, "operation_mode": "simulation"})
+                self.assertEqual(app._control_mode()["mode"], "simulation", conn)
+                app.config_store.update({"operation_mode": "active"})
+                expected = "controls" if conn == "nibegw" else "monitor"
+                self.assertEqual(app._control_mode()["mode"], expected, conn)
+
+
+class TestEvaporatorForExhaustAir(unittest.TestCase):
+    def test_bt16_allowed_for_exhaust_and_air_water_only(self):
+        from backend.entity_specs import entity_key_active as entity_gate_active
+
+        self.assertTrue(entity_gate_active("evaporator_temp", {"pump_type": "exhaust"}))
+        self.assertTrue(entity_gate_active("evaporator_temp", {"pump_type": "air_water"}))
+        self.assertFalse(entity_gate_active("evaporator_temp", {"pump_type": "ground"}))
+        self.assertFalse(entity_gate_active("pump_power_sensor_2", {"pump_type": "exhaust"}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -727,7 +727,7 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
     "fan_speed_mode": "kräver ventilation (frånluft/FLM)",
     "co2_sensor": "kräver ventilation (frånluft/FLM)",
     "humidity_sensor": "kräver ventilation (frånluft/FLM)",
-    "evaporator_temp": "kräver luft/vatten",
+    "evaporator_temp": "kräver luft/vatten eller frånluft",
     "pump_power_sensor_2": "kräver luft/vatten",
     "compressor_state": "kräver on/off-kompressor",
     "compressor_freq": "kräver inverterkompressor",
@@ -894,7 +894,11 @@ def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None
         return ptype == "ground" and boreholes >= 2
     if key in {"exhaust_temp", "extract_temp", "fan_speed_mode", "co2_sensor", "humidity_sensor"}:
         return has_vent
-    if key in {"evaporator_temp", "pump_power_sensor_2"}:
+    if key == "evaporator_temp":
+        # v1.9.22 (#29): exhaust-air pumps (F370/F470/F730/F750, S735) have
+        # an evaporator BT16 (40020) too, not only air/water outdoor units.
+        return ptype in ("air_water", "exhaust")
+    if key == "pump_power_sensor_2":
         return ptype == "air_water"
     if key == "compressor_state":
         return cpr == "on_off"

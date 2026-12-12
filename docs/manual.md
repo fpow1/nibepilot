@@ -17,11 +17,13 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 
 **Vad NibePilot kan göra beror på anslutningen:**
 
-| Anslutning | NibePilot kan |
-| :--- | :--- |
-| NibeGW / MODBUS 40 (F-serien) | Övervaka och styra kurvjustering och varmvattenläge |
-| Modbus TCP (S-serien) | Bara övervaka, tills registren är bekräftade på riktiga pumpar |
-| myUplink | Övervaka. Kurvjustering S1 som beta du själv slår på, se [anslutning.md](anslutning.md#myuplink) |
+| Anslutning | Simulering | För att NibePilot ska styra |
+| :--- | :--- | :--- |
+| NibeGW / MODBUS 40 (F-serien) | Ja | **Ingen beta.** Välj Skarp drift. Styr kurvjustering och varmvattenläge |
+| Modbus TCP (S-serien) | Ja | Slå på **S-betan** (*Testa styrning via Modbus TCP*) och välj Skarp drift. Bara kurvjustering S1 (40031) |
+| myUplink (F- och S-serien) | Ja | Slå på **myUplink-betan** (*Testa styrning via myUplink*) och välj Skarp drift. Bara kurvjustering S1, se [anslutning.md](anslutning.md#myuplink) |
+
+**Simulering** fungerar för alla pumpar och anslutningar utan beta: NibePilot skriver i loggen vad den skulle ha gjort, men inget skickas till pumpen. Betan och Skarp drift behövs bara för att faktiskt styra. Appen visar bara den beta som hör till din anslutning.
 
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Dem kan du ändra själv, se *Ändra pumpens inställningar* nedan. Gradminuter skrivs aldrig. NibeGW och Modbus beskrivs här nedanför.
 

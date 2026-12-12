@@ -6,6 +6,9 @@
 - **En larmmodell enligt Nibes egen indelning:** riktiga larm (röd lampa, loggas) och informationsmeddelanden (grön/vit lampa, går över av sig själva). Nya valfria entiteter för S-serien via Modbus TCP och myUplink: `Class 1 alarm` (32196, pumpens egen larmflagga) och `Defrosting (EB100-EP14)` (31820). Klass 1-flaggan avgör alltid när den är kopplad.
 - Utan avfrostningsentitet räknas 221 som larm först om den ligger kvar i 20 minuter. Kod 183 (avfrostning pågår) och 270 (kompressorn förvärms) är alltid meddelanden. Alla andra koder stoppar skrivningar som förut.
 - Tryck *Sök & fyll i automatiskt* under *System & entiteter* och *Spara* för att koppla de nya entiteterna.
+- **Tydligt vilken beta som behövs:** NibeGW (F-serien) behöver ingen beta. Modbus TCP (S-serien) behöver S-betan och myUplink (F och S) behöver myUplink-betan, plus Skarp drift. Appen visar bara betan för din anslutning, med en rad som säger exakt detta. Samma tabell i README och manualen.
+- **Simulering för alla:** etiketten visar "Simulering" på alla anslutningar, även utan beta. NibePilot loggar då vad den skulle ha gjort.
+- **BT16 förångare för frånluftspumpar (#29):** F370, F470, F730, F750 och S735 kan nu koppla `40020` BT16, inte bara luft/vatten.
 
 ## 1.9.21 (2026-12-12) — Styrning via myUplink som beta
 

@@ -695,7 +695,10 @@ class NibePilotApp:
         mp = resolve_mapping_profile(cfg)
         can_write = bool(mp.get("auto_write_keys"))
         op = str(cfg.get("operation_mode", "simulation"))
-        if not can_write:
+        if op == "simulation":
+            # v1.9.22: simulation works on every pump and connection, beta or not.
+            mode = "simulation"
+        elif not can_write:
             mode = "monitor"
         elif op == "active":
             mode = "controls"
