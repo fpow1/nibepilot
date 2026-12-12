@@ -1019,7 +1019,7 @@
         connType === "nibegw"
           ? t("cap_nibegw")
           : connType === "modbus_tcp"
-            ? t("cap_modbus_tcp")
+            ? t(prof.s_control_beta ? "cap_modbus_tcp_beta" : "cap_modbus_tcp")
             : connType === "myuplink"
               ? t("cap_myuplink")
               : t("cap_auto"),
@@ -1054,6 +1054,13 @@
       numField("location.latitude", "lbl_lat", c.location.latitude, "0.0001", -90, 90) +
       numField("location.longitude", "lbl_lon", c.location.longitude, "0.0001", -180, 180) +
       `</div>` +
+      // v1.9.17: opt-in S-series control beta (Modbus TCP only).
+      (connType === "modbus_tcp"
+        ? `<div class="s-beta-box">` +
+          toggleField("pump_profile.s_control_beta", "lbl_s_beta", Boolean(prof.s_control_beta), false, "desc_s_beta") +
+          `<div class="helper-note s-beta-conflict">⚠️ ${escapeHtml(t("s_beta_conflict_note"))}</div>` +
+          `</div>`
+        : "") +
       modelMetaNote +
       balanceTipNote +
       connProfileHint;

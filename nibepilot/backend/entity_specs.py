@@ -1519,10 +1519,33 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "supports_hw_period": bool(prof_def["supports_hw_period"]),
         "min_write_interval_min": float(prof_def["min_write_interval_min"]),
         "writable_keys": prof_def["writable_keys"],
-        "auto_write_keys": prof_def.get("auto_write_keys", ()),
+        "auto_write_keys": _auto_write_keys_for(conn_type, eff_series, prof, prof_def),
         "alarm_domains": prof_def["alarm_domains"],
         "verified_registers": prof_def["verified_registers"],
+        "s_control_beta": _s_beta_on(conn_type, eff_series, prof),
     }
+
+
+# v1.9.17: S-series control beta. Opt-in only, Modbus TCP only, and only
+# curve offset S1 on register 40031 (confirmed by yozik04/nibe and a real
+# VVM S325 register export). Everything else stays monitor-only.
+S_BETA_WRITE_KEYS: Tuple[str, ...] = ("curve_offset_s1",)
+S_BETA_REQUIRED_REGISTERS: Dict[str, str] = {"curve_offset_s1": "40031"}
+
+
+def _s_beta_on(conn_type: str, eff_series: str, prof: Any) -> bool:
+    return (
+        conn_type == "modbus_tcp"
+        and eff_series == "s_series"
+        and isinstance(prof, dict)
+        and prof.get("s_control_beta") is True
+    )
+
+
+def _auto_write_keys_for(conn_type: str, eff_series: str, prof: Any, prof_def: Dict[str, Any]) -> Tuple[str, ...]:
+    if _s_beta_on(conn_type, eff_series, prof):
+        return S_BETA_WRITE_KEYS
+    return tuple(prof_def.get("auto_write_keys", ()))
 
 
 _MYUPLINK_FORBIDDEN_REGS: FrozenSet[str] = frozenset({
@@ -1920,6 +1943,12 @@ def physical_write_allowed(
     else:
         return False, "invalid entity object"
     eid, _domain, fname, _unit, _dc, _state, _attrs = _extract_meta(obj)
+    if prof.get("s_control_beta"):
+        # Beta: the register number MUST be present and be the confirmed one.
+        need = S_BETA_REQUIRED_REGISTERS.get(entity_key)
+        hits = _REG5_RE.findall(f"{eid} {fname}".lower())
+        if not need or need not in hits:
+            return False, f"S-beta: '{eid}' must be register {need or '?'} for '{entity_key}'"
     allowed_regs = (prof.get("verified_registers") or {}).get(entity_key) or ()
     if allowed_regs:
         hits = _REG5_RE.findall(f"{eid} {fname}".lower())

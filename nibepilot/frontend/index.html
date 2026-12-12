@@ -118,6 +118,7 @@
         </div>
 
         <div class="topbar-controls">
+          <span class="control-badge hidden" id="controlBadge" role="status"></span>
           <div class="mode-pills" id="modePills">
             <button class="mode-pill" data-mode="simulation" data-i18n="mode_simulation">Simuleringsläge</button>
             <button class="mode-pill" data-mode="active" data-i18n="mode_active">Skarp drift</button>
@@ -143,6 +144,7 @@
     <!-- Compact Live Status Bar (shown ONLY on Overview) -->
     <section class="decision-banner" id="decisionBanner">
       <div class="decision-summary" id="decisionSummaryText">Läser in pumpstatus...</div>
+      <div class="decision-now" id="decisionNowText"></div>
       <div class="offset-formula" id="offsetFormulaBar"></div>
     </section>
 
@@ -611,7 +613,8 @@
 
       <div class="info-box-section" style="margin-bottom: 18px;">
         <span data-i18n="report_bug_text">Hittat ett fel? Rapportera det på GitHub med pumpmodell, anslutning och loggen nedan.</span>
-        <a href="https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer" data-i18n="report_bug_link">Rapportera ett fel</a>
+        <a href="https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer" data-i18n="report_bug_link">Rapportera ett fel</a> ·
+        <a href="./api/diagnostics.json" download="nibepilot_diagnostics.json" data-i18n="btn_download_diag">Ladda ner diagnostik</a>
       </div>
 
       <div class="card" style="margin-bottom: 18px;" id="configWarningsCard">
@@ -757,6 +760,18 @@
   </div><!-- /.app-shell -->
 
   <!-- Onboarding Setup Wizard Modal -->
+  <!-- v1.9.17: beta notice, shown until acknowledged for this notice id -->
+  <div class="modal-backdrop" id="betaNoticeModal" role="dialog" aria-modal="true" aria-labelledby="betaNoticeTitle">
+    <div class="modal-card" style="max-width: 560px;">
+      <h2 id="betaNoticeTitle" style="margin-top: 0; letter-spacing: -0.02em;"></h2>
+      <div id="betaNoticeBody" class="beta-notice-body"></div>
+      <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; flex-wrap: wrap;">
+        <a class="btn" id="betaNoticeReport" href="https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer"></a>
+        <button class="btn btn-primary" type="button" id="btnBetaNoticeOk"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="wizardModal">
     <div class="modal-card">
       <h2 style="margin-top: 0; letter-spacing: -0.02em;" data-i18n="wiz_title">Välkommen till NibePilot – Startguide</h2>
@@ -775,6 +790,22 @@
         <div class="pump-choice" data-ptype="air_water">
           <h4 data-i18n="opt_air_water">Luft / Vatten</h4>
           <p data-i18n="wiz_air_desc"></p>
+        </div>
+      </div>
+
+      <h3 style="font-size: 15px; margin-top: 18px;" data-i18n="wiz_who_controls">Vem ska styra pumpen?</h3>
+      <div class="pump-choice-grid" id="wizControlChoices">
+        <div class="pump-choice" data-conn="nibegw">
+          <h4 data-i18n="wiz_ctrl_np_title">NibePilot styr</h4>
+          <p data-i18n="wiz_ctrl_np_desc"></p>
+        </div>
+        <div class="pump-choice" data-conn="myuplink">
+          <h4 data-i18n="wiz_ctrl_mu_title">Jag styr i myUplink</h4>
+          <p data-i18n="wiz_ctrl_mu_desc"></p>
+        </div>
+        <div class="pump-choice" data-conn="modbus_tcp">
+          <h4 data-i18n="wiz_ctrl_tcp_title">S-serie lokalt</h4>
+          <p data-i18n="wiz_ctrl_tcp_desc"></p>
         </div>
       </div>
 

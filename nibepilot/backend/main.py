@@ -27,6 +27,7 @@ if str(_APP_ROOT) not in sys.path:
 from backend.config_store import ConfigStore
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
+from backend.engine.explain import explain_cycle
 from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
     export_connection_profiles_for_client,
@@ -233,6 +234,7 @@ class NibePilotApp:
 
             telemetry, extras = await self.ha.read_telemetry(cfg)
             extras = extras or {}
+            cfg = self._handle_new_verify_failures(cfg)
             if (
                 cfg.get("safety", {}).get("acknowledged_alarm_codes")
                 and not telemetry.get("alarm_active")
@@ -294,6 +296,7 @@ class NibePilotApp:
 
             now = time.time()
             comb = evaluation.get("combined", {})
+            self._apply_house_watchdog(cfg, telemetry, evaluation)
             new_s1 = comb.get("offset_s1")
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
@@ -319,12 +322,8 @@ class NibePilotApp:
                         wrote_physically = True
                         if not any_failed:
                             self._last_write_ts = now
-                            self.history_store.log_decision(
-                                "active",
-                                "control",
-                                f"Skarp styrning S1={new_s1:+.1f}: {evaluation['summary_sv']}",
-                                f"Active control S1={new_s1:+.1f}: {evaluation['summary_en']}",
-                            )
+                            exp_sv, exp_en = explain_cycle("active", telemetry, evaluation, actions)
+                            self.history_store.log_decision("active", "control", exp_sv, exp_en)
                         else:
                             self.history_store.log_decision(
                                 "active",
@@ -353,14 +352,23 @@ class NibePilotApp:
                         f"[Safety Validator] {saf_en}",
                     )
             elif op_mode == "simulation":
-                act_off = telemetry.get("current_offset_s1")
-                cmp_txt = f" (Pump nu={act_off:+.1f})" if act_off is not None else ""
+                exp_sv, exp_en = explain_cycle("simulation", telemetry, evaluation)
                 self.history_store.log_decision(
                     "simulation",
                     "simulation",
-                    f"[Simulering] Förslag S1={new_s1:+.1f}{cmp_txt}: {evaluation['summary_sv']}",
-                    f"[Simulation] Proposed S1={new_s1:+.1f}{cmp_txt}: {evaluation['summary_en']}",
+                    f"[Simulering] {exp_sv}",
+                    f"[Simulation] {exp_en}",
                 )
+
+            # v1.9.17: plain-language "what is happening now" for the UI.
+            now_sv, now_en = explain_cycle(
+                "active" if op_mode == "active" else "simulation",
+                telemetry,
+                evaluation,
+                [{"target": "x"}] if wrote_physically else None,
+            )
+            evaluation["explain_sv"] = now_sv
+            evaluation["explain_en"] = now_en
 
             evaluation["simulation_comparison"] = SafetyValidator.build_simulation_comparison(
                 cfg, telemetry, evaluation, approved, saf_sv, saf_en, wrote_physically
@@ -483,7 +491,12 @@ class NibePilotApp:
         cfg = self.config_store.get()
         hist_7d = self.history_store.get_history(hours=168)
         stats_24 = self._stats_24h()
-        return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24)
+        try:
+            tz = (cfg.get("location") or {}).get("time_zone")
+            daily_rows = self.history_store.get_daily_history(days=400, tz_name=tz).get("days", [])
+        except Exception:  # health check is advisory; never break the advisor
+            daily_rows = []
+        return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24, daily_rows=daily_rows)
 
     async def get_bootstrap(self) -> Dict[str, Any]:
         if not self.latest_evaluation:
@@ -513,6 +526,175 @@ class NibePilotApp:
             "advisor": self._compute_advisor(),
             "stats_24h": self._stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
+            "write_safety": self._write_safety_state(),
+        }
+
+    def _apply_house_watchdog(self, cfg: Dict[str, Any], telemetry: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
+        """v1.9.17: never save money on a cold house.
+
+        When the indoor temperature (S1) is more than watchdog_cold_margin_c
+        below target, NibePilot does not lower the curve below the base
+        offset, whatever price, weather or solar suggest. Away mode,
+        summer mode and stopped heating are deliberate and not touched.
+        Logged once per cold episode, and once when it is over.
+        """
+        safety = cfg.get("safety", {}) or {}
+        if safety.get("watchdog_enabled", True) is False:
+            return
+        comb = evaluation.get("combined") or {}
+        if comb.get("away_mode_active") or comb.get("summer_mode_active") or comb.get("heating_stopped"):
+            return
+        indoor = evaluation.get("indoor") or {}
+        if not indoor.get("enabled"):
+            # Without the indoor module the target is just a default, not
+            # the user's real wish, so the watchdog stays out of it.
+            return
+        t_in = telemetry.get("indoor_temp_s1")
+        target = indoor.get("target_s1")
+        off = comb.get("offset_s1")
+        base = comb.get("base_offset_s1") or 0.0
+        if t_in is None or target is None or off is None:
+            return
+        margin = float(safety.get("watchdog_cold_margin_c") or 1.5)
+        cold = float(t_in) < float(target) - margin
+        was_cold = getattr(self, "_watchdog_cold", False)
+        mode = cfg.get("operation_mode", "simulation")
+        if cold and float(off) < float(base):
+            comb["offset_s1"] = float(base)
+            comb["watchdog_active"] = True
+            note_sv = f"Vakthund: inne {float(t_in):.1f} °C är mer än {margin:.1f} °C under målet {float(target):.1f} °C, så kurvan sänks inte under grundläget."
+            note_en = f"Watchdog: indoor {float(t_in):.1f} °C is more than {margin:.1f} °C below the {float(target):.1f} °C target, so the curve is not lowered below base."
+            evaluation["summary_sv"] = f"{note_sv} {evaluation.get('summary_sv', '')}".strip()
+            evaluation["summary_en"] = f"{note_en} {evaluation.get('summary_en', '')}".strip()
+            if not was_cold:
+                self.history_store.log_decision(mode, "safety", note_sv, note_en)
+            self._watchdog_cold = True
+        elif was_cold and not cold:
+            self._watchdog_cold = False
+            self.history_store.log_decision(
+                mode,
+                "safety",
+                f"Vakthund: inne är tillbaka ({float(t_in):.1f} °C). Normal styrning igen.",
+                f"Watchdog: indoor is back ({float(t_in):.1f} °C). Normal control again.",
+            )
+
+    def _handle_new_foreign_changes(self, cfg: Dict[str, Any]) -> None:
+        """v1.9.17: log changes made outside NibePilot, once each."""
+        changes = list(getattr(self.ha, "foreign_changes", []) or [])
+        seen_ts = getattr(self, "_foreign_seen_ts", 0)
+        new = [c for c in changes if int(c.get("ts", 0)) > seen_ts]
+        if not new:
+            return
+        self._foreign_seen_ts = max(int(c.get("ts", 0)) for c in new)
+        mode = cfg.get("operation_mode", "simulation")
+        for c in new:
+            self.history_store.log_decision(mode, "safety", c.get("message_sv", ""), c.get("message_en", ""))
+
+    def _handle_new_verify_failures(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
+        """v1.9.17: log new read-back failures; a failure on the S-series
+        beta switches the beta off at once (fail-closed)."""
+        self._handle_new_foreign_changes(cfg)
+        fails = list(getattr(self.ha, "write_verify_failures", []) or [])
+        seen_ts = getattr(self, "_verify_fail_seen_ts", 0)
+        new = [f for f in fails if int(f.get("ts", 0)) > seen_ts]
+        if not new:
+            return cfg
+        self._verify_fail_seen_ts = max(int(f.get("ts", 0)) for f in new)
+        mode = cfg.get("operation_mode", "simulation")
+        for f in new:
+            self.history_store.log_decision(mode, "safety", f.get("message_sv", ""), f.get("message_en", ""))
+        if resolve_mapping_profile(cfg).get("s_control_beta"):
+            cfg = self.config_store.update({"pump_profile": {"s_control_beta": False}})
+            self.history_store.log_decision(
+                mode,
+                "safety",
+                "S-styrningen (beta) stängdes av automatiskt: pumpen tog inte värdet NibePilot skrev. "
+                "Rapportera gärna på GitHub med formuläret för S-serien.",
+                "S-series control (beta) was switched off automatically: the pump did not take the value NibePilot wrote. "
+                "Please report it on GitHub with the S-series form.",
+            )
+        return cfg
+
+    def build_diagnostics(self) -> Dict[str, Any]:
+        """v1.9.17: everything a bug report needs, nothing private."""
+        cfg = _sanitize_config_for_client(self.config_store.get())
+        loc = cfg.get("location")
+        if isinstance(loc, dict):
+            for k in ("latitude", "longitude"):
+                if isinstance(loc.get(k), (int, float)):
+                    loc[k] = round(float(loc[k]), 0)
+        mp = resolve_mapping_profile(self.config_store.get())
+        ents = (self.config_store.get().get("entities") or {})
+        states: Dict[str, Any] = {}
+        cache = getattr(self.ha, "_last_states_cache", {}) or {}
+        for key, eid in sorted(ents.items()):
+            if not isinstance(eid, str) or not eid.strip():
+                continue
+            st = cache.get(eid) or {}
+            attrs = st.get("attributes") or {}
+            states[key] = {
+                "entity_id": eid,
+                "state": st.get("state"),
+                "unit": attrs.get("unit_of_measurement"),
+                "min": attrs.get("min"),
+                "max": attrs.get("max"),
+                "step": attrs.get("step"),
+                "friendly_name": attrs.get("friendly_name"),
+            }
+        ev = self.latest_evaluation or {}
+        return {
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "mapping_profile": {k: mp.get(k) for k in ("id", "connection_type", "effective_series", "verified", "reason", "s_control_beta")}
+            | {"auto_write_keys": list(mp.get("auto_write_keys") or ())},
+            "config": cfg,
+            "config_warnings": list(self.config_store.load_warnings),
+            "entities": states,
+            "telemetry": self.latest_telemetry,
+            "evaluation_summary": {
+                "combined": ev.get("combined"),
+                "explain_sv": ev.get("explain_sv"),
+                "explain_en": ev.get("explain_en"),
+                "price_source": (ev.get("price") or {}).get("source"),
+            },
+            "write_safety": self._write_safety_state(),
+            "last_error": getattr(self.ha, "last_error", None),
+            "last_write_error": getattr(self.ha, "last_write_error", None),
+            "logs": self.history_store.get_logs(limit=100),
+        }
+
+    def _control_mode(self) -> Dict[str, Any]:
+        """v1.9.17: who controls the pump, in one word for the header.
+
+        controls  - NibePilot writes to the pump (active mode, a writing
+                    connection: NibeGW, or Modbus TCP with the S beta on)
+        simulation - NibePilot could write but is in simulation mode
+        monitor   - this connection cannot write (myUplink, Modbus TCP
+                    without beta): control stays in the pump/myUplink
+        """
+        cfg = self.config_store.get()
+        mp = resolve_mapping_profile(cfg)
+        can_write = bool(mp.get("auto_write_keys"))
+        op = str(cfg.get("operation_mode", "simulation"))
+        if not can_write:
+            mode = "monitor"
+        elif op == "active":
+            mode = "controls"
+        elif op == "paused":
+            mode = "paused"
+        else:
+            mode = "simulation"
+        return {"mode": mode, "s_beta": bool(mp.get("s_control_beta")), "connection": mp.get("connection_type")}
+
+    def _write_safety_state(self) -> Dict[str, Any]:
+        """v1.9.17: read-back verification and daily caps, for the UI."""
+        ha = self.ha
+        return {
+            "verify_failures": list(getattr(ha, "write_verify_failures", []))[-5:],
+            "verify_ok_count": int(getattr(ha, "write_verify_ok_count", 0)),
+            "pending_verify": len(getattr(ha, "_pending_verify", {}) or {}),
+            "daily_caps": ha.daily_caps_summary() if hasattr(ha, "daily_caps_summary") else None,
+            "foreign_changes": list(getattr(ha, "foreign_changes", []))[-5:],
+            "control_mode": self._control_mode(),
         }
 
     async def get_live_state_readonly(self, history_hours: int = 24) -> Dict[str, Any]:
@@ -541,6 +723,7 @@ class NibePilotApp:
             "stats_24h": self._stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
             "history": self.history_store.get_history(hours=history_hours),
+            "write_safety": self._write_safety_state(),
         }
 
 
@@ -1440,6 +1623,17 @@ async def route_request(
             return _json_response({"error": str(exc)}, status=400)
         tz_name = app.config_store.get().get("location", {}).get("time_zone")
         return _json_response(app.history_store.get_daily_history(days=days, tz_name=tz_name))
+
+    if path == "/api/diagnostics.json" and method == "GET":
+        # v1.9.17: one-click diagnostics for GitHub issues. No secrets
+        # (Tibber token masked) and no exact home position (rounded).
+        body = json.dumps(app.build_diagnostics(), ensure_ascii=False, indent=2, default=str)
+        return _build_http_response(
+            200,
+            body.encode("utf-8"),
+            "application/json; charset=utf-8",
+            extra_headers=['Content-Disposition: attachment; filename="nibepilot_diagnostics.json"'],
+        )
 
     if path == "/api/export/daily.csv" and method == "GET":
         try:

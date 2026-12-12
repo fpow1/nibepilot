@@ -1,5 +1,20 @@
 # Changelog – NibePilot
 
+## 1.9.17 (2026-12-12) — Kontroll efter skrivning, tak per dygn och beta-ruta
+
+- **Kontroll efter skrivning:** varje skrivning till pumpen jämförs med Home Assistants verkliga värde vid senare avläsningar. Bekräftade skrivningar loggas. Tar pumpen inte värdet inom 5 minuter loggas det tydligt på svenska och engelska, visas under *Diagnostik och logg*, och skrivningar till just den entiteten pausas i 30 minuter i stället för att göras om i blindo.
+- **Borrhålskoll (bergvärme):** rådgivningen jämför köldbäraren in (BT10) de senaste 14 dygnen med samma period i fjol och varnar om den är minst 1,5 °C kallare, med utetemperaturen som jämförelse. Varnar också om köldbäraren gått ner till −5 °C eller lägre. Visas bara när det finns uppmätt data.
+- **Ändringar utanför NibePilot:** ändras kurvjusteringen på pumpens display, i myUplink eller av en automation i HA medan NibePilot kör skarpt, loggas det och NibePilot pausar sin egen styrning där i 6 timmar (`safety.foreign_change_pause_hours`, 0 = ingen paus). Två styrningar ska aldrig motarbeta varandra. Spara inställningarna för att återuppta direkt.
+- **Vem styr pumpen:** en etikett i toppen visar alltid om NibePilot styr, simulerar, är pausad eller bara övervakar (myUplink och Modbus TCP utan beta).
+- **Startguiden frågar "Vem ska styra pumpen?"** med tre tydliga val: NibePilot styr (F-serie via NibeGW), Jag styr i myUplink (NibePilot övervakar), S-serie lokalt (övervakning, styrning som beta).
+- **S-beta:** varning vid reglaget att stänga av Smart prisanpassning och värmescheman i pumpen och myUplink först.
+- **Tak per dygn:** högst 48 skrivningar per entitet och högst 16 K total kurvändring per dygn (går att ändra under säkerhetsinställningarna). Når NibePilot taket stoppas skrivningen och det loggas. Spegling av RMU-40-temperaturen räknas inte.
+- **Beslutsloggen på klarspråk:** varje rad säger vad som ändrades (eller skulle ändras) från vad till vad, varför uppdelat per modul (elpris med pris och snitt, inne med temperatur och mål, väder med prognos, solöverskott), vad varmvattnet gör, och husets läge just då (ute, framledning, gradminuter, varmvatten). Samma text, på svenska eller engelska, visas överst på översikten som "vad händer nu".
+- **Vakthund på huset:** är inomhusmodulen på och det blir mer än 1,5 °C kallare än målet sänker NibePilot inte kurvan under grundläget, oavsett elpris, väder eller sol. Loggas när det börjar och när det är över. Bortaläge och sommarläge påverkas inte.
+- **S-styrning (beta) via Modbus TCP:** frivillig, avstängd som standard. Bara kurvjustering S1 på register 40031 (entiteten måste bära registernumret), högst 1 K per skrivning, 6 K och 24 skrivningar per dygn. Tar pumpen inte värdet stängs betan av automatiskt och det loggas. myUplink är fortfarande bara övervakning.
+- **Diagnostik med ett klick:** *Ladda ner diagnostik* under Diagnostik och logg ger en fil att bifoga i GitHub-ärenden: mappning, entiteternas värden och gränser, telemetri, skrivkontroller och de senaste 100 loggraderna. Tibber-token maskas och positionen avrundas.
+- **Beta-ruta:** en ruta första gången efter uppdateringen säger att NibePilot är en beta och att fel ska rapporteras på GitHub. S-serien och myUplink får en extra uppmaning att köra startguiden eller automatisk sökning igen och kontrollera max och min framledning i pumpen. Rutan försvinner när man klickat *Jag förstår*.
+
 ## 1.9.16 (2026-12-12) — Tydligare gränssnitt, jämförbar energi och rätt gradminuter på S-serien
 
 - **Gradminuter på S-serien läses bara från `40012`.** Oscars registerexport (VVM S325 / F2050) visar att `40019` är "Begränsning GM", inte gradminuter.

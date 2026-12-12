@@ -86,6 +86,8 @@
 
     if (!state.config.wizard_completed) {
       openWizard();
+    } else {
+      maybeShowBetaNotice();
     }
 
     setInterval(pollLiveSnapshot, 25000);
@@ -181,6 +183,7 @@
     state.advisor = boot.advisor || null;
     state.stats24h = boot.stats_24h || {};
     state.configWarnings = Array.isArray(boot.config_warnings) ? boot.config_warnings : [];
+    state.writeSafety = boot.write_safety || null;
     state.mappingProfile = boot.mapping_profile || null;
     state.logs = boot.logs || [];
 
@@ -208,6 +211,7 @@
       if (snap.advisor) state.advisor = snap.advisor;
       state.stats24h = snap.stats_24h || state.stats24h;
       if (Array.isArray(snap.config_warnings)) state.configWarnings = snap.config_warnings;
+      if (snap.write_safety) state.writeSafety = snap.write_safety;
       if (snap.mapping_profile) state.mappingProfile = snap.mapping_profile;
       state.logs = snap.logs || state.logs;
       state.history = snap.history || state.history;
@@ -620,6 +624,18 @@
 
     document.getElementById("btnRefresh").addEventListener("click", forceRefreshNow);
 
+    document.getElementById("btnBetaNoticeOk")?.addEventListener("click", async () => {
+      document.getElementById("betaNoticeModal").classList.remove("open");
+      if (!state.config) return;
+      try {
+        const res = await api("config", "POST", { beta_notice_ack: BETA_NOTICE_ID });
+        state.config.beta_notice_ack = res.config.beta_notice_ack;
+        if (state.savedConfigSnapshot) state.savedConfigSnapshot.beta_notice_ack = res.config.beta_notice_ack;
+      } catch (err) {
+        console.error("Beta notice ack failed:", err);
+      }
+    });
+
     // v1.9.16: reset the energy/cost counters to start today, or show
     // all history again. Only a start date is stored; no data is deleted.
     document.getElementById("energyWindowsCard")?.addEventListener("click", async (ev) => {
@@ -804,6 +820,7 @@
           wizConnSelEl.value = spec.series === "s_series" ? "modbus_tcp" : "nibegw";
         }
       }
+      if (NP.syncWizardControlChoice) NP.syncWizardControlChoice();
       NP.renderWizardQuickEntities();
     }
 
@@ -820,11 +837,25 @@
     }
 
     const wizConnSel = document.getElementById("wizConnectionType");
+    // v1.9.17: "who controls the pump?" cards mirror the connection select.
+    function syncWizardControlChoice() {
+      const v = wizConnSel ? wizConnSel.value : "";
+      document.querySelectorAll("#wizControlChoices .pump-choice").forEach((c) => c.classList.toggle("selected", c.dataset.conn === v));
+    }
+    NP.syncWizardControlChoice = syncWizardControlChoice;
     if (wizConnSel) {
       wizConnSel.addEventListener("change", () => {
+        syncWizardControlChoice();
         NP.renderWizardQuickEntities();
       });
     }
+    document.querySelectorAll("#wizControlChoices .pump-choice").forEach((card) => {
+      card.addEventListener("click", () => {
+        if (!wizConnSel) return;
+        wizConnSel.value = card.dataset.conn;
+        wizConnSel.dispatchEvent(new Event("change"));
+      });
+    });
 
     const wizCsSel = document.getElementById("wizClimateSystems");
     if (wizCsSel) {
@@ -948,6 +979,7 @@
         NP.renderFormsFromConfig();
         NP.renderAll();
         showToast(t("saved_toast"));
+        maybeShowBetaNotice();
       } catch (err) {
         console.error("Wizard save failed:", err);
         const msg = state.lang === "en"
@@ -1034,6 +1066,57 @@
     }
   }
 
+  // v1.9.17: one clear line on who controls the pump. The server says
+  // whether this connection can write at all; the operation mode comes
+  // from the config so the badge follows a mode switch at once.
+  function renderControlBadge(curMode) {
+    const { state, t } = NP;
+    const el = document.getElementById("controlBadge");
+    if (!el) return;
+    const cm = (state.writeSafety && state.writeSafety.control_mode) || null;
+    if (!cm) {
+      el.classList.add("hidden");
+      return;
+    }
+    let mode = cm.mode;
+    if (mode !== "monitor") {
+      mode = curMode === "active" ? "controls" : curMode === "paused" ? "paused" : "simulation";
+    }
+    const labelKey = mode === "controls" && cm.s_beta ? "control_badge_controls_beta" : `control_badge_${mode}`;
+    el.textContent = t(labelKey);
+    el.title = t(`control_badge_title_${mode}`);
+    el.className = `control-badge control-badge-${mode}`;
+  }
+
+  // v1.9.17: beta notice. Bump BETA_NOTICE_ID to show it again after a
+  // release that users must know about.
+  const BETA_NOTICE_ID = "1.9.17";
+  function maybeShowBetaNotice() {
+    const { state, t } = NP;
+    const c = state.config;
+    if (!c || c.beta_notice_ack === BETA_NOTICE_ID) return;
+    const modal = document.getElementById("betaNoticeModal");
+    if (!modal) return;
+    const prof = c.pump_profile || {};
+    const conn = String(prof.connection_type || "");
+    const sOrCloud = prof.pump_series === "s_series" || conn === "modbus_tcp" || conn === "myuplink";
+    document.getElementById("betaNoticeTitle").textContent = t("beta_title");
+    const body = document.getElementById("betaNoticeBody");
+    body.textContent = "";
+    const parts = [t("beta_p1"), t("beta_p2")];
+    if (sOrCloud) parts.push(t("beta_p_s_series"));
+    parts.forEach((txt, idx) => {
+      const p = document.createElement("p");
+      p.textContent = txt;
+      if (idx === 2) p.className = "beta-notice-warn";
+      body.appendChild(p);
+    });
+    document.getElementById("betaNoticeReport").textContent = t("beta_report_btn");
+    document.getElementById("btnBetaNoticeOk").textContent = t("btn_got_it");
+    modal.classList.add("open");
+  }
+  NP.maybeShowBetaNotice = maybeShowBetaNotice;
+
   function openWizard() {
     const { state } = NP;
     const c = state.config;
@@ -1064,6 +1147,7 @@
     document.querySelectorAll("#wizPumpChoices .pump-choice").forEach((card) => {
       card.classList.toggle("selected", card.dataset.ptype === prof.pump_type);
     });
+    if (NP.syncWizardControlChoice) NP.syncWizardControlChoice();
     NP.renderWizardQuickEntities();
     document.getElementById("wizardModal").classList.add("open");
   }
@@ -2161,7 +2245,19 @@
     // exposed by the backend but never stored or shown anywhere.
     const warnEl = document.getElementById("configWarningsList");
     if (warnEl) {
-      const warnings = state.configWarnings || [];
+      // v1.9.17: writes the pump did not take are shown with the config
+      // warnings, newest first, in the user's language.
+      const ws = state.writeSafety || {};
+      const verifyWarnings = (ws.verify_failures || [])
+        .slice()
+        .reverse()
+        .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
+      const foreignWarnings = (ws.foreign_changes || [])
+        .filter((f) => Number(f.ts || 0) * 1000 > Date.now() - 24 * 3600 * 1000)
+        .slice()
+        .reverse()
+        .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
+      const warnings = [...foreignWarnings.filter(Boolean), ...verifyWarnings.filter(Boolean), ...(state.configWarnings || [])];
       if (!warnings.length) {
         warnEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("config_warnings_none"))}</div>`;
       } else {
@@ -2423,6 +2519,7 @@
     document.querySelectorAll("#modePills .mode-pill").forEach((b) => {
       b.classList.toggle("active", b.dataset.mode === curMode);
     });
+    renderControlBadge(curMode);
 
     const ev = state.evaluation || {};
     const tel = state.telemetry || {};
@@ -2461,6 +2558,13 @@
       `${t("lbl_hw_chip")} ${hwModeName(hw.demand_mode || "normal")}`,
     ].filter(Boolean);
     document.getElementById("decisionSummaryText").textContent = shortParts.join(" · ");
+    // v1.9.17: "what is happening now" in plain language (from the backend).
+    const nowEl = document.getElementById("decisionNowText");
+    if (nowEl) {
+      const nowTxt = (isEn ? ev.explain_en : ev.explain_sv) || "";
+      nowEl.textContent = nowTxt;
+      nowEl.hidden = !nowTxt;
+    }
 
     const ind = (ev.indoor && ev.indoor.offset_s1) || 0;
     const wea = (ev.weather && ev.weather.offset) || 0;

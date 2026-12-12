@@ -39,6 +39,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # v1.9.16: energy/cost windows count from this day ("YYYY-MM-DD");
     # "" = all history. Set by the "Nollställ" button; history is kept.
     "energy_counter_since": "",
+    # v1.9.17: version whose beta notice the user has acknowledged.
+    "beta_notice_ack": "",
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
         "model_id": "f1245",
@@ -51,6 +53,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "climate_systems": 1,  # 1 to 4
         "boreholes": 1,  # 1 or 2 collector circuits on a ground-source pump
         "has_flm": False,
+        # v1.9.17: opt-in S-series control beta (Modbus TCP, offset S1 only).
+        "s_control_beta": False,
     },
     "pump_settings": {
         "heat_curve_s1": 7.0,
@@ -286,6 +290,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # by ha_client with a hardcoded 150 min default but missing from
         # the schema, so it could not be set via UI/API.
         "stale_sensor_max_min": 150.0,
+        # v1.9.17: daily write caps (per entity and total curve change).
+        "max_writes_per_entity_per_day": 48,
+        "max_offset_kelvin_per_day": 16.0,
+        # v1.9.17: house watchdog (never lower the curve on a cold house).
+        "watchdog_enabled": True,
+        "watchdog_cold_margin_c": 1.5,
+        # v1.9.17: when something else (pump display, myUplink, an HA
+        # automation) changes the curve offset, NibePilot pauses its own
+        # writes there this many hours. 0 = do not pause.
+        "foreign_change_pause_hours": 6.0,
     },
     "hotwater": {
         "enabled": False,
@@ -550,6 +564,10 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("safety", "vb_dt_warn_low"): (0.5, 30.0),
     ("safety", "kb_dt_warn_high"): (0.5, 30.0),
     ("safety", "stale_sensor_max_min"): (1, 1440),
+    ("safety", "max_writes_per_entity_per_day"): (1, 288),
+    ("safety", "max_offset_kelvin_per_day"): (1.0, 64.0),
+    ("safety", "watchdog_cold_margin_c"): (0.5, 5.0),
+    ("safety", "foreign_change_pause_hours"): (0.0, 48.0),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_expensive_sek"): (-10.0, 50.0),

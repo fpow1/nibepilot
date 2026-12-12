@@ -9,7 +9,7 @@ spot-on Nibe tuning recommendations, savings tracking, and a cost-per-°C scale.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 # Realistic purchased heat-pump electricity (kWh el / m² / year) by Swedish Energy Class (incl. COP ~3.2-3.8)
@@ -62,6 +62,7 @@ def evaluate_advisor(
     evaluation: Dict[str, Any],
     history_rows: List[Dict[str, Any]],
     stats_24h: Dict[str, Any],
+    daily_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Analyze Nibe telemetry + history + house profile and return health score, advice, and cost savings."""
     prof = config.get("pump_profile", {})
@@ -533,6 +534,11 @@ def evaluate_advisor(
             "body_en": "Backup electric heater ran despite mild weather. Enable Smart Auxiliary Heater Guard and lower Stop Additive (47376)." + aux_note_en,
         })
 
+    # v1.9.17: borehole health (ground source only), from daily history.
+    bh_score, bh_cards = _borehole_health(config, daily_rows or [])
+    score -= bh_score
+    cards.extend(bh_cards)
+
     score = max(35, min(100, score))
     capped_extra_potential_yr = min(extra_potential_yr, round(cost_year_sek * 0.25, 0)) if cost_year_sek > 0 else extra_potential_yr
 
@@ -589,3 +595,78 @@ def evaluate_advisor(
         "room_readings": [{"name": n, "temp_c": round(v, 1)} for n, v in room_readings],
         "cards": cards,
     }
+
+
+def _avg(vals: List[float]) -> Optional[float]:
+    return sum(vals) / len(vals) if vals else None
+
+
+def _borehole_health(config: Dict[str, Any], daily_rows: List[Dict[str, Any]]) -> "tuple[int, List[Dict[str, Any]]]":
+    """v1.9.17: compare the last 14 days' brine-in with the same days a
+    year ago, and flag very cold brine. Needs measured daily rows only;
+    nothing is shown without enough data (never guessed)."""
+    prof = config.get("pump_profile", {}) or {}
+    if prof.get("pump_type", "ground") != "ground" or not daily_rows:
+        return 0, []
+    from datetime import date, timedelta
+
+    by_day: Dict[str, Dict[str, Any]] = {}
+    for r in daily_rows:
+        d = str(r.get("day") or "")
+        if d:
+            by_day[d] = r
+    if not by_day:
+        return 0, []
+    last = max(by_day)
+    try:
+        end = date.fromisoformat(last)
+    except ValueError:
+        return 0, []
+
+    def window(center_end: date, days: int, key: str) -> List[float]:
+        out: List[float] = []
+        for i in range(days):
+            r = by_day.get((center_end - timedelta(days=i)).isoformat())
+            v = r.get(key) if r else None
+            if isinstance(v, (int, float)):
+                out.append(float(v))
+        return out
+
+    score = 0
+    cards: List[Dict[str, Any]] = []
+    recent = window(end, 14, "brine_in_avg")
+    year_ago = window(end - timedelta(days=365), 14, "brine_in_avg")
+    out_recent = window(end, 14, "outdoor_avg")
+    out_year = window(end - timedelta(days=365), 14, "outdoor_avg")
+    if len(recent) >= 7 and len(year_ago) >= 7:
+        diff = (_avg(recent) or 0.0) - (_avg(year_ago) or 0.0)
+        out_diff = None
+        if len(out_recent) >= 7 and len(out_year) >= 7:
+            out_diff = (_avg(out_recent) or 0.0) - (_avg(out_year) or 0.0)
+        if diff <= -1.5:
+            score += 6
+            ctx_sv = f" Ute var det {out_diff:+.1f} °C jämfört med i fjol." if out_diff is not None else ""
+            ctx_en = f" Outdoor was {out_diff:+.1f} °C compared with last year." if out_diff is not None else ""
+            cards.append({
+                "id": "borehole_trend",
+                "level": "warn",
+                "title_sv": f"Borrhålet är {abs(diff):.1f} °C kallare än samma tid i fjol",
+                "title_en": f"The borehole is {abs(diff):.1f} °C colder than the same time last year",
+                "body_sv": "Köldbäraren in (BT10) har varit kallare de senaste 14 dygnen än samma period för ett år sedan." + ctx_sv
+                + " Är det mycket kallare ute förklarar det oftast saken. Annars kan hålet vara för kort för husets behov, eller flödet i kollektorn för lågt.",
+                "body_en": "Brine in (BT10) has been colder over the last 14 days than the same period a year ago." + ctx_en
+                + " A much colder winter usually explains it. Otherwise the borehole may be too short for the house, or the collector flow too low.",
+            })
+    recent_min = window(end, 14, "brine_in_min")
+    if recent_min and min(recent_min) <= -5.0:
+        score += 6
+        lo = min(recent_min)
+        cards.append({
+            "id": "brine_cold",
+            "level": "warn",
+            "title_sv": f"Köldbäraren har varit nere på {lo:.1f} °C",
+            "title_en": f"Brine has been down to {lo:.1f} °C",
+            "body_sv": "Under -5 °C in till pumpen går den sämre och närmar sig pumpens larmgräns för låg köldbärare. Kontrollera köldbärarpumpen (GP2), tryck och frostskydd, och att borrhålet räcker.",
+            "body_en": "Below -5 °C brine in, the pump runs less efficiently and approaches its low-brine alarm limit. Check the brine pump (GP2), pressure and antifreeze, and that the borehole is large enough.",
+        })
+    return score, cards
