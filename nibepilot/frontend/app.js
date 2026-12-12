@@ -1273,7 +1273,14 @@
     // v1.9.13 (P3-20): the #overviewModuleCards strip no longer exists in
     // index.html — only the nav-tab dots below are live. The dead pill
     // rendering was removed; do not re-add it without restoring the element.
-    document.getElementById("tabDotCurve").classList.toggle("on", guardOn || qmOn);
+    // v1.9.19: the curve tab is green whenever NibePilot actually writes the
+    // curve offset (active mode on a writing connection), not only when the
+    // heater guard or a quick mode is on. Everything NibePilot does to the
+    // heating goes through the curve offset, so a grey dot there read as
+    // "the curve is not controlled" while it was.
+    const cm = (state.writeSafety && state.writeSafety.control_mode) || {};
+    const curveControlled = cm.mode !== undefined && cm.mode !== "monitor" && c.operation_mode === "active";
+    document.getElementById("tabDotCurve").classList.toggle("on", curveControlled || guardOn || qmOn);
     document.getElementById("tabDotIndoor").classList.toggle("on", indoorOn);
     document.getElementById("tabDotWeather").classList.toggle("on", weatherOn);
     document.getElementById("tabDotPrice").classList.toggle("on", priceOn);

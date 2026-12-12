@@ -562,12 +562,14 @@ body {
 
 .dial-tile-body {
   display: flex;
+  flex-wrap: wrap; /* v1.9.19: narrow tiles put the stepper below the value */
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
 
 .dial-big-value {
+  white-space: nowrap; /* v1.9.19: "13 °C" must never break onto two lines */
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.035em;
