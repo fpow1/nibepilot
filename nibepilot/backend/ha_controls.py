@@ -1,0 +1,878 @@
+"""Writing to the pump: automatic control cycle, backups, restore and manual settings (split from ha_client in v1.9.22)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import ipaddress
+import math
+import re
+import socket
+import time
+from typing import Any, Dict, List, Optional
+
+from backend.engine.safety_validator import SafetyValidator
+from backend.entity_specs import (
+    MYUPLINK_BETA_VERIFY_GIVE_UP_SEC,
+    MANUAL_WRITE_KEYS,
+    MANUAL_WRITE_MAX_DELTA,
+    manual_write_profile_ok,
+    manual_write_scope,
+    resolve_mapping_profile,
+)
+from backend.pump_models import model_supports_rmu40
+from backend.ha_common import (  # noqa: F401
+    _WRITE_CTX,
+    _is_connection_write_error,
+    _parse_float,
+    _record_snapshot_profile,
+    backup_read_plan,
+    backup_value_keys,
+    logger,
+)
+
+
+class ControlsMixin:
+    async def apply_controls(self, config: Dict[str, Any], evaluation: Dict[str, Any]) -> List[Dict[str, str]]:
+        """Write calculated control targets to Home Assistant ONLY when values actually change (State-Diff Guard)."""
+        # P1-2 (v1.9.13): reset the partial-cycle flag; the HA-connected
+        # path below sets it again when a write fails or is skipped.
+        self.last_apply_any_failed = False
+        actions: List[Dict[str, str]] = []
+        op_mode = config.get("operation_mode", "simulation")
+        # Hard server-side lock: NEVER write to Home Assistant outside Active Control or when external controller is active
+        if op_mode != "active" or bool(config.get("safety", {}).get("external_controller_active", False)):
+            return actions
+        mapping_profile = resolve_mapping_profile(config)
+        if not mapping_profile.get("verified"):
+            logger.warning("Writes blocked: connection profile is unknown or unverified (%s)", mapping_profile.get("reason"))
+            return actions
+        ent = config.get("entities", {})
+        comb = evaluation.get("combined", {})
+        hw = evaluation.get("hotwater", {})
+        fan = evaluation.get("fan", {})
+
+        auto_heat = bool(comb.get("auto_heating_enabled", False))
+        target_s1 = comb.get("offset_s1")
+        target_s2 = comb.get("offset_s2")
+        target_s3 = comb.get("offset_s3")
+        target_s4 = comb.get("offset_s4")
+        dm_override = comb.get("dm_override")
+
+        if op_mode != "active":
+            return actions
+
+        if not self.is_connected_to_ha:
+            blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
+            if auto_heat and 1 not in blocked_zones and target_s1 is not None and abs(self._sim_offset_s1 - float(target_s1)) >= 0.05:
+                self._sim_offset_s1 = float(target_s1)
+                actions.append({"target": "curve_offset_s1", "value": str(target_s1)})
+            if auto_heat and 2 not in blocked_zones and target_s2 is not None and abs(self._sim_offset_s2 - float(target_s2)) >= 0.05:
+                self._sim_offset_s2 = float(target_s2)
+                actions.append({"target": "curve_offset_s2", "value": str(target_s2)})
+            if auto_heat and 3 not in blocked_zones and target_s3 is not None and abs(self._sim_offset_s3 - float(target_s3)) >= 0.05:
+                self._sim_offset_s3 = float(target_s3)
+                actions.append({"target": "curve_offset_s3", "value": str(target_s3)})
+            if auto_heat and 4 not in blocked_zones and target_s4 is not None and abs(self._sim_offset_s4 - float(target_s4)) >= 0.05:
+                self._sim_offset_s4 = float(target_s4)
+                actions.append({"target": "curve_offset_s4", "value": str(target_s4)})
+            if dm_override is not None and abs(self._sim_dm - float(dm_override)) >= 0.5:
+                self._sim_dm = float(dm_override)
+                actions.append({"target": "degree_minutes", "value": str(dm_override)})
+            if hw.get("enabled"):
+                self._sim_hw_mode = hw.get("demand_mode", "normal")
+                self._sim_temp_lux = bool(hw.get("trigger_temp_lux", False))
+            if fan.get("enabled") and fan.get("applicable"):
+                self._sim_fan = fan.get("target_speed", "normal")
+            return actions
+
+        now_mono = time.monotonic()
+        any_failed = False
+        any_skipped = False
+
+        async def _try_write(eid: str, value_desc: str, coro_fn, record_action: bool = True, *, entity_key: Optional[str] = None) -> bool:
+            nonlocal any_failed, any_skipped
+            backoff = self._write_fail_backoff.get(eid)
+            if backoff and now_mono < backoff[0]:
+                # P1-2 (v1.9.13): a backoff-skipped write is also an
+                # incomplete cycle — it must count as failed so the
+                # cycle is retried and _last_write_ts is withheld.
+                any_skipped = True
+                return False
+            new_num = _parse_float(value_desc)
+            is_myuplink_beta = resolve_mapping_profile(config).get("control_beta") == "myuplink"
+            if is_myuplink_beta:
+                sp = self.smart_price_adaption_on()
+                if sp:
+                    msg = f"myUplink-beta: Smart prisanpassning är på ({sp}). Stäng av den i pumpen eller myUplink, annars styr två system."
+                    if self.last_write_error != msg:
+                        logger.warning(msg)
+                    self.last_write_error = msg
+                    return False
+            cap_reason = self.daily_cap_block_reason(eid, entity_key, new_num, config)
+            if cap_reason:
+                caps = self._caps_today()
+                if eid not in caps["logged"]:
+                    caps["logged"].add(eid)
+                    logger.warning("Skrivning stoppad av dygnstak: %s", cap_reason)
+                    self.last_write_error = f"Dygnstak: {cap_reason}"
+                return False
+            prev_num = self._cached_float(eid)
+            token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
+            try:
+                changed = bool(await coro_fn())
+                self._write_fail_backoff.pop(eid, None)
+                self._write_backoff_conn_error.discard(eid)
+                if changed:
+                    self._record_daily_write(eid, entity_key, prev_num, self._cached_float(eid))
+                    self._queue_verify(eid, entity_key, MYUPLINK_BETA_VERIFY_GIVE_UP_SEC if is_myuplink_beta else None)
+                    cached = (self._last_states_cache.get(eid) or {}).get("state")
+                    if cached is not None:
+                        self._known_values[eid] = str(cached)
+                if changed and record_action:
+                    actions.append({"target": eid, "value": value_desc})
+                return changed
+            except Exception as exc:
+                any_failed = True
+                prev_cnt = backoff[1] if backoff else 0
+                fail_count = prev_cnt + 1
+                delay = min(900.0, 120.0 * (2 ** (fail_count - 1)))
+                err_str = str(exc)
+                self._write_fail_backoff[eid] = (now_mono + delay, fail_count, err_str)
+                # P3-7 (review): remember whether this backoff came from
+                # a connection failure, so read-recovery clears only
+                # those (see the P2-2 block in read_telemetry).
+                if _is_connection_write_error(exc):
+                    self._write_backoff_conn_error.add(eid)
+                else:
+                    self._write_backoff_conn_error.discard(eid)
+                self.last_write_error = f"Write failed ({eid} = {value_desc}): {err_str}"
+                hint = ""
+                if "500" in err_str or "403" in err_str:
+                    hint = " [Hint: check HA Core log, entity min/max, NibeGW write port, or myUplink Premium Manage]"
+                logger.error(
+                    "Failed writing %s = %s to Home Assistant: %s (retrying in %ds)%s",
+                    eid,
+                    value_desc,
+                    err_str,
+                    int(delay),
+                    hint,
+                )
+                return False
+            finally:
+                if token is not None:
+                    _WRITE_CTX.reset(token)
+
+        # 1-4. Curve offsets S1..S4 — ONLY written if whitelisted & smart heating modulation is ON!
+        if auto_heat:
+            blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
+            for sys_idx, t_val in ((1, target_s1), (2, target_s2), (3, target_s3), (4, target_s4)):
+                if sys_idx in blocked_zones:
+                    continue
+                e_key = f"curve_offset_s{sys_idx}"
+                eid = ent.get(e_key, "")
+                if t_val is not None and SafetyValidator.entity_target_allowed(
+                    e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
+                ):
+                    await _try_write(
+                        eid,
+                        str(t_val),
+                        lambda target=eid, val=float(t_val): self._set_number_if_changed(target, val),
+                        entity_key=e_key,
+                    )
+
+        # 3. Degree minutes brake/reset
+        dm_eid = ent.get("degree_minutes_write", "")
+        if dm_override is not None and SafetyValidator.entity_target_allowed(
+            "degree_minutes_write", dm_eid, config=config, entity_obj=self._last_states_cache.get(dm_eid)
+        ):
+            await _try_write(
+                dm_eid,
+                str(dm_override),
+                lambda target=dm_eid, val=float(dm_override): self._set_number_if_changed(target, val, tol=0.5),
+                entity_key="degree_minutes_write",
+            )
+
+        # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
+        if hw.get("enabled"):
+            hw_period_eid = ent.get("hotwater_period", "")
+            period_ok = SafetyValidator.entity_target_allowed(
+                "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+            )
+            if hw.get("block_hw") and period_ok:
+                await _try_write(
+                    hw_period_eid,
+                    "0.0",
+                    lambda target=hw_period_eid: self._set_number_if_changed(target, 0.0),
+                    entity_key="hotwater_period",
+                )
+                if hw_period_eid not in self._write_fail_backoff:
+                    self._hw_period_forced_off = True
+            elif period_ok and hw.get("strategy") == "vv_ai":
+                await _try_write(
+                    hw_period_eid,
+                    "20.0",
+                    lambda target=hw_period_eid: self._set_number_if_changed(target, 20.0),
+                    entity_key="hotwater_period",
+                )
+                if hw_period_eid not in self._write_fail_backoff:
+                    self._hw_period_forced_off = False
+            elif period_ok and self._hw_period_forced_off:
+                snap = config.get("pump_backup_snapshot") or {}
+                try:
+                    restore_period = float(snap.get("hotwater_period"))
+                except (TypeError, ValueError):
+                    restore_period = 20.0
+                if restore_period <= 0:
+                    restore_period = 20.0
+                await _try_write(
+                    hw_period_eid,
+                    str(restore_period),
+                    lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
+                    entity_key="hotwater_period",
+                )
+                if hw_period_eid not in self._write_fail_backoff:
+                    self._hw_period_forced_off = False
+            lux_eid = ent.get("hotwater_temp_lux", "")
+            if SafetyValidator.entity_target_allowed(
+                "hotwater_temp_lux", lux_eid, config=config, entity_obj=self._last_states_cache.get(lux_eid)
+            ):
+                want_lux = bool(hw.get("trigger_temp_lux", False))
+
+                async def _write_lux(target=lux_eid, want=want_lux) -> bool:
+                    if target.startswith("number."):
+                        return await self._set_number_if_changed(target, 4.0 if want else 0.0)
+                    if target.startswith("select."):
+                        return await self._select_option_fuzzy_if_changed(
+                            target, "one_time" if want else "off"
+                        )
+                    if want or target.startswith("switch.") or target.startswith("input_boolean."):
+                        return await self._trigger_entity_if_changed(target, want)
+                    return False
+
+                await _try_write(lux_eid, "startHW=4" if want_lux else "off", _write_lux, record_action=want_lux, entity_key="hotwater_temp_lux")
+            demand_mode = str(hw.get("demand_mode", "normal"))
+            if demand_mode == "blocked" and not period_ok:
+                demand_mode = "economy"
+            hw_mode_eid = ent.get("hotwater_demand_mode", "")
+            if demand_mode != "blocked" and SafetyValidator.entity_target_allowed(
+                "hotwater_demand_mode", hw_mode_eid, config=config, entity_obj=self._last_states_cache.get(hw_mode_eid)
+            ):
+                await _try_write(
+                    hw_mode_eid,
+                    demand_mode,
+                    lambda target=hw_mode_eid, mode=demand_mode: self._select_option_fuzzy_if_changed(target, mode),
+                    entity_key="hotwater_demand_mode",
+                )
+
+        # 5. Ventilation fan speed
+        fan_eid = ent.get("fan_speed_mode", "")
+        if fan.get("applicable") and fan.get("enabled") and SafetyValidator.entity_target_allowed(
+            "fan_speed_mode", fan_eid, config=config, entity_obj=self._last_states_cache.get(fan_eid)
+        ):
+            target_spd = str(fan.get("target_speed", "normal"))
+            if fan_eid.startswith("number."):
+                step_map = {"normal": 0.0, "speed_1": 1.0, "speed_2": 2.0, "speed_3": 3.0, "speed_4": 4.0}
+                step_val = step_map.get(target_spd)
+                if step_val is not None:
+                    # P2-10 (v1.9.13): record the ACTUAL clamped step.
+                    # "normal" (0.0) on a 1..4 entity used to be logged
+                    # as "0.0" while the pump really got speed 1.
+                    written_val: List[float] = []
+
+                    async def _write_fan_num(target=fan_eid, val=step_val) -> bool:
+                        st = await self._ensure_entity_cached(target)
+                        if self.is_connected_to_ha and st is None:
+                            return False
+                        attrs = (st or {}).get("attributes") or {}
+                        min_v = _parse_float(attrs.get("min"))
+                        max_v = _parse_float(attrs.get("max"))
+                        # P2 (v1.9.7): a discrete-step fan entity with min > 0
+                        # (e.g. speeds 1..4, no 0/off step) is legitimate. Reject
+                        # only unverifiable ranges (missing/negative/inverted
+                        # bounds, or max above the 0..4 step scale); clamp the
+                        # wanted step into [min, max] instead of skipping the
+                        # write entirely (_set_number_if_changed clamps too).
+                        if min_v is None or max_v is None or min_v < 0.0 or min_v > max_v or max_v > 4.0:
+                            logger.warning(
+                                "Skipping write to fan %s: unverified discrete step range (min=%r, max=%r)",
+                                target,
+                                attrs.get("min"),
+                                attrs.get("max"),
+                            )
+                            return False
+                        clamped = min(max(val, min_v), max_v)
+                        written_val.append(clamped)
+                        return await self._set_number_if_changed(target, clamped, tol=0.2)
+
+                    await _try_write(fan_eid, str(step_val), _write_fan_num, entity_key="fan_speed_mode")
+                    if written_val and written_val[0] != step_val:
+                        for act in reversed(actions):
+                            if act.get("target") == fan_eid:
+                                act["value"] = str(written_val[0])
+                                break
+                        logger.info(
+                            "Fan %s: requested step %s clamped to %s (entity min/max)",
+                            fan_eid,
+                            step_val,
+                            written_val[0],
+                        )
+            else:
+                await _try_write(
+                    fan_eid,
+                    target_spd,
+                    lambda target=fan_eid, spd=target_spd: self._select_option_fuzzy_if_changed(target, spd),
+                    entity_key="fan_speed_mode",
+                )
+
+        # 6. v1.9.22: summer mode is removed and Allow heating (47371) is
+        # never turned OFF by the automation. Only a one-time restore: an
+        # older version with summer mode ON may have left it OFF, so turn
+        # it back ON once (config.allow_heating_restore_pending, set by
+        # the config migration) and report it so main can clear the flag.
+        self.allow_heating_restored = False
+        allow_eid = ent.get("allow_heating_switch") or ""
+        if config.get("allow_heating_restore_pending") and not any_failed and not any_skipped and SafetyValidator.entity_target_allowed(
+            "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
+        ):
+            if allow_eid.startswith("select."):
+                await _try_write(
+                    allow_eid,
+                    "auto",
+                    lambda target=allow_eid: self._select_option_fuzzy_if_changed(target, "auto"),
+                    entity_key="allow_heating_switch",
+                )
+            else:
+                await _try_write(
+                    allow_eid,
+                    "on",
+                    lambda target=allow_eid: self._trigger_entity_if_changed(target, True),
+                    entity_key="allow_heating_switch",
+                )
+            # Done when the write went through or the switch was already ON.
+            self.allow_heating_restored = not any_failed and not any_skipped
+
+        # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink & S-series)
+        rmu_res = evaluation.get("rmu40", {})
+        if rmu_res.get("enabled") and model_supports_rmu40(config.get("pump_profile", {})):
+            rmu_cfg = config.get("rmu40", {})
+            if rmu_res.get("mode") == "nibegw_udp":
+                host = str(rmu_cfg.get("nibegw_host") or "").strip()
+                if host:
+                    default_ports = {1: 9999, 2: 10000, 3: 10001, 4: 10002}
+                    for sys_idx in (1, 2, 3, 4):
+                        t_rmu = rmu_res.get(f"s{sys_idx}_temp")
+                        if rmu_res.get(f"s{sys_idx}_enabled") and t_rmu is not None:
+                            raw_port = rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx])
+                            self._send_rmu40_nibegw_udp(host, raw_port, t_rmu)
+            else:
+                for sys_idx in (1, 2, 3, 4):
+                    e_key = f"rmu40_sensor_s{sys_idx}"
+                    eid = ent.get(e_key, "")
+                    t_rmu = rmu_res.get(f"s{sys_idx}_temp")
+                    if (
+                        rmu_res.get(f"s{sys_idx}_enabled")
+                        and t_rmu is not None
+                        and SafetyValidator.entity_target_allowed(
+                            e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
+                        )
+                    ):
+                        v_rmu = round(float(t_rmu), 1)
+                        await _try_write(
+                            eid,
+                            str(v_rmu),
+                            lambda target=eid, val=v_rmu: self._set_number_if_changed(target, val, tol=0.1),
+                            entity_key=e_key,
+                        )
+
+        if not any_failed and not self._write_fail_backoff:
+            self.last_write_error = None
+
+        # P1-2 (v1.9.13): report partial cycles to main.py so it can
+        # withhold _last_write_ts and retry next cycle despite the
+        # write interval. Reset at the start of the next call via the
+        # assignment below (this line runs on every HA-connected path).
+        self.last_apply_any_failed = bool(any_failed or any_skipped)
+
+        return actions
+
+    async def capture_pump_backup_snapshot(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Capture the heat pump's current baseline settings so NibePilot can restore them later."""
+        ent = config.get("entities", {})
+        ps = config.get("pump_settings", {})
+        systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+        if not self.is_connected_to_ha:
+            snap: Dict[str, Any] = {
+                "captured_at": now_iso,
+                "source": "simulator",
+                "heat_curve_s1": float(ps.get("heat_curve_s1", 7.0)),
+                "base_offset_s1": float(self._sim_offset_s1),
+                "hotwater_demand_mode": str(self._sim_hw_mode or "normal"),
+                "hotwater_period": 20.0,
+                "allow_heating": "on",
+                "stop_heating_outdoor_c": float(ps.get("stop_heating_outdoor_c", 17.0)),
+                "stop_additive_outdoor_c": float(ps.get("stop_additive_outdoor_c", 5.0)),
+            }
+            if systems >= 2:
+                snap["base_offset_s2"] = float(self._sim_offset_s2)
+            _record_snapshot_profile(snap, config)
+            return snap
+
+        keys_to_read = backup_read_plan(config)
+
+        eids_needed = sorted({str(ent.get(ek) or "").strip() for _, ek, _ in keys_to_read if str(ent.get(ek) or "").strip()})
+        fetched: Dict[str, Dict[str, Any]] = {}
+        if eids_needed:
+            results = await asyncio.gather(*(self._fetch_single_entity(eid) for eid in eids_needed))
+            for eid, st_obj, _err in results:
+                if st_obj is not None:
+                    fetched[eid] = st_obj
+
+        snap = {"captured_at": now_iso, "source": "home_assistant"}
+        _record_snapshot_profile(snap, config)
+        for snap_key, ent_key, kind in keys_to_read:
+            eid = str(ent.get(ent_key) or "").strip()
+            if not eid or eid not in fetched:
+                continue
+            raw_state = fetched[eid].get("state")
+            if raw_state is None or str(raw_state).strip().lower() in ("", "unknown", "unavailable", "none"):
+                continue
+            if kind == "float":
+                val = _parse_float(raw_state)
+                if val is not None:
+                    snap[snap_key] = round(val, 2)
+            else:
+                snap[snap_key] = str(raw_state).strip()
+
+        logger.info("Captured original pump backup snapshot: %s", snap)
+        return snap
+
+    async def restore_safe_defaults(
+        self,
+        config: Dict[str, Any],
+        *,
+        require_active: bool = False,
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, str]]:
+        """Failsafe restore: return pump to saved original backup snapshot (or safe defaults)."""
+        self.restore_failures = []
+        # P2 (v1.9.7): when the current profile is unverified but the snapshot
+        # records a last verified profile for the same pump, validate/write
+        # the restore against that profile — otherwise every target check
+        # below would fail closed and the pump would be left changed. The
+        # effective config is used for validation only, never persisted.
+        if not resolve_mapping_profile(config).get("verified"):
+            snapshot_profile = SafetyValidator.restore_snapshot_profile(config)
+            if snapshot_profile is not None:
+                logger.warning(
+                    "Failsafe/backup restore: current profile unverified, "
+                    "restoring via last verified snapshot profile '%s'",
+                    snapshot_profile.get("id"),
+                )
+        config = SafetyValidator.restore_effective_config(config)
+        block = SafetyValidator.restore_write_block_reason(
+            config,
+            require_active=require_active,
+            telemetry=telemetry,
+        )
+        if block:
+            if self.is_connected_to_ha:
+                logger.warning("Failsafe/backup restore blocked by central safety validator: %s", block)
+            return []
+
+        actions: List[Dict[str, str]] = []
+        ent = config.get("entities", {})
+        ps = config.get("pump_settings", {})
+        snap = config.get("pump_backup_snapshot") or {}
+        systems = max(1, min(4, int(config.get("pump_profile", {}).get("climate_systems", 1))))
+        has_backup = bool(backup_value_keys(snap))
+
+        if not self.is_connected_to_ha:
+            if has_backup and "base_offset_s1" in snap:
+                self._sim_offset_s1 = float(snap["base_offset_s1"])
+            elif not has_backup:
+                self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+            if has_backup and "base_offset_s2" in snap:
+                self._sim_offset_s2 = float(snap["base_offset_s2"])
+            elif not has_backup:
+                self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+            if has_backup and "hotwater_demand_mode" in snap:
+                self._sim_hw_mode = str(snap["hotwater_demand_mode"])
+            elif not has_backup:
+                self._sim_hw_mode = "normal"
+            self._sim_temp_lux = False
+            self.restore_failures = []
+            return [{"target": "simulator", "value": f"restored_base={self._sim_offset_s1},hw={self._sim_hw_mode}"}]
+
+        self.restore_failures = []
+
+        async def _attempt(target: str, call: Any, *, entity_key: Optional[str] = None) -> bool:
+            token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
+            try:
+                return bool(await call())
+            except Exception as exc:
+                self.restore_failures.append({"target": target, "error": str(exc)})
+                logger.warning("Restore step failed for %s: %s", target, exc)
+                return False
+            finally:
+                if token is not None:
+                    _WRITE_CTX.reset(token)
+
+        try:
+            for sys_idx in range(1, systems + 1):
+                e_key = f"curve_offset_s{sys_idx}"
+                snap_key = f"base_offset_s{sys_idx}"
+                if has_backup and snap_key not in snap:
+                    continue
+                base_val = float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
+                c_eid = ent.get(e_key, "")
+                if SafetyValidator.entity_target_allowed(
+                    e_key, c_eid, config=config, entity_obj=self._last_states_cache.get(c_eid)
+                ):
+                    if await _attempt(c_eid, lambda eid=c_eid, val=base_val: self._set_number_if_changed(eid, val), entity_key=e_key):
+                        actions.append({"target": c_eid, "value": str(base_val)})
+
+            hw_p_eid = ent.get("hotwater_period", "")
+            if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed(
+                "hotwater_period", hw_p_eid, config=config, entity_obj=self._last_states_cache.get(hw_p_eid)
+            ):
+                period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
+                if await _attempt(hw_p_eid, lambda val=period_val, target=hw_p_eid: self._set_number_if_changed(target, val), entity_key="hotwater_period"):
+                    actions.append({"target": hw_p_eid, "value": str(period_val)})
+
+            hw_m_eid = ent.get("hotwater_demand_mode", "")
+            if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed(
+                "hotwater_demand_mode", hw_m_eid, config=config, entity_obj=self._last_states_cache.get(hw_m_eid)
+            ):
+                hw_target = str(snap["hotwater_demand_mode"] if "hotwater_demand_mode" in snap else "normal")
+                if await _attempt(hw_m_eid, lambda target=hw_target, eid=hw_m_eid: self._select_option_fuzzy_if_changed(eid, target), entity_key="hotwater_demand_mode"):
+                    actions.append({"target": hw_m_eid, "value": hw_target})
+
+            allow_eid = ent.get("allow_heating_switch") or ""
+            if (not has_backup or "allow_heating" in snap) and SafetyValidator.entity_target_allowed(
+                "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
+            ):
+                if allow_eid.startswith("select."):
+                    allow_opt = str(snap["allow_heating"] if "allow_heating" in snap else "auto")
+                    if await _attempt(allow_eid, lambda opt=allow_opt: self._select_option_fuzzy_if_changed(allow_eid, opt), entity_key="allow_heating_switch"):
+                        actions.append({"target": allow_eid, "value": allow_opt})
+                else:
+                    allow_raw = str(snap["allow_heating"] if "allow_heating" in snap else "on").strip().lower()
+                    allow_bool = allow_raw not in ("off", "false", "0")
+                    if await _attempt(allow_eid, lambda turn=allow_bool: self._trigger_entity_if_changed(allow_eid, turn), entity_key="allow_heating_switch"):
+                        actions.append({"target": allow_eid, "value": "on" if allow_bool else "off"})
+
+            # Also restore optional pump parameters if they were recorded in the original backup snapshot
+            optional_num_restores = [
+                ("heat_curve_s1", "heat_curve_write_s1"),
+                ("stop_heating_outdoor_c", "stop_heating_write"),
+                ("stop_additive_outdoor_c", "stop_additive_write"),
+                ("min_supply_s1_c", "min_supply_s1_write"),
+                ("max_supply_s1_c", "max_supply_s1_write"),
+            ]
+            for snap_k, ent_k in optional_num_restores:
+                opt_eid = ent.get(ent_k, "")
+                if snap_k in snap and SafetyValidator.entity_target_allowed(
+                    ent_k, opt_eid, config=config, entity_obj=self._last_states_cache.get(opt_eid)
+                ):
+                    v = float(snap[snap_k])
+                    if await _attempt(ent[ent_k], lambda eid=ent[ent_k], val=v: self._set_number_if_changed(eid, val), entity_key=ent_k):
+                        actions.append({"target": ent[ent_k], "value": str(v)})
+        except Exception as exc:
+            self.restore_failures.append({"target": "restore", "error": str(exc)})
+            logger.warning("Failsafe restore_safe_defaults encountered an error: %s", exc)
+
+        if actions:
+            logger.info("Failsafe restored safe pump defaults: %s", actions)
+        return actions
+
+    async def apply_manual_pump_setting(
+        self,
+        config: Dict[str, Any],
+        entity_key: str,
+        value: Any,
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """v1.9.18: one pump setting changed by the person, after confirming.
+
+        F-series via NibeGW only. Same safety as automation (entity check,
+        entity range, never clamped, read-back verification), plus a
+        limit on how far one change may go. Returns ok, from, to and a
+        bilingual message for the log and the UI.
+        """
+        def fail(sv: str, en: str) -> Dict[str, Any]:
+            return {"ok": False, "message_sv": sv, "message_en": en}
+
+        if entity_key not in MANUAL_WRITE_KEYS:
+            return fail("Den inställningen kan inte ändras från NibePilot.", "That setting cannot be changed from NibePilot.")
+        ok_p, why_p = manual_write_profile_ok(resolve_mapping_profile(config))
+        if not ok_p:
+            return fail(f"Ändringen gjordes inte: {why_p}.", "Not changed: manual changes are only available on F-series via NibeGW.")
+        block = SafetyValidator.manual_write_block_reason(config, telemetry)
+        if block:
+            return fail(f"Ändringen gjordes inte: {block}.", f"Not changed: {block}.")
+        if not self.is_connected_to_ha:
+            return fail("Ändringen gjordes inte: ingen anslutning till Home Assistant.", "Not changed: no connection to Home Assistant.")
+        eid = str((config.get("entities") or {}).get(entity_key) or "").strip()
+        if not eid:
+            return fail("Ändringen gjordes inte: entiteten är inte kopplad.", "Not changed: the entity is not mapped.")
+        try:
+            new_v = float(value)
+        except (TypeError, ValueError):
+            return fail("Ogiltigt värde.", "Invalid value.")
+        if not math.isfinite(new_v):
+            return fail("Ogiltigt värde.", "Invalid value.")
+        await self._ensure_entity_cached(eid)
+        cur = self._cached_float(eid)
+        if cur is None:
+            return fail("Ändringen gjordes inte: pumpens nuvarande värde kunde inte läsas.", "Not changed: the pump's current value could not be read.")
+        max_delta = MANUAL_WRITE_MAX_DELTA[entity_key]
+        if abs(new_v - cur) > max_delta + 1e-9:
+            return fail(
+                f"Ändringen gjordes inte: högst {max_delta:g} åt gången (nu {cur:g}).",
+                f"Not changed: at most {max_delta:g} per change (now {cur:g}).",
+            )
+        label_sv, label_en, unit = self.MANUAL_LABELS.get(entity_key, (entity_key, entity_key, ""))
+        token = _WRITE_CTX.set((entity_key, config))
+        try:
+            with manual_write_scope():
+                if not SafetyValidator.entity_target_allowed(entity_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)):
+                    return fail("Ändringen gjordes inte: entiteten klarade inte säkerhetskontrollen.", "Not changed: the entity failed the safety check.")
+                prev_err = self.last_error
+                changed = await self._set_number_if_changed(eid, new_v)
+        except Exception as exc:
+            return fail(f"Skrivningen misslyckades: {exc}", f"The write failed: {exc}")
+        finally:
+            _WRITE_CTX.reset(token)
+        if not changed:
+            if self.last_error and self.last_error != prev_err:
+                return fail(self.last_error, self.last_error)
+            return {"ok": True, "changed": False, "from": cur, "to": cur,
+                    "message_sv": f"{label_sv} är redan {cur:g}{unit}.", "message_en": f"{label_en} is already {cur:g}{unit}."}
+        written = self._cached_float(eid)
+        self._record_daily_write(eid, entity_key, cur, written)
+        self._queue_verify(eid, entity_key)
+        return {
+            "ok": True, "changed": True, "from": cur, "to": written, "entity_id": eid,
+            "message_sv": f"Du ändrade {label_sv} från {cur:g} till {written:g}{unit} i NibePilot. Pumpens värde kontrolleras om en minut.",
+            "message_en": f"You changed {label_en} from {cur:g} to {written:g}{unit} in NibePilot. The pump's value is checked in a minute.",
+        }
+
+    async def apply_direct_pump_settings(
+        self,
+        config: Dict[str, Any],
+        changed_ps: Dict[str, Any],
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> List[str]:
+        """Write user-initiated direct dial adjustments (curve, offset, stop limits) immediately when in active mode."""
+        written: List[str] = []
+        ps = config.get("pump_settings", {})
+        if "base_offset_s1" in changed_ps:
+            self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+        if "base_offset_s2" in changed_ps:
+            self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+        if "base_offset_s3" in changed_ps:
+            self._sim_offset_s3 = float(ps.get("base_offset_s3", 0.0))
+        if "base_offset_s4" in changed_ps:
+            self._sim_offset_s4 = float(ps.get("base_offset_s4", 0.0))
+        block = SafetyValidator.manual_write_block_reason(config, telemetry)
+        if block or not self.is_connected_to_ha:
+            if block and self.is_connected_to_ha:
+                logger.info("Direct pump write blocked: %s", block)
+            return written
+
+        ent = config.get("entities", {})
+        direct_map = [
+            ("heat_curve_s1", "heat_curve_write_s1"),
+            ("heat_curve_s2", "heat_curve_write_s2"),
+            ("heat_curve_s3", "heat_curve_write_s3"),
+            ("heat_curve_s4", "heat_curve_write_s4"),
+            ("base_offset_s1", "curve_offset_s1"),
+            ("base_offset_s2", "curve_offset_s2"),
+            ("base_offset_s3", "curve_offset_s3"),
+            ("base_offset_s4", "curve_offset_s4"),
+            ("stop_heating_outdoor_c", "stop_heating_write"),
+            ("stop_additive_outdoor_c", "stop_additive_write"),
+            ("min_supply_s1_c", "min_supply_s1_write"),
+            ("max_supply_s1_c", "max_supply_s1_write"),
+        ]
+        for ps_key, ent_key in direct_map:
+            target_eid = ent.get(ent_key, "")
+            if ps_key in changed_ps and SafetyValidator.entity_target_allowed(
+                ent_key, target_eid, config=config, entity_obj=self._last_states_cache.get(target_eid)
+            ):
+                token = _WRITE_CTX.set((ent_key, config))
+                try:
+                    if await self._set_number_if_changed(ent[ent_key], float(ps[ps_key])):
+                        written.append(f"{ps_key}={ps[ps_key]}")
+                except Exception as exc:
+                    self.last_error = f"Direct write failed ({ent[ent_key]}): {exc}"
+                    logger.error("Failed direct write %s -> %s: %s", ps_key, ent[ent_key], exc)
+                finally:
+                    _WRITE_CTX.reset(token)
+        return written
+
+    def _send_rmu40_nibegw_udp(self, host: str, port: Any, temp_c: Any) -> None:
+        """Send RMU-40 temperature reading to NibeGW UDP listener (signed 16-bit tenths of °C)."""
+        host_clean = str(host or "").strip()
+        if isinstance(port, bool) or isinstance(temp_c, bool):
+            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
+            return
+        if isinstance(port, float) and (not math.isfinite(port) or not port.is_integer()):
+            logger.warning("Invalid non-integer RMU-40 UDP port (%r) — skipping", port)
+            return
+        try:
+            port_int = int(port)
+            temp_val = float(temp_c)
+        except (TypeError, ValueError):
+            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
+            return
+        if not host_clean:
+            return
+        host_ok = False
+        try:
+            ipaddress.ip_address(host_clean)
+            host_ok = True
+        except ValueError:
+            host_ok = bool(re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", host_clean))
+        if not host_ok or not math.isfinite(temp_val) or not (1 <= port_int <= 65535) or not (-20.0 <= temp_val <= 50.0):
+            logger.warning("Invalid RMU-40 UDP target or temperature (%s:%s, %s) — skipping", host_clean, port_int, temp_val)
+            return
+        try:
+            raw_val = int(round(temp_val * 10.0))
+            payload = raw_val.to_bytes(2, byteorder="big", signed=True)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.sendto(payload, (host_clean, port_int))
+        except Exception as exc:
+            logger.warning("Failed sending RMU-40 UDP frame to %s:%s: %s", host_clean, port_int, exc)
+
+    async def sync_quick_modes_to_ha(
+        self,
+        config: Dict[str, Any],
+        changed_qm: Dict[str, Any],
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Immediately mirror the Bortaläge switch to Home Assistant when in active mode."""
+        if SafetyValidator.manual_write_block_reason(config, telemetry) or not self.is_connected_to_ha:
+            return
+        ent = config.get("entities", {})
+        if "away_mode_enabled" in changed_qm and ent.get("away_mode_entity"):
+            away_eid = ent["away_mode_entity"]
+            if away_eid.startswith(("switch.", "input_boolean.")):
+                try:
+                    await self._sync_away_mode_switch_if_changed(away_eid, bool(changed_qm["away_mode_enabled"]))
+                except Exception as exc:
+                    logger.warning("Failed syncing away_mode_entity %s: %s", away_eid, exc)
+
+    async def trigger_manual_hotwater_boost(
+        self,
+        config: Dict[str, Any],
+        telemetry: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        block = SafetyValidator.manual_write_block_reason(config, telemetry)
+        if block:
+            if self.is_connected_to_ha:
+                logger.info("Manual hot water boost blocked: %s", block)
+                return False
+        self._sim_temp_lux = True
+        self._sim_hw_boost_until = time.time() + 180.0
+        if config.get("operation_mode") == "active" and self.is_connected_to_ha:
+            ent = config.get("entities", {})
+            lux_eid = ent.get("hotwater_temp_lux", "")
+            if not SafetyValidator.entity_target_allowed(
+                "hotwater_temp_lux", lux_eid, config=config, entity_obj=self._last_states_cache.get(lux_eid)
+            ):
+                logger.info("Manual hot water boost blocked: otillåten målentitet")
+                return False
+            if lux_eid:
+                token = _WRITE_CTX.set(("hotwater_temp_lux", config))
+                try:
+                    if lux_eid.startswith("number."):
+                        await self._set_number_if_changed(lux_eid, 4.0)
+                    elif lux_eid.startswith("select."):
+                        await self._select_option_fuzzy_if_changed(lux_eid, "one_time")
+                    else:
+                        await self._trigger_entity_if_changed(lux_eid, True, force_button=True)
+                except Exception as exc:
+                    self.last_error = f"Boost write failed ({lux_eid}): {exc}"
+                    logger.error("Manual hotwater boost failed on %s: %s", lux_eid, exc)
+                    return False
+                finally:
+                    _WRITE_CTX.reset(token)
+        return True
+
+    async def publish_status_sensors(self, config: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
+        """Publish NibePilot status entities back into Home Assistant via Core API ONLY when changed."""
+        if not self.is_connected_to_ha or not config.get("ha_publish", {}).get("enabled", True):
+            return
+        # P3-6 (v1.9.13): only publish when the mapping profile is
+        # verified. Previously status sensors were POSTed to HA every
+        # cycle even in simulation with an unverified profile. Simulation
+        # with a verified profile still publishes (unchanged behaviour);
+        # these are status sensors, never pump writes.
+        if not resolve_mapping_profile(config).get("verified"):
+            logger.debug("Skipping status sensor publish: unverified mapping profile")
+            return
+        prefix = re.sub(r"[^a-z0-9_]", "_", str(config["ha_publish"].get("entity_prefix", "nibepilot")).lower())
+        comb = evaluation.get("combined", {})
+        price = evaluation.get("price", {})
+        hw = evaluation.get("hotwater", {})
+
+        sensors = [
+            (
+                f"sensor.{prefix}_status",
+                evaluation.get("mode", "simulation"),
+                {
+                    "friendly_name": "NibePilot Status",
+                    "icon": "mdi:heat-pump",
+                    "summary_sv": evaluation.get("summary_sv", ""),
+                    "summary_en": evaluation.get("summary_en", ""),
+                    "heater_guard_active": comb.get("heater_guard_active", False),
+                },
+            ),
+            (
+                f"sensor.{prefix}_offset_s1",
+                comb.get("offset_s1", 0.0),
+                {
+                    "friendly_name": "NibePilot Kurvjustering S1",
+                    "unit_of_measurement": "K",
+                    "icon": "mdi:chart-bell-curve-cumulative",
+                    "indoor_component": evaluation.get("indoor", {}).get("offset_s1", 0.0),
+                    "weather_component": evaluation.get("weather", {}).get("offset", 0.0),
+                    "price_component": price.get("offset", 0.0),
+                },
+            ),
+            (
+                f"sensor.{prefix}_hotwater_mode",
+                hw.get("demand_mode", "normal"),
+                {
+                    "friendly_name": "NibePilot Varmvattenläge",
+                    "icon": "mdi:water-boiler",
+                    "temp_lux": hw.get("trigger_temp_lux", False),
+                },
+            ),
+        ]
+        # v1.9.15: publish the price NibePilot actually uses, with its source
+        # and the plan, so it shows up in Home Assistant too.
+        if price.get("current_price") is not None:
+            sensors.append((
+                f"sensor.{prefix}_elpris",
+                price.get("current_price"),
+                {
+                    "friendly_name": "NibePilot Elpris",
+                    "unit_of_measurement": "SEK/kWh",
+                    "icon": "mdi:cash-clock",
+                    "level": price.get("level", ""),
+                    "source": price.get("source", ""),
+                    "avg_price": price.get("avg_price"),
+                    "min_price": price.get("min_price"),
+                    "max_price": price.get("max_price"),
+                },
+            ))
+        for eid, state_val, attrs in sensors:
+            try:
+                await self._http("POST", f"/states/{eid}", {"state": str(state_val), "attributes": attrs})
+            except Exception as exc:
+                logger.debug("Status sensor publish failed for %s: %s", eid, exc)
