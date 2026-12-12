@@ -134,14 +134,14 @@ def _temp_spec(
 ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     # Read-only Nibe & house temperature sensors
     "outdoor_temp": _temp_spec(
-        verified_registers={"f_series": ("40004",), "s_series": ("30001",)},
+        verified_registers={"f_series": ("40004",), "s_series": ("30001", "30002")},
     ),
     "supply_temp_s1": _temp_spec(
-        verified_registers={"f_series": ("40008",), "s_series": ("30005",)},
+        verified_registers={"f_series": ("40008",), "s_series": ("30005", "30006")},
     ),
     "return_temp": _temp_spec(
         exclude_pattern=_RETURN_TEMP_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("40012",), "s_series": ("30007",)},
+        verified_registers={"f_series": ("40012",), "s_series": ("30007", "30008")},
     ),
     "calc_supply_s1": _temp_spec(verified_registers={"f_series": ("43009",)}),
     "supply_temp_s2": _temp_spec(verified_registers={"f_series": ("40007",)}),
@@ -150,15 +150,15 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     "calc_supply_s3": _temp_spec(verified_registers={"f_series": ("43007",)}),
     "supply_temp_s4": _temp_spec(verified_registers={"f_series": ("40005",)}),
     "calc_supply_s4": _temp_spec(verified_registers={"f_series": ("43006",)}),
-    "brine_in": _temp_spec(verified_registers={"f_series": ("40015",), "s_series": ("30010",)}),
-    "brine_out": _temp_spec(verified_registers={"f_series": ("40016",), "s_series": ("30011",)}),
+    "brine_in": _temp_spec(verified_registers={"f_series": ("40015",), "s_series": ("30010", "30011")}),
+    "brine_out": _temp_spec(verified_registers={"f_series": ("40016",), "s_series": ("30011", "30012")}),
     "brine_in_2": _temp_spec(),
     "brine_out_2": _temp_spec(),
     "exhaust_temp": _temp_spec(verified_registers={"f_series": ("40025",), "s_series": ("30020",)}),
     "extract_temp": _temp_spec(verified_registers={"f_series": ("40026",), "s_series": ("30021",)}),
     "evaporator_temp": _temp_spec(verified_registers={"f_series": ("40020",)}),
-    "hotwater_top": _temp_spec(verified_registers={"f_series": ("40013",), "s_series": ("30008",)}),
-    "hotwater_charging": _temp_spec(verified_registers={"f_series": ("40014",), "s_series": ("30009",)}),
+    "hotwater_top": _temp_spec(verified_registers={"f_series": ("40013",), "s_series": ("30008", "30009")}),
+    "hotwater_charging": _temp_spec(verified_registers={"f_series": ("40014",), "s_series": ("30009", "30010")}),
     "indoor_temp_s1": _temp_spec(profile_scoped=False),
     "indoor_temp_s2": _temp_spec(profile_scoped=False),
     "indoor_temp_s3": _temp_spec(profile_scoped=False),
@@ -190,7 +190,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         value_range=(0.0, 20.0),
         exclude_pattern=_HEAT_CURVE_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("47007",), "s_series": ("40026",)},
+        verified_registers={"f_series": ("47007",), "s_series": ("40026", "40027")},
     ),
     "degree_minutes": _spec(
         access="read",
@@ -294,7 +294,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"temperature"},
         value_range=(-15.0, 15.0),
         exclude_pattern=_CURVE_OFFSET_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("47011",), "s_series": ("40030",)},
+        verified_registers={"f_series": ("47011",), "s_series": ("40030", "40031")},
     ),
     "curve_offset_s2": _spec(
         access="read_write",
@@ -338,7 +338,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         value_range=(0.0, 20.0),
         exclude_pattern=_HEAT_CURVE_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("47007",), "s_series": ("40026",)},
+        verified_registers={"f_series": ("47007",), "s_series": ("40026", "40027")},
     ),
     "heat_curve_write_s2": _spec(
         access="read_write",
@@ -418,7 +418,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         domains=("select",),
         write_domains=("select.",),
         semantic_kind="select",
-        verified_registers={"f_series": ("47041",), "s_series": ("40056",)},
+        verified_registers={"f_series": ("47041",), "s_series": ("40056", "40057")},
     ),
     "hotwater_temp_lux": _spec(
         access="write",
@@ -1279,21 +1279,21 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
 }
 
 _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
-    "outdoor_temp": ("30001",),
-    "supply_temp_s1": ("30005",),
-    "return_temp": ("30007",),
-    "hotwater_top": ("30008",),
-    "hotwater_charging": ("30009",),
-    "brine_in": ("30010",),
-    "brine_out": ("30011",),
+    "outdoor_temp": ("30001", "30002"),
+    "supply_temp_s1": ("30005", "30006"),
+    "return_temp": ("30007", "30008"),
+    "hotwater_top": ("30008", "30009"),
+    "hotwater_charging": ("30009", "30010"),
+    "brine_in": ("30010", "30011"),
+    "brine_out": ("30011", "30012"),
     "exhaust_temp": ("30020",),
     "extract_temp": ("30021",),
     "priority_mode": ("31029",),
     "alarm_number": ("31976", "1975"),
-    "heat_curve_s1": ("40026",),
-    "heat_curve_write_s1": ("40026",),
-    "curve_offset_s1": ("40030",),
-    "hotwater_demand_mode": ("40056",),
+    "heat_curve_s1": ("40026", "40027"),
+    "heat_curve_write_s1": ("40026", "40027"),
+    "curve_offset_s1": ("40030", "40031"),
+    "hotwater_demand_mode": ("40056", "40057"),
     "hotwater_temp_lux": ("40697",),
 }
 
@@ -1302,7 +1302,11 @@ _NIBEGW_ONLY_REGISTERS: FrozenSet[str] = frozenset({
 }) - frozenset({"40012", "40026"})  # 40012=BT3 on F vs DM on S; 40026=BT21 on F vs Heat Curve on S
 
 _S_SERIES_ONLY_REGISTERS: FrozenSet[str] = frozenset({
-    "40056", "40697", "40940", "40159", "40063",
+    # NOTE: "40026"/"40030" are deliberately NOT in this set: 40026 is
+    # also the F-series (NibeGW) extract-air register, so rejecting it
+    # here would break F1245 extract_temp. The new S-only registers
+    # 40027/40031/40057 have no F-series use.
+    "40027", "40031", "40056", "40057", "40697", "40940", "40159", "40063",
 })
 _UNVERIFIED_BARE_REGISTERS: FrozenSet[str] = frozenset({"40159", "40063"})
 
@@ -1640,9 +1644,9 @@ def validate_entity_for_profile(
             return False, f"alarm domain '{domain}' is not NibeGW register 45001"
         if any(r.startswith("3") for r in reg5_hits) or any(r in _S_SERIES_ONLY_REGISTERS for r in reg5_hits):
             return False, f"S-series/unverified register in '{eid}' is not valid for nibegw"
-        if entity_key.startswith("curve_offset_") and "40030" in reg5_hits:
+        if entity_key.startswith("curve_offset_") and ("40030" in reg5_hits or "40031" in reg5_hits):
             return False, f"S-series register 40030 in '{eid}' is not valid for nibegw"
-        if entity_key.startswith("heat_curve") and "40026" in reg5_hits:
+        if entity_key.startswith("heat_curve") and ("40026" in reg5_hits or "40027" in reg5_hits):
             return False, f"S-series register 40026 in '{eid}' is not valid for nibegw"
         if entity_key.startswith("degree_minutes") and ("40012" in reg5_hits or "40018" in reg5_hits):
             return False, f"S-series DM register in '{eid}' is not valid for nibegw"
@@ -1677,9 +1681,9 @@ def validate_entity_for_profile(
         elif eff_series == "f_series":
             if any(r.startswith("3") for r in reg5_hits) or any(r in _S_SERIES_ONLY_REGISTERS for r in reg5_hits):
                 return False, f"S-series register in '{eid}' is not valid for F-series myuplink"
-            if entity_key.startswith("curve_offset_") and "40030" in reg5_hits:
+            if entity_key.startswith("curve_offset_") and ("40030" in reg5_hits or "40031" in reg5_hits):
                 return False, f"S-series register 40030 in '{eid}' is not valid for F-series myuplink"
-            if entity_key.startswith("heat_curve") and "40026" in reg5_hits:
+            if entity_key.startswith("heat_curve") and ("40026" in reg5_hits or "40027" in reg5_hits):
                 return False, f"S-series register 40026 in '{eid}' is not valid for F-series myuplink"
             if entity_key.startswith("degree_minutes") and ("40012" in reg5_hits or "40018" in reg5_hits):
                 return False, f"S-series DM register in '{eid}' is not valid for F-series myuplink"

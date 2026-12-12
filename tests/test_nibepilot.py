@@ -1888,13 +1888,13 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 {"entity_id": "sensor.nibe_s1256_alarm_action_lower_room_temp", "domain": "sensor", "friendly_name": "Nibe S1256 Alarm action, lower room temp", "state": "0", "unit": "", "attributes": {}},
                 {"entity_id": "sensor.nibe_s1256_alarm_delay", "domain": "sensor", "friendly_name": "Nibe S1256 Alarm delay", "state": "688", "unit": "s", "attributes": {}},
                 {"entity_id": "sensor.nibe_s1256_high_brine_in_alarm_temp", "domain": "sensor", "friendly_name": "Nibe S1256 High brine in alarm", "state": "30", "unit": "°C", "attributes": {}},
-                {"entity_id": "sensor.nibe_s1256_outdoor_30001", "domain": "sensor", "friendly_name": "S1256 Outdoor (30001)", "state": "-2.0", "unit": "°C", "attributes": {}},
-                {"entity_id": "sensor.nibe_s1256_supply_30005", "domain": "sensor", "friendly_name": "S1256 Supply (30005)", "state": "35.0", "unit": "°C", "attributes": {}},
-                {"entity_id": "sensor.nibe_s1256_return_30007", "domain": "sensor", "friendly_name": "S1256 Return (30007)", "state": "29.0", "unit": "°C", "attributes": {}},
-                {"entity_id": "sensor.nibe_s1256_hw_top_30008", "domain": "sensor", "friendly_name": "S1256 HW Top (30008)", "state": "52.0", "unit": "°C", "attributes": {}},
-                {"entity_id": "sensor.nibe_s1256_hw_charge_30009", "domain": "sensor", "friendly_name": "S1256 HW Charging (30009)", "state": "49.0", "unit": "°C", "attributes": {}},
-                {"entity_id": "sensor.nibe_s1256_brine_in_30010", "domain": "sensor", "friendly_name": "S1256 Brine in (30010)", "state": "3.5", "unit": "°C", "attributes": {}},
-                {"entity_id": "sensor.nibe_s1256_brine_out_30011", "domain": "sensor", "friendly_name": "S1256 Brine out (30011)", "state": "0.4", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_outdoor_30002", "domain": "sensor", "friendly_name": "S1256 Outdoor (30002)", "state": "-2.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_supply_30006", "domain": "sensor", "friendly_name": "S1256 Supply (30006)", "state": "35.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_return_30008", "domain": "sensor", "friendly_name": "S1256 Return (30008)", "state": "29.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_hw_top_30009", "domain": "sensor", "friendly_name": "S1256 HW Top (30009)", "state": "52.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_hw_charge_30010", "domain": "sensor", "friendly_name": "S1256 HW Charging (30010)", "state": "49.0", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_brine_in_30011", "domain": "sensor", "friendly_name": "S1256 Brine in (30011)", "state": "3.5", "unit": "°C", "attributes": {}},
+                {"entity_id": "sensor.nibe_s1256_brine_out_30012", "domain": "sensor", "friendly_name": "S1256 Brine out (30012)", "state": "0.4", "unit": "°C", "attributes": {}},
                 {"entity_id": "sensor.nibe_s1256_priority_31029", "domain": "sensor", "friendly_name": "S1256 Priority (31029)", "state": "heating", "unit": "", "attributes": {}},
                 {"entity_id": "sensor.nibe_s1256_degree_minutes_cooling", "domain": "sensor", "friendly_name": "Nibe S1256 Degree minutes cooling", "state": "0", "unit": "DM", "attributes": {}},
                 {"entity_id": "sensor.nibe_s1256_degree_minutes", "domain": "sensor", "friendly_name": "Nibe S1256 Degree minutes", "state": "-120", "unit": "DM", "attributes": {}},
@@ -1907,13 +1907,13 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             res1 = await ha.auto_discover()
             m1 = res1["matched_entities"]
             self.assertNotIn("alarm_number", m1)
-            self.assertEqual(m1.get("outdoor_temp"), "sensor.nibe_s1256_outdoor_30001")
-            self.assertEqual(m1.get("supply_temp_s1"), "sensor.nibe_s1256_supply_30005")
-            self.assertEqual(m1.get("return_temp"), "sensor.nibe_s1256_return_30007")
-            self.assertEqual(m1.get("hotwater_top"), "sensor.nibe_s1256_hw_top_30008")
-            self.assertEqual(m1.get("hotwater_charging"), "sensor.nibe_s1256_hw_charge_30009")
-            self.assertEqual(m1.get("brine_in"), "sensor.nibe_s1256_brine_in_30010")
-            self.assertEqual(m1.get("brine_out"), "sensor.nibe_s1256_brine_out_30011")
+            self.assertEqual(m1.get("outdoor_temp"), "sensor.nibe_s1256_outdoor_30002")
+            self.assertEqual(m1.get("supply_temp_s1"), "sensor.nibe_s1256_supply_30006")
+            self.assertEqual(m1.get("return_temp"), "sensor.nibe_s1256_return_30008")
+            self.assertEqual(m1.get("hotwater_top"), "sensor.nibe_s1256_hw_top_30009")
+            self.assertEqual(m1.get("hotwater_charging"), "sensor.nibe_s1256_hw_charge_30010")
+            self.assertEqual(m1.get("brine_in"), "sensor.nibe_s1256_brine_in_30011")
+            self.assertEqual(m1.get("brine_out"), "sensor.nibe_s1256_brine_out_30012")
             self.assertEqual(m1.get("priority_mode"), "sensor.nibe_s1256_priority_31029")
             self.assertEqual(m1.get("degree_minutes"), "sensor.nibe_s1256_degree_minutes")
 
@@ -2013,7 +2013,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         cat = export_catalog_for_client()
         self.assertIn("f_series", cat["registers"])
         self.assertIn("s_series", cat["registers"])
-        self.assertEqual(cat["registers"]["s_series"]["curve_offset_s1"], "40030")
+        self.assertEqual(cat["registers"]["s_series"]["curve_offset_s1"], "40030 / 40031")
         self.assertEqual(cat["registers"]["f_series"]["curve_offset_s1"], "47011")
 
         # 2. Legacy config migration infers model_id and pump_series cleanly

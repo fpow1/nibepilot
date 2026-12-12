@@ -290,10 +290,10 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
 }
 
 _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
-    "outdoor_temp": [r"(?<![0-9])30001(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
-    "heat_curve_s1": [r"(?<![0-9])40026(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
-    "supply_temp_s1": [r"(?<![0-9])30005(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
-    "return_temp": [r"(?<![0-9])30007(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "outdoor_temp": [r"(?<![0-9])30001(?![0-9])", r"(?<![0-9])30002(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
+    "heat_curve_s1": [r"(?<![0-9])40027(?![0-9])", r"(?<![0-9])40026(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
+    "supply_temp_s1": [r"(?<![0-9])30005(?![0-9])", r"(?<![0-9])30006(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![0-9])30007(?![0-9])", r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
     "calc_supply_s1": [r"calculated.*supply.*climate.*system.*1", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
     "supply_temp_s2": [r"supply.*temp.*s2", r"framledning.*s2"],
     "calc_supply_s2": [r"calculated.*supply.*climate.*system.*2", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
@@ -301,15 +301,15 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "calc_supply_s3": [r"calculated.*supply.*climate.*system.*3", r"calc.*supply.*s3", r"calculated.*supply.*s3", r"ber.*framledning.*s3"],
     "supply_temp_s4": [r"supply.*temp.*s4", r"framledning.*s4"],
     "calc_supply_s4": [r"calculated.*supply.*climate.*system.*4", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
-    "brine_in": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
-    "brine_out": [r"(?<![0-9])30011(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "brine_in": [r"(?<![0-9])30011(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
+    "brine_out": [r"(?<![0-9])30011(?![0-9])", r"(?<![0-9])30012(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
     "brine_in_2": [r"brine.*in.*2", r"k.ldb.rare.*in.*2", r"kb.*in.*2", r"borrh.l.*2.*in", r"collector.*2.*in"],
     "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
     "exhaust_temp": [r"(?<![0-9])30020(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
     "extract_temp": [r"(?<![0-9])30021(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
     "evaporator_temp": [r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
-    "hotwater_top": [r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
-    "hotwater_charging": [r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "hotwater_top": [r"(?<![0-9])30008(?![0-9])", r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])30009(?![0-9])", r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
     "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
     "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
@@ -334,6 +334,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
         r"^sensor\..*(?<![a-z0-9])alarm(?![a-z0-9])",
     ],
     "curve_offset_s1": [
+        r"^number\..*(?<![0-9])40031(?![0-9])",
         r"^number\..*(?<![0-9])40030(?![0-9])",
         r"^number\..*(?:heating.*offset|offset.*climate.*system.*(?<![0-9])1(?![0-9])|heat.*curve.*offset|curve.*offset|kurv.*justering|f.rskjutning)(?!.*(?:climate.*system.*[234]|(?<![a-z0-9])s[234](?![a-z0-9])))",
         r"^number\..*(?:offset.*(?<![a-z0-9])s1(?![a-z0-9])|offset.*(?<![a-z0-9])1(?![0-9]))",
@@ -341,7 +342,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "curve_offset_s2": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])s2(?![a-z0-9])|kurv.*justering.*(?<![0-9])2(?![0-9])|offset.*(?<![a-z0-9])2(?![0-9]))"],
     "curve_offset_s3": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])s3(?![a-z0-9])|kurv.*justering.*(?<![0-9])3(?![0-9])|offset.*(?<![a-z0-9])3(?![0-9]))"],
     "curve_offset_s4": [r"^number\..*(?:offset.*climate.*system.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])s4(?![a-z0-9])|kurv.*justering.*(?<![0-9])4(?![0-9])|offset.*(?<![a-z0-9])4(?![0-9]))"],
-    "heat_curve_write_s1": [r"^number\..*(40026|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
+    "heat_curve_write_s1": [r"^number\..*(40027|40026|heating.*curve.*climate.*system.*1|heat.*curve.*s1|heating.*curve|v.rmekurva)"],
     "heat_curve_write_s2": [r"^number\..*(heating.*curve.*climate.*system.*2|heat.*curve.*s2|v.rmekurva.*2)"],
     "heat_curve_write_s3": [r"^number\..*(heating.*curve.*climate.*system.*3|heat.*curve.*s3|v.rmekurva.*3)"],
     "heat_curve_write_s4": [r"^number\..*(heating.*curve.*climate.*system.*4|heat.*curve.*s4|v.rmekurva.*4)"],
@@ -354,7 +355,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
         r"^number\..*(?<![0-9])40018(?![0-9])",
         r"^number\..*(degree.*minute|gradminut)",
     ],
-    "hotwater_demand_mode": [r"^select\..*(40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
+    "hotwater_demand_mode": [r"^select\..*(40057|40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
     "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40697|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
     "fan_speed_mode": [r"(?<![a-z0-9])gq2(?![a-z0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
     "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
@@ -508,8 +509,8 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     # CO2-intensity sensors (e.g. Electricity Maps, 37 g/kWh in Sweden).
     # Shared pattern, see backend.entity_specs.GRID_CO2_EXCLUDE_RE.
     "co2_sensor": GRID_CO2_EXCLUDE_RE,
-    "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![0-9])30011(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
-    "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![0-9])30010(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus|ut.?2|out.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
+    "brine_in": re.compile(r"brine.*out|k.ldb.rare.*ut|(?<![0-9])40016(?![0-9])|(?<![0-9])30012(?![0-9])|(?<![a-z0-9])bt11(?![a-z0-9])|in.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
+    "brine_out": re.compile(r"brine.*in(?![a-z])|k.ldb.rare.*in(?![a-z])|(?<![0-9])40015(?![0-9])|(?<![0-9])30011(?![0-9])|(?<![a-z0-9])bt10(?![a-z0-9])|condenser|kondensor|(?<![0-9])40017(?![0-9])|outdoor|utetemp|utomhus|ut.?2|out.?2|borrh.l.? ?2|collector.? ?2", re.IGNORECASE),
     "degree_minutes": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14", re.IGNORECASE),
     "degree_minutes_write": re.compile(r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14", re.IGNORECASE),
     "dm_start_heating": re.compile(r"freq|frekvens|(?<![a-z0-9])hz(?![a-z0-9])|additional.*heat|step.*controlled|tillsats|accessory|elpatron|cooling|kyl|current.?value|aktuellt.?v.rde", re.IGNORECASE),
@@ -832,7 +833,7 @@ class HomeAssistantClient:
         if effective_series == "auto":
             s_hint_re = re.compile(
                 r"(?<![a-z0-9])(s1[12]\d\d|s735|s2125|vvm.?s|smo.?s40)(?![a-z0-9])"
-                r"|(?<![0-9])(31976|31029|30001|30005|30010|30011|30020|30021|32134)(?![0-9])",
+                r"|(?<![0-9])(31976|31977|31029|30001|30002|30005|30006|30008|30009|30010|30011|30012|30020|30021|32134)(?![0-9])",
                 re.IGNORECASE,
             )
             f_only_re = re.compile(
@@ -855,7 +856,7 @@ class HomeAssistantClient:
         _nibe_model_re = re.compile(r"(?<![a-z0-9])(f1[12]\d\d|f[347]\d\d|s1[12]\d\d|s[237]\d\d|vvm|smo)(?![a-z0-9])", re.IGNORECASE)
         _alarm_reg_re = re.compile(r"(?<![0-9])(45001|31976)(?![0-9])")
         _s_modbus_sig_re = re.compile(
-            r"(?<![0-9])(30001|30005|30007|30008|30009|30010|30011|30020|30021|31029|31047|31976|40030|40056|40697|40940)(?![0-9])"
+            r"(?<![0-9])(30001|30002|30005|30006|30007|30008|30009|30010|30011|30012|30020|30021|31029|31047|31976|31977|40027|40030|40031|40056|40057|40697|40940)(?![0-9])"
         )
         _f_nibegw_sig_re = re.compile(
             r"(?<![0-9])(40004|40008|40013|40014|40015|40016|43005|43009|43084|43086|43136|43427|43437|43439|45001|47007|47011|47041|47134|47206|47371|48132|10060)(?![0-9])"
