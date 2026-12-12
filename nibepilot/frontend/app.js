@@ -312,13 +312,13 @@
   async function discoverNoneText() {
     let n = 0;
     try {
-      const r = await api("disabled_pump_entities");
+      const r = await NP.api("disabled_pump_entities");
       const c = r && r.counts;
       n = c && Number.isFinite(Number(c.total)) ? Number(c.total) : 0;
     } catch (_) {
       n = 0;
     }
-    return n > 0 ? t("discover_none_pump_disabled").replace("{n}", String(n)) : t("discover_none_pump");
+    return n > 0 ? NP.t("discover_none_pump_disabled").replace("{n}", String(n)) : NP.t("discover_none_pump");
   }
 
   function mergeDiscoveredEntities(matched, options = {}) {

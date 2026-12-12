@@ -242,7 +242,7 @@ class TestInactiveEntities(unittest.TestCase):
             return copy.deepcopy(FAKE_ENTITIES)
 
         ha.list_entities = fake_list  # type: ignore[method-assign]
-        cfg = _f1245_config(
+        _f1245_config(
             {
                 "outdoor_temp": "sensor.nibe_f1245_utomhustemperatur_bt1",
                 "brine_in": "sensor.nibe_f1245_bt10_koldbarare_in",

@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import unittest
+from typing import Any
 from pathlib import Path
 
 PROJECT_APP_DIR = Path(__file__).resolve().parent.parent / "nibepilot"
@@ -1778,7 +1779,6 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
     def test_long_term_daily_history_rollup_boreholes_and_csv_export(self) -> None:
         import time
-        from backend.history_store import HistoryStore
         from backend.main import NibePilotApp, route_request
 
         async def _run() -> None:
@@ -4551,7 +4551,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         from backend.config_store import DEFAULT_CONFIG
         from backend.engine.controller import ControlEngine
         from backend.engine.safety_validator import SafetyValidator
-        from backend.entity_specs import resolve_mapping_profile, validate_entity_for_profile
+        from backend.entity_specs import resolve_mapping_profile
         from backend.ha_client import HomeAssistantClient
         from backend.main import NibePilotApp, route_request
         from backend.pump_models import model_supports_rmu40

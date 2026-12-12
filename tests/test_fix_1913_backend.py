@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-import os
 import stat
 import sys
 import tempfile
@@ -622,7 +621,6 @@ class TestP2Regressions(_HistoryHelpers):
         # failure (bad value, not a connection problem) must NOT be
         # cleared by a merely successful read — the write would just
         # fail again at once. Only the connection-caused backoff clears.
-        import urllib.error
 
         async def _run():
             ha = HomeAssistantClient()
