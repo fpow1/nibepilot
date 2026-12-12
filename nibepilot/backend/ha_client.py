@@ -715,6 +715,10 @@ class HomeAssistantClient:
         safety = config.get("safety", {}) if isinstance(config, dict) else {}
         max_writes = int(safety.get("max_writes_per_entity_per_day") or 48)
         max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 16.0)
+        if resolve_mapping_profile(config).get("s_control_beta"):
+            # S-series beta: tighter caps until confirmed on real pumps.
+            max_writes = min(max_writes, 24)
+            max_kelvin = min(max_kelvin, 6.0)
         caps = self._caps_today()
         if int(caps["writes"].get(eid, 0)) >= max_writes:
             return f"{eid}: dagens tak på {max_writes} skrivningar är nått"

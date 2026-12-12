@@ -53,6 +53,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "climate_systems": 1,  # 1 to 4
         "boreholes": 1,  # 1 or 2 collector circuits on a ground-source pump
         "has_flm": False,
+        # v1.9.17: opt-in S-series control beta (Modbus TCP, offset S1 only).
+        "s_control_beta": False,
     },
     "pump_settings": {
         "heat_curve_s1": 7.0,
@@ -291,6 +293,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # v1.9.17: daily write caps (per entity and total curve change).
         "max_writes_per_entity_per_day": 48,
         "max_offset_kelvin_per_day": 16.0,
+        # v1.9.17: house watchdog (never lower the curve on a cold house).
+        "watchdog_enabled": True,
+        "watchdog_cold_margin_c": 1.5,
     },
     "hotwater": {
         "enabled": False,
@@ -557,6 +562,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("safety", "stale_sensor_max_min"): (1, 1440),
     ("safety", "max_writes_per_entity_per_day"): (1, 288),
     ("safety", "max_offset_kelvin_per_day"): (1.0, 64.0),
+    ("safety", "watchdog_cold_margin_c"): (0.5, 5.0),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_expensive_sek"): (-10.0, 50.0),
