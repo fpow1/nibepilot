@@ -943,6 +943,19 @@
     </div>
   </div>
 
+  <!-- v1.9.18: confirm a setting written to the pump -->
+  <div class="modal-backdrop" id="confirmPumpChangeModal">
+    <div class="info-popup-card">
+      <h3 style="margin: 0 0 8px; font-size: 18px;" data-i18n="pump_change_title">Ändra i pumpen?</h3>
+      <p style="margin: 0; font-size: 15px; line-height: 1.5;" id="confirmPumpChangeText"></p>
+      <p style="margin: 10px 0 0; color: var(--text-muted); font-size: 13.5px; line-height: 1.5;" data-i18n="pump_change_desc">Det skrivs direkt till pumpen och loggas. NibePilot ändrar aldrig det här automatiskt. Pumpens värde kontrolleras efter en minut.</p>
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+        <button type="button" class="btn" id="btnPumpChangeNo" data-i18n="pump_change_no">Avbryt</button>
+        <button type="button" class="btn btn-primary" id="btnPumpChangeYes" data-i18n="pump_change_yes">Ja, ändra</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toastMsg"></div>
 
   <script src="./i18n.js"></script>

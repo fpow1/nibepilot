@@ -23,7 +23,7 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 | Modbus TCP (S-serien) | Bara övervaka, tills registren är bekräftade på riktiga pumpar |
 | myUplink | Bara övervaka. NibePilot styr aldrig via myUplink, inte heller med Premium |
 
-NibePilot ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. NibeGW och Modbus beskrivs här nedanför.
+Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Dem kan du ändra själv, se *Ändra pumpens inställningar* nedan. Gradminuter skrivs aldrig. NibeGW och Modbus beskrivs här nedanför.
 
 ## NibeGW
 
@@ -83,8 +83,8 @@ Under **Konfiguration**, slå på de här. Kolumnen *Skriver* visar vilka NibePi
 | `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen | **Skriver** |
 | `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på | Läser |
 | `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter. Ändras aldrig | Läser |
-| `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras aldrig | Läser |
-| `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Stopp av tillsats. Ändras aldrig | Läser |
+| `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras bara när du själv bekräftar | Läser (manuellt) |
+| `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Stopp av tillsats. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Stop temperature HW Economy/Normal/Luxury` | `number.stop_temperature_hw_*_4704x` | Varmvattnets stopptemperaturer (valfria) | Läser |
 | `DM start heating` | `number.dm_start_heating_47206` | Start-gradminuter (valfri, rådgivaren) | Läser |
 
@@ -186,6 +186,18 @@ Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempe
 **Larm och kvittering:** Ett aktivt larm – eller en kopplad larmgivare som svarar `unknown` eller `unavailable` – stoppar alltid skrivningar till pumpen. Om en numerisk larmgivare ger en känd eller kvarhängande felkod kan just den aktiva koden kvitteras direkt i larmbannern för pågående händelse (och återaktiveras under *Diagnostik*). Kvitteringen nollställs automatiskt när givaren återgår till OK, och nya eller andra larmkoder stoppar alltid driften. Binära larmgivare (`binary_sensor`) kan inte kvitteras.
 
 Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två system till samma register.
+
+**Vem styr pumpen?** Startguiden frågar det först: *NibePilot styr* (F-serien via NibeGW), *Jag styr i myUplink* (NibePilot övervakar) eller *S-serie lokalt* (övervakning, styrning av kurvjusteringen som beta). Etiketten högst upp visar alltid läget: *NibePilot styr pumpen*, *Simulering: inget skrivs*, *Pausad* eller *Endast övervakning*. Ändras kurvjusteringen på pumpen, i myUplink eller av en automation medan NibePilot styr, loggas det och NibePilot pausar sin styrning där i 6 timmar (`safety.foreign_change_pause_hours`, 0 = ingen paus). Spara inställningarna för att återuppta direkt.
+
+**S-serien, beta:** Under *System och entiteter* finns reglaget *Låt NibePilot styra kurvjusteringen (beta)* när anslutningen är Modbus TCP. Bara kurvjustering S1 på register 40031 skrivs. Taket är 24 skrivningar och 6 K per dygn, och betan stängs av direkt om pumpen inte tar ett värde. Stäng av Smart prisanpassning och värmescheman i pumpen och i myUplink först.
+
+**Ändra pumpens inställningar:** Under *Värmekurva & Läge* visas värmekurva S1–S4, stopp värme, stopp tillsats och min/max framledning S1 med märket *I pumpen*. På F-serien via NibeGW i Skarp drift kan du ändra dem med − och +. NibePilot frågar först ("Ändra Max framledning S1 från 55 till 54 °C?"), skriver bara efter ja, loggar ändringen och kontrollerar pumpens värde efter en minut. En ändring är högst 3 steg på kurvan eller 10 °C, och pumpens egna min/max gäller. Med myUplink, Modbus TCP eller i Simulering visas värdena bara, med en rad om var de ändras. Automatiken rör aldrig dessa inställningar.
+
+**Kontroll efter skrivning, tak och vakthund:** Varje skrivning jämförs med pumpens verkliga värde vid nästa avläsningar. Tar pumpen inte värdet inom 5 minuter syns det under *Diagnostik och logg* och skrivningar dit pausas i 30 minuter. Högst 48 skrivningar per entitet och 16 K kurvändring per dygn (ändras under säkerhetsinställningarna). Med inomhusstyrning påslagen sänker NibePilot aldrig kurvan när det är mer än 1,5 °C kallare inne än målet (vakthunden).
+
+**Borrhålskoll:** För bergvärme jämför rådgivningen köldbäraren in (BT10) de senaste 14 dygnen med samma period i fjol, när det finns ett års egen historik, och varnar också om köldbäraren gått ner till −5 °C.
+
+**Diagnostik till felrapporter:** *Ladda ner diagnostik* under *Diagnostik och logg* sparar inställningar, entiteter, skrivkontroller och de senaste 100 loggraderna i en fil. Token döljs och positionen avrundas. Bifoga filen i ditt ärende på GitHub.
 
 **Skrivskydd och felsökning:** En ändring är högst 1 K åt gången. Ett värde utanför entitetens `min`/`max` avvisas och loggas, det skrivs aldrig till gränsen. Både `unavailable`- och `unknown`-entiteter hoppas över. Overifierade skrivmål (t.ex. okända `number.*`-val ur fliken *Alla*, förväxlade klimatsystem `S1`–`S4` eller okänd profil/pumpserie) blockeras alltid fail-closed på serversidan med `0` HA-skrivningar, och manuell backupåterställning respekterar single-writer-/larmspärrar utan att aktivera Skarp drift automatiskt. Ogiltiga config-uppdateringar och ogiltiga boolean/API-värden avvisas med `HTTP 400`, trasig eller ogiltig `config.json` säkerhetskopieras som `config.corrupt.<tidsstämpel>.json` med bevarade giltiga inställningar, och ohanterade `500`-svar döljer interna feltexter. Misslyckas en enskild skrivning fortsätter övriga kontroller, och den felande entiteten pausas med backoff (2–15 min) medan exakt entitet och HA-feltext visas i loggen/Diagnostik (nollställs direkt när du sparar ändringar). Om gradminuter bara läses från en skrivbar `number.*`-entitet markeras de som omätta (`~... GM`) i gränssnittet och används inte för automatiska GM-triggers eller historik (historik- och inomhusgrafer visar luckor vid saknad data i stället för `0`).
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+from contextvars import ContextVar
 from typing import Any, Dict, FrozenSet, Iterable, Optional, Tuple
 
 from backend.pump_models import get_model_spec
@@ -1529,6 +1530,45 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 # v1.9.17: S-series control beta. Opt-in only, Modbus TCP only, and only
 # curve offset S1 on register 40031 (confirmed by yozik04/nibe and a real
 # VVM S325 register export). Everything else stays monitor-only.
+# v1.9.18: pump settings the person may change by hand in NibePilot,
+# behind a confirmation, on F-series via NibeGW only. Automation never
+# writes these (they stay in NEVER_WRITTEN_KEYS); only a write that runs
+# inside manual_write_scope() passes the gate. Degree minutes are never
+# written, not even by hand. Max change per write in the key's unit.
+MANUAL_WRITE_MAX_DELTA: Dict[str, float] = {
+    "heat_curve_write_s1": 3.0,
+    "heat_curve_write_s2": 3.0,
+    "heat_curve_write_s3": 3.0,
+    "heat_curve_write_s4": 3.0,
+    "stop_heating_write": 10.0,
+    "stop_additive_write": 10.0,
+    "min_supply_s1_write": 10.0,
+    "max_supply_s1_write": 10.0,
+}
+MANUAL_WRITE_KEYS: FrozenSet[str] = frozenset(MANUAL_WRITE_MAX_DELTA)
+_MANUAL_WRITE: ContextVar[bool] = ContextVar("_nibepilot_manual_write", default=False)
+
+
+class manual_write_scope:
+    """Mark the writes inside as started by the person, not automation."""
+
+    def __enter__(self) -> "manual_write_scope":
+        self._token = _MANUAL_WRITE.set(True)
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        _MANUAL_WRITE.reset(self._token)
+
+
+def manual_write_profile_ok(profile: Optional[Dict[str, Any]]) -> Tuple[bool, str]:
+    prof = profile or {}
+    if not prof.get("verified"):
+        return False, "anslutningsprofilen är inte verifierad"
+    if str(prof.get("connection_type") or "") != "nibegw" or prof.get("s_control_beta"):
+        return False, "manuella ändringar finns bara för F-serien via NibeGW"
+    return True, ""
+
+
 S_BETA_WRITE_KEYS: Tuple[str, ...] = ("curve_offset_s1",)
 S_BETA_REQUIRED_REGISTERS: Dict[str, str] = {"curve_offset_s1": "40031"}
 
@@ -1929,13 +1969,19 @@ def physical_write_allowed(
       the verified register for the key (a renamed entity without a
       number still relies on validate_write_target's semantic checks).
     """
-    if entity_key in NEVER_WRITTEN_KEYS:
-        return False, f"'{entity_key}' is never written by NibePilot"
     prof = profile or {}
-    if not prof.get("verified"):
-        return False, f"unverified connection profile ({prof.get('reason') or 'unknown'})"
-    if entity_key not in (prof.get("auto_write_keys") or ()):
-        return False, f"'{entity_key}' is monitor-only for profile '{prof.get('id') or 'unknown'}'"
+    manual = bool(_MANUAL_WRITE.get()) and entity_key in MANUAL_WRITE_KEYS
+    if manual:
+        ok_m, why_m = manual_write_profile_ok(prof)
+        if not ok_m:
+            return False, why_m
+    else:
+        if entity_key in NEVER_WRITTEN_KEYS:
+            return False, f"'{entity_key}' is never written by NibePilot"
+        if not prof.get("verified"):
+            return False, f"unverified connection profile ({prof.get('reason') or 'unknown'})"
+        if entity_key not in (prof.get("auto_write_keys") or ()):
+            return False, f"'{entity_key}' is monitor-only for profile '{prof.get('id') or 'unknown'}'"
     if isinstance(entity_obj, str):
         obj: Dict[str, Any] = {"entity_id": entity_obj}
     elif isinstance(entity_obj, dict):

@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.18 (2026-12-12) — Ändra pumpens inställningar med bekräftelse
+
+- **Inställningar i pumpen går att ändra från NibePilot igen** (F-serien via NibeGW, i Skarp drift): värmekurva S1–S4, stopp värme, stopp tillsats och nu också min och max framledning S1. Varje ändring visar en bekräftelse ("Ändra Max framledning S1 från 55 till 54 °C?"), loggas på svenska och engelska och kontrolleras mot pumpens värde efter en minut. Sedan 1.9.15 sparade knapparna bara värdet i NibePilot utan att skriva till pumpen; det är rättat.
+- Samma skydd som för automatiken: entitetskontroll, rätt register, pumpens egna min/max (avvisas, kläpps aldrig) och högst 3 steg på kurvan eller 10 °C per ändring.
+- **Automatiken skriver fortfarande aldrig** dessa inställningar, och gradminuter skrivs aldrig, inte ens manuellt.
+- Med myUplink, Modbus TCP eller i Simulering visas värdena bara, med en rad om varför och var man ändrar dem.
+- Min och max framledning S1 läses nu från pumpen och visas.
+
 ## 1.9.17 (2026-12-12) — Kontroll efter skrivning, tak per dygn och beta-ruta
 
 - **Kontroll efter skrivning:** varje skrivning till pumpen jämförs med Home Assistants verkliga värde vid senare avläsningar. Bekräftade skrivningar loggas. Tar pumpen inte värdet inom 5 minuter loggas det tydligt på svenska och engelska, visas under *Diagnostik och logg*, och skrivningar till just den entiteten pausas i 30 minuter i stället för att göras om i blindo.

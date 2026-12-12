@@ -2747,3 +2747,19 @@ input[type="range"].apple-range::-moz-range-thumb {
 @media (max-width: 700px) {
   .control-badge { font-size: 11px; padding: 4px 9px; order: 3; }
 }
+
+/* v1.9.18: settings that live in the pump */
+.pump-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--accent, #0a84ff);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0 5px;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.dial-tile.is-locked .step-btn { opacity: 0.35; cursor: not-allowed; }

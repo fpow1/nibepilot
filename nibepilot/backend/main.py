@@ -143,6 +143,15 @@ class NibePilotApp:
             v = tel.get(tel_key)
             if v is not None and abs(float(v) - float(ps.get(ps_key, v))) >= 0.1:
                 ps_patch[ps_key] = float(v)
+        # v1.9.18: min/max supply S1 are not telemetry, but the mapped
+        # entities are read every cycle; mirror them so the settings page
+        # shows the pump's real values.
+        ents = cfg.get("entities", {}) or {}
+        for ent_key, ps_key in (("min_supply_s1_write", "min_supply_s1_c"), ("max_supply_s1_write", "max_supply_s1_c")):
+            eid = str(ents.get(ent_key) or "").strip()
+            v = self.ha._cached_float(eid) if eid and hasattr(self.ha, "_cached_float") else None
+            if v is not None and abs(float(v) - float(ps.get(ps_key, v))) >= 0.1:
+                ps_patch[ps_key] = float(v)
 
         # When automatic curve modulation is OFF, also mirror physical curve offset changes from the pump!
         if not auto_heat_on:
@@ -1061,6 +1070,19 @@ def _reject_json_constant(token: str) -> Any:
     raise ValueError(f"Invalid non-finite JSON constant: {token}")
 
 
+# v1.9.18: pump entity key -> mirrored pump_settings key in the config.
+_MANUAL_PS_KEYS: Dict[str, str] = {
+    "heat_curve_write_s1": "heat_curve_s1",
+    "heat_curve_write_s2": "heat_curve_s2",
+    "heat_curve_write_s3": "heat_curve_s3",
+    "heat_curve_write_s4": "heat_curve_s4",
+    "stop_heating_write": "stop_heating_outdoor_c",
+    "stop_additive_write": "stop_additive_outdoor_c",
+    "min_supply_s1_write": "min_supply_s1_c",
+    "max_supply_s1_write": "max_supply_s1_c",
+}
+
+
 def _parse_json_object(body: bytes) -> Dict[str, Any]:
     if not body:
         return {}
@@ -1623,6 +1645,33 @@ async def route_request(
             return _json_response({"error": str(exc)}, status=400)
         tz_name = app.config_store.get().get("location", {}).get("time_zone")
         return _json_response(app.history_store.get_daily_history(days=days, tz_name=tz_name))
+
+    if path == "/api/pump_setting" and method == "POST":
+        # v1.9.18: one pump setting changed by the person. The UI shows a
+        # confirmation first; the request must say confirm=true.
+        try:
+            req = _parse_json_object(body)
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return _json_response({"error": str(exc)}, status=400)
+        if req.get("confirm") is not True:
+            return _json_response({"error": "confirm=true required"}, status=400)
+        key = str(req.get("key") or "")
+        async with app._get_eval_lock():
+            cfg = app.config_store.get()
+            res = await app.ha.apply_manual_pump_setting(cfg, key, req.get("value"), app.latest_telemetry)
+            mode = cfg.get("operation_mode", "simulation")
+            if res.get("ok") and res.get("changed"):
+                app.history_store.log_decision(mode, "manual", res["message_sv"], res["message_en"])
+                ps_key = _MANUAL_PS_KEYS.get(key)
+                if ps_key and res.get("to") is not None:
+                    cfg = app.config_store.update({"pump_settings": {ps_key: float(res["to"])}})
+            elif not res.get("ok"):
+                app.history_store.log_decision(mode, "manual", res.get("message_sv", ""), res.get("message_en", ""))
+        return _json_response({
+            "result": res,
+            "config": _sanitize_config_for_client(cfg),
+            "logs": app.history_store.get_logs(limit=100),
+        })
 
     if path == "/api/diagnostics.json" and method == "GET":
         # v1.9.17: one-click diagnostics for GitHub issues. No secrets
