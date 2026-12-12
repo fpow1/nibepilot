@@ -10,7 +10,7 @@
 > | S-serien via myUplink | Ja | Nej |
 >
 > NibePilot skriver aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter.
-> S-seriens register enligt yozik04/nibe (samma filer som Home Assistant använder): `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31976` larm, `40019`/`40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten. `30005` är EP21-BT2, `40026`/`40030` hör till klimatsystem 2, `40056` är extern justering med rumsgivare och `40940` är GP12 över Modbus TCP (men gradminuter i myUplink).
+> S-seriens register enligt yozik04/nibe (samma filer som Home Assistant använder): `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten. `30005` är EP21-BT2, `40026`/`40030` hör till klimatsystem 2, `40056` är extern justering med rumsgivare och `40940` är GP12 över Modbus TCP (men gradminuter i myUplink).
 
 
 Den här översikten täcker samtliga **22 konkreta pumpmodeller** (plus `custom`, totalt **23 poster**) i [pump_models.py](../nibepilot/backend/pump_models.py) och hur mappning, UI, servervalidering ([entity_specs.py](../nibepilot/backend/entity_specs.py), [safety_validator.py](../nibepilot/backend/engine/safety_validator.py)) och styrlogik skiljer mellan **transport/integration** och **registerschema**.

@@ -13,7 +13,9 @@
 
 NibePilot ansluter via Home Assistants **Nibe Heat Pump**-integration (**NibeGW / MODBUS 40** för F-serie eller **Modbus TCP** för S-serie) eller **myUplink**. Tillägget startar i **Simulering** och skriver inget till pumpen förrän du aktiverar **Skarp drift**.
 
-**Nytt i 1.9.15 (säkerhet):** bara F-serien via NibeGW styr pumpen. S-serien och myUplink är bara övervakning tills registren är bekräftade på en riktig pump, och appen visar tydligt vad din anslutning klarar. NibePilot ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Hittar du ett fel: [rapportera det på GitHub](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml).
+**Nytt i 1.9.16:** jämförbar energi och kostnad för hus och pump med nollställningsknapp, tydligare elpris och grafer på mobil. Se [versionshistoriken](nibepilot/CHANGELOG.md).
+
+**Sedan 1.9.15 (säkerhet):** bara F-serien via NibeGW styr pumpen. S-serien och myUplink är bara övervakning tills registren är bekräftade på en riktig pump, och appen visar tydligt vad din anslutning klarar. NibePilot ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Hittar du ett fel: [rapportera det på GitHub](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml).
 
 <p align="center">
   <img src="screenshots/01_oversikt.png" alt="NibePilot – översikt" width="900">

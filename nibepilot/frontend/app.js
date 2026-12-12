@@ -92,6 +92,38 @@
     window.addEventListener("resize", redrawVisibleCharts);
   }
 
+  // Balance tile strips so rows are even (6 tiles -> 3+3, not 4+2 with
+  // empty cells). Columns = fewest rows that fit, spread evenly.
+  const STRIP_MIN_TILE = 145;
+  const STRIP_GAP = 10;
+  function balanceStrip(el) {
+    const n = el.children.length;
+    const w = el.clientWidth;
+    if (!n || !w) return;
+    const maxCols = Math.max(1, Math.floor((w + STRIP_GAP) / (STRIP_MIN_TILE + STRIP_GAP)));
+    const rows = Math.ceil(n / maxCols);
+    const cols = Math.ceil(n / rows);
+    el.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  }
+  const stripObserver = typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver((entries) => entries.forEach((e) => balanceStrip(e.target)))
+    : null;
+  let stripBalanceQueued = false;
+  NP.queueStripBalance = () => {
+    if (stripBalanceQueued) return;
+    stripBalanceQueued = true;
+    requestAnimationFrame(() => {
+      stripBalanceQueued = false;
+      document.querySelectorAll(".live-mini-strip").forEach((el) => {
+        if (stripObserver && !el.dataset.balanced) {
+          el.dataset.balanced = "1";
+          stripObserver.observe(el);
+        }
+        balanceStrip(el);
+      });
+    });
+  };
+
   function redrawVisibleCharts() {
     NP.drawCurvePreviewChart();
     NP.drawScheduleChart();
@@ -587,6 +619,25 @@
     });
 
     document.getElementById("btnRefresh").addEventListener("click", forceRefreshNow);
+
+    // v1.9.16: reset the energy/cost counters to start today, or show
+    // all history again. Only a start date is stored; no data is deleted.
+    document.getElementById("energyWindowsCard")?.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("[data-energy-reset]");
+      if (!btn || !state.config) return;
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const value = btn.dataset.energyReset === "today" ? today : "";
+      btn.disabled = true;
+      try {
+        const res = await api("config", "POST", { energy_counter_since: value });
+        state.config.energy_counter_since = res.config.energy_counter_since;
+        if (state.savedConfigSnapshot) state.savedConfigSnapshot.energy_counter_since = res.config.energy_counter_since;
+        await forceRefreshNow();
+      } finally {
+        btn.disabled = false;
+      }
+    });
     document.getElementById("btnSaveConfig").addEventListener("click", saveAllForms);
     document.getElementById("btnDiscardConfig").addEventListener("click", discardUnsavedChanges);
 
@@ -1343,6 +1394,7 @@
           </div>`
         )
         .join("");
+      NP.queueStripBalance();
     };
 
     const indRes = ev.indoor || {};
@@ -1408,19 +1460,35 @@
       { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: formatPriceLevel(pRes.hw_level), cls: lvlColor(pRes.hw_level) },
       { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
       { label: t("lbl_price_part"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
-      // v1.9.15: show which price source is really used, and why another was skipped.
+      // v1.9.15: show which price source is really used (short); the reason
+      // another source was skipped goes in a full-width note under the strip.
       {
         label: state.lang === "en" ? "Price source" : "Priskälla",
         val: ({
-          tibber_api: "Tibber API",
+          tibber_api: "Tibber",
           ha_sensor: state.lang === "en" ? "HA sensor" : "HA-sensor",
-          spot_api: state.lang === "en" ? "elprisetjustnu.se (spot price)" : "elprisetjustnu.se (spotpris)",
-          demo: state.lang === "en" ? "Demo prices (simulation)" : "Demopriser (simulering)",
+          spot_api: "elprisetjustnu.se",
+          demo: state.lang === "en" ? "Demo prices" : "Demopriser",
           none: state.lang === "en" ? "No prices" : "Inga priser",
         })[pRes.source] || "—",
-        sub: (state.lang === "en" ? pRes.source_note_en : pRes.source_note_sv) || "",
+        sub: pRes.source === "spot_api" ? (state.lang === "en" ? "Spot price" : "Spotpris") : "",
       },
     ]);
+    {
+      const strip = document.getElementById("priceLiveStrip");
+      let note = document.getElementById("priceSourceNote");
+      const noteText = (state.lang === "en" ? pRes.source_note_en : pRes.source_note_sv) || "";
+      if (strip && !note) {
+        note = document.createElement("div");
+        note.id = "priceSourceNote";
+        note.className = "price-source-note";
+        strip.insertAdjacentElement("afterend", note);
+      }
+      if (note) {
+        note.textContent = noteText;
+        note.hidden = !noteText;
+      }
+    }
     if (c.solar && c.solar.enabled) {
       const sol = ev.solar || {};
       const phaseKey = {
@@ -1636,6 +1704,7 @@
     const total = Number(w.days_total || 0);
     const measured = Number(w.days_measured || 0);
     let val;
+    let cost = "";
     const subs = [];
     if (!isNum(kwh)) {
       // Never show 0 as if it were a measurement.
@@ -1646,7 +1715,8 @@
       // cost_sek null -> kWh alone + "kostnad kunde inte beräknas".
       // A present but partial cost (cost_complete === false) is marked.
       if (isNum(w.cost_sek)) {
-        val = `${fmt(kwh, 1)} kWh · ${fmt(w.cost_sek, 0)} kr`;
+        val = `${fmt(kwh, 1)} kWh`;
+        cost = `${fmt(w.cost_sek, 0)} kr`;
         if (w.cost_complete === false) subs.push(t("win_cost_partial"));
       } else {
         val = `${fmt(kwh, 1)} kWh`;
@@ -1678,8 +1748,25 @@
       <div class="kpi-box">
         <div class="kpi-label">${escapeHtml(t(labelKey))}</div>
         <div class="kpi-value" style="font-size: 17px;">${escapeHtml(val)}</div>
+        ${cost ? `<div class="kpi-cost">${escapeHtml(cost)}</div>` : ""}
         ${subs.map((s) => `<div class="kpi-sub">${escapeHtml(s)}</div>`).join("")}
       </div>`;
+  }
+
+  // v1.9.16: show only windows that add information. A longer window
+  // with the same measured days as a shorter one repeats the same
+  // numbers, so it is left out until more history exists.
+  function relevantWindows(wins) {
+    let lastMeasured = -1;
+    return ENERGY_WINDOWS.filter(([key], idx) => {
+      const w = (wins && wins[key]) || {};
+      const m = Number(w.days_measured || 0);
+      if (idx === 0 || m > lastMeasured) {
+        lastMeasured = m;
+        return true;
+      }
+      return false;
+    });
   }
 
   // v1.9.13: COP per window. Shown only when the pump reports it
@@ -1731,15 +1818,22 @@
       if (heaterMapped === false) {
         html += `<div class="energy-win-note is-warn">⚠️ ${escapeHtml(t("heater_not_mapped"))}</div>`;
       }
-      if (!heaterWindows) {
+      if (heaterMapped === false) {
+        // The warning above says it all; no empty "Ej mätt" cards.
+      } else if (!heaterWindows) {
         html += `<div class="energy-win-note">${escapeHtml(t("win_no_data"))}</div>`;
       } else {
-        html += `<div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => energyWindowCardHtml(lbl, heaterWindows[key])).join("")}</div>`;
+        html += `<div class="energy-win-grid">${relevantWindows(heaterWindows).map(([key, lbl]) => energyWindowCardHtml(lbl, heaterWindows[key])).join("")}</div>`;
       }
       heaterGrid.innerHTML = html;
     }
     if (subEl) {
-      subEl.textContent = heaterMapped === false ? t("heater_not_mapped") : "";
+      // v1.9.16: counter start + reset button (history itself is kept).
+      const since = st.energy_counter_since;
+      subEl.innerHTML =
+        `<span>${escapeHtml(since ? t("energy_counting_from").replace("{date}", since) : t("energy_counting_all"))}</span> ` +
+        `<button type="button" class="btn-link" data-energy-reset="today">${escapeHtml(t("energy_reset_btn"))}</button>` +
+        (since ? ` · <button type="button" class="btn-link" data-energy-reset="all">${escapeHtml(t("energy_show_all_btn"))}</button>` : "");
     }
 
     // --- COP (pump efficiency). Shown only where the pump reports it:
@@ -1772,14 +1866,17 @@
       let html = "";
       const houseWins = st.house_kwh_windows || null;
       const pumpWins = st.pump_kwh_windows || null;
+      if (st.energy_compare_since && hasData(houseWins) && hasData(pumpWins)) {
+        html += `<div class="energy-win-note">${escapeHtml(t("cons_compare_since").replace("{date}", st.energy_compare_since))}</div>`;
+      }
       if (hasData(houseWins)) {
         html += `<div class="energy-win-group-label">${escapeHtml(t("cons_house"))}</div>
-          <div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => energyWindowCardHtml(lbl, houseWins[key])).join("")}</div>`;
+          <div class="energy-win-grid">${relevantWindows(houseWins).map(([key, lbl]) => energyWindowCardHtml(lbl, houseWins[key])).join("")}</div>`;
       }
       if (hasData(pumpWins)) {
         const selfNote = st.pump_energy_self_measured ? ` (${t("cons_pump_self")})` : "";
         html += `<div class="energy-win-group-label" style="margin-top: 12px;">${escapeHtml(t("cons_pump"))}${escapeHtml(selfNote)}</div>
-          <div class="energy-win-grid">${ENERGY_WINDOWS.map(([key, lbl]) => energyWindowCardHtml(lbl, pumpWins[key])).join("")}</div>`;
+          <div class="energy-win-grid">${relevantWindows(pumpWins).map(([key, lbl]) => energyWindowCardHtml(lbl, pumpWins[key])).join("")}</div>`;
       } else if (st.pump_self_measures_consumption === true && st.pump_power_mapped === false) {
         // Only a self-measuring pump earns a warning; a missing external
         // meter (e.g. F1245, which has no built-in metering) stays silent.

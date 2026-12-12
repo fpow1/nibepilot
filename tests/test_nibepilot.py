@@ -2046,8 +2046,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 {"entity_id": "sensor.nibe_40004", "friendly_name": "Nibe BT1 40004", "unit": "°C"},
                 {"entity_id": "sensor.nibe_30002", "friendly_name": "Nibe S BT1 30002", "unit": "°C"},
                 {"entity_id": "sensor.nibe_40018", "friendly_name": "Nibe BT14 Hot gas 40018", "unit": "°C"},
-                {"entity_id": "sensor.nibe_s_40019", "friendly_name": "Nibe S Degree minutes 40019", "unit": "DM"},
-                {"entity_id": "number.nibe_40019", "friendly_name": "Nibe S Degree minutes write 40019", "unit": "DM"},
+                {"entity_id": "sensor.nibe_s_40012", "friendly_name": "Nibe S Degree minutes 40012", "unit": "DM"},
+                {"entity_id": "number.nibe_40012", "friendly_name": "Nibe S Degree minutes write 40012", "unit": "DM"},
                 {"entity_id": "sensor.nibe_40026", "friendly_name": "Nibe F Extract air 40026", "unit": "°C"},
                 {"entity_id": "number.nibe_40027", "friendly_name": "Nibe S Heating curve 40027", "unit": ""},
                 {"entity_id": "sensor.nibe_30020", "friendly_name": "Nibe S735 Exhaust BT20 30020", "unit": "°C"},
@@ -3502,10 +3502,10 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             # A) mapped sensor.* that is unavailable must NOT fall back to degree_minutes_write
             # B) only degree_minutes_write (number.*) sets degree_minutes_is_measured=False
             async def fake_http_dm(method: str, path: str, payload=None):
-                if path == "/states/sensor.nibe_dm_40019s":
-                    return {"entity_id": "sensor.nibe_dm_40019s", "state": "unavailable", "attributes": {}}
-                if path == "/states/number.nibe_dm_40019":
-                    return {"entity_id": "number.nibe_dm_40019", "state": "120.0", "attributes": {}}
+                if path == "/states/sensor.nibe_dm_40012s":
+                    return {"entity_id": "sensor.nibe_dm_40012s", "state": "unavailable", "attributes": {}}
+                if path == "/states/number.nibe_dm_40012":
+                    return {"entity_id": "number.nibe_dm_40012", "state": "120.0", "attributes": {}}
                 return {}
 
             ha._http = fake_http_dm  # type: ignore[method-assign]
@@ -3513,8 +3513,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             tel_sensor_unavail, _ = await ha.read_telemetry({
                 "pump_profile": dm_prof,
                 "entities": {
-                    "degree_minutes": "sensor.nibe_dm_40019s",
-                    "degree_minutes_write": "number.nibe_dm_40019",
+                    "degree_minutes": "sensor.nibe_dm_40012s",
+                    "degree_minutes_write": "number.nibe_dm_40012",
                 },
                 "safety": {},
             })
@@ -3525,7 +3525,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 "pump_profile": dm_prof,
                 "entities": {
                     "degree_minutes": "",
-                    "degree_minutes_write": "number.nibe_dm_40019",
+                    "degree_minutes_write": "number.nibe_dm_40012",
                 },
                 "safety": {},
             })
@@ -3535,8 +3535,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             tel_write_mapped_as_dm, _ = await ha.read_telemetry({
                 "pump_profile": dm_prof,
                 "entities": {
-                    "degree_minutes": "number.nibe_dm_40019",
-                    "degree_minutes_write": "number.nibe_dm_40019",
+                    "degree_minutes": "number.nibe_dm_40012",
+                    "degree_minutes_write": "number.nibe_dm_40012",
                 },
                 "safety": {},
             })
@@ -4447,7 +4447,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
             # S1256 (S Ground Inverter, Modbus TCP): matches valid S-series DM, 40026 curve, 40030 offset; never BT14/10060/40159/40063
             m_s1256 = (await ha.auto_discover("modbus_tcp", "s_series", "s1256"))["matched_entities"]
-            self.assertIn(m_s1256.get("degree_minutes"), ("sensor.degree_minutes_40012", "sensor.nibe_s_40019"))
+            self.assertEqual(m_s1256.get("degree_minutes"), "sensor.degree_minutes_40012")
             self.assertNotEqual(m_s1256.get("degree_minutes"), "sensor.nibe_40018")
             self.assertNotEqual(m_s1256.get("return_temp"), "sensor.degree_minutes_40012")
             self.assertEqual(m_s1256.get("heat_curve_write_s1"), "number.nibe_40027")

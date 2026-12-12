@@ -83,6 +83,6 @@ NibePilot sparar dygnsstatistik i SQLite (`daily_summary`, ~100 KB/år) innan 7-
 - Drift: gradminuter `43005`, kompressor `43427` eller `43136`, GP1 `43437`, GP2 `43439`, tillsats `43084`, prio `43086`, larm `45001`.
 - Styrning: kurva `47007`, offset S1/S2 `47011`/`47010`, varmvattenläge `47041`, tillfällig lyx `48132`, period `47134`, sommarläge `47371`.
 
-**S-serien (Modbus TCP):** ute `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40019`/`40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Från 1.9.15 skriver NibePilot inget till S-serien eller via myUplink, bara övervakning). Via myUplink matchas parameternamn (inkl. S1256 `degree_minutes_40012` med enheten `DM`).
+**S-serien (Modbus TCP):** ute `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Från 1.9.15 skriver NibePilot inget till S-serien eller via myUplink, bara övervakning). Via myUplink matchas parameternamn (inkl. S1256 `degree_minutes_40012` med enheten `DM`).
 
 Den exakta listan med Home Assistant-namn för NibeGW står i [DOCS.md](../nibepilot/DOCS.md).

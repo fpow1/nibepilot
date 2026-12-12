@@ -314,9 +314,9 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
     "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
     "degree_minutes": [
-        # v1.9.15: DM 16 bit is 40019 on Modbus TCP (yozik04/nibe). 40940
-        # is EB103/104-GP12 there, so it is not matched for Modbus TCP.
-        r"^(sensor|number)\..*(?<![0-9])40019(?![0-9])",
+        # v1.9.15: degree minutes on Modbus TCP = 40012 (Nibe ID 11, confirmed
+        # in a VVM S325 register export). 40019 is "Begränsning GM" there and
+        # 40940 is EB103/104-GP12, so neither is matched.
         r"^(sensor|number)\..*(?<![0-9])40012(?![0-9])",
         r"^sensor\..*(degree.*minute|gradminut)",
     ],

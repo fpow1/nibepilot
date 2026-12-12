@@ -2646,3 +2646,48 @@ input[type="range"].apple-range::-moz-range-thumb {
   background: var(--bg-panel-alt);
   text-align: center;
 }
+
+/* v1.9.15: price source note under the price strip */
+.price-source-note {
+  margin: -6px 0 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-panel-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  font-size: 0.85rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.price-source-note[hidden] { display: none; }
+.live-mini-sub { overflow-wrap: anywhere; }
+
+/* v1.9.16: connection capability notice spans the whole form row */
+.form-grid > .conn-capability {
+  grid-column: 1 / -1;
+  order: 99;
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+/* v1.9.16: window cost on its own line instead of wrapping "kWh · kr" */
+.kpi-cost {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  margin-top: 2px;
+}
+
+/* v1.9.16: small inline text buttons (energy counter reset) */
+.btn-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent, #0a84ff);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.btn-link:disabled { opacity: 0.5; cursor: default; }

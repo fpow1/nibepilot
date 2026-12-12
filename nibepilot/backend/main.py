@@ -7,6 +7,7 @@ multi-arch Home Assistant builds and rock-solid reliability.
 from __future__ import annotations
 
 import asyncio
+import re
 import hmac
 import json
 import math
@@ -392,7 +393,25 @@ class NibePilotApp:
             or str(ent.get("pump_power_sensor_2") or "").strip()
         )
 
-        def _windows(column: str, mapped: bool) -> Dict[str, Dict[str, Any]]:
+        # v1.9.16: house and pump are compared over the same days. When
+        # both are mapped, both start at the later of their first
+        # measured days, so a meter mapped later never makes the house
+        # look cheaper (or the pump look bigger) than it is.
+        compare_since: Optional[str] = None
+        counter_since = str(cfg.get("energy_counter_since") or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", counter_since):
+            counter_since = ""
+        if house_mapped and pump_mapped:
+            firsts = [
+                self.history_store.first_measured_day("house_kwh"),
+                self.history_store.first_measured_day("pump_kwh"),
+            ]
+            if all(firsts):
+                compare_since = max(firsts)  # type: ignore[type-var]
+        if counter_since and (not compare_since or counter_since > compare_since):
+            compare_since = counter_since
+
+        def _windows(column: str, mapped: bool, since: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
             if not mapped:
                 # Unmapped source: null windows, never stale history.
                 # Shape matches get_kwh_windows exactly (kWh, cost and
@@ -407,7 +426,7 @@ class NibePilotApp:
                     }
                     for label, total in (("7d", 7), ("30d", 30), ("180d", 180), ("365d", 365))
                 }
-            return self.history_store.get_kwh_windows(column, tz_name)
+            return self.history_store.get_kwh_windows(column, tz_name, since_day=since)
 
         # aux_heater_kwh_24h is the MEASURED value only (integrated
         # heater_power; None when unmapped/too few samples). The
@@ -453,9 +472,11 @@ class NibePilotApp:
         stats["cop_available"] = cop_available(cfg)
         stats["cop_24h"] = None
         stats["cop_windows"] = None
-        stats["heater_kwh_windows"] = _windows("heater_kwh", heater_mapped)
-        stats["house_kwh_windows"] = _windows("house_kwh", house_mapped)
-        stats["pump_kwh_windows"] = _windows("pump_kwh", pump_mapped)
+        stats["heater_kwh_windows"] = _windows("heater_kwh", heater_mapped, counter_since or None)
+        stats["house_kwh_windows"] = _windows("house_kwh", house_mapped, compare_since)
+        stats["pump_kwh_windows"] = _windows("pump_kwh", pump_mapped, compare_since)
+        stats["energy_compare_since"] = compare_since
+        stats["energy_counter_since"] = counter_since or None
         return stats
 
     def _compute_advisor(self) -> Dict[str, Any]:

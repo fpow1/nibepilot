@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.16 (2026-12-12) — Tydligare gränssnitt, jämförbar energi och rätt gradminuter på S-serien
+
+- **Gradminuter på S-serien läses bara från `40012`.** Oscars registerexport (VVM S325 / F2050) visar att `40019` är "Begränsning GM", inte gradminuter.
+- **Energi och kostnad:** hus och pump räknas från samma dag när båda mätarna finns, så de går att jämföra. Ny knapp **Nollställ från idag** och **Visa all historik**; bara ett startdatum sparas, ingen historik raderas och CSV-exporten innehåller alltid alla dygn. Kostnaden står på en egen rad, fönster som bara upprepar samma siffror döljs, och kortet heter nu *Energi och kostnad*.
+- **Elpris:** priskällan visas kort i rutan och förklaringen i en egen rad under.
+- **Layout:** rutremsor fördelas jämnt (till exempel 3+3 i stället för 4+2 med tomma platser), och rutan *Det här kan NibePilot göra* ligger i full bredd under fälten.
+- **Grafer:** 24-timmarsklocka på både svenska och engelska, tidsetiketterna anpassas efter bredden så de inte överlappar på mobil, och elpatronlinjen ritas bara när elpatronen har gått.
+
 ## 1.9.15 (2026-12-12) — Säkerhetsrelease: S-serien och myUplink bara övervakning, inga riskabla skrivningar
 
 Bakgrund: en S735-användare fick *Max framledning S1* satt till 20 °C och värmen stannade. Granskningen hittade fel S-register i 1.9.14 och att skrivningar klämdes till entitetens min/max i stället för att avvisas.
@@ -9,7 +17,7 @@ Bakgrund: en S735-användare fick *Max framledning S1* satt till 20 °C och vär
 - **Värden utanför entitetens min/max avvisas och loggas**, de kläms inte längre till gränsen.
 - **Max 1 K kurvförändring per skrivning som standard.** 0 betyder inte längre obegränsat.
 - **Ny skrivspärr (`physical_write_allowed`):** varje skrivning kräver en verifierad anslutningsprofil, en nyckel som får skrivas för profilen, och om entiteten bär ett registernummer måste det vara det verifierade. Utan konfiguration skrivs ingenting.
-- **S-seriens register rättade** mot yozik04/nibe (samma filer som Home Assistant använder): BT2 `30006` (30005 är EP21-BT2), kurva/offset S1 `40027`/`40031` (40026/40030 är klimatsystem 2), VV-behov `40057` (40056 är extern rumsgivarjustering), gradminuter `40019`/`40012` (40940 är GP12 över Modbus TCP), mer varmvatten `40698`. De gamla suffixen godtas inte längre.
+- **S-seriens register rättade** mot yozik04/nibe (samma filer som Home Assistant använder): BT2 `30006` (30005 är EP21-BT2), kurva/offset S1 `40027`/`40031` (40026/40030 är klimatsystem 2), VV-behov `40057` (40056 är extern rumsgivarjustering), gradminuter `40012` (40019 är "Begränsning GM" i Oscars VVM S325-export, 40940 är GP12 över Modbus TCP), mer varmvatten `40698`. De gamla suffixen godtas inte längre.
 - **Elpris:** Home Assistants inbyggda Nord Pool och Tibber har ingen prislista i sensorn. NibePilot säger nu det och visar vilken priskälla som faktiskt används. Tibber hämtas med kvartspriser. Nytt `sensor.nibepilot_elpris` publiceras till Home Assistant.
 - **Felrapporter på GitHub:** nytt formulär på svenska och engelska, länkat från Diagnostik & Logg.
 - **Tester:** tester som låste fast det gamla beteendet (gamla S-register, myUplink-skrivningar, klämning, kurvlutning vid återställning) är omskrivna till att kräva det nya.
