@@ -1,0 +1,120 @@
+"""v1.9.22: one alarm model: real alarms, pump notices and defrost."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
+
+from backend.ha_client import DEFROST_LINKED_GRACE_SEC, HomeAssistantClient  # noqa: E402
+
+ALARM = "sensor.alarm_number_31976_2"
+CLASS1 = "sensor.class_1_alarm_32196"
+DEFROST = "sensor.defrosting_eb100_ep14_31820"
+
+
+def _run(code, defrost=None, class1=None, ha=None):
+    """Feed the classifier the state the alarm block leaves behind."""
+    ha = ha or HomeAssistantClient()
+    ent_map = {"alarm_number": ALARM}
+    by_id = {ALARM: {"entity_id": ALARM, "state": str(code)}}
+    if defrost is not None:
+        ent_map["defrosting"] = DEFROST
+        by_id[DEFROST] = {"entity_id": DEFROST, "state": defrost}
+    if class1 is not None:
+        ent_map["alarm_class1"] = CLASS1
+        by_id[CLASS1] = {"entity_id": CLASS1, "state": class1}
+    tel = {
+        "alarm_active": code != 0,
+        "alarm_code": code,
+        "alarm_text": f"Larmkod {code}" if code else "",
+    }
+    ha._classify_alarm(tel, ent_map, by_id, set())
+    return tel, ha
+
+
+class TestAlarmModel(unittest.TestCase):
+    def test_221_during_defrost_is_a_notice(self):
+        tel, _ = _run(221, defrost="1")
+        self.assertFalse(tel["alarm_active"])
+        self.assertTrue(tel["alarm_notice"])
+        self.assertIn("Avfrostning", tel["pump_notice_sv"])
+
+    def test_221_without_defrost_is_a_real_alarm(self):
+        tel, _ = _run(221, defrost="0")
+        self.assertTrue(tel["alarm_active"])
+        self.assertFalse(tel["alarm_notice"])
+
+    def test_221_with_defrost_unmapped_gets_a_grace_then_alarms(self):
+        tel, ha = _run(221)
+        self.assertFalse(tel["alarm_active"])
+        self.assertTrue(tel["alarm_notice"])
+        ha._defrost_code_seen_at -= DEFROST_LINKED_GRACE_SEC + 1
+        tel2, _ = _run(221, ha=ha)
+        self.assertTrue(tel2["alarm_active"])
+
+    def test_grace_restarts_after_code_clears(self):
+        _, ha = _run(221)
+        ha._defrost_code_seen_at -= DEFROST_LINKED_GRACE_SEC + 1
+        _run(0, ha=ha)
+        tel, _ = _run(221, ha=ha)
+        self.assertFalse(tel["alarm_active"])
+
+    def test_class1_flag_off_makes_any_number_a_notice(self):
+        tel, _ = _run(999, class1="0")
+        self.assertFalse(tel["alarm_active"])
+        self.assertTrue(tel["alarm_notice"])
+
+    def test_class1_flag_on_is_always_an_alarm(self):
+        tel, _ = _run(221, defrost="1", class1="1")
+        self.assertTrue(tel["alarm_active"])
+        tel0, _ = _run(0, class1="Alarm")
+        self.assertTrue(tel0["alarm_active"])
+
+    def test_info_codes_are_notices(self):
+        for code in (183, 270):
+            tel, _ = _run(code)
+            self.assertFalse(tel["alarm_active"], code)
+            self.assertTrue(tel["alarm_notice"], code)
+
+    def test_other_codes_stay_alarms(self):
+        for code in (163, 222, 228):
+            tel, _ = _run(code)
+            self.assertTrue(tel["alarm_active"], code)
+
+    def test_defrost_without_alarm_shows_status(self):
+        tel, _ = _run(0, defrost="on")
+        self.assertFalse(tel["alarm_active"])
+        self.assertTrue(tel["defrosting"])
+        self.assertIn("Avfrostning", tel["pump_notice_sv"])
+
+    def test_no_alarm_no_notice(self):
+        tel, _ = _run(0, defrost="off", class1="No alarm")
+        self.assertFalse(tel["alarm_active"])
+        self.assertFalse(tel["alarm_notice"])
+
+
+class TestAlarmDiscovery(unittest.TestCase):
+    def test_s_series_and_myuplink_find_class1_and_defrost(self):
+        import asyncio
+
+        ha = HomeAssistantClient()
+        ents = [
+            {"entity_id": "sensor.alarm_number_31976", "friendly_name": "Alarm number", "state": "0", "domain": "sensor"},
+            {"entity_id": "sensor.class_1_alarm_32196", "friendly_name": "Class 1 alarm", "state": "No alarm", "domain": "sensor"},
+            {"entity_id": "sensor.defrosting_eb100_ep14_31820", "friendly_name": "Defrosting (EB100-EP14)", "state": "0", "domain": "sensor"},
+            {"entity_id": "sensor.time_to_defrosting_eb101_30408", "friendly_name": "Time to defrosting (EB101)", "state": "40", "domain": "sensor"},
+        ]
+        for conn in ("modbus_tcp", "myuplink"):
+            res = asyncio.run(
+                ha.auto_discover(connection_type=conn, pump_series="s_series", model_id="s735", climate_systems=1, entities=ents)
+            )
+            m = {**(res.get("matched_entities") or {}), **(res.get("gated_matched_entities") or {})}
+            self.assertEqual(m.get("alarm_class1"), "sensor.class_1_alarm_32196", conn)
+            self.assertEqual(m.get("defrosting"), "sensor.defrosting_eb100_ep14_31820", conn)
+
+
+if __name__ == "__main__":
+    unittest.main()

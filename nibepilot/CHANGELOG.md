@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.22 (2026-12-12) — Larm, meddelanden och avfrostning skiljs åt
+
+- **Kod 221 under avfrostning är inte längre ett larm.** På S-serien sätts larmnumret (31976) till 221 vid varje avfrostning, utan att det syns i pumpens larmlogg. NibePilot visar då "Avfrostning pågår" i en lugn blå rad i stället för ett rött larm, och fortsätter styra.
+- **En larmmodell enligt Nibes egen indelning:** riktiga larm (röd lampa, loggas) och informationsmeddelanden (grön/vit lampa, går över av sig själva). Nya valfria entiteter för S-serien via Modbus TCP och myUplink: `Class 1 alarm` (32196, pumpens egen larmflagga) och `Defrosting (EB100-EP14)` (31820). Klass 1-flaggan avgör alltid när den är kopplad.
+- Utan avfrostningsentitet räknas 221 som larm först om den ligger kvar i 20 minuter. Kod 183 (avfrostning pågår) och 270 (kompressorn förvärms) är alltid meddelanden. Alla andra koder stoppar skrivningar som förut.
+- Tryck *Sök & fyll i automatiskt* under *System & entiteter* och *Spara* för att koppla de nya entiteterna.
+
 ## 1.9.21 (2026-12-12) — Styrning via myUplink som beta
 
 - **Testa styrning via myUplink (beta)** under *System & entiteter*, för F- och S-serien. Avstängd från början, och en tydlig varning visas innan den slås på.

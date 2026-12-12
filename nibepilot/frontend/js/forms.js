@@ -249,6 +249,8 @@
       ["pumps", "heater_power", withHint("heater_power", "Tillsatseffekt / Elpatron kW"), true],
       ["pumps", "priority_mode", withHint("priority_mode", "Prioritet / Växelventil"), true],
       ["pumps", "alarm_number", withHint("alarm_number", "Larmstatus / Alarm"), true],
+      ["pumps", "alarm_class1", withHint("alarm_class1", "Larm klass 1 (S-serien, 32196)", req("valfri, skiljer larm från meddelanden", "optional, tells alarms from notices")), effSeries === "s_series" || connType !== "nibegw" || mapped("alarm_class1")],
+      ["pumps", "defrosting", withHint("defrosting", "Avfrostning EB100-EP14 (S-serien, 31820)", req("valfri, kod 221 under avfrostning är inget larm", "optional, code 221 during defrost is not an alarm")), effSeries === "s_series" || connType !== "nibegw" || mapped("defrosting")],
       ["pumps", "room_sensor_use_s1", withHint("room_sensor_use_s1", "Nibe rumsgivarstyrning S1", t("lbl_opt_nibe_not_temp")), true],
       ["pumps", "room_sensor_factor_s1", withHint("room_sensor_factor_s1", "Nibe rumsgivarfaktor S1", t("lbl_opt_nibe_not_temp")), true],
       ["pumps", "room_sensor_use_s2", withHint("room_sensor_use_s2", "Nibe rumsgivarstyrning S2", t("lbl_opt_nibe_not_temp") + " · " + req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("room_sensor_use_s2")],

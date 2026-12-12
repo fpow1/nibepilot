@@ -2685,6 +2685,17 @@
         alarmBanner.classList.add("hidden");
       }
     }
+    // v1.9.22: an information message or defrost is shown calmly, not as an alarm.
+    const noticeEl = document.getElementById("pumpNoticeBanner");
+    if (noticeEl) {
+      const ntxt = state.lang === "en" ? tel.pump_notice_en : tel.pump_notice_sv;
+      if (!tel.alarm_active && tel.alarm_notice && ntxt) {
+        noticeEl.textContent = `ℹ️ ${state.lang === "en" ? "Pump" : "Pumpen"}: ${ntxt}`;
+        noticeEl.classList.remove("hidden");
+      } else {
+        noticeEl.classList.add("hidden");
+      }
+    }
     const comb = ev.combined || {};
     const hw = ev.hotwater || {};
     const pr = ev.price || {};

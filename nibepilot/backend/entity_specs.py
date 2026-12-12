@@ -285,6 +285,28 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         verified_registers={"f_series": ("45001",), "s_series": ("31976",)},
     ),
 
+    # v1.9.22: S-series alarm model. 32196 "Class 1 alarm" (0/1) is the
+    # pump's own "is there a real alarm" flag; 31976 "Alarm number" also
+    # carries notices (Nibe: the lamp flashes white for a notice, red for
+    # an alarm). 31820 "Defrosting (EB100-EP14)" tells defrost from alarm.
+    "alarm_class1": _spec(
+        access="read",
+        domains=("binary_sensor", "sensor"),
+        semantic_kind="generic",
+        forbidden_units=NON_DM_UNITS | DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        verified_registers={"s_series": ("32196",)},
+    ),
+    "defrosting": _spec(
+        access="read",
+        domains=("binary_sensor", "sensor"),
+        semantic_kind="generic",
+        forbidden_units=NON_DM_UNITS | DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        exclude_pattern=r"time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15",
+        verified_registers={"s_series": ("31820",)},
+    ),
+
     # Writable control registers
     "curve_offset_s1": _spec(
         access="read_write",
@@ -741,6 +763,7 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4",
     "hotwater_temp_lux",
     "fan_speed_mode",
+    "alarm_class1", "defrosting",  # v1.9.22, S-series / myUplink
 })
 
 
@@ -1333,6 +1356,8 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "extract_temp": ("30021",),
     "priority_mode": ("31029",),
     "alarm_number": ("31976",),
+    "alarm_class1": ("32196",),
+    "defrosting": ("31820",),
     # Oscar's VVM S325 register export (2026-10-10): Nibe ID 11 = Gradminuter
     # (HA 40012), but ID 18 (HA 40019) is "Begränsning GM" (DM limit) on his
     # firmware, although yozik04/nibe calls 40019 "Degree minutes (16 bit)".

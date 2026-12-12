@@ -189,6 +189,15 @@ Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempe
 
 **Larm och kvittering:** Ett aktivt larm – eller en kopplad larmgivare som svarar `unknown` eller `unavailable` – stoppar alltid skrivningar till pumpen. Om en numerisk larmgivare ger en känd eller kvarhängande felkod kan just den aktiva koden kvitteras direkt i larmbannern för pågående händelse (och återaktiveras under *Diagnostik*). Kvitteringen nollställs automatiskt när givaren återgår till OK, och nya eller andra larmkoder stoppar alltid driften. Binära larmgivare (`binary_sensor`) kan inte kvitteras.
 
+**Larm, meddelanden och avfrostning (från 1.9.22):** Nibe skiljer på *larm* (röd lampa, loggas, stoppar drift) och *informationsmeddelanden* (grön eller vit lampa, loggas inte, går över av sig själva). NibePilot gör likadant:
+
+- **S-serien:** koppla gärna `Class 1 alarm` (`32196`) och `Defrosting (EB100-EP14)` (`31820`), både via Modbus TCP och myUplink. *Sök & fyll i automatiskt* hittar dem. Klass 1-flaggan bestämmer: står den på 0 är ett nummer i `Alarm number` (`31976`) bara ett meddelande, står den på 1 är det ett riktigt larm.
+- **Kod 221 under avfrostning** är inget larm. Nibes larmlista kallar 221 "Lågtryckslarm", men på S-serien visas koden vid varje avfrostning och syns inte i pumpens larmlogg. Är avfrostning kopplad och aktiv visas "Avfrostning pågår". Är den inte kopplad väntar NibePilot 20 minuter innan 221 räknas som larm.
+- **Kod 183** (avfrostning pågår) och **270** (kompressorn förvärms) är alltid meddelanden.
+- Alla andra koder är larm och stoppar skrivningar som tidigare.
+
+Meddelanden visas som en lugn blå rad högst upp, aldrig som rött larm.
+
 Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två system till samma register.
 
 **Vem styr pumpen?** Startguiden frågar det först: *NibePilot styr* (F-serien via NibeGW), *Jag styr i myUplink* (NibePilot övervakar) eller *S-serie lokalt* (övervakning, styrning av kurvjusteringen som beta). Etiketten högst upp visar alltid läget: *NibePilot styr pumpen*, *Simulering: inget skrivs*, *Pausad* eller *Endast övervakning*. Ändras kurvjusteringen på pumpen, i myUplink eller av en automation medan NibePilot styr, loggas det och NibePilot pausar sin styrning där i 6 timmar (`safety.foreign_change_pause_hours`, 0 = ingen paus). Spara inställningarna för att återuppta direkt.

@@ -111,6 +111,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "heater_power": "",
         "priority_mode": "",
         "alarm_number": "",
+        "alarm_class1": "",
+        "defrosting": "",
         "curve_offset_s1": "",
         "curve_offset_s2": "",
         "curve_offset_s3": "",

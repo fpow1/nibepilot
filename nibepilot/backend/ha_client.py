@@ -103,6 +103,40 @@ _BACKUP_PROFILE_META_KEYS = frozenset({"profile_id", "connection_type", "pump_se
 _BACKUP_META_KEYS = frozenset({"captured_at", "source"}) | _BACKUP_PROFILE_META_KEYS
 NON_ACKABLE_ALARM_CODES = frozenset({"on", "true", "problem", "active", "aktivt larm"})
 
+# v1.9.22: one alarm model. Nibe separates alarms (red lamp, logged,
+# block operation) from information messages (green/white lamp, not
+# logged, clear by themselves). Sources: NIBE alarm list (Emmy 1747-1),
+# TIF M12658EN alarm list SMO 40, NIBE Modbus S-series document (Active
+# alarm 2195 / HA 32196 "Class 1 alarm", Alarm number 1975 / HA 31976),
+# yozik04/nibe register files.
+# Codes Nibe lists as information messages, never alarms:
+INFO_ALARM_CODES: Dict[int, Tuple[str, str]] = {
+    183: ("Avfrostning pågår", "Defrosting in progress"),
+    270: ("Kompressorn förvärms (kallstart)", "Compressor preheating (cold start)"),
+}
+# Codes that the S-series alarm number shows during a normal defrost
+# (reported on an S735 via myUplink: 221 comes and goes with every
+# defrost and never reaches the pump's alarm log). Nibe's list calls 221
+# "Low pressure alarm", so it is only treated as a notice when the pump
+# says it is defrosting, or for a short while when defrost is not mapped.
+DEFROST_LINKED_ALARM_CODES = frozenset({221})
+DEFROST_LINKED_GRACE_SEC = 20 * 60.0
+
+
+def _state_bool(raw: Any) -> Optional[bool]:
+    """on/off-ish HA state to bool; numbers: non-zero is True. None if unknown."""
+    st = str(raw if raw is not None else "").strip().lower()
+    if st in ("", "unknown", "unavailable", "none", "null"):
+        return None
+    if st in ("on", "true", "active", "aktiv", "alarm", "larm", "yes", "ja", "passive", "passiv"):
+        return True
+    if st in ("off", "false", "inactive", "no alarm", "inget larm", "no", "nej", "ok", "normal"):
+        return False
+    num = _parse_float(st)
+    if num is not None:
+        return abs(num) > 0.0
+    return None
+
 
 def backup_read_plan(config: Dict[str, Any]) -> List[Tuple[str, str, str]]:
     """Snapshot key, entity-map key, and value kind for every pump setting backup can own."""
@@ -297,6 +331,15 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
 }
 
 _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
+    "alarm_class1": [
+        r"^(binary_sensor|sensor)\..*(?<![0-9])32196(?![0-9])",
+        r"^(binary_sensor|sensor)\..*class.?1.?alarm",
+    ],
+    "defrosting": [
+        r"^(binary_sensor|sensor)\..*(?<![0-9])31820(?![0-9])",
+        r"^(binary_sensor|sensor)\..*defrosting.*eb100.*ep14",
+        r"^(binary_sensor|sensor)\..*(?<![a-z])(defrosting|avfrostning)(?!.*(time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15))",
+    ],
     "outdoor_temp": [r"(?<![0-9])30002(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
     "heat_curve_s1": [r"(?<![0-9])40027(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
     "supply_temp_s1": [r"(?<![0-9])30006(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
@@ -378,6 +421,15 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
 }
 
 _MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
+    "alarm_class1": [
+        r"^(binary_sensor|sensor)\..*(?<![0-9])32196(?![0-9])",
+        r"^(binary_sensor|sensor)\..*class.?1.?alarm",
+    ],
+    "defrosting": [
+        r"^(binary_sensor|sensor)\..*(?<![0-9])31820(?![0-9])",
+        r"^(binary_sensor|sensor)\..*defrosting.*eb100.*ep14",
+        r"^(binary_sensor|sensor)\..*(?<![a-z])(defrosting|avfrostning)(?!.*(time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15))",
+    ],
     "outdoor_temp": [r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
     "heat_curve_s1": [r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
     "supply_temp_s1": [r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
@@ -758,6 +810,80 @@ class HomeAssistantClient:
     def daily_caps_summary(self) -> Dict[str, Any]:
         caps = self._caps_today()
         return {"day": caps["day"], "writes": dict(caps["writes"]), "kelvin": round(float(caps["kelvin"]), 2)}
+
+    # --- v1.9.22: alarm model ---------------------------------------------
+    def _optional_bool(self, key: str, ent_map: Dict[str, str], by_id: Dict[str, Dict[str, Any]], unverified: Any) -> Optional[bool]:
+        eid = ent_map.get(key, "")
+        if not eid or eid not in by_id or key in (unverified or ()):
+            return None
+        return _state_bool(by_id[eid].get("state"))
+
+    def _classify_alarm(self, tel: Dict[str, Any], ent_map: Dict[str, str], by_id: Dict[str, Dict[str, Any]], unverified: Any) -> None:
+        """Split what the alarm entity shows into a real alarm, a pump notice
+        (information message) or normal operation such as defrost.
+
+        Order: the pump's own Class 1 alarm flag wins when it is mapped.
+        Then Nibe's information codes. Then 221 together with defrost.
+        Everything else with a non-zero number stays a real alarm.
+        """
+        defrost = self._optional_bool("defrosting", ent_map, by_id, unverified)
+        class1 = self._optional_bool("alarm_class1", ent_map, by_id, unverified)
+        tel["defrosting"] = defrost
+        tel["alarm_class1"] = class1
+        tel["alarm_notice"] = False
+        tel["pump_notice_sv"] = ""
+        tel["pump_notice_en"] = ""
+        code = tel.get("alarm_code")
+        code_i = int(code) if isinstance(code, int) else None
+
+        def notice(sv: str, en: str) -> None:
+            tel["alarm_active"] = False
+            tel["alarm_notice"] = True
+            tel["pump_notice_sv"] = sv
+            tel["pump_notice_en"] = en
+            tel["alarm_text"] = sv
+
+        if code_i not in DEFROST_LINKED_ALARM_CODES:
+            self._defrost_code_seen_at = None
+
+        if class1 is True:
+            # The pump itself reports a real (class 1) alarm.
+            tel["alarm_active"] = True
+            if not tel.get("alarm_code"):
+                tel["alarm_code"] = "class1"
+                tel["alarm_text"] = "Aktivt larm (klass 1)"
+            return
+        if not tel.get("alarm_active"):
+            if defrost:
+                notice("Avfrostning pågår", "Defrosting in progress")
+            return
+        if class1 is False and code_i is not None:
+            sv, en = INFO_ALARM_CODES.get(code_i, (f"Meddelande {code_i} från pumpen (inget larm)", f"Notice {code_i} from the pump (not an alarm)"))
+            if code_i in DEFROST_LINKED_ALARM_CODES and defrost:
+                sv, en = f"Avfrostning pågår (kod {code_i})", f"Defrosting (code {code_i})"
+            notice(sv, en)
+            return
+        if code_i in INFO_ALARM_CODES:
+            sv, en = INFO_ALARM_CODES[code_i]
+            notice(f"{sv} (kod {code_i})", f"{en} (code {code_i})")
+            return
+        if code_i in DEFROST_LINKED_ALARM_CODES:
+            if defrost:
+                notice(f"Avfrostning pågår (kod {code_i})", f"Defrosting (code {code_i})")
+                return
+            if defrost is None:
+                now = time.monotonic()
+                first = getattr(self, "_defrost_code_seen_at", None)
+                if first is None:
+                    first = now
+                    self._defrost_code_seen_at = now
+                if now - first < DEFROST_LINKED_GRACE_SEC:
+                    notice(
+                        f"Kod {code_i}, troligen avfrostning. Blir larm om den ligger kvar i {int(DEFROST_LINKED_GRACE_SEC // 60)} min",
+                        f"Code {code_i}, probably defrost. Becomes an alarm if it stays for {int(DEFROST_LINKED_GRACE_SEC // 60)} min",
+                    )
+                    return
+            # defrost is False, or the code outlasted the grace: real alarm.
 
     # --- v1.9.17: read-back verification -----------------------------------
     VERIFY_MIN_AGE_SEC = 60.0
@@ -1851,6 +1977,8 @@ class HomeAssistantClient:
             tel["alarm_active"] = True
             tel["alarm_code"] = raw_alarm
             tel["alarm_text"] = raw_alarm
+
+        self._classify_alarm(tel, ent_map, by_id, unverified_keys)
 
         if tel["alarm_active"]:
             cur_code_l = str(tel.get("alarm_code") if tel.get("alarm_code") is not None else "").strip().lower()
