@@ -757,6 +757,18 @@
   </div><!-- /.app-shell -->
 
   <!-- Onboarding Setup Wizard Modal -->
+  <!-- v1.9.17: beta notice, shown until acknowledged for this notice id -->
+  <div class="modal-backdrop" id="betaNoticeModal" role="dialog" aria-modal="true" aria-labelledby="betaNoticeTitle">
+    <div class="modal-card" style="max-width: 560px;">
+      <h2 id="betaNoticeTitle" style="margin-top: 0; letter-spacing: -0.02em;"></h2>
+      <div id="betaNoticeBody" class="beta-notice-body"></div>
+      <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; flex-wrap: wrap;">
+        <a class="btn" id="betaNoticeReport" href="https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml" target="_blank" rel="noopener noreferrer"></a>
+        <button class="btn btn-primary" type="button" id="btnBetaNoticeOk"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="wizardModal">
     <div class="modal-card">
       <h2 style="margin-top: 0; letter-spacing: -0.02em;" data-i18n="wiz_title">Välkommen till NibePilot – Startguide</h2>

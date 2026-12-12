@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.17 (2026-12-12) — Kontroll efter skrivning, tak per dygn och beta-ruta
+
+- **Kontroll efter skrivning:** varje skrivning till pumpen jämförs med Home Assistants verkliga värde vid senare avläsningar. Bekräftade skrivningar loggas. Tar pumpen inte värdet inom 5 minuter loggas det tydligt på svenska och engelska, visas under *Diagnostik och logg*, och skrivningar till just den entiteten pausas i 30 minuter i stället för att göras om i blindo.
+- **Tak per dygn:** högst 48 skrivningar per entitet och högst 16 K total kurvändring per dygn (går att ändra under säkerhetsinställningarna). Når NibePilot taket stoppas skrivningen och det loggas. Spegling av RMU-40-temperaturen räknas inte.
+- **Beta-ruta:** en ruta första gången efter uppdateringen säger att NibePilot är en beta och att fel ska rapporteras på GitHub. S-serien och myUplink får en extra uppmaning att köra startguiden eller automatisk sökning igen och kontrollera max och min framledning i pumpen. Rutan försvinner när man klickat *Jag förstår*.
+
 ## 1.9.16 (2026-12-12) — Tydligare gränssnitt, jämförbar energi och rätt gradminuter på S-serien
 
 - **Gradminuter på S-serien läses bara från `40012`.** Oscars registerexport (VVM S325 / F2050) visar att `40019` är "Begränsning GM", inte gradminuter.

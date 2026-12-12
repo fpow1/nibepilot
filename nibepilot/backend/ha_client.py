@@ -689,6 +689,120 @@ class HomeAssistantClient:
         # Read-recovery clears only these; a backoff from an
         # entity-specific write failure survives a healthy read.
         self._write_backoff_conn_error: set = set()
+        # v1.9.17: read-back verification. Every physical write is checked
+        # against HA's live state on later reads; a pump that does not take
+        # the value is reported and the entity is paused (never retried
+        # blindly). Entries: eid -> {expected, key, at, checks}.
+        self._pending_verify: Dict[str, Dict[str, Any]] = {}
+        self.write_verify_failures: List[Dict[str, Any]] = []
+        self.write_verify_ok_count: int = 0
+        # v1.9.17: daily write caps (per local day, in memory).
+        self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set()}
+
+    # --- v1.9.17: daily caps -------------------------------------------
+    _CAP_EXEMPT_PREFIXES = ("rmu40_sensor_",)
+
+    def _caps_today(self) -> Dict[str, Any]:
+        day = time.strftime("%Y-%m-%d", time.localtime())
+        if self._daily_caps.get("day") != day:
+            self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set()}
+        return self._daily_caps
+
+    def daily_cap_block_reason(self, eid: str, entity_key: Optional[str], new_value: Optional[float], config: Dict[str, Any]) -> Optional[str]:
+        """Return why a write is over today's cap, or None when it may go."""
+        if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
+            return None
+        safety = config.get("safety", {}) if isinstance(config, dict) else {}
+        max_writes = int(safety.get("max_writes_per_entity_per_day") or 48)
+        max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 16.0)
+        caps = self._caps_today()
+        if int(caps["writes"].get(eid, 0)) >= max_writes:
+            return f"{eid}: dagens tak på {max_writes} skrivningar är nått"
+        if entity_key.startswith("curve_offset_s") and new_value is not None:
+            prev = self._cached_float(eid)
+            delta = abs(float(new_value) - prev) if prev is not None else 0.0
+            if caps["kelvin"] + delta > max_kelvin + 1e-9:
+                return f"{eid}: dagens tak på {max_kelvin:g} K kurvändring är nått"
+        return None
+
+    def _record_daily_write(self, eid: str, entity_key: Optional[str], prev: Optional[float], new: Optional[float]) -> None:
+        if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
+            return
+        caps = self._caps_today()
+        caps["writes"][eid] = int(caps["writes"].get(eid, 0)) + 1
+        if entity_key.startswith("curve_offset_s") and prev is not None and new is not None:
+            caps["kelvin"] = float(caps["kelvin"]) + abs(float(new) - float(prev))
+
+    def daily_caps_summary(self) -> Dict[str, Any]:
+        caps = self._caps_today()
+        return {"day": caps["day"], "writes": dict(caps["writes"]), "kelvin": round(float(caps["kelvin"]), 2)}
+
+    # --- v1.9.17: read-back verification -----------------------------------
+    VERIFY_MIN_AGE_SEC = 60.0
+    VERIFY_GIVE_UP_SEC = 300.0
+    VERIFY_PAUSE_SEC = 1800.0
+
+    def _queue_verify(self, eid: str, entity_key: Optional[str]) -> None:
+        st = self._last_states_cache.get(eid) or {}
+        expected = st.get("state")
+        if expected is None:
+            return
+        self._pending_verify[eid] = {"expected": str(expected), "key": entity_key or "", "at": time.monotonic(), "checks": 0}
+
+    @staticmethod
+    def _states_match(actual: Any, expected: Any) -> bool:
+        a, e = _parse_float(actual), _parse_float(expected)
+        if a is not None and e is not None:
+            return abs(a - e) < 0.05
+        return str(actual).strip().casefold() == str(expected).strip().casefold()
+
+    def verify_pending_writes(self, fresh: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Compare pending writes with freshly read HA states.
+
+        Returns the verification failures found in this pass. A failure
+        pauses that entity for VERIFY_PAUSE_SEC and is kept in
+        write_verify_failures for the UI/log.
+        """
+        now = time.monotonic()
+        failed: List[Dict[str, Any]] = []
+        for eid, pend in list(self._pending_verify.items()):
+            age = now - float(pend["at"])
+            if age < self.VERIFY_MIN_AGE_SEC:
+                continue
+            st = fresh.get(eid)
+            if st is None:
+                continue
+            actual = st.get("state")
+            if self._states_match(actual, pend["expected"]):
+                self.write_verify_ok_count += 1
+                logger.info("Skrivning bekräftad: %s = %s", eid, pend["expected"])
+                self._pending_verify.pop(eid, None)
+                continue
+            pend["checks"] = int(pend["checks"]) + 1
+            if age >= self.VERIFY_GIVE_UP_SEC and pend["checks"] >= 2:
+                self._pending_verify.pop(eid, None)
+                msg = (
+                    f"Pumpen tog inte värdet: {eid} skulle bli {pend['expected']} men är {actual}. "
+                    f"Skrivningar dit pausas i {int(self.VERIFY_PAUSE_SEC // 60)} min."
+                )
+                logger.warning(msg)
+                entry = {
+                    "entity_id": eid,
+                    "key": pend["key"],
+                    "expected": pend["expected"],
+                    "actual": str(actual),
+                    "ts": int(time.time()),
+                    "message_sv": msg,
+                    "message_en": (
+                        f"The pump did not take the value: {eid} should be {pend['expected']} but is {actual}. "
+                        f"Writes there are paused for {int(self.VERIFY_PAUSE_SEC // 60)} min."
+                    ),
+                }
+                self.write_verify_failures = (self.write_verify_failures + [entry])[-20:]
+                self._write_fail_backoff[eid] = (now + self.VERIFY_PAUSE_SEC, 1, msg)
+                self.last_write_error = msg
+                failed.append(entry)
+        return failed
 
     def clear_write_backoff(self) -> None:
         self._write_fail_backoff.clear()
@@ -1267,6 +1381,10 @@ class HomeAssistantClient:
                     elif err:
                         conn_errors.append(f"{eid}: {err}")
 
+        # v1.9.17: check that earlier writes actually reached the pump.
+        if self._pending_verify and by_id:
+            self.verify_pending_writes(by_id)
+
         if conn_errors:
             self.last_error = conn_errors[0]
             self._last_read_had_conn_errors = True
@@ -1753,11 +1871,24 @@ class HomeAssistantClient:
                 # cycle is retried and _last_write_ts is withheld.
                 any_skipped = True
                 return False
+            new_num = _parse_float(value_desc)
+            cap_reason = self.daily_cap_block_reason(eid, entity_key, new_num, config)
+            if cap_reason:
+                caps = self._caps_today()
+                if eid not in caps["logged"]:
+                    caps["logged"].add(eid)
+                    logger.warning("Skrivning stoppad av dygnstak: %s", cap_reason)
+                    self.last_write_error = f"Dygnstak: {cap_reason}"
+                return False
+            prev_num = self._cached_float(eid)
             token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
             try:
                 changed = bool(await coro_fn())
                 self._write_fail_backoff.pop(eid, None)
                 self._write_backoff_conn_error.discard(eid)
+                if changed:
+                    self._record_daily_write(eid, entity_key, prev_num, self._cached_float(eid))
+                    self._queue_verify(eid, entity_key)
                 if changed and record_action:
                     actions.append({"target": eid, "value": value_desc})
                 return changed

@@ -513,6 +513,17 @@ class NibePilotApp:
             "advisor": self._compute_advisor(),
             "stats_24h": self._stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
+            "write_safety": self._write_safety_state(),
+        }
+
+    def _write_safety_state(self) -> Dict[str, Any]:
+        """v1.9.17: read-back verification and daily caps, for the UI."""
+        ha = self.ha
+        return {
+            "verify_failures": list(getattr(ha, "write_verify_failures", []))[-5:],
+            "verify_ok_count": int(getattr(ha, "write_verify_ok_count", 0)),
+            "pending_verify": len(getattr(ha, "_pending_verify", {}) or {}),
+            "daily_caps": ha.daily_caps_summary() if hasattr(ha, "daily_caps_summary") else None,
         }
 
     async def get_live_state_readonly(self, history_hours: int = 24) -> Dict[str, Any]:
@@ -541,6 +552,7 @@ class NibePilotApp:
             "stats_24h": self._stats_24h(),
             "logs": self.history_store.get_logs(limit=35),
             "history": self.history_store.get_history(hours=history_hours),
+            "write_safety": self._write_safety_state(),
         }
 
 

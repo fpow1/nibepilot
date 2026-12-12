@@ -39,6 +39,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # v1.9.16: energy/cost windows count from this day ("YYYY-MM-DD");
     # "" = all history. Set by the "Nollställ" button; history is kept.
     "energy_counter_since": "",
+    # v1.9.17: version whose beta notice the user has acknowledged.
+    "beta_notice_ack": "",
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
         "model_id": "f1245",
@@ -286,6 +288,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # by ha_client with a hardcoded 150 min default but missing from
         # the schema, so it could not be set via UI/API.
         "stale_sensor_max_min": 150.0,
+        # v1.9.17: daily write caps (per entity and total curve change).
+        "max_writes_per_entity_per_day": 48,
+        "max_offset_kelvin_per_day": 16.0,
     },
     "hotwater": {
         "enabled": False,
@@ -550,6 +555,8 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("safety", "vb_dt_warn_low"): (0.5, 30.0),
     ("safety", "kb_dt_warn_high"): (0.5, 30.0),
     ("safety", "stale_sensor_max_min"): (1, 1440),
+    ("safety", "max_writes_per_entity_per_day"): (1, 288),
+    ("safety", "max_offset_kelvin_per_day"): (1.0, 64.0),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_expensive_sek"): (-10.0, 50.0),

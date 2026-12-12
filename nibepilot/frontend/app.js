@@ -86,6 +86,8 @@
 
     if (!state.config.wizard_completed) {
       openWizard();
+    } else {
+      maybeShowBetaNotice();
     }
 
     setInterval(pollLiveSnapshot, 25000);
@@ -181,6 +183,7 @@
     state.advisor = boot.advisor || null;
     state.stats24h = boot.stats_24h || {};
     state.configWarnings = Array.isArray(boot.config_warnings) ? boot.config_warnings : [];
+    state.writeSafety = boot.write_safety || null;
     state.mappingProfile = boot.mapping_profile || null;
     state.logs = boot.logs || [];
 
@@ -208,6 +211,7 @@
       if (snap.advisor) state.advisor = snap.advisor;
       state.stats24h = snap.stats_24h || state.stats24h;
       if (Array.isArray(snap.config_warnings)) state.configWarnings = snap.config_warnings;
+      if (snap.write_safety) state.writeSafety = snap.write_safety;
       if (snap.mapping_profile) state.mappingProfile = snap.mapping_profile;
       state.logs = snap.logs || state.logs;
       state.history = snap.history || state.history;
@@ -620,6 +624,18 @@
 
     document.getElementById("btnRefresh").addEventListener("click", forceRefreshNow);
 
+    document.getElementById("btnBetaNoticeOk")?.addEventListener("click", async () => {
+      document.getElementById("betaNoticeModal").classList.remove("open");
+      if (!state.config) return;
+      try {
+        const res = await api("config", "POST", { beta_notice_ack: BETA_NOTICE_ID });
+        state.config.beta_notice_ack = res.config.beta_notice_ack;
+        if (state.savedConfigSnapshot) state.savedConfigSnapshot.beta_notice_ack = res.config.beta_notice_ack;
+      } catch (err) {
+        console.error("Beta notice ack failed:", err);
+      }
+    });
+
     // v1.9.16: reset the energy/cost counters to start today, or show
     // all history again. Only a start date is stored; no data is deleted.
     document.getElementById("energyWindowsCard")?.addEventListener("click", async (ev) => {
@@ -948,6 +964,7 @@
         NP.renderFormsFromConfig();
         NP.renderAll();
         showToast(t("saved_toast"));
+        maybeShowBetaNotice();
       } catch (err) {
         console.error("Wizard save failed:", err);
         const msg = state.lang === "en"
@@ -1033,6 +1050,35 @@
       if (saveBtn) saveBtn.disabled = false;
     }
   }
+
+  // v1.9.17: beta notice. Bump BETA_NOTICE_ID to show it again after a
+  // release that users must know about.
+  const BETA_NOTICE_ID = "1.9.17";
+  function maybeShowBetaNotice() {
+    const { state, t } = NP;
+    const c = state.config;
+    if (!c || c.beta_notice_ack === BETA_NOTICE_ID) return;
+    const modal = document.getElementById("betaNoticeModal");
+    if (!modal) return;
+    const prof = c.pump_profile || {};
+    const conn = String(prof.connection_type || "");
+    const sOrCloud = prof.pump_series === "s_series" || conn === "modbus_tcp" || conn === "myuplink";
+    document.getElementById("betaNoticeTitle").textContent = t("beta_title");
+    const body = document.getElementById("betaNoticeBody");
+    body.textContent = "";
+    const parts = [t("beta_p1"), t("beta_p2")];
+    if (sOrCloud) parts.push(t("beta_p_s_series"));
+    parts.forEach((txt, idx) => {
+      const p = document.createElement("p");
+      p.textContent = txt;
+      if (idx === 2) p.className = "beta-notice-warn";
+      body.appendChild(p);
+    });
+    document.getElementById("betaNoticeReport").textContent = t("beta_report_btn");
+    document.getElementById("btnBetaNoticeOk").textContent = t("btn_got_it");
+    modal.classList.add("open");
+  }
+  NP.maybeShowBetaNotice = maybeShowBetaNotice;
 
   function openWizard() {
     const { state } = NP;
@@ -2161,7 +2207,14 @@
     // exposed by the backend but never stored or shown anywhere.
     const warnEl = document.getElementById("configWarningsList");
     if (warnEl) {
-      const warnings = state.configWarnings || [];
+      // v1.9.17: writes the pump did not take are shown with the config
+      // warnings, newest first, in the user's language.
+      const ws = state.writeSafety || {};
+      const verifyWarnings = (ws.verify_failures || [])
+        .slice()
+        .reverse()
+        .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
+      const warnings = [...verifyWarnings.filter(Boolean), ...(state.configWarnings || [])];
       if (!warnings.length) {
         warnEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("config_warnings_none"))}</div>`;
       } else {
