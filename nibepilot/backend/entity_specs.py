@@ -287,7 +287,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
 
     # v1.9.22: F-series 47137 "Operational mode" (Auto / Manual / Add. heat
     # only). READ ONLY: NibePilot never writes it. Used to tell whether
-    # Allow Heating (47371, summer mode) has any effect: per NIBE's register
+    # Allow Heating (47371) has any effect: per NIBE's register
     # list it only acts in Manual or Add. heat only.
     "pump_operating_mode": _spec(
         access="read",

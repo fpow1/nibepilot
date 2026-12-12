@@ -672,6 +672,15 @@ class HistoryStore:
                 "DELETE FROM decision_log WHERE id NOT IN (SELECT id FROM decision_log ORDER BY id DESC LIMIT 300)"
             )
 
+    def count_decisions(self, since_ts: float, until_ts: float) -> Dict[str, int]:
+        """v1.9.22: decision-log entries per category in [since, until)."""
+        with self._conn_ctx() as conn:
+            rows = conn.execute(
+                "SELECT category, COUNT(*) AS n FROM decision_log WHERE ts >= ? AND ts < ? GROUP BY category",
+                (float(since_ts), float(until_ts)),
+            ).fetchall()
+        return {str(r["category"]): int(r["n"]) for r in rows}
+
     def get_history(self, hours: int = 24) -> List[Dict[str, Any]]:
         cutoff = time.time() - max(1, min(hours, 168)) * 3600
         with self._conn_ctx() as conn:

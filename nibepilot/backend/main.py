@@ -47,6 +47,7 @@ from backend.pump_models import cop_available, export_catalog_for_client, pump_s
 from backend.providers.price_provider import PriceProvider
 from backend.providers.weather_provider import WeatherProvider
 from backend.tz_util import configure_logging, set_default_timezone
+from backend import weekly_report
 
 logger = configure_logging()
 
@@ -234,6 +235,34 @@ class NibePilotApp:
         if self._eval_lock is None:
             self._eval_lock = asyncio.Lock()
         return self._eval_lock
+
+    def build_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        """v1.9.22: summary of the previous full week (see weekly_report.py)."""
+        cfg = self.config_store.get()
+        now = time.time() if now_ts is None else float(now_ts)
+        tz = (cfg.get("location") or {}).get("time_zone")
+        _key, _f, _l, start_ts, end_ts = weekly_report.previous_week(now, tz)
+        rows = self.history_store.get_daily_history(days=16, tz_name=tz).get("days", [])
+        counts = self.history_store.count_decisions(start_ts, end_ts)
+        return weekly_report.build_report(rows, counts, cfg, now)
+
+    async def send_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        rep = self.build_weekly_report(now_ts)
+        sent = await self.ha.create_notification(rep["title"], rep["message"], weekly_report.NOTIFICATION_ID)
+        rep["sent"] = bool(sent)
+        if sent:
+            self.config_store.update({"weekly_report_last_week": rep["week"]})
+        return rep
+
+    async def maybe_send_weekly_report(self, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        cfg = self.config_store.get()
+        if not cfg.get("weekly_report_enabled", True) or not self.ha.is_connected_to_ha:
+            return None
+        now = time.time() if now_ts is None else float(now_ts)
+        tz = (cfg.get("location") or {}).get("time_zone")
+        if weekly_report.is_due(now, tz, str(cfg.get("weekly_report_last_week") or "")) is None:
+            return None
+        return await self.send_weekly_report(now)
 
     async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
         async with self._get_eval_lock():
@@ -1553,6 +1582,17 @@ async def route_request(
             "logs": app.history_store.get_logs(limit=35),
 }, cycle_error))
 
+    if path == "/api/weekly_report" and method == "GET":
+        return _json_response(app.build_weekly_report())
+
+    if path == "/api/weekly_report/send" and method == "POST":
+        if not app.ha.is_connected_to_ha:
+            return _json_response({"error": "Not connected to Home Assistant (demo)."}, status=409)
+        try:
+            return _json_response(await app.send_weekly_report())
+        except Exception as exc:
+            return _json_response({"error": str(exc)}, status=502)
+
     if path == "/api/disabled_pump_entities" and method == "GET":
         # v1.9.22: asked only after a discovery found no pump entities.
         # Read-only entity-registry count; null when unknown (demo, no WS).
@@ -1823,6 +1863,10 @@ async def _background_loop(app: NibePilotApp, stop_event: asyncio.Event) -> None
                 await app.run_cycle(force_write=False)
             except Exception as exc:
                 logger.exception("Error during scheduled 60s control cycle: %s", exc)
+            try:
+                await app.maybe_send_weekly_report()
+            except Exception as exc:
+                logger.warning("Weekly report not sent: %s", exc)
 
 
 async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional[str] = None) -> None:

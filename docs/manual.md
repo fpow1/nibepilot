@@ -226,7 +226,7 @@ Under **Översikt** finns kortet **Energi och kostnad** för elpatron, hus och p
 
 När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då töms loggen och den nya körningen börjar på en tom lista. Kryssar du inte i rutan ligger den gamla loggen kvar.
 
-**Prickarna i menyn:** grön prick vid en modul (Inomhusreglering, Väderprognos, Elpris, Varmvatten, Ventilation) betyder att modulen är påslagen. Vid *Värmekurva & Läge* är pricken grön när NibePilot styr kurvjusteringen i Skarp drift, eller när elpatronvakten eller sommar-/bortaläget är på. Grå prick betyder avstängd.
+**Prickarna i menyn:** grön prick vid en modul (Inomhusreglering, Väderprognos, Elpris, Varmvatten, Ventilation) betyder att modulen är påslagen. Vid *Värmekurva & Läge* är pricken grön när NibePilot styr kurvjusteringen i Skarp drift, eller när elpatronvakten eller bortaläget är på. Grå prick betyder avstängd.
 
 När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Skarp drift styr bara på F-serien via NibeGW. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den. Misslyckas ett värde fortsätter de andra, och loggen visar vilka som inte kom tillbaka.
 
@@ -254,6 +254,8 @@ Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två sys
 **Kontroll efter skrivning, tak och vakthund:** Varje skrivning jämförs med pumpens verkliga värde vid nästa avläsningar. Tar pumpen inte värdet inom 5 minuter syns det under *Diagnostik och logg* och skrivningar dit pausas i 30 minuter. Högst 48 skrivningar per entitet och 16 K kurvändring per dygn (ändras under säkerhetsinställningarna). Med inomhusstyrning påslagen sänker NibePilot aldrig kurvan när det är mer än 1,5 °C kallare inne än målet (vakthunden).
 
 **Borrhålskoll:** För bergvärme jämför rådgivningen köldbäraren in (BT10) de senaste 14 dygnen med samma period i fjol, när det finns ett års egen historik, och varnar också om köldbäraren gått ner till −5 °C.
+
+**Veckorapport (från 1.9.22):** Varje måndag kl. 08 skickar NibePilot en sammanfattning av förra veckan som en avisering i Home Assistant: ute- och innetemperatur, drifttimmar och starter, el och kostnad, elpatron, elpris när pumpen gick, lägsta köldbärare och hur många beslut NibePilot tog. Den nya ersätter förra veckans, och inget skrivs till pumpen. Under *Diagnostik och logg* ser du hur rapporten ser ut, kan stänga av den eller trycka *Skicka nu*.
 
 **Diagnostik till felrapporter:** *Ladda ner diagnostik* under *Diagnostik och logg* sparar inställningar, entiteter, skrivkontroller och de senaste 100 loggraderna i en fil. Token döljs och positionen avrundas. Bifoga filen i ditt ärende på GitHub.
 

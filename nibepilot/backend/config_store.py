@@ -45,6 +45,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # NibePilot may have left Allow heating (47371) OFF in the pump; this
     # flag turns it back ON once, then clears itself.
     "allow_heating_restore_pending": False,
+    # v1.9.22: weekly summary as a Home Assistant notification (Monday
+    # 08:00 local). weekly_report_last_week is the ISO week last sent.
+    "weekly_report_enabled": True,
+    "weekly_report_last_week": "",
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
         "model_id": "f1245",

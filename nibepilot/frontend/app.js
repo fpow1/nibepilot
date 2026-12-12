@@ -168,6 +168,9 @@
     if (tabName === "entities" && typeof NP.refreshInactiveEntitiesBanner === "function") {
       NP.refreshInactiveEntitiesBanner();
     }
+    if (tabName === "diagnostics" && typeof NP.refreshWeeklyReport === "function") {
+      NP.refreshWeeklyReport();
+    }
     redrawVisibleCharts();
   }
 

@@ -1136,6 +1136,17 @@ class HomeAssistantClient:
             logger.info("Could not count disabled Nibe entities via WebSocket: %s", exc)
             return None
 
+    async def create_notification(self, title: str, message: str, notification_id: str) -> bool:
+        """v1.9.22: HA persistent notification (weekly report). Not a pump write."""
+        if not self.is_connected_to_ha:
+            return False
+        await self._http(
+            "POST",
+            "/services/persistent_notification/create",
+            {"title": title, "message": message, "notification_id": notification_id},
+        )
+        return True
+
     async def fetch_ha_config(self) -> Dict[str, Any]:
         if not self.is_connected_to_ha:
             return {

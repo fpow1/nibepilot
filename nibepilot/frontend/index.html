@@ -665,6 +665,20 @@
         </details>
       </div>
 
+      <div class="card" style="margin-bottom: 18px;" id="weeklyReportCard">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="weekly_title">Veckorapport i Home Assistant</h2>
+            <div class="card-subtitle" data-i18n="weekly_sub">Varje måndag kl. 08 skickar NibePilot en sammanfattning av förra veckan som en avisering i Home Assistant. Den ersätter förra veckans och ändrar inget i pumpen.</div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <label class="toggle-inline"><input type="checkbox" id="weeklyReportEnabled" /> <span data-i18n="weekly_enabled">Skicka varje vecka</span></label>
+            <button type="button" class="btn" id="btnWeeklySend" data-i18n="weekly_send_now">Skicka nu</button>
+          </div>
+        </div>
+        <div class="weekly-preview" id="weeklyReportPreview"></div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <h2 class="card-title" data-i18n="sec_diag_logs">Beslutslogg i realtid</h2>
@@ -982,6 +996,7 @@
   <script src="./js/charts.js"></script>
   <script src="./js/entity_picker.js"></script>
   <script src="./js/forms.js"></script>
+  <script src="./js/weekly.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

@@ -1,0 +1,87 @@
+"""v1.9.22: weekly Home Assistant report."""
+import asyncio
+import json
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
+
+from backend import weekly_report  # noqa: E402
+from backend.main import NibePilotApp, route_request  # noqa: E402
+
+TZ = "Europe/Stockholm"
+
+
+def ts(y, m, d, h=12):
+    return datetime(y, m, d, h, tzinfo=ZoneInfo(TZ)).timestamp()
+
+
+class TestWeeklyReport(unittest.TestCase):
+    def test_previous_week_and_due(self):
+        key, first, last, _s, _e = weekly_report.previous_week(ts(2026, 12, 12), TZ)  # Saturday
+        self.assertEqual((key, first, last), ("2026-W49", "2026-11-30", "2026-12-06"))
+        # Monday before 08:00: not yet; after: due; once sent: not again.
+        self.assertIsNone(weekly_report.is_due(ts(2026, 12, 14, 7), TZ, "2026-W49"))
+        self.assertIsNone(weekly_report.is_due(ts(2026, 12, 14, 7), TZ, ""))
+        self.assertEqual(weekly_report.is_due(ts(2026, 12, 14, 9), TZ, "2026-W49"), "2026-W50")
+        self.assertIsNone(weekly_report.is_due(ts(2026, 12, 15, 9), TZ, "2026-W50"))
+
+    def test_report_text_sv_en_and_empty(self):
+        rows = [
+            {"day": f"2026-12-0{d}", "outdoor_avg": -2.0, "outdoor_min": -6.0, "heating_hours": 12.0,
+             "hotwater_hours": 2.0, "compressor_starts": 10, "pump_kwh": 20.0, "pump_cost_sek": 30.0,
+             "price_avg": 1.0, "price_run_avg": 0.8, "brine_in_min": 1.5, "heater_hours": 0.0}
+            for d in range(1, 7)
+        ] + [{"day": "2026-11-30", "outdoor_avg": -1.0}, {"day": "2026-12-07", "outdoor_avg": 9.0}]
+        cfg = {"location": {"time_zone": TZ}, "operation_mode": "active", "language": "sv"}
+        rep = weekly_report.build_report(rows, {"control": 5, "safety": 1}, cfg, ts(2026, 12, 12))
+        self.assertEqual(rep["days"], 7)  # 2026-12-07 belongs to next week
+        self.assertEqual(rep["title"], "NibePilot vecka 49")
+        self.assertIn("120,0\u00a0kWh", rep["message"])
+        self.assertIn("20\u00a0% lägre", rep["message"])
+        self.assertIn("5 beslut, 1 säkerhetshändelser", rep["message"])
+        self.assertNotIn("Elpatron", rep["message"])
+        en = weekly_report.build_report(rows, {}, {**cfg, "language": "en", "operation_mode": "simulation"}, ts(2026, 12, 12))
+        self.assertIn("in simulation", en["message"])
+        self.assertIn("120.0\u00a0kWh", en["message"])
+        empty = weekly_report.build_report([], {}, cfg, ts(2026, 12, 12))
+        self.assertEqual(empty["days"], 0)
+        self.assertIn("Ingen mätdata", empty["message"])
+
+    def test_send_once_per_week_and_routes(self):
+        class FakeHA:
+            is_connected_to_ha = True
+            sent = []
+
+            async def create_notification(self, title, message, notification_id):
+                self.sent.append((title, notification_id))
+                return True
+
+        with tempfile.TemporaryDirectory() as d:
+            app = NibePilotApp(data_dir=d)
+            app.config_store.update({"location": {"time_zone": TZ}})
+            real_ha = app.ha
+            fake = FakeHA()
+            app.ha = fake
+            now = ts(2026, 12, 14, 9)
+            self.assertIsNotNone(asyncio.run(app.maybe_send_weekly_report(now)))
+            self.assertIsNone(asyncio.run(app.maybe_send_weekly_report(now + 3600)))
+            self.assertEqual(fake.sent, [("NibePilot vecka 50", weekly_report.NOTIFICATION_ID)])
+            self.assertEqual(app.config_store.get()["weekly_report_last_week"], "2026-W50")
+            app.config_store.update({"weekly_report_enabled": False, "weekly_report_last_week": ""})
+            self.assertIsNone(asyncio.run(app.maybe_send_weekly_report(now)))
+
+            app.ha = real_ha  # demo: preview works, send is refused
+            raw = asyncio.run(route_request(app, "GET", "/api/weekly_report", {}, b""))
+            self.assertIn(b"200 OK", raw.split(b"\r\n\r\n", 1)[0])
+            self.assertIn("title", json.loads(raw.split(b"\r\n\r\n", 1)[1]))
+            raw = asyncio.run(route_request(app, "POST", "/api/weekly_report/send", {}, b"{}"))
+            self.assertIn(b"409", raw.split(b"\r\n", 1)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

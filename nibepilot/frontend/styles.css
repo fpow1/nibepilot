@@ -2800,3 +2800,20 @@ input[type="range"].apple-range::-moz-range-thumb {
    chosen option is readable instead of cut off. */
 #formHouseProfile .form-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 #formProfile .form-grid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+
+/* v1.9.22: weekly report card */
+.weekly-preview {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.weekly-preview:empty { display: none; }
+.weekly-title { font-weight: 600; margin-bottom: 2px; }
+.weekly-line { overflow-wrap: anywhere; }
+.toggle-inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+.weekly-bullet { padding-left: 14px; position: relative; }
+.weekly-bullet::before { content: "•"; position: absolute; left: 2px; color: var(--muted, inherit); }
