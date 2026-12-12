@@ -1051,6 +1051,28 @@
     }
   }
 
+  // v1.9.17: one clear line on who controls the pump. The server says
+  // whether this connection can write at all; the operation mode comes
+  // from the config so the badge follows a mode switch at once.
+  function renderControlBadge(curMode) {
+    const { state, t } = NP;
+    const el = document.getElementById("controlBadge");
+    if (!el) return;
+    const cm = (state.writeSafety && state.writeSafety.control_mode) || null;
+    if (!cm) {
+      el.classList.add("hidden");
+      return;
+    }
+    let mode = cm.mode;
+    if (mode !== "monitor") {
+      mode = curMode === "active" ? "controls" : curMode === "paused" ? "paused" : "simulation";
+    }
+    const labelKey = mode === "controls" && cm.s_beta ? "control_badge_controls_beta" : `control_badge_${mode}`;
+    el.textContent = t(labelKey);
+    el.title = t(`control_badge_title_${mode}`);
+    el.className = `control-badge control-badge-${mode}`;
+  }
+
   // v1.9.17: beta notice. Bump BETA_NOTICE_ID to show it again after a
   // release that users must know about.
   const BETA_NOTICE_ID = "1.9.17";
@@ -2214,7 +2236,12 @@
         .slice()
         .reverse()
         .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
-      const warnings = [...verifyWarnings.filter(Boolean), ...(state.configWarnings || [])];
+      const foreignWarnings = (ws.foreign_changes || [])
+        .filter((f) => Number(f.ts || 0) * 1000 > Date.now() - 24 * 3600 * 1000)
+        .slice()
+        .reverse()
+        .map((f) => (state.lang === "en" ? f.message_en : f.message_sv) || "");
+      const warnings = [...foreignWarnings.filter(Boolean), ...verifyWarnings.filter(Boolean), ...(state.configWarnings || [])];
       if (!warnings.length) {
         warnEl.innerHTML = `<div style="color: var(--green); font-size: 13.5px;">✓ ${escapeHtml(t("config_warnings_none"))}</div>`;
       } else {
@@ -2476,6 +2503,7 @@
     document.querySelectorAll("#modePills .mode-pill").forEach((b) => {
       b.classList.toggle("active", b.dataset.mode === curMode);
     });
+    renderControlBadge(curMode);
 
     const ev = state.evaluation || {};
     const tel = state.telemetry || {};

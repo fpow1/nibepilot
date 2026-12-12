@@ -578,9 +578,22 @@ class NibePilotApp:
                 f"Watchdog: indoor is back ({float(t_in):.1f} °C). Normal control again.",
             )
 
+    def _handle_new_foreign_changes(self, cfg: Dict[str, Any]) -> None:
+        """v1.9.17: log changes made outside NibePilot, once each."""
+        changes = list(getattr(self.ha, "foreign_changes", []) or [])
+        seen_ts = getattr(self, "_foreign_seen_ts", 0)
+        new = [c for c in changes if int(c.get("ts", 0)) > seen_ts]
+        if not new:
+            return
+        self._foreign_seen_ts = max(int(c.get("ts", 0)) for c in new)
+        mode = cfg.get("operation_mode", "simulation")
+        for c in new:
+            self.history_store.log_decision(mode, "safety", c.get("message_sv", ""), c.get("message_en", ""))
+
     def _handle_new_verify_failures(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
         """v1.9.17: log new read-back failures; a failure on the S-series
         beta switches the beta off at once (fail-closed)."""
+        self._handle_new_foreign_changes(cfg)
         fails = list(getattr(self.ha, "write_verify_failures", []) or [])
         seen_ts = getattr(self, "_verify_fail_seen_ts", 0)
         new = [f for f in fails if int(f.get("ts", 0)) > seen_ts]
@@ -649,6 +662,29 @@ class NibePilotApp:
             "logs": self.history_store.get_logs(limit=100),
         }
 
+    def _control_mode(self) -> Dict[str, Any]:
+        """v1.9.17: who controls the pump, in one word for the header.
+
+        controls  - NibePilot writes to the pump (active mode, a writing
+                    connection: NibeGW, or Modbus TCP with the S beta on)
+        simulation - NibePilot could write but is in simulation mode
+        monitor   - this connection cannot write (myUplink, Modbus TCP
+                    without beta): control stays in the pump/myUplink
+        """
+        cfg = self.config_store.get()
+        mp = resolve_mapping_profile(cfg)
+        can_write = bool(mp.get("auto_write_keys"))
+        op = str(cfg.get("operation_mode", "simulation"))
+        if not can_write:
+            mode = "monitor"
+        elif op == "active":
+            mode = "controls"
+        elif op == "paused":
+            mode = "paused"
+        else:
+            mode = "simulation"
+        return {"mode": mode, "s_beta": bool(mp.get("s_control_beta")), "connection": mp.get("connection_type")}
+
     def _write_safety_state(self) -> Dict[str, Any]:
         """v1.9.17: read-back verification and daily caps, for the UI."""
         ha = self.ha
@@ -657,6 +693,8 @@ class NibePilotApp:
             "verify_ok_count": int(getattr(ha, "write_verify_ok_count", 0)),
             "pending_verify": len(getattr(ha, "_pending_verify", {}) or {}),
             "daily_caps": ha.daily_caps_summary() if hasattr(ha, "daily_caps_summary") else None,
+            "foreign_changes": list(getattr(ha, "foreign_changes", []))[-5:],
+            "control_mode": self._control_mode(),
         }
 
     async def get_live_state_readonly(self, history_hours: int = 24) -> Dict[str, Any]:

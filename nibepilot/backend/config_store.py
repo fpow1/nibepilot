@@ -296,6 +296,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # v1.9.17: house watchdog (never lower the curve on a cold house).
         "watchdog_enabled": True,
         "watchdog_cold_margin_c": 1.5,
+        # v1.9.17: when something else (pump display, myUplink, an HA
+        # automation) changes the curve offset, NibePilot pauses its own
+        # writes there this many hours. 0 = do not pause.
+        "foreign_change_pause_hours": 6.0,
     },
     "hotwater": {
         "enabled": False,
@@ -563,6 +567,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("safety", "max_writes_per_entity_per_day"): (1, 288),
     ("safety", "max_offset_kelvin_per_day"): (1.0, 64.0),
     ("safety", "watchdog_cold_margin_c"): (0.5, 5.0),
+    ("safety", "foreign_change_pause_hours"): (0.0, 48.0),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_expensive_sek"): (-10.0, 50.0),

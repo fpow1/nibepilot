@@ -1058,6 +1058,7 @@
       (connType === "modbus_tcp"
         ? `<div class="s-beta-box">` +
           toggleField("pump_profile.s_control_beta", "lbl_s_beta", Boolean(prof.s_control_beta), false, "desc_s_beta") +
+          `<div class="helper-note s-beta-conflict">⚠️ ${escapeHtml(t("s_beta_conflict_note"))}</div>` +
           `</div>`
         : "") +
       modelMetaNote +

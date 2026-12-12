@@ -2717,3 +2717,34 @@ input[type="range"].apple-range::-moz-range-thumb {
   border-radius: 14px;
   padding: 4px;
 }
+
+/* v1.9.17: who controls the pump */
+.control-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  background: var(--bg-input);
+  cursor: help;
+}
+.control-badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.control-badge-controls { color: var(--green); }
+.control-badge-paused { color: var(--amber); }
+.control-badge-monitor { color: var(--text-muted); }
+.s-beta-conflict { margin-top: 8px; }
+@media (max-width: 700px) {
+  .control-badge { font-size: 0; padding: 6px; gap: 0; }
+  .control-badge::before { width: 9px; height: 9px; }
+}

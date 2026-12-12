@@ -698,6 +698,12 @@ class HomeAssistantClient:
         self.write_verify_ok_count: int = 0
         # v1.9.17: daily write caps (per local day, in memory).
         self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set()}
+        # v1.9.17: foreign-change detection. Last curve offset value that
+        # NibePilot wrote or accepted, per entity id. A different value on
+        # a later read, with no write of ours in flight, means something
+        # else changed it (pump display, myUplink, an HA automation).
+        self._known_values: Dict[str, str] = {}
+        self.foreign_changes: List[Dict[str, Any]] = []
 
     # --- v1.9.17: daily caps -------------------------------------------
     _CAP_EXEMPT_PREFIXES = ("rmu40_sensor_",)
@@ -779,12 +785,14 @@ class HomeAssistantClient:
             actual = st.get("state")
             if self._states_match(actual, pend["expected"]):
                 self.write_verify_ok_count += 1
+                self._known_values[eid] = str(pend["expected"])
                 logger.info("Skrivning bekräftad: %s = %s", eid, pend["expected"])
                 self._pending_verify.pop(eid, None)
                 continue
             pend["checks"] = int(pend["checks"]) + 1
             if age >= self.VERIFY_GIVE_UP_SEC and pend["checks"] >= 2:
                 self._pending_verify.pop(eid, None)
+                self._known_values[eid] = str(actual)
                 msg = (
                     f"Pumpen tog inte värdet: {eid} skulle bli {pend['expected']} men är {actual}. "
                     f"Skrivningar dit pausas i {int(self.VERIFY_PAUSE_SEC // 60)} min."
@@ -807,6 +815,66 @@ class HomeAssistantClient:
                 self.last_write_error = msg
                 failed.append(entry)
         return failed
+
+    FOREIGN_WATCH_KEYS = ("curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4")
+
+    def detect_foreign_changes(self, config: Dict[str, Any], fresh: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """v1.9.17: notice when the curve offset changed without NibePilot.
+
+        Two controllers on one pump fight each other. When the offset is
+        changed by something else while NibePilot is in active mode, its
+        own writes there pause for safety.foreign_change_pause_hours so
+        the person's (or myUplink's) change is respected. Only in active
+        mode: in simulation every change is someone else's by design.
+        """
+        if str(config.get("operation_mode", "simulation")) != "active":
+            self._known_values.clear()
+            return []
+        safety = config.get("safety", {}) or {}
+        try:
+            pause_h = float(safety.get("foreign_change_pause_hours", 6.0))
+        except (TypeError, ValueError):
+            pause_h = 6.0
+        ent_map = config.get("entities", {}) or {}
+        found: List[Dict[str, Any]] = []
+        now_mono = time.monotonic()
+        for key in self.FOREIGN_WATCH_KEYS:
+            eid = str(ent_map.get(key) or "").strip()
+            st = fresh.get(eid) if eid else None
+            if not st:
+                continue
+            val = st.get("state")
+            if _parse_float(val) is None:
+                continue
+            if eid in self._pending_verify:
+                continue  # our own write is still on its way
+            known = self._known_values.get(eid)
+            self._known_values[eid] = str(val)
+            if known is None or self._states_match(val, known):
+                continue
+            if pause_h > 0:
+                self._write_fail_backoff[eid] = (now_mono + pause_h * 3600.0, 1, "foreign_change")
+                tail_sv = f" NibePilot pausar sin styrning där i {pause_h:g} h. Spara inställningarna för att återuppta direkt."
+                tail_en = f" NibePilot pauses its control there for {pause_h:g} h. Save the settings to resume at once."
+            else:
+                tail_sv = " Pausen är avstängd, så NibePilot styr vidare vid nästa cykel."
+                tail_en = " The pause is switched off, so NibePilot resumes control next cycle."
+            entry = {
+                "entity_id": eid,
+                "key": key,
+                "from": known,
+                "to": str(val),
+                "ts": int(time.time()),
+                "pause_h": pause_h,
+                "message_sv": f"Kurvjusteringen ändrades utanför NibePilot ({eid}: {known} → {val}), "
+                f"t.ex. på pumpens display, i myUplink eller av en automation i HA." + tail_sv,
+                "message_en": f"The curve offset was changed outside NibePilot ({eid}: {known} → {val}), "
+                f"e.g. on the pump display, in myUplink or by an HA automation." + tail_en,
+            }
+            logger.warning(entry["message_sv"])
+            self.foreign_changes = (self.foreign_changes + [entry])[-20:]
+            found.append(entry)
+        return found
 
     def clear_write_backoff(self) -> None:
         self._write_fail_backoff.clear()
@@ -1388,6 +1456,8 @@ class HomeAssistantClient:
         # v1.9.17: check that earlier writes actually reached the pump.
         if self._pending_verify and by_id:
             self.verify_pending_writes(by_id)
+        if by_id:
+            self.detect_foreign_changes(config, by_id)
 
         if conn_errors:
             self.last_error = conn_errors[0]
@@ -1893,6 +1963,9 @@ class HomeAssistantClient:
                 if changed:
                     self._record_daily_write(eid, entity_key, prev_num, self._cached_float(eid))
                     self._queue_verify(eid, entity_key)
+                    cached = (self._last_states_cache.get(eid) or {}).get("state")
+                    if cached is not None:
+                        self._known_values[eid] = str(cached)
                 if changed and record_action:
                     actions.append({"target": eid, "value": value_desc})
                 return changed
