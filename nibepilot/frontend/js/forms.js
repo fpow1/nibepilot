@@ -1021,7 +1021,7 @@
           : connType === "modbus_tcp"
             ? t(prof.s_control_beta ? "cap_modbus_tcp_beta" : "cap_modbus_tcp")
             : connType === "myuplink"
-              ? t("cap_myuplink")
+              ? t(prof.myuplink_control_beta ? "cap_myuplink_beta" : "cap_myuplink")
               : t("cap_auto"),
       ) +
       `</div>` +
@@ -1058,6 +1058,13 @@
       (connType === "modbus_tcp"
         ? `<div class="s-beta-box">` +
           toggleField("pump_profile.s_control_beta", "lbl_s_beta", Boolean(prof.s_control_beta), false, "desc_s_beta") +
+          `<div class="helper-note s-beta-conflict">⚠️ ${escapeHtml(t("s_beta_conflict_note"))}</div>` +
+          `</div>`
+        : "") +
+      // v1.9.21: opt-in myUplink control beta (offset S1 only).
+      (connType === "myuplink"
+        ? `<div class="s-beta-box">` +
+          toggleField("pump_profile.myuplink_control_beta", "lbl_mu_beta", Boolean(prof.myuplink_control_beta), false, "desc_mu_beta") +
           `<div class="helper-note s-beta-conflict">⚠️ ${escapeHtml(t("s_beta_conflict_note"))}</div>` +
           `</div>`
         : "") +
