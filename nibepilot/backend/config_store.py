@@ -266,7 +266,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "max_total_offset": 4.0,
         "offset_step": 1.0,
         "min_write_interval_min": 10,
-        "max_offset_change_per_write": 0.0,  # 0 = unlimited; set e.g. 1.0 to clamp max ±1 K per write
+        "max_offset_change_per_write": 1.0,  # K per write; 0 is treated as 1.0 (v1.9.15)
         "external_controller_active": False,  # Single-writer protection (e.g. True while NibePi is active)
         "block_writes_on_stale_data": True,
         "acknowledged_alarm_codes": [],  # Per-code alarm acknowledgements (new codes still trigger safety stop)

@@ -42,6 +42,11 @@ class PriceProvider:
         self._tibber_cache: List[Dict[str, Any]] = []
         self._tibber_cache_until: float = 0.0
         self._tibber_token_hash: str = ""
+        # v1.9.15: which source the last price list really came from, and
+        # why another source was skipped, so the UI and log can say it.
+        self.last_source: str = ""
+        self.last_note_sv: str = ""
+        self.last_note_en: str = ""
 
     async def get_prices(
         self,
@@ -51,6 +56,8 @@ class PriceProvider:
         p_cfg = config.get("price", {})
         loc = config.get("location", {})
         source = p_cfg.get("source", "auto")
+        self.last_note_sv = ""
+        self.last_note_en = ""
         tibber_token = str(p_cfg.get("tibber_api_token") or "").strip()
         area = str(loc.get("price_area", "SE3")).upper()
         tz_name = loc.get("time_zone")
@@ -61,12 +68,14 @@ class PriceProvider:
         if tibber_token and (source == "tibber_api" or (source == "auto" and not ha_price_state)):
             tok_key = hashlib.sha256(tibber_token.encode("utf-8")).hexdigest()[:16]
             if self._tibber_cache and now < self._tibber_cache_until and self._tibber_token_hash == tok_key:
+                self.last_source = "tibber_api"
                 return self._tibber_cache
             fetched_tb = await asyncio.to_thread(self._fetch_tibber_api_sync, tibber_token)
             if fetched_tb:
                 self._tibber_cache = fetched_tb
                 self._tibber_cache_until = now + 1800
                 self._tibber_token_hash = tok_key
+                self.last_source = "tibber_api"
                 return fetched_tb
             # P3-8 (v1.9.13): a failed Tibber fetch used to end here with
             # [] when source=tibber_api. Fall through to the spot API
@@ -79,29 +88,51 @@ class PriceProvider:
         if source in ("auto", "ha_sensor") and ha_price_state:
             parsed = self._parse_ha_price_sensor(ha_price_state, tz_name=tz_name)
             if parsed:
+                self.last_source = "ha_sensor"
                 return parsed
+            # v1.9.15: Home Assistant's built-in Nord Pool and Tibber
+            # integrations no longer put the day's price list in the
+            # sensor's attributes (only "price now"), so there is no plan
+            # to read. Say so instead of failing silently.
+            eid = str(ha_price_state.get("entity_id") or "")
+            self.last_note_sv = (
+                f"Elprissensorn {eid} har ingen prislista för dagen (bara pris nu). "
+                "Home Assistants inbyggda Nord Pool och Tibber fungerar så. NibePilot använder en annan källa."
+            )
+            self.last_note_en = (
+                f"Price sensor {eid} has no price list for the day (only the current price). "
+                "Home Assistant's built-in Nord Pool and Tibber work this way. NibePilot uses another source."
+            )
+            logger.info("Price sensor %s has no price list attributes; falling back", eid)
+            if source == "ha_sensor" and area in ("SE1", "SE2", "SE3", "SE4"):
+                # Fall through to the spot API instead of having no prices.
+                source = "spot_api"
 
         # 3. Built-in free spot price API (elprisetjustnu.se for SE1-SE4)
         if (source in ("auto", "spot_api") or (source == "tibber_api" and tibber_failed)) and area in ("SE1", "SE2", "SE3", "SE4"):
             if self._cache and now < self._cache_until and self._cache_area == area:
+                self.last_source = "spot_api"
                 return self._cache
             fetched = await asyncio.to_thread(self._fetch_elprisetjustnu_sync, area, tz_name)
             if fetched:
                 self._cache = fetched
                 self._cache_until = now + 1800
                 self._cache_area = area
+                self.last_source = "spot_api"
                 return fetched
 
         # 4. Demo curve only. In Skarp drift a failed fetch must not invent prices for the pump.
         if str(config.get("operation_mode", "simulation")) != "active":
+            self.last_source = "demo"
             return self._synthetic_prices(tz_name=tz_name)
+        self.last_source = "none"
         logger.warning("Price sources unavailable in active mode — price control stays neutral")
         return []
 
     def _fetch_tibber_api_sync(self, token: str) -> List[Dict[str, Any]]:
         """Fetch today & tomorrow total electricity prices directly from Tibber GraphQL API."""
         query = (
-            "{ viewer { homes { currentSubscription { priceInfo(resolution: HOURLY) "
+            "{ viewer { homes { currentSubscription { priceInfo(resolution: QUARTER_HOURLY) "
             "{ today { total startsAt } tomorrow { total startsAt } } } } } }"
         )
         payload = json.dumps({"query": query}).encode("utf-8")
@@ -144,12 +175,22 @@ class PriceProvider:
                         continue
                     slots.append({
                         "start_ts": st,
-                        "end_ts": st + 3600.0,
+                        "end_ts": st + 900.0,
                         "price": price_val,
                     })
             if slots:
                 break
         slots.sort(key=lambda s: s["start_ts"])
+        # v1.9.15: quarter-hourly since the Nordic market moved to 15-minute
+        # prices; if Tibber still answers hourly, stretch each slot to the next.
+        for i in range(len(slots) - 1):
+            gap = slots[i + 1]["start_ts"] - slots[i]["start_ts"]
+            if 600 <= gap <= 3600:
+                slots[i]["end_ts"] = slots[i + 1]["start_ts"]
+        if len(slots) >= 2:
+            last_gap = slots[-1]["start_ts"] - slots[-2]["start_ts"]
+            if 600 <= last_gap <= 3600:
+                slots[-1]["end_ts"] = slots[-1]["start_ts"] + last_gap
         return slots
 
     def _parse_ha_price_sensor(

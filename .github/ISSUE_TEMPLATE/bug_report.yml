@@ -1,0 +1,61 @@
+name: "Felrapport / Bug report"
+description: "Något fungerar inte som det ska i NibePilot / Something in NibePilot does not work as expected"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tack för att du rapporterar! Om pumpen slutat värma: sätt NibePilot i **Simulering** först, och skriv det i rapporten.
+        Thanks for reporting! If the pump stopped heating: switch NibePilot to **Simulation** first, and say so in the report.
+  - type: input
+    id: model
+    attributes:
+      label: "Pumpmodell / Heat pump model"
+      placeholder: "F1245, S1255, S735, F2050 + VVM S325 …"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: "Anslutning i Home Assistant / Connection in Home Assistant"
+      options:
+        - "NibeGW / MODBUS40 (Nibe Heat Pump)"
+        - "Modbus TCP (Nibe Heat Pump, S-serien / S-series)"
+        - "myUplink"
+        - "Vet inte / Don't know"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "NibePilot-version / NibePilot version"
+      placeholder: "1.9.15"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: "Läge / Mode"
+      options:
+        - "Simulering / Simulation"
+        - "Skarp drift / Active control"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: "Vad hände, och vad förväntade du dig? / What happened, and what did you expect?"
+      description: "Ange gärna tid (klockslag) så går det att hitta i loggen. / Please give the time so it can be found in the log."
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: "Beslutslogg / Decision log"
+      description: "Diagnostik & Logg → exportera eller kopiera loggen runt tidpunkten. Ta bort eventuella token. / Diagnostics & Log → export or copy the log around that time. Remove any tokens."
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: "Skärmdumpar / Screenshots"
+      description: "Översikt och System & Entiteter hjälper mest. / Overview and System & Entities help most."

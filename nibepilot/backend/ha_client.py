@@ -290,10 +290,10 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
 }
 
 _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
-    "outdoor_temp": [r"(?<![0-9])30001(?![0-9])", r"(?<![0-9])30002(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
-    "heat_curve_s1": [r"(?<![0-9])40027(?![0-9])", r"(?<![0-9])40026(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
-    "supply_temp_s1": [r"(?<![0-9])30005(?![0-9])", r"(?<![0-9])30006(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
-    "return_temp": [r"(?<![0-9])30007(?![0-9])", r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
+    "outdoor_temp": [r"(?<![0-9])30002(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
+    "heat_curve_s1": [r"(?<![0-9])40027(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
+    "supply_temp_s1": [r"(?<![0-9])30006(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "return_temp": [r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
     "calc_supply_s1": [r"calculated.*supply.*climate.*system.*1", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
     "supply_temp_s2": [r"supply.*temp.*s2", r"framledning.*s2"],
     "calc_supply_s2": [r"calculated.*supply.*climate.*system.*2", r"calc.*supply.*s2", r"calculated.*supply.*s2", r"ber.*framledning.*s2"],
@@ -302,21 +302,22 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "supply_temp_s4": [r"supply.*temp.*s4", r"framledning.*s4"],
     "calc_supply_s4": [r"calculated.*supply.*climate.*system.*4", r"calc.*supply.*s4", r"calculated.*supply.*s4", r"ber.*framledning.*s4"],
     "brine_in": [r"(?<![0-9])30011(?![0-9])", r"(?<![a-z0-9])bt10(?![a-z0-9])", r"brine.*in(?![a-z])", r"k.ldb.rare.*in(?![a-z])", r"kb.*in(?![a-z])"],
-    "brine_out": [r"(?<![0-9])30011(?![0-9])", r"(?<![0-9])30012(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
+    "brine_out": [r"(?<![0-9])30012(?![0-9])", r"(?<![a-z0-9])bt11(?![a-z0-9])", r"brine.*out(?![a-z])", r"k.ldb.rare.*ut(?![a-z])", r"kb.*ut(?![a-z])"],
     "brine_in_2": [r"brine.*in.*2", r"k.ldb.rare.*in.*2", r"kb.*in.*2", r"borrh.l.*2.*in", r"collector.*2.*in"],
     "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
     "exhaust_temp": [r"(?<![0-9])30020(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
     "extract_temp": [r"(?<![0-9])30021(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
     "evaporator_temp": [r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
-    "hotwater_top": [r"(?<![0-9])30008(?![0-9])", r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
-    "hotwater_charging": [r"(?<![0-9])30009(?![0-9])", r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
+    "hotwater_top": [r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
+    "hotwater_charging": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
     "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
     "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
     "degree_minutes": [
-        r"^sensor\..*(?<![0-9])40940(?![0-9])",
-        r"^sensor\..*(?<![0-9])40018(?![0-9])",
-        r"^sensor\..*(?<![0-9])40012(?![0-9])",
+        # v1.9.15: DM 16 bit is 40019 on Modbus TCP (yozik04/nibe). 40940
+        # is EB103/104-GP12 there, so it is not matched for Modbus TCP.
+        r"^(sensor|number)\..*(?<![0-9])40019(?![0-9])",
+        r"^(sensor|number)\..*(?<![0-9])40012(?![0-9])",
         r"^sensor\..*(degree.*minute|gradminut)",
     ],
     "dm_start_heating": [r"^(number|sensor)\..*(dm.*start.*heat|dm.*start.*compressor|start.*compressor|start.*kompressor|start.*gm|start.*dm)"],
@@ -356,7 +357,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
         r"^number\..*(degree.*minute|gradminut)",
     ],
     "hotwater_demand_mode": [r"^select\..*(40057|40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
-    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40697|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
+    "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40698|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
     "fan_speed_mode": [r"(?<![a-z0-9])gq2(?![a-z0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
     "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
     "room_sensor_use_s4": [r"use room sensor.*(?:s4|system\s*4)", r"room sensor setting.*(?:s4|system\s*4)", r"styrning rumsgivare.*s4", r"rumsgivare.*inst.*s4"],
@@ -856,7 +857,7 @@ class HomeAssistantClient:
         _nibe_model_re = re.compile(r"(?<![a-z0-9])(f1[12]\d\d|f[347]\d\d|s1[12]\d\d|s[237]\d\d|vvm|smo)(?![a-z0-9])", re.IGNORECASE)
         _alarm_reg_re = re.compile(r"(?<![0-9])(45001|31976)(?![0-9])")
         _s_modbus_sig_re = re.compile(
-            r"(?<![0-9])(30001|30002|30005|30006|30007|30008|30009|30010|30011|30012|30020|30021|31029|31047|31976|31977|40027|40030|40031|40056|40057|40697|40940)(?![0-9])"
+            r"(?<![0-9])(30001|30002|30005|30006|30007|30008|30009|30010|30011|30012|30020|30021|31029|31047|31976|31977|40027|40030|40031|40056|40057|40697|40698|40019|40940)(?![0-9])"
         )
         _f_nibegw_sig_re = re.compile(
             r"(?<![0-9])(40004|40008|40013|40014|40015|40016|43005|43009|43084|43086|43136|43427|43437|43439|45001|47007|47011|47041|47134|47206|47371|48132|10060)(?![0-9])"
@@ -2423,6 +2424,23 @@ class HomeAssistantClient:
                 },
             ),
         ]
+        # v1.9.15: publish the price NibePilot actually uses, with its source
+        # and the plan, so it shows up in Home Assistant too.
+        if price.get("current_price") is not None:
+            sensors.append((
+                f"sensor.{prefix}_elpris",
+                price.get("current_price"),
+                {
+                    "friendly_name": "NibePilot Elpris",
+                    "unit_of_measurement": "SEK/kWh",
+                    "icon": "mdi:cash-clock",
+                    "level": price.get("level", ""),
+                    "source": price.get("source", ""),
+                    "avg_price": price.get("avg_price"),
+                    "min_price": price.get("min_price"),
+                    "max_price": price.get("max_price"),
+                },
+            ))
         for eid, state_val, attrs in sensors:
             try:
                 await self._http("POST", f"/states/{eid}", {"state": str(state_val), "attributes": attrs})
@@ -2489,10 +2507,16 @@ class HomeAssistantClient:
                 return False
         else:
             step_v = None
-        if min_v is not None:
-            value = max(min_v, value)
-        if max_v is not None:
-            value = min(max_v, value)
+        # v1.9.15: never clamp. A value outside the entity's own range means
+        # the wrong entity or a wrong calculation, and clamping turned that
+        # into a real write (S735: max supply S1 ended at its 20 °C minimum).
+        if (min_v is not None and value < min_v - 1e-9) or (max_v is not None and value > max_v + 1e-9):
+            logger.warning(
+                "Refusing write to %s (%s): %s is outside the entity range %s..%s",
+                entity_id, w_key, value, min_v, max_v,
+            )
+            self.last_error = f"Skrivning avvisad: {entity_id} = {value} ligger utanför {min_v}..{max_v}"
+            return False
         if step_v is not None and step_v > 0:
             base = min_v if min_v is not None else 0.0
             value = base + round((value - base) / step_v) * step_v

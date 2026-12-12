@@ -784,7 +784,7 @@
         ["0.5", "0.5 K (S-serien / finsteg)"],
       ]) +
       sliderField("safety.min_write_interval_min", "lbl_write_int", c.safety.min_write_interval_min, 1, 30, 1, " min") +
-      sliderField("safety.max_offset_change_per_write", "lbl_max_step_write", c.safety.max_offset_change_per_write ?? 0, 0, 4, 0.5, " K") +
+      sliderField("safety.max_offset_change_per_write", "lbl_max_step_write", c.safety.max_offset_change_per_write || 1, 0.5, 4, 0.5, " K") +
       `</div>` +
       toggleField("safety.external_controller_active", "lbl_ext_ctrl_active", Boolean(c.safety.external_controller_active), false, "desc_ext_ctrl_active") +
       subFeatureBox(
@@ -1012,6 +1012,19 @@
         ["myuplink", t("opt_conn_myuplink")],
         ["auto", t("opt_conn_auto")],
       ]) +
+      // v1.9.15: say plainly what NibePilot can do on this connection.
+      `<div class="info-box-section conn-capability conn-${escapeHtml(connType)}" style="margin-top:0;">` +
+      `<strong>${escapeHtml(t("cap_title"))}</strong><br>` +
+      escapeHtml(
+        connType === "nibegw"
+          ? t("cap_nibegw")
+          : connType === "modbus_tcp"
+            ? t("cap_modbus_tcp")
+            : connType === "myuplink"
+              ? t("cap_myuplink")
+              : t("cap_auto"),
+      ) +
+      `</div>` +
       selectField("pump_profile.pump_type", "lbl_pump_type", ptype, [
         ["ground", t("opt_ground")],
         ["exhaust", t("opt_exhaust")],

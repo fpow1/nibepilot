@@ -1,5 +1,19 @@
 # Changelog – NibePilot
 
+## 1.9.15 (2026-12-12) — Säkerhetsrelease: S-serien och myUplink bara övervakning, inga riskabla skrivningar
+
+Bakgrund: en S735-användare fick *Max framledning S1* satt till 20 °C och värmen stannade. Granskningen hittade fel S-register i 1.9.14 och att skrivningar klämdes till entitetens min/max i stället för att avvisas.
+
+- **Bara F-serien via NibeGW skriver till pumpen.** S-serien (Modbus TCP) och allt via myUplink är bara övervakning tills registren är bekräftade på en riktig pump. Appen visar tydligt vad anslutningen klarar när du väljer den.
+- **NibePilot skriver aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter**, varken i styrning, direktändring eller återställning. Optimeringen behöver bara kurvjustering och varmvattenläge. Elpatronvaktens gradminutsskrivning är därmed avstängd.
+- **Värden utanför entitetens min/max avvisas och loggas**, de kläms inte längre till gränsen.
+- **Max 1 K kurvförändring per skrivning som standard.** 0 betyder inte längre obegränsat.
+- **Ny skrivspärr (`physical_write_allowed`):** varje skrivning kräver en verifierad anslutningsprofil, en nyckel som får skrivas för profilen, och om entiteten bär ett registernummer måste det vara det verifierade. Utan konfiguration skrivs ingenting.
+- **S-seriens register rättade** mot yozik04/nibe (samma filer som Home Assistant använder): BT2 `30006` (30005 är EP21-BT2), kurva/offset S1 `40027`/`40031` (40026/40030 är klimatsystem 2), VV-behov `40057` (40056 är extern rumsgivarjustering), gradminuter `40019`/`40012` (40940 är GP12 över Modbus TCP), mer varmvatten `40698`. De gamla suffixen godtas inte längre.
+- **Elpris:** Home Assistants inbyggda Nord Pool och Tibber har ingen prislista i sensorn. NibePilot säger nu det och visar vilken priskälla som faktiskt används. Tibber hämtas med kvartspriser. Nytt `sensor.nibepilot_elpris` publiceras till Home Assistant.
+- **Felrapporter på GitHub:** nytt formulär på svenska och engelska, länkat från Diagnostik & Logg.
+- **Tester:** tester som låste fast det gamla beteendet (gamla S-register, myUplink-skrivningar, klämning, kurvlutning vid återställning) är omskrivna till att kräva det nya.
+
 ## 1.9.14 (2026-12-11) — S-serie Modbus TCP: HA-registren är +1 mot NibePilots karta (off-by-one)
 
 - **Off-by-one i S-seriens Modbus TCP-register (Oscar Sandstedt, F2050 + VVM S325):** Home Assistant numrerar S-seriens Modbus-entiteter med suffix = 30001 + Nibe-register-ID för inregister och 40001 + ID för hållregister, medan NibePilot sedan 1.9.7 använt 30000 + ID / 40000 + ID för de låga registren — alltså ett för lågt. Verifierat mot HA-integrationens källdata (yozik04/nibe: `s320_s325.json` + `s1155_s1255.json`), Oscars egen pumpexport (Register = Nibe-ID) och hans live-värden i HA. Följden var att ALLA hans S-entiteter underkändes i profilvalideringen (\"Overifierad för profil\"), inte bara framledning. Den första 1.9.14-fixen (bara 30006 som framlednings-alias) var därför för snäv; den är nu breddad till hela registermappen.

@@ -261,6 +261,12 @@ class NibePilotApp:
             )
 
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
+            # v1.9.15: always tell the UI and HA where the price came from.
+            price_ev = evaluation.setdefault("price", {})
+            if isinstance(price_ev, dict):
+                price_ev["source"] = self.price_provider.last_source
+                price_ev["source_note_sv"] = self.price_provider.last_note_sv
+                price_ev["source_note_en"] = self.price_provider.last_note_en
             if evaluation.get("away", {}).get("auto_ended") and (
                 bool(cfg.get("quick_modes", {}).get("away_mode_enabled", False))
                 or bool(cfg.get("quick_modes", {}).get("away_return_at"))

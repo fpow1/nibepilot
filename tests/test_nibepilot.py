@@ -359,7 +359,8 @@ class NibePilotEngineTests(unittest.TestCase):
 
     def test_manual_writes_honor_single_writer_alarm_entity_type_and_ingress_peer(self) -> None:
         self.assertFalse(SafetyValidator.entity_target_allowed("curve_offset_s1", "sensor.not_a_number"))
-        self.assertTrue(SafetyValidator.entity_target_allowed("hotwater_temp_lux", "number.temporary_lux_48132"))
+        # v1.9.15: no config means no connection profile, and no profile means no write.
+        self.assertFalse(SafetyValidator.entity_target_allowed("hotwater_temp_lux", "number.temporary_lux_48132"))
         self.assertTrue(
             SafetyValidator.manual_write_block_reason(
                 {"operation_mode": "active", "safety": {"external_controller_active": True}}, {}
@@ -983,6 +984,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 app.config_store.update({
                     "indoor": {"enabled": True, "target_s1": 21.0, "gain_s1": 2.0},
                     "entities": {"indoor_temp_s1": "sensor.room_s1"},
+                    # v1.9.15 caps a write at 1 K by default; lift it so this
+                    # test still checks the State-Diff guard in one step.
+                    "safety": {"max_offset_change_per_write": 10.0},
                 })
                 await app.run_cycle(force_write=True)
                 writes_first = [c for c in calls if c[1] == "/services/number/set_value"]
@@ -1671,7 +1675,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     self.assertEqual(rest_body["config"]["operation_mode"], "simulation")
                     write_dict = dict(writes)
                     self.assertEqual(write_dict.get("number.offset_s1"), 2.0)
-                    self.assertEqual(write_dict.get("number.curve_s1"), 8.0)
+                    # v1.9.15: the heating curve slope is never written, not even on restore.
+                    self.assertNotIn("number.curve_s1", write_dict)
                     self.assertEqual(write_dict.get("select.hw_mode"), "economy")
                     self.assertEqual(write_dict.get("number.period_hw"), 14.0)
                     self.assertEqual(write_dict.get("switch.allow_heat"), "on")
@@ -2039,18 +2044,18 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             ha = HomeAssistantClient()
             mixed_fs_entities = [
                 {"entity_id": "sensor.nibe_40004", "friendly_name": "Nibe BT1 40004", "unit": "°C"},
-                {"entity_id": "sensor.nibe_30001", "friendly_name": "Nibe S BT1 30001", "unit": "°C"},
+                {"entity_id": "sensor.nibe_30002", "friendly_name": "Nibe S BT1 30002", "unit": "°C"},
                 {"entity_id": "sensor.nibe_40018", "friendly_name": "Nibe BT14 Hot gas 40018", "unit": "°C"},
-                {"entity_id": "sensor.nibe_s_40018", "friendly_name": "Nibe S Degree minutes 40018", "unit": "DM"},
-                {"entity_id": "number.nibe_40018", "friendly_name": "Nibe S Degree minutes write 40018", "unit": "DM"},
+                {"entity_id": "sensor.nibe_s_40019", "friendly_name": "Nibe S Degree minutes 40019", "unit": "DM"},
+                {"entity_id": "number.nibe_40019", "friendly_name": "Nibe S Degree minutes write 40019", "unit": "DM"},
                 {"entity_id": "sensor.nibe_40026", "friendly_name": "Nibe F Extract air 40026", "unit": "°C"},
-                {"entity_id": "number.nibe_40026", "friendly_name": "Nibe S Heating curve 40026", "unit": ""},
+                {"entity_id": "number.nibe_40027", "friendly_name": "Nibe S Heating curve 40027", "unit": ""},
                 {"entity_id": "sensor.nibe_30020", "friendly_name": "Nibe S735 Exhaust BT20 30020", "unit": "°C"},
                 {"entity_id": "sensor.nibe_30021", "friendly_name": "Nibe S735 Extract BT21 30021", "unit": "°C"},
                 {"entity_id": "number.nibe_47011", "friendly_name": "Nibe F Curve offset 47011", "unit": ""},
-                {"entity_id": "number.nibe_40030", "friendly_name": "Nibe S Curve offset 40030", "unit": ""},
+                {"entity_id": "number.nibe_40031", "friendly_name": "Nibe S Curve offset 40031", "unit": ""},
                 {"entity_id": "select.nibe_47041", "friendly_name": "Nibe F Hot water demand 47041", "unit": ""},
-                {"entity_id": "select.nibe_40056", "friendly_name": "Nibe S Hot water demand 40056", "unit": ""},
+                {"entity_id": "select.nibe_40057", "friendly_name": "Nibe S Hot water demand 40057", "unit": ""},
                 {"entity_id": "select.nibe_32134", "friendly_name": "Nibe S735 Fan GQ2 32134", "unit": ""},
                 {"entity_id": "number.nibe_rmu_10060", "friendly_name": "Nibe RMU40 S1 10060", "unit": "°C"},
                 {"entity_id": "sensor.nibe_43005", "friendly_name": "Nibe F Degree minutes 43005", "unit": "DM"},
@@ -2083,10 +2088,10 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertEqual(disc_s["detected_series"], "s_series")
             self.assertEqual(disc_s["detected_connection"], "modbus_tcp")
             self.assertTrue(disc_s["profile_verified"])
-            self.assertEqual(ms.get("outdoor_temp"), "sensor.nibe_30001")
-            self.assertEqual(ms.get("curve_offset_s1"), "number.nibe_40030")
-            self.assertEqual(ms.get("heat_curve_write_s1"), "number.nibe_40026")
-            self.assertEqual(ms.get("hotwater_demand_mode"), "select.nibe_40056")
+            self.assertEqual(ms.get("outdoor_temp"), "sensor.nibe_30002")
+            self.assertEqual(ms.get("curve_offset_s1"), "number.nibe_40031")
+            self.assertEqual(ms.get("heat_curve_write_s1"), "number.nibe_40027")
+            self.assertEqual(ms.get("hotwater_demand_mode"), "select.nibe_40057")
             self.assertEqual(ms.get("alarm_number"), "sensor.nibe_31976")
             self.assertNotIn("rmu40_sensor_s1", ms)
 
@@ -2120,19 +2125,13 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             ha._http = fake_http  # type: ignore[method-assign]
             cfg_s1256_hw = copy.deepcopy(DEFAULT_CONFIG)
             cfg_s1256_hw["pump_profile"].update({"model_id": "s1256", "pump_series": "s_series", "connection_type": "myuplink"})
+            # v1.9.15: S-series via myUplink is monitor-only, so no option is ever chosen
             with nibe_write_context("hotwater_demand_mode", cfg_s1256_hw):
-                self.assertTrue(await ha._select_option_fuzzy_if_changed("select.s1256_hw_mode", "luxury"))
-                self.assertTrue(await ha._select_option_fuzzy_if_changed("select.s1256_hw_mode", "economy"))
+                self.assertFalse(await ha._select_option_fuzzy_if_changed("select.s1256_hw_mode", "luxury"))
+                self.assertFalse(await ha._select_option_fuzzy_if_changed("select.s1256_hw_mode", "economy"))
             with nibe_write_context("hotwater_temp_lux", cfg_s1256_hw):
-                self.assertTrue(await ha._select_option_fuzzy_if_changed("select.s1256_more_hw", "one_time"))
-            self.assertEqual(
-                chosen_opts,
-                [
-                    ("select.s1256_hw_mode", "Stor"),
-                    ("select.s1256_hw_mode", "Liten"),
-                    ("select.s1256_more_hw", "3 timmar"),
-                ],
-            )
+                self.assertFalse(await ha._select_option_fuzzy_if_changed("select.s1256_more_hw", "one_time"))
+            self.assertEqual(chosen_opts, [])
 
             # 5. HTTP routes: /api/bootstrap exposes pump_models & /api/discover respects model_id/pump_series
             with tempfile.TemporaryDirectory() as tmp2:
@@ -2155,7 +2154,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 _, body_d = raw_disc.split(b"\r\n\r\n", 1)
                 disc_json = json.loads(body_d.decode("utf-8"))
                 self.assertEqual(disc_json["detected_series"], "s_series")
-                self.assertEqual(disc_json["matched_entities"].get("curve_offset_s1"), "number.nibe_40030")
+                self.assertEqual(disc_json["matched_entities"].get("curve_offset_s1"), "number.nibe_40031")
 
         asyncio.run(_run())
 
@@ -2767,17 +2766,18 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
             cfg_clamp = copy.deepcopy(DEFAULT_CONFIG)
             with nibe_write_context("curve_offset_s1", cfg_clamp):
-                # Clamped to max=5
+                # v1.9.15: out of range is refused, never clamped to max=5
+                pre_refuse = len(calls)
                 changed = await ha._set_number_if_changed("number.offset_s1", 12.0)
-                self.assertTrue(changed)
-                self.assertEqual(calls[-1][2]["value"], 5.0)
+                self.assertFalse(changed)
+                self.assertEqual(len(calls), pre_refuse)
 
                 # Snapped to step=1 (1.6 -> 2.0)
                 changed = await ha._set_number_if_changed("number.offset_s1", 1.6)
                 self.assertTrue(changed)
                 self.assertEqual(calls[-1][2]["value"], 2.0)
 
-                # Out-of-bounds value that clamps right back to current cached value (5.0 -> 5.0) skips write
+                # Out-of-bounds value is refused without any HA call
                 ha._last_states_cache["number.offset_s1"]["state"] = "5"
                 pre_len = len(calls)
                 changed = await ha._set_number_if_changed("number.offset_s1", 9.0)
@@ -3331,11 +3331,15 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
             cfg_uncached = copy.deepcopy(DEFAULT_CONFIG)
             with nibe_write_context("curve_offset_s1", cfg_uncached):
+                # v1.9.15: 99 is outside -4..4 and is refused, not clamped to 4
                 changed = await ha._set_number_if_changed("number.offset_uncached", 99.0)
+                self.assertFalse(changed)
+                self.assertEqual(len([c for c in calls if c[0] == "POST"]), 0)
+                changed = await ha._set_number_if_changed("number.offset_uncached", 3.0)
                 self.assertTrue(changed)
                 write_calls = [c for c in calls if c[0] == "POST"]
                 self.assertEqual(len(write_calls), 1)
-                self.assertEqual(write_calls[0][2]["value"], 4.0)
+                self.assertEqual(write_calls[0][2]["value"], 3.0)
 
                 calls.clear()
                 changed_dead = await ha._set_number_if_changed("number.dead_uncached", 2.0)
@@ -3498,10 +3502,10 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             # A) mapped sensor.* that is unavailable must NOT fall back to degree_minutes_write
             # B) only degree_minutes_write (number.*) sets degree_minutes_is_measured=False
             async def fake_http_dm(method: str, path: str, payload=None):
-                if path == "/states/sensor.nibe_dm_40018":
-                    return {"entity_id": "sensor.nibe_dm_40018", "state": "unavailable", "attributes": {}}
-                if path == "/states/number.nibe_dm_40940":
-                    return {"entity_id": "number.nibe_dm_40940", "state": "120.0", "attributes": {}}
+                if path == "/states/sensor.nibe_dm_40019s":
+                    return {"entity_id": "sensor.nibe_dm_40019s", "state": "unavailable", "attributes": {}}
+                if path == "/states/number.nibe_dm_40019":
+                    return {"entity_id": "number.nibe_dm_40019", "state": "120.0", "attributes": {}}
                 return {}
 
             ha._http = fake_http_dm  # type: ignore[method-assign]
@@ -3509,8 +3513,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             tel_sensor_unavail, _ = await ha.read_telemetry({
                 "pump_profile": dm_prof,
                 "entities": {
-                    "degree_minutes": "sensor.nibe_dm_40018",
-                    "degree_minutes_write": "number.nibe_dm_40940",
+                    "degree_minutes": "sensor.nibe_dm_40019s",
+                    "degree_minutes_write": "number.nibe_dm_40019",
                 },
                 "safety": {},
             })
@@ -3521,7 +3525,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 "pump_profile": dm_prof,
                 "entities": {
                     "degree_minutes": "",
-                    "degree_minutes_write": "number.nibe_dm_40940",
+                    "degree_minutes_write": "number.nibe_dm_40019",
                 },
                 "safety": {},
             })
@@ -3531,8 +3535,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             tel_write_mapped_as_dm, _ = await ha.read_telemetry({
                 "pump_profile": dm_prof,
                 "entities": {
-                    "degree_minutes": "number.nibe_dm_40940",
-                    "degree_minutes_write": "number.nibe_dm_40940",
+                    "degree_minutes": "number.nibe_dm_40019",
+                    "degree_minutes_write": "number.nibe_dm_40019",
                 },
                 "safety": {},
             })
@@ -4183,7 +4187,11 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             self.assertIsNone(tel_bad["degree_minutes"])
             self.assertFalse(tel_bad["degree_minutes_is_measured"])
             self.assertTrue(tel_bad["alarm_unknown"])
-            self.assertGreaterEqual(len(tel_bad.get("_misconfigured_entities") or []), 2)
+            # v1.9.15: 40018 is no S-series DM register, so the BT14 entity is
+            # now refused as unverified instead of misconfigured. Either way it
+            # is never used as degree minutes (asserted above).
+            self.assertGreaterEqual(len(tel_bad.get("_misconfigured_entities") or []), 1)
+            self.assertIn("degree_minutes", tel_bad.get("_unverified_entity_keys") or [])
             self.assertIn("alarm_number", tel_bad.get("_unverified_entity_keys") or [])
             self.assertGreaterEqual(
                 len(tel_bad.get("_misconfigured_entities") or []) + len(tel_bad.get("_unverified_entities") or []),
@@ -4392,11 +4400,11 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             {"entity_id": "sensor.bt3_return_40012", "domain": "sensor", "friendly_name": "BT3 Return temp 40012", "state": "31.0", "unit": "°C"},
             {"entity_id": "sensor.degree_minutes_40012", "domain": "sensor", "friendly_name": "S1256 Degree minutes 40012", "state": "-240", "unit": "DM"},
             {"entity_id": "sensor.nibe_40018", "domain": "sensor", "friendly_name": "BT14 Hot gas 40018", "state": "65.0", "unit": "°C"},
-            {"entity_id": "sensor.nibe_s_40018", "domain": "sensor", "friendly_name": "S-series Degree minutes 40018", "state": "-150", "unit": "DM"},
+            {"entity_id": "sensor.nibe_s_40019", "domain": "sensor", "friendly_name": "S-series Degree minutes 40019", "state": "-150", "unit": "DM"},
             {"entity_id": "sensor.nibe_40026", "domain": "sensor", "friendly_name": "BT21 Extract air 40026", "state": "2.0", "unit": "°C"},
-            {"entity_id": "number.nibe_40026", "domain": "number", "friendly_name": "Heat curve 40026", "state": "7.0", "unit": ""},
+            {"entity_id": "number.nibe_40027", "domain": "number", "friendly_name": "Heat curve 40027", "state": "7.0", "unit": ""},
             {"entity_id": "sensor.bt50_40030", "domain": "sensor", "friendly_name": "BT50 room 40030", "state": "21.0", "unit": "°C"},
-            {"entity_id": "number.nibe_40030", "domain": "number", "friendly_name": "Curve offset S1 40030", "state": "0.0", "unit": ""},
+            {"entity_id": "number.nibe_40031", "domain": "number", "friendly_name": "Curve offset S1 40031", "state": "0.0", "unit": ""},
             {"entity_id": "sensor.nibe_30010", "domain": "sensor", "friendly_name": "BT10 Brine In 30010", "state": "3.0", "unit": "°C"},
             {"entity_id": "sensor.nibe_30011", "domain": "sensor", "friendly_name": "BT11 Brine Out 30011", "state": "0.0", "unit": "°C"},
             {"entity_id": "sensor.nibe_30020", "domain": "sensor", "friendly_name": "BT20 Exhaust air 30020", "state": "21.0", "unit": "°C"},
@@ -4439,11 +4447,11 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
             # S1256 (S Ground Inverter, Modbus TCP): matches valid S-series DM, 40026 curve, 40030 offset; never BT14/10060/40159/40063
             m_s1256 = (await ha.auto_discover("modbus_tcp", "s_series", "s1256"))["matched_entities"]
-            self.assertIn(m_s1256.get("degree_minutes"), ("sensor.degree_minutes_40012", "sensor.nibe_s_40018"))
+            self.assertIn(m_s1256.get("degree_minutes"), ("sensor.degree_minutes_40012", "sensor.nibe_s_40019"))
             self.assertNotEqual(m_s1256.get("degree_minutes"), "sensor.nibe_40018")
             self.assertNotEqual(m_s1256.get("return_temp"), "sensor.degree_minutes_40012")
-            self.assertEqual(m_s1256.get("heat_curve_write_s1"), "number.nibe_40026")
-            self.assertEqual(m_s1256.get("curve_offset_s1"), "number.nibe_40030")
+            self.assertEqual(m_s1256.get("heat_curve_write_s1"), "number.nibe_40027")
+            self.assertEqual(m_s1256.get("curve_offset_s1"), "number.nibe_40031")
             self.assertNotIn("rmu40_sensor_s1", m_s1256)
             self.assertNotIn("compressor_state", m_s1256)
             self.assertNotIn("evaporator_temp", m_s1256)
@@ -4523,11 +4531,12 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             # 4. Number fan_speed_mode: fails closed on 0..100% entity, writes discrete step on verified 0..4 entity
             cfg_s735 = copy.deepcopy(DEFAULT_CONFIG)
             cfg_s735["operation_mode"] = "active"
+            # v1.9.15: S-series is monitor-only; the fan step logic is tested on F730 via NibeGW
             cfg_s735["pump_profile"].update({
-                "model_id": "s735",
-                "pump_series": "s_series",
+                "model_id": "f730",
+                "pump_series": "f_series",
                 "pump_type": "exhaust",
-                "connection_type": "modbus_tcp",
+                "connection_type": "nibegw",
             })
             cfg_s735["entities"]["fan_speed_mode"] = "number.fan_pct"
             ev_fan = {"combined": {}, "hotwater": {}, "rmu40": {}, "fan": {"applicable": True, "enabled": True, "target_speed": "speed_4"}}
@@ -4609,9 +4618,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 {"entity_id": "number.nibe_rmu_10060", "domain": "number", "friendly_name": "Nibe RMU40 S1 10060", "state": "21.0", "unit": "°C", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature", "min": 5, "max": 30, "step": 0.5}},
                 {"entity_id": "sensor.nibe_45001", "domain": "sensor", "friendly_name": "Nibe F Alarm 45001", "state": "0", "unit": "", "attributes": {}},
                 # S-series Modbus TCP entities
-                {"entity_id": "sensor.nibe_30001", "domain": "sensor", "friendly_name": "Nibe S BT1 Outdoor 30001", "state": "2.0", "unit": "°C", "device_class": "temperature", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}},
-                {"entity_id": "number.nibe_40030", "domain": "number", "friendly_name": "Nibe S Curve offset 40030", "state": "0.0", "unit": "", "attributes": {"min": -10, "max": 10, "step": 1}},
-                {"entity_id": "select.nibe_40056", "domain": "select", "friendly_name": "Nibe S HW demand 40056", "state": "Normal", "unit": "", "attributes": {"options": ["Liten", "Medel", "Stor"]}},
+                {"entity_id": "sensor.nibe_30002", "domain": "sensor", "friendly_name": "Nibe S BT1 Outdoor 30002", "state": "2.0", "unit": "°C", "device_class": "temperature", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}},
+                {"entity_id": "number.nibe_40031", "domain": "number", "friendly_name": "Nibe S Curve offset 40031", "state": "0.0", "unit": "", "attributes": {"min": -10, "max": 10, "step": 1}},
+                {"entity_id": "select.nibe_40057", "domain": "select", "friendly_name": "Nibe S HW demand 40057", "state": "Normal", "unit": "", "attributes": {"options": ["Liten", "Medel", "Stor"]}},
                 {"entity_id": "sensor.nibe_31976", "domain": "sensor", "friendly_name": "Nibe S Alarm 31976", "state": "0", "unit": "", "attributes": {}},
                 # myUplink cloud entities (no 5-digit Modbus register numbers)
                 {"entity_id": "sensor.myuplink_outd_temp_bt1", "domain": "sensor", "friendly_name": "Current outd temp (BT1)", "state": "2.0", "unit": "°C", "device_class": "temperature", "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"}},
@@ -4635,9 +4644,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
 
             d_mtcp = await ha.auto_discover("modbus_tcp", "s_series", "s1256")
             self.assertTrue(d_mtcp["profile_verified"])
-            self.assertEqual(d_mtcp["matched_entities"].get("outdoor_temp"), "sensor.nibe_30001")
-            self.assertEqual(d_mtcp["matched_entities"].get("curve_offset_s1"), "number.nibe_40030")
-            self.assertEqual(d_mtcp["matched_entities"].get("hotwater_demand_mode"), "select.nibe_40056")
+            self.assertEqual(d_mtcp["matched_entities"].get("outdoor_temp"), "sensor.nibe_30002")
+            self.assertEqual(d_mtcp["matched_entities"].get("curve_offset_s1"), "number.nibe_40031")
+            self.assertEqual(d_mtcp["matched_entities"].get("hotwater_demand_mode"), "select.nibe_40057")
             self.assertEqual(d_mtcp["matched_entities"].get("alarm_number"), "sensor.nibe_31976")
             self.assertNotIn("hotwater_period", d_mtcp["matched_entities"])
             self.assertNotIn("rmu40_sensor_s1", d_mtcp["matched_entities"])
@@ -4691,9 +4700,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             cfg_mix["entities"].update({
                 "outdoor_temp": "sensor.nibe_40004",          # F-series register under modbus_tcp -> unverified & nulled
                 "alarm_number": "binary_sensor.myuplink_s1256_alarm",  # myUplink binary_sensor under modbus_tcp -> unverified & alarm_unknown
-                "curve_offset_s1": "number.nibe_40030",       # Valid modbus_tcp offset
+                "curve_offset_s1": "number.nibe_40031",       # Valid modbus_tcp offset
                 "hotwater_period": "number.nibe_47134",       # Unsupported in modbus_tcp + F-reg -> unverified & blocked
-                "hotwater_demand_mode": "select.nibe_40056",  # Valid modbus_tcp select -> fallback blocked->economy
+                "hotwater_demand_mode": "select.nibe_40057",  # Valid modbus_tcp select -> fallback blocked->economy
                 "fan_speed_mode": "number.nibe_fan_47260",    # F-series register under modbus_tcp -> disabled in _eval_fan
             })
             tel_mix, _ = await ha.read_telemetry(cfg_mix)
@@ -4717,10 +4726,10 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     "rmu40": {},
                 },
             )
-            # Only verified modbus_tcp targets (40030 & 40056 falling back to Liten/economy) may be written; 47134 & 47260 blocked
+            # v1.9.15: modbus_tcp (S-series) is monitor-only, so nothing is written
             written_eids = [a["target"] for a in acts_mix]
-            self.assertIn("number.nibe_40030", written_eids)
-            self.assertIn("select.nibe_40056", written_eids)
+            self.assertNotIn("number.nibe_40031", written_eids)
+            self.assertNotIn("select.nibe_40057", written_eids)
             self.assertNotIn("number.nibe_47134", written_eids)
             self.assertNotIn("number.nibe_fan_47260", written_eids)
 
@@ -4807,7 +4816,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 "attributes": {"unit_of_measurement": "Hz", "device_class": "frequency"},
             }
             bare_nibe = {
-                "entity_id": "sensor.nibe_30001",
+                "entity_id": "sensor.nibe_30002",
                 "domain": "sensor",
                 "friendly_name": "Nibe 30001",
                 "state": "2.0",
@@ -4924,8 +4933,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                         "step": 1,
                     },
                 },
-                "number.nibe_40030": {
-                    "entity_id": "number.nibe_40030",
+                "number.nibe_40031": {
+                    "entity_id": "number.nibe_40031",
                     "state": "0",
                     "attributes": {
                         "friendly_name": "Curve offset S1 40030",
@@ -4998,7 +5007,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             # Recognized valid write mappings succeed for all three connection profiles
             for conn, series, model_id, eid in (
                 ("nibegw", "f_series", "f1245", "number.nibe_offset_s1_47011"),
-                ("modbus_tcp", "s_series", "s1256", "number.nibe_40030"),
+                ("modbus_tcp", "s_series", "s1256", "number.nibe_40031"),
                 ("myuplink", "s_series", "s1256", "number.nibe_s1256_offset_climate_system_1"),
             ):
                 writes.clear()
@@ -5010,15 +5019,18 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     "connection_type": conn,
                 })
                 cfg_ok["entities"]["curve_offset_s1"] = eid
-                self.assertTrue(
-                    SafetyValidator.entity_target_allowed("curve_offset_s1", eid, cfg_ok, by_eid[eid])
+                # v1.9.15: only F-series via NibeGW writes; S-series and myUplink are monitor-only.
+                writes_expected = conn == "nibegw"
+                self.assertEqual(
+                    SafetyValidator.entity_target_allowed("curve_offset_s1", eid, cfg_ok, by_eid[eid]),
+                    writes_expected,
                 )
                 acts_ok = await ha.apply_controls(
                     cfg_ok,
                     {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "rmu40": {}},
                 )
-                self.assertEqual([a["target"] for a in acts_ok], [eid])
-                self.assertEqual(len(writes), 1)
+                self.assertEqual([a["target"] for a in acts_ok], [eid] if writes_expected else [])
+                self.assertEqual(len(writes), 1 if writes_expected else 0)
 
             # Recognized myUplink current-value DM write target without 5-digit register
             cfg_mu_f = copy.deepcopy(DEFAULT_CONFIG)
@@ -5027,7 +5039,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 "pump_series": "f_series",
                 "connection_type": "myuplink",
             })
-            self.assertTrue(
+            # v1.9.15: degree minutes are never written (and myUplink is monitor-only)
+            self.assertFalse(
                 SafetyValidator.entity_target_allowed(
                     "degree_minutes_write",
                     "number.nibe_f1245_current_value",
@@ -5045,7 +5058,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         async def _run() -> None:
             for conn, target_eid in (
                 ("nibegw", "number.nibe_offset_s1_47011"),
-                ("modbus_tcp", "number.nibe_40030"),
+                ("modbus_tcp", "number.nibe_40031"),
             ):
                 cfg = copy.deepcopy(DEFAULT_CONFIG)
                 cfg["operation_mode"] = "active"
@@ -5214,7 +5227,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 (prof_gw, "curve_offset_s1", _ent("number.nibe_47011", "Offset climate system 2")),
                 (prof_gw, "heat_curve_write_s1", _ent("number.nibe_47007", "Värmekurva 2")),
                 # Modbus TCP: godkänt S1-register (40030/40026) med S2 i friendly_name eller entity_id
-                (prof_mtcp, "curve_offset_s1", _ent("number.nibe_40030", "Offset climate system 2")),
+                (prof_mtcp, "curve_offset_s1", _ent("number.nibe_40031", "Offset climate system 2")),
                 (prof_mtcp, "heat_curve_write_s1", _ent("number.nibe_heat_curve_s2_40026", "Heat curve 40026")),
             ]
             for prof, key, ent in s1_mismatches:
@@ -5376,8 +5389,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 cfg_generic_cs1,
                 {"combined": {"auto_heating_enabled": True, "offset_s1": 1.5}, "hotwater": {}, "rmu40": {}},
             )
-            self.assertEqual([a["target"] for a in acts_gen_cs1], ["number.nibe_s1256_heating_offset"])
-            self.assertEqual(len(writes), 1)
+            # v1.9.15: myUplink is monitor-only, so the verified mapping is still not written
+            self.assertEqual([a["target"] for a in acts_gen_cs1], [])
+            self.assertEqual(len(writes), 0)
             writes.clear()
 
             # Uttryckliga S1/S2-markörer och verifierade kretsregister godkänns även vid climate_systems=2
@@ -5386,8 +5400,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 (prof_mu, "heat_curve_write_s1", _ent("number.nibe_s1256_heat_curve_climate_system_1", "Heat curve climate system 1")),
                 (prof_gw, "curve_offset_s1", _ent("number.nibe_offset_s1_47011", "Offset S1 47011")),
                 (prof_gw, "curve_offset_s1", _ent("number.nibe_47011", "Curve offset 47011")),  # Verifierat kretsregister utan motsägande namn
-                (prof_mtcp, "curve_offset_s1", _ent("number.nibe_40030", "Curve offset 40030")),
-                (prof_mtcp, "heat_curve_write_s1", _ent("number.nibe_40026", "Heat curve S1 40026")),
+                (prof_mtcp, "curve_offset_s1", _ent("number.nibe_40031", "Curve offset 40031")),
+                (prof_mtcp, "heat_curve_write_s1", _ent("number.nibe_40027", "Heat curve S1 40027")),
                 (prof_mu, "curve_offset_s2", _ent("number.nibe_s1256_offset_climate_system_2", "Offset climate system 2")),
                 (prof_mu, "heat_curve_write_s2", _ent("number.nibe_s1256_heat_curve_climate_system_2", "Heat curve climate system 2")),
                 (prof_gw, "curve_offset_s2", _ent("number.nibe_offset_s2_47010", "Offset S2 47010")),
@@ -5465,10 +5479,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 cfg_ok_mu,
                 {"combined": {"auto_heating_enabled": True, "offset_s1": 1.5, "offset_s2": -1.0}, "hotwater": {}, "rmu40": {}},
             )
-            self.assertEqual(
-                {a["target"] for a in acts_ok},
-                {"number.nibe_s1256_offset_climate_system_1", "number.nibe_s1256_offset_climate_system_2"},
-            )
+            # v1.9.15: myUplink is monitor-only, so valid S1/S2 mappings are still not written
+            self.assertEqual({a["target"] for a in acts_ok}, set())
             cfg_ok_mu["pump_settings"]["heat_curve_s1"] = 7.5
             cfg_ok_mu["pump_settings"]["heat_curve_s2"] = 5.5
             direct_ok = await ha.apply_direct_pump_settings(
@@ -5476,7 +5488,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 {"heat_curve_s1": 7.5, "heat_curve_s2": 5.5},
                 telemetry={"alarm_active": False, "alarm_unknown": False},
             )
-            self.assertEqual(set(direct_ok), {"heat_curve_s1=7.5", "heat_curve_s2=5.5"})
+            # v1.9.15: the heating curve slope is never written
+            self.assertEqual(direct_ok, [])
 
             # 5. Fail-closed när config/profil eller climate_systems saknas för S1-S4, utan att påverka andra skrivfält
             self.assertFalse(SafetyValidator.entity_target_allowed("curve_offset_s1", "number.offset_s1", config=None))
@@ -5491,7 +5504,8 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                     profile={"id": "nibegw", "verified": True},
                 )[0]
             )
-            self.assertTrue(
+            # v1.9.15: without a config there is no profile, and nothing is written
+            self.assertFalse(
                 SafetyValidator.entity_target_allowed("hotwater_temp_lux", "number.temporary_lux_48132", config=None)
             )
 
@@ -5538,8 +5552,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 {"heat_curve_s1": 7.0},
                 telemetry=tel_gen_cs1,
             )
-            self.assertEqual(direct_gen_cs1, ["heat_curve_s1=7.0"])
-            self.assertEqual(len(writes), 1)
+            # v1.9.15: the heating curve slope is never written
+            self.assertEqual(direct_gen_cs1, [])
+            self.assertEqual(len(writes), 0)
 
         asyncio.run(_run())
 
@@ -5928,10 +5943,10 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             "allow_heating_switch": "switch.nibe_s325_allow_heating",
         }
         modbus_entities = {
-            "outdoor_temp": "sensor.nibe_30001",
+            "outdoor_temp": "sensor.nibe_30002",
             "supply_temp_s1": "sensor.nibe_30005",
             "degree_minutes": "sensor.degree_minutes_40012",
-            "curve_offset_s1": "number.nibe_40030",
+            "curve_offset_s1": "number.nibe_40031",
         }
 
         # Detection helper, unit level
@@ -5947,7 +5962,7 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
         )
         # Mixed myUplink + local ids stay ambiguous -> model default.
         mixed = dict(myuplink_entities)
-        mixed["outdoor_temp"] = "sensor.nibe_30001"
+        mixed["outdoor_temp"] = "sensor.nibe_30002"
         self.assertFalse(detect_myuplink_config_entities(mixed)[0])
 
         def _load_auto_config(model_id, entities):
@@ -6878,9 +6893,10 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
                 try:
                     cfg_fan = copy.deepcopy(DEFAULT_CONFIG)
                     cfg_fan["operation_mode"] = "active"
+                    # v1.9.15: S-series is monitor-only; fan step logic tested on F730 via NibeGW
                     cfg_fan["pump_profile"].update({
-                        "model_id": "s735", "pump_series": "s_series",
-                        "pump_type": "exhaust", "connection_type": "modbus_tcp",
+                        "model_id": "f730", "pump_series": "f_series",
+                        "pump_type": "exhaust", "connection_type": "nibegw",
                     })
                     cfg_fan["entities"]["fan_speed_mode"] = "number.fan_1_4"
                     ev_fan = {"combined": {}, "hotwater": {}, "rmu40": {},
