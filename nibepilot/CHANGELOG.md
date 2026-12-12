@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.20 (2026-12-12) — Inga radbrytningar i värden, tydligare knappar
+
+- **Värden bryts aldrig mitt i:** genomgång av alla sidor på dator, surfplatta och mobil. Tabellerna under *Diagnostik och logg* (dygnshistorik) och *Rådgivare* (innetemp och kostnad) håller varje värde på en rad och rullar i sidled i stället. Varmvattnets toppar per dag ("07:00, 20:00") och knapparna i grafernas förklaring bryts inte heller längre.
+- **Gråa knappar för min/max framledning förklarar vad du ska göra:** slå på entiteten i Home Assistant om den är avstängd, tryck *Sök & fyll i automatiskt* under *System & entiteter* och sedan *Spara*. Manualen listar nu `Min Supply System 1` och `Max Supply System 1` bland entiteterna att slå på.
+- **"Sparas direkt" gäller knapparna på brickorna** och heter nu "Knapparna sparas direkt". Spara-raden längst ner gäller övriga inställningar och säger det.
+- Manualen förklarar prickarna i menyn.
+
 ## 1.9.19 (2026-12-12) — Grön prick för Värmekurva och värden på en rad
 
 - **Värmekurva & Läge får grön prick när NibePilot styr** (Skarp drift på en anslutning som skriver, t.ex. NibeGW). Allt NibePilot gör med värmen går via kurvjusteringen, så en grå prick där var missvisande. Väderprognos är fortfarande grå när vädermodulen är avstängd.

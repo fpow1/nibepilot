@@ -45,7 +45,7 @@ Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning e
 | `Int. el.add. Power` | `sensor.int_el_add_power_43084` | Elpatron (kW) | Läser |
 | `Prio` | `sensor.prio_43086` | Värme eller varmvatten | Läser |
 | `Alarm` | `sensor.alarm_45001` | Larm, pausar all styrning | Läser |
-| `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1 | Läser |
+| `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Heat Offset S1` | `number.heat_offset_s1_47011` | **Kurvjustering S1, huvudstyrningen** | **Skriver** |
 | `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge Ekonomi/Normal/Lyx | **Skriver** |
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen *Starta extra varmvatten* | **Skriver** |
@@ -53,6 +53,8 @@ Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning e
 | `Allow Heating` | `switch.allow_heating_47371` | Sommarläge | **Skriver** |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
+| `Min Supply System 1` | `number.min_supply_system_1_47015` | Min framledning S1. Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
+| `Max Supply System 1` | `number.max_supply_system_1_47019` | Max framledning S1. Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `DM start heating` (valfri) | `number.dm_start_heating_47206` | Rådgivaren | Läser |
 
 Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/FLM `BT20`/`BT21` (`40025`/`40026`), luft/vatten `EB100-BT16` (`40020`), fler klimatsystem framledning och kurvjustering för S2–S4. För S-serien och myUplink, se [manualen](https://github.com/fpow1/nibepilot/blob/main/docs/manual.md).
@@ -80,7 +82,7 @@ Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/
 | **Modbus TCP** (S-series) | Monitor. Curve offset S1 (40031) as an opt-in beta |
 | **myUplink** | Monitor only, never control |
 
-The automation never changes curve slope, stop temperatures, min/max supply or degree minutes. Out-of-range values are rejected, every change is at most 1 K and is verified against the pump afterwards. You can change curve slope, stop temperatures and min/max supply yourself under *Heating curve & mode* (F-series via NibeGW, Active control), with a confirmation and a log entry. Degree minutes are never written.
+The automation never changes curve slope, stop temperatures, min/max supply or degree minutes. Out-of-range values are rejected, every change is at most 1 K and is verified against the pump afterwards. You can change curve slope, stop temperatures and min/max supply yourself under *Heating curve & mode* (F-series via NibeGW, Active control), with a confirmation and a log entry. Degree minutes are never written. If the buttons are grey with "No entity mapped yet", enable the entity in Home Assistant (e.g. `Min Supply System 1`/`Max Supply System 1`), press Auto-fill under *System & entities* and Save.
 
 **Get started:** connect the pump in Home Assistant with [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) or [myUplink](https://www.home-assistant.io/integrations/myuplink/), enable the entities in the table above (the *Skriver* rows are the only ones NibePilot writes: curve offset S1, hot water mode, temporary lux, HW period and allow heating), start the add-on, open it from the sidebar and follow the wizard. Stay in **Simulation** and read the decision log before switching on **Active control**.
 
