@@ -2099,7 +2099,9 @@ class NibePilotServerIntegrationTests(unittest.TestCase):
             ms7 = disc_s735["matched_entities"]
             self.assertEqual(ms7.get("exhaust_temp"), "sensor.nibe_30020")
             self.assertEqual(ms7.get("extract_temp"), "sensor.nibe_30021")
-            self.assertEqual(ms7.get("fan_speed_mode"), "select.nibe_32134")
+            # 1.9.22: 32134 is the GQ2 fan speed in %, a reading, not the
+            # ventilation mode (40105); it must not be mapped as the mode.
+            self.assertNotEqual(ms7.get("fan_speed_mode"), "select.nibe_32134")
 
             # 4. Swedish S-series hot-water select synonyms (Liten / Medel / Stor / 3 timmar)
             ha.base_url = "http://mock-ha"

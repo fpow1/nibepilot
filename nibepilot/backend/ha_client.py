@@ -265,7 +265,7 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
     "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
     "exhaust_temp": [r"(?<![0-9])40025(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
     "extract_temp": [r"(?<![0-9])40026(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
-    "evaporator_temp": [r"(?<![0-9])40020(?![0-9])", r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
+    "evaporator_temp": [r"(?<![0-9])(40020|44363)(?![0-9])", r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
     "hotwater_top": [r"(?<![0-9])40013(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
     "hotwater_charging": [r"(?<![0-9])40014(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(47049|stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
@@ -315,7 +315,7 @@ _NIBEGW_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(48132|temporary.*lux|tillf.llig.*lyx)"],
     "hotwater_period": [r"^number\..*(47134|period.*hw|hw_period|periodic.*interval)"],
     "fan_speed_mode": [r"(?<![0-9])47260(?![0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
-    "allow_heating_switch": [r"^(switch|select)\..*(47371|47137|allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
+    "allow_heating_switch": [r"^(switch|select)\..*(47371|allow.*heating|till.t.*v.rme)"],
     "rmu40_sensor_s1": [r"^number\..*(10060|rmu.*s1|rmu.*1.*temp)"],
     "rmu40_sensor_s2": [r"^number\..*(10160|rmu.*s2|rmu.*2.*temp)"],
     "rmu40_sensor_s3": [r"^number\..*(10260|rmu.*s3|rmu.*3.*temp)"],
@@ -357,7 +357,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "brine_out_2": [r"brine.*out.*2", r"k.ldb.rare.*ut.*2", r"kb.*ut.*2", r"borrh.l.*2.*(?:ut|out)", r"collector.*2.*out"],
     "exhaust_temp": [r"(?<![0-9])30020(?![0-9])", r"(?<![a-z0-9])bt20(?![a-z0-9])", r"exhaust.*air", r"fr.nluft"],
     "extract_temp": [r"(?<![0-9])30021(?![0-9])", r"(?<![a-z0-9])bt21(?![a-z0-9])", r"extract.*air", r"vented.*air", r"avluft"],
-    "evaporator_temp": [r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
+    "evaporator_temp": [r"(?<![0-9])(31623|31625|31627)(?![0-9])", r"(?<![a-z0-9])bt16(?![a-z0-9])", r"evaporator", r"f.r.ngare"],
     "hotwater_top": [r"(?<![0-9])30009(?![0-9])", r"(?<![a-z0-9])bt7(?![a-z0-9])", r"hot.*water.*top", r"hw.*top", r"varmvatten.*topp"],
     "hotwater_charging": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
@@ -408,8 +408,8 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     ],
     "hotwater_demand_mode": [r"^select\..*(40057|40056|hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
     "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(40698|more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
-    "fan_speed_mode": [r"(?<![a-z0-9])gq2(?![a-z0-9])", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
-    "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
+    "fan_speed_mode": [r"(?<![0-9])40105(?![0-9])", r"ventilation.*mode", r"fan.*speed", r"fl.kthastighet", r"ventilation"],
+    "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme)"],
     "room_sensor_use_s4": [r"use room sensor.*(?:s4|system\s*4)", r"room sensor setting.*(?:s4|system\s*4)", r"styrning rumsgivare.*s4", r"rumsgivare.*inst.*s4"],
     "room_sensor_use_s3": [r"use room sensor.*(?:s3|system\s*3)", r"room sensor setting.*(?:s3|system\s*3)", r"styrning rumsgivare.*s3", r"rumsgivare.*inst.*s3"],
     "room_sensor_use_s2": [r"use room sensor.*(?:s2|system\s*2)", r"room sensor setting.*(?:s2|system\s*2)", r"styrning rumsgivare.*s2", r"rumsgivare.*inst.*s2"],
@@ -486,7 +486,7 @@ _MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_demand_mode": [r"^select\..*(hot.*water.*demand|comfort.*mode|varmvatten.*behov|komfortl.ge)"],
     "hotwater_temp_lux": [r"^(switch|button|select|number)\..*(more.*hot.*water|extra.*varmvatten|temporary.*lux|tillf.llig.*lyx)"],
     "fan_speed_mode": [r"fan.*speed", r"fl.kthastighet", r"ventilation"],
-    "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme|operational.*mode|driftl.ge)"],
+    "allow_heating_switch": [r"^(switch|select)\..*(allow.*heating|till.t.*v.rme)"],
     "room_sensor_use_s4": [r"use room sensor.*(?:s4|system\s*4)", r"room sensor setting.*(?:s4|system\s*4)", r"styrning rumsgivare.*s4", r"rumsgivare.*inst.*s4"],
     "room_sensor_use_s3": [r"use room sensor.*(?:s3|system\s*3)", r"room sensor setting.*(?:s3|system\s*3)", r"styrning rumsgivare.*s3", r"rumsgivare.*inst.*s3"],
     "room_sensor_use_s2": [r"use room sensor.*(?:s2|system\s*2)", r"room sensor setting.*(?:s2|system\s*2)", r"styrning rumsgivare.*s2", r"rumsgivare.*inst.*s2"],
@@ -591,7 +591,21 @@ _DISCOVERY_EXCLUDE: Dict[str, re.Pattern[str]] = {
     ),
     "heater_power": re.compile(r"including|includ|kwh|of which|varav|(?<![a-z0-9])bt63(?![a-z0-9])", re.IGNORECASE),
     "priority_mode": re.compile(r"sub.?unit|all.?sub", re.IGNORECASE),
-    "house_power_sensor": re.compile(r"(?<![a-z0-9])(nibe|varmepump|v.rmepump|heat_?pump|heatpump|pump|kompressor|compressor|elpatron|43084|utedel|innedel|outdoor|indoor)(?![a-z0-9])|kwh|energy|energi", re.IGNORECASE),
+    # 1.9.22: EME 20 / solar PV registers (F 42035, S 32177/32179) are
+    # solar production on the pump's own meter, never house consumption.
+    "house_power_sensor": re.compile(r"(?<![a-z0-9])(nibe|varmepump|v.rmepump|heat_?pump|heatpump|pump|kompressor|compressor|elpatron|43084|utedel|innedel|outdoor|indoor|eme ?\d*|solar|pv|sol)(?![a-z0-9])|kwh|energy|energi|solar|eme_?20|(?<![0-9])(42035|32177|32179|32181)(?![0-9])", re.IGNORECASE),
+    # 1.9.22: the pump's own "Smart energy source" price registers hold a
+    # price the user typed into the pump, not a spot price list.
+    "price_sensor": re.compile(r"smart.?energy.?source|smart_energy|el\.? ?price|energy.?price|(?<![0-9])(41427|411[0-3]\d|46\d{3})(?![0-9])", re.IGNORECASE),
+    # 1.9.22: on S-series 40226 is "More hot water (Number of minutes)";
+    # the mode is 40698. Durations are never the lux mode.
+    "hotwater_temp_lux": re.compile(r"number of minutes|minutes|minuter|(?<![0-9])40226(?![0-9])|status", re.IGNORECASE),
+    # 1.9.22: "Exhaust/Supply air fan speed 1..4/normal" are % settings
+    # per step, and BT16/fan rpm sensors are readings; neither is the mode.
+    "fan_speed_mode": re.compile(r"fan speed [1-4]|fan speed normal|speed_[1-4](?![0-9])|_speed_normal|max fan|min fan|eb10\d|ep1[45]|gq\d|az\d0|ers ?1|mixing|filter", re.IGNORECASE),
+    # 1.9.22: S135 is the exhaust-air recovery module, not the outdoor
+    # unit; its BT16 must not stand in for the outdoor unit's EB101-BT16.
+    "evaporator_temp": re.compile(r"s135|f135|bt84|(?<![0-9])(40949|44977)(?![0-9])|evaporator 2|eb10[2-8]|(?<![0-9])(30363|31967|31970|31973|30556|30540)(?![0-9])", re.IGNORECASE),
     "pump_power_sensor": re.compile(
         r"additional|tillsats|elpatron|43084|kwh|energy|energi|tibber|pulse|homewizard|p1|hus|house|grid"
         r"|apparent|reactive|power_factor|power factor|channel[_ ]?[abc123]|phase[_ ]?[abc123]"
@@ -2353,7 +2367,7 @@ class HomeAssistantClient:
                     entity_key="fan_speed_mode",
                 )
 
-        # 6. Summer mode allow_heating_switch (47371 / operational mode)
+        # 6. Summer mode allow_heating_switch (47371 Allow Heating only; never 47137 Operational mode, which is Auto/Manual/Add. heat only)
         allow_eid = ent.get("allow_heating_switch") or ""
         if SafetyValidator.entity_target_allowed(
             "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)

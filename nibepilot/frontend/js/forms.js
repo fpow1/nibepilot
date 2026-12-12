@@ -226,7 +226,7 @@
       ["writes", "heat_curve_write_s4", withHint("heat_curve_write_s4", "Värmekurva S4", req("kräver klimatsystem 4", "requires climate system 4")), systemsCount >= 4 || mapped("heat_curve_write_s4")],
       ["writes", "stop_heating_write", withHint("stop_heating_write", "Stopp av värme / Sommargräns"), true],
       ["writes", "stop_additive_write", withHint("stop_additive_write", "Stopp av tillsats"), true],
-      ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme / Sommarläge"), true],
+      ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme / Sommarläge", req("verkar bara när pumpens driftläge är Manuellt; i Auto stoppar pumpen själv värmen vid stopptemperaturen", "only takes effect when the pump's operating mode is Manual; in Auto the pump stops heating itself at its stop temperature")), true],
       ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter Skrivbar"), true],
       ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläkthastighet Select", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
       ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],

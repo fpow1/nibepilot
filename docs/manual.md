@@ -82,7 +82,7 @@ Under **Konfiguration**, slå på de här. Kolumnen *Skriver* visar vilka NibePi
 | `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge: Ekonomi, Normal, Lyx | **Skriver** |
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta extra varmvatten** | **Skriver** |
 | `Period HW` | `number.period_hw_47134` | Paus i varmvattnet vid högt elpris | **Skriver** |
-| `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen | **Skriver** |
+| `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen (verkar bara i driftläge Manuellt; i Auto styr stopptemperaturen) | **Skriver** |
 | `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter. Ändras aldrig | Läser |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras bara när du själv bekräftar | Läser (manuellt) |

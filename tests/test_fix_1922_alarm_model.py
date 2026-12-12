@@ -182,5 +182,95 @@ class TestSSeriesMappingAudit(unittest.TestCase):
         self.assertEqual(ENTITY_SPECS["hotwater_charging"]["verified_registers"]["s_series"], ("30010",))
 
 
+def _ents(spec):
+    """spec: list of (domain, reg, name, unit, attrs)."""
+    out = []
+    for dom, reg, name, unit, extra in spec:
+        slug = "".join(c if c.isalnum() else "_" for c in name.lower()).strip("_")
+        attrs = {"unit_of_measurement": unit, **(extra or {})}
+        state = (extra or {}).get("_state", "1")
+        out.append({"entity_id": f"{dom}.{slug}_{reg}", "friendly_name": name, "state": state,
+                    "domain": dom, "unit": unit, "attributes": attrs})
+    return out
+
+
+def _discover(ents, conn, series, model):
+    import asyncio
+
+    ha = HomeAssistantClient()
+    res = asyncio.run(ha.auto_discover(connection_type=conn, pump_series=series, model_id=model,
+                                       climate_systems=1, entities=ents))
+    return {**(res.get("matched_entities") or {}), **(res.get("gated_matched_entities") or {})}
+
+
+class TestPerModelMappingAudit(unittest.TestCase):
+    """1.9.22 per-model audit against yozik04/nibe 2.27.0 register names."""
+
+    def test_f_allow_heating_never_operational_mode(self):
+        # 47137 "Operational mode" (Auto/Manual/Add. heat only) exists on every
+        # F model next to 47371 "Allow Heating"; only 47371 may be used.
+        ents = _ents([
+            ("select", "47137", "Operational mode", "", {"options": ["Auto", "Manual", "Add. heat only"], "_state": "Auto"}),
+            ("switch", "47371", "Allow Heating", "", {"_state": "on"}),
+        ])
+        m = _discover(ents, "nibegw", "f_series", "f1245")
+        self.assertEqual(m.get("allow_heating_switch"), "switch.allow_heating_47371")
+        m2 = _discover(ents[:1], "nibegw", "f_series", "f1245")
+        self.assertNotIn("allow_heating_switch", m2)
+        from backend.entity_specs import _NIBEGW_VERIFIED_REGISTERS
+        self.assertNotIn("47137", _NIBEGW_VERIFIED_REGISTERS["allow_heating_switch"])
+
+    def test_solar_and_pump_price_registers_not_house_data(self):
+        f = _ents([
+            ("sensor", "42035", "AA23-BE5 EME20 Total Power", "W", {"device_class": "power"}),
+            ("sensor", "41427", "Smart energy source, actual electricity price", "", {}),
+        ])
+        m = _discover(f, "nibegw", "f_series", "f1245")
+        self.assertNotIn("house_power_sensor", m)
+        self.assertNotIn("price_sensor", m)
+        s = _ents([
+            ("sensor", "32179", "Total average power (Solar PV)", "W", {"device_class": "power"}),
+            ("sensor", "32177", "Current power (EME 20)", "W", {"device_class": "power"}),
+        ])
+        self.assertNotIn("house_power_sensor", _discover(s, "modbus_tcp", "s_series", "s1256"))
+
+    def test_s_more_hot_water_mode_not_minutes(self):
+        ents = _ents([
+            ("number", "40226", "More hot water (Number of minutes)", "", {"min": 0, "max": 600}),
+            ("select", "40698", "More hot water", "", {"options": ["Off", "3 hrs", "6 hrs", "12 hrs", "One time"], "_state": "Off"}),
+        ])
+        m = _discover(ents, "modbus_tcp", "s_series", "s1255")
+        self.assertEqual(m.get("hotwater_temp_lux"), "select.more_hot_water_40698")
+
+    def test_s735_ventilation_mode_not_fan_step_percent(self):
+        ents = _ents([
+            ("number", "40106", "Exhaust air fan speed 4", "%", {"min": 0, "max": 100}),
+            ("sensor", "32134", "Exhaust air fan speed (GQ2)", "%", {}),
+            ("number", "42674", "Fan speed (AZ20-GQ3)", "%", {"min": 0, "max": 100}),
+            ("number", "40105", "Ventilation mode", "", {"min": 0, "max": 4}),
+        ])
+        m = _discover(ents, "modbus_tcp", "s_series", "s735")
+        self.assertEqual(m.get("fan_speed_mode"), "number.ventilation_mode_40105")
+
+    def test_s_air_water_bt16_is_outdoor_unit_not_s135(self):
+        ents = _ents([
+            ("sensor", "30363", "Evaporator (S135-BT16)", "°C", {}),
+            ("sensor", "31619", "Evaporator (EB102-BT16)", "°C", {}),
+            ("sensor", "31623", "Evaporator (EB101-BT16)", "°C", {}),
+        ])
+        for model in ("f2050_vvm_s", "smo_s40"):
+            m = _discover(ents, "modbus_tcp", "s_series", model)
+            self.assertEqual(m.get("evaporator_temp"), "sensor.evaporator__eb101_bt16_31623", model)
+
+    def test_f_vvm_smo_bt16_is_outdoor_unit_not_f135(self):
+        ents = _ents([
+            ("sensor", "40949", "F135 AZ10-BT16 Evaporator temp", "°C", {}),
+            ("sensor", "44363", "EB101-EP14-BT16 Evaporator", "°C", {}),
+        ])
+        for model in ("f2120_vvm", "f_smo"):
+            m = _discover(ents, "nibegw", "f_series", model)
+            self.assertEqual(m.get("evaporator_temp"), "sensor.eb101_ep14_bt16_evaporator_44363", model)
+
+
 if __name__ == "__main__":
     unittest.main()

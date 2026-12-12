@@ -11,7 +11,7 @@ Startguiden och *System & Entiteter* har en dynamisk modellväljare för 22 konk
 - **Luft/vatten** (`F2040`, `F2050`, `F2120`, `S2125` + `VVM`, `SMO` eller `SMO S40`): utedel och förångare BT16 (samt notis om extern varmvattenberedare vid separat VVM/SMO).
 - **On/Off** läser kompressorstatus (`43427` m.fl.). **Inverter** visar frekvens (`43136` m.fl.) i Hz.
 - **1–4 klimatsystem** och valfri virtuell RMU-40 på F-serien (`10060–10360` eller NibeGW UDP; S-serien använder RMU S40).
-- **Sommarläge** stänger värme via Allow heating (`47371`). **Bortaläge** sänker kurvan/varmvattnet och kan förses med **Planerad hemkomst** (`datum + tid`): då beräknar NibePilot automatiskt förvärmningstid (`2–36 h` utifrån golvvärme/`combo`/radiatorer, tröghet, temperatursänkning och utetemp, med Elpatronvakten aktiv) och släpper varmvattnet ca `3 h` före ankomst samt avslutar Bortaläget (och synkar av kopplad HA-entitet) automatiskt vid hemkomst.
+- **Sommarläge** stänger värme via Allow heating (`47371`). Enligt NIBE:s registerlista verkar `47371` bara när pumpens driftläge (`47137`) är *Manuellt* (eller *Endast tillsats*). I *Auto* stoppar pumpen själv värmen vid stopptemperaturen för värme (`47375`), och då behövs inte Sommarläget. NibePilot skriver aldrig till driftläget `47137`. **Bortaläge** sänker kurvan/varmvattnet och kan förses med **Planerad hemkomst** (`datum + tid`): då beräknar NibePilot automatiskt förvärmningstid (`2–36 h` utifrån golvvärme/`combo`/radiatorer, tröghet, temperatursänkning och utetemp, med Elpatronvakten aktiv) och släpper varmvattnet ca `3 h` före ankomst samt avslutar Bortaläget (och synkar av kopplad HA-entitet) automatiskt vid hemkomst.
 
 ## Inomhus och gradminuter
 

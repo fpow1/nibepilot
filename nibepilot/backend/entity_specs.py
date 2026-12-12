@@ -157,7 +157,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     "brine_out_2": _temp_spec(),
     "exhaust_temp": _temp_spec(verified_registers={"f_series": ("40025",), "s_series": ("30020",)}),
     "extract_temp": _temp_spec(verified_registers={"f_series": ("40026",), "s_series": ("30021",)}),
-    "evaporator_temp": _temp_spec(verified_registers={"f_series": ("40020",)}),
+    "evaporator_temp": _temp_spec(verified_registers={"f_series": ("40020", "44363"), "s_series": ("31623", "31625", "31627")}),
     "hotwater_top": _temp_spec(verified_registers={"f_series": ("40013",), "s_series": ("30009",)}),
     "hotwater_charging": _temp_spec(verified_registers={"f_series": ("40014",), "s_series": ("30010",)}),
     "indoor_temp_s1": _temp_spec(profile_scoped=False),
@@ -467,7 +467,9 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         write_domains=("select.", "number."),
         semantic_kind="fan_speed",
         forbidden_units=("°c", "c", "w", "kw", "kwh", "hz", "dm", "gm"),
-        verified_registers={"f_series": ("47260",)},
+        # S-series 40105 "Ventilation mode" (0 normal, 1-4 speed) is the
+        # counterpart of F 47260; 401xx "fan speed N" are % per step.
+        verified_registers={"f_series": ("47260",), "s_series": ("40105",)},
     ),
     "allow_heating_switch": _spec(
         access="read_write",
@@ -1294,7 +1296,9 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "brine_out": ("40016",),
     "exhaust_temp": ("40025",),
     "extract_temp": ("40026",),
-    "evaporator_temp": ("40020",),
+    # 40020 = EB100-BT16 on F1x55/F370/F470/F730/F750; 44363 = EB101-EP14-BT16
+    # (outdoor unit F2040/F2050/F2120) on VVM and SMO 40 (yozik04/nibe 2.27.0).
+    "evaporator_temp": ("40020", "44363"),
     "hotwater_top": ("40013",),
     "hotwater_charging": ("40014",),
     "hw_stop_eco": ("47049",),
@@ -1327,7 +1331,7 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "hotwater_temp_lux": ("48132",),
     "hotwater_period": ("47134",),
     "fan_speed_mode": ("47260",),
-    "allow_heating_switch": ("47371", "47137"),
+    "allow_heating_switch": ("47371",),
     "rmu40_sensor_s1": ("10060",),
     "rmu40_sensor_s2": ("10160",),
     "rmu40_sensor_s3": ("10260",),
@@ -1371,6 +1375,13 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "heater_power": ("31028",),
     "supply_pump_speed": ("31103",),
     "brine_pump_speed": ("31105",),
+    # v1.9.22: outdoor-unit / compressor-module BT16 (EB101 on VVM S/SMO S,
+    # EP15/EP14 on S735) - never S135 (30363, exhaust-air recovery module);
+    # 40105 "Ventilation mode" is the fan mode; 40698 "More hot water" is
+    # the mode, 40226 is only its duration in minutes.
+    "evaporator_temp": ("31623", "31625", "31627"),
+    "fan_speed_mode": ("40105",),
+    "hotwater_temp_lux": ("40698",),
     # Oscar's VVM S325 register export (2026-10-10): Nibe ID 11 = Gradminuter
     # (HA 40012), but ID 18 (HA 40019) is "Begränsning GM" (DM limit) on his
     # firmware, although yozik04/nibe calls 40019 "Degree minutes (16 bit)".
@@ -1681,7 +1692,7 @@ _WRITE_SEMANTIC_PATTERNS: Dict[str, re.Pattern[str]] = {
     "hotwater_temp_lux": re.compile(r"lux|lyx|more.*hot.*water|extra.*varmvatten|hw.*boost|more_?hw", re.IGNORECASE),
     "hotwater_period": re.compile(r"period.*hw|hw.*period|period.*varmvatten|periodic.*interval", re.IGNORECASE),
     "fan_speed_mode": re.compile(r"fan|fl.kt|ventilation|(?<![a-z0-9])gq2(?![a-z0-9])", re.IGNORECASE),
-    "allow_heating_switch": re.compile(r"allow.*heat|till.t.*v.rme|operational.*mode|driftl.ge", re.IGNORECASE),
+    "allow_heating_switch": re.compile(r"allow.*heat|till.t.*v.rme", re.IGNORECASE),
     "rmu40_sensor_s1": re.compile(r"rmu", re.IGNORECASE),
     "rmu40_sensor_s2": re.compile(r"rmu", re.IGNORECASE),
     "rmu40_sensor_s3": re.compile(r"rmu", re.IGNORECASE),
