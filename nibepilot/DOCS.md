@@ -12,7 +12,7 @@ Fullständig manual: [docs/manual.md](https://github.com/fpow1/nibepilot/blob/ma
 | :--- | :--- |
 | **NibeGW / MODBUS 40** (F-serien) | Övervaka och styra kurvjustering och varmvattenläge |
 | **Modbus TCP** (S-serien) | Övervaka. Kurvjustering S1 (40031) som beta du själv slår på |
-| **myUplink** | Övervaka. Kurvjustering S1 som beta du själv slår på (av från början) |
+| **myUplink** | Övervaka. NibePilot kollar om myUplink tar emot kurvjustering S1 för din pump; går det slår ett klick på betan. Annars rekommenderas Modbus TCP (S) eller NibeGW (F) |
 
 *Simulering fungerar för alla anslutningar utan beta. För att styra: NibeGW behöver ingen beta, Modbus TCP behöver S-betan och myUplink behöver myUplink-betan, och sedan Skarp drift.*
 

@@ -1215,6 +1215,38 @@ async def _safe_run_cycle(app: "NibePilotApp", force_write: bool = False) -> Tup
         return dict(app.latest_evaluation or {}), f"Styrcykeln misslyckades ({exc}) — inställningarna är sparade."
 
 
+def myuplink_control_status(cfg: Dict[str, Any], entries: Optional[list]) -> Dict[str, Any]:
+    """v1.9.24: status for the myUplink control choice in the setup.
+
+    writable: an enabled number entity exists; disabled: it exists but is
+    switched off in HA; none: myUplink offers no writable offset S1 for
+    this pump (monitoring only); unknown: demo or registry not readable.
+    """
+    prof = cfg.get("pump_profile") or {}
+    mapped = str((cfg.get("entities") or {}).get("curve_offset_s1") or "").strip()
+    out: Dict[str, Any] = {
+        "status": "unknown",
+        "entity_id": "",
+        "point": "",
+        "mapped": False,
+        "beta_on": prof.get("myuplink_control_beta") is True,
+        "connection_type": prof.get("connection_type") or "auto",
+    }
+    if entries is None:
+        return out
+    if not entries:
+        out["status"] = "none"
+        return out
+    best = entries[0]
+    out.update({
+        "status": "disabled" if best["disabled"] else "writable",
+        "entity_id": best["entity_id"],
+        "point": best["point"],
+        "mapped": mapped == best["entity_id"],
+    })
+    return out
+
+
 async def route_request(
     app: NibePilotApp,
     method: str,
@@ -1630,6 +1662,12 @@ async def route_request(
         # v1.9.22: asked only after a discovery found no pump entities.
         # Read-only entity-registry count; null when unknown (demo, no WS).
         return _json_response({"counts": await app.ha.disabled_pump_entity_counts()})
+
+    if path == "/api/myuplink_control_check" and method == "GET":
+        # v1.9.24: can NibePilot control this pump through myUplink? Only
+        # if HA has a myUplink number entity for offset S1 (the cloud
+        # marks it writable). Read-only; never writes to HA or the pump.
+        return _json_response(myuplink_control_status(app.config_store.get(), await app.ha.myuplink_offset_entries()))
 
     if path == "/api/entities" and method == "GET":
         return _json_response({"entities": await app.ha.list_entities()})

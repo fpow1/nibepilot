@@ -33,7 +33,7 @@ NibePilot startar alltid i **Simulering** och skriver ingenting till pumpen för
 | :--- | :--- | :--- | :--- |
 | **NibeGW / MODBUS 40** (lokalt) | F-serien, t.ex. F1145, F1245, F1155, F1255, F370, F470, F750 | Ja, alla | **Ingen beta.** Välj Skarp drift. Styr kurvjustering och varmvattenläge |
 | **Modbus TCP** (lokalt) | S-serien, t.ex. S1155, S1255, S735, S2125, VVM S325 | Ja, alla | Slå på **S-betan** och välj Skarp drift. Styr bara kurvjustering S1 (40031) |
-| **myUplink** (moln) | F- och S-serien | Ja, alla | Slå på **myUplink-betan** och välj Skarp drift, **även på F-pumpar**. Styr bara kurvjustering S1 |
+| **myUplink** (moln) | F- och S-serien | Ja, alla | NibePilot kollar om myUplink tar emot ändringar för din pump (beror på modell och ibland abonnemang). Går det: ett klick slår på **myUplink-betan**, sedan Skarp drift. Styr bara kurvjustering S1 |
 
 **Simulering** fungerar för alla pumpar och anslutningar, utan beta. NibePilot räknar och skriver i loggen vad den skulle ha gjort, men skriver inget till pumpen.
 
@@ -83,7 +83,7 @@ NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, 
 | :--- | :--- | :--- | :--- |
 | **NibeGW / MODBUS 40** (local) | F-series | Yes, all | **No beta.** Choose Active control. Controls curve offset and hot water mode |
 | **Modbus TCP** (local) | S-series | Yes, all | Switch on the **S beta** and choose Active control. Curve offset S1 (40031) only |
-| **myUplink** (cloud) | F- and S-series | Yes, all | Switch on the **myUplink beta** and choose Active control. Curve offset S1 only |
+| **myUplink** (cloud) | F- and S-series | Yes, all | NibePilot checks whether myUplink accepts changes for your pump (depends on the model and sometimes a subscription). If so: one click switches on the **myUplink beta**, then Active control. Curve offset S1 only |
 
 **Simulation** works for every pump and connection, no beta needed: NibePilot logs what it would have done and writes nothing.
 

@@ -1156,18 +1156,26 @@
         ? `<div class="s-beta-box">` +
           toggleField("pump_profile.s_control_beta", "lbl_s_beta", Boolean(prof.s_control_beta), false, "desc_s_beta") +
           `<div class="helper-note s-beta-conflict">⚠️ ${escapeHtml(t("s_beta_conflict_note"))}</div>` +
+          `<div class="helper-note">📘 <a href="${NP.GUIDE_MODBUS_URL}" target="_blank" rel="noopener">${escapeHtml(t("guide_modbus_link"))}</a></div>` +
           `</div>`
         : "") +
       // v1.9.21: opt-in myUplink control beta (offset S1 only).
+      // v1.9.24: NibePilot first checks whether myUplink offers a
+      // writable offset S1 for this pump (js/myuplink_check.js) and only
+      // then offers the beta; otherwise it recommends a local connection.
       (connType === "myuplink"
         ? `<div class="s-beta-box">` +
+          `<div class="mu-check" id="muControlCheck">${escapeHtml(t("mu_check_loading"))}</div>` +
+          `<div id="muBetaToggleWrap" style="display:none;">` +
           toggleField("pump_profile.myuplink_control_beta", "lbl_mu_beta", Boolean(prof.myuplink_control_beta), false, "desc_mu_beta") +
           `<div class="helper-note s-beta-conflict">⚠️ ${escapeHtml(t("s_beta_conflict_note"))}</div>` +
+          `</div>` +
           `</div>`
         : "") +
       modelMetaNote +
       balanceTipNote +
       connProfileHint;
+    if (connType === "myuplink" && NP.refreshMyuplinkCheck) NP.refreshMyuplinkCheck(effSeries);
 
     const rmu = c.rmu40 || {};
     const rmuEl = document.getElementById("formRmu40");

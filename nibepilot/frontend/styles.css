@@ -2848,3 +2848,12 @@ input[type="range"].apple-range::-moz-range-thumb {
   border: 1px dashed var(--border);
   border-radius: 10px;
 }
+
+/* v1.9.24: myUplink control check in the connection box */
+.mu-check { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; font-size: 13px; }
+.mu-check-title { font-weight: 700; }
+.mu-check-title.is-ok { color: var(--green, #30d158); }
+.mu-check-title.is-warn { color: var(--amber); }
+.mu-check-text { color: var(--text-muted); line-height: 1.45; }
+.mu-check-entity { font-size: 12px; overflow-wrap: anywhere; }
+.mu-check-btn { align-self: flex-start; }

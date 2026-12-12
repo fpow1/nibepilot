@@ -20,7 +20,20 @@ Hela gången, med portar och tabellerna över sensorer och reglage, står i [man
 
 ## Modbus TCP (S-serie)
 
-På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676, meny `7.5.9`, port `502`) och lägger till integrationen med `tcp://pumpens-ip`. S-serien använder egna Modbus-register (`30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan beta skriver NibePilot inget till S-serien eller via myUplink, bara övervakning. Med S-betan (*Testa styrning via Modbus TCP*) skrivs bara kurvjustering S1 (`40031`). Välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten – då kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). RMU-40 över UDP och `hotwater_period` gäller bara F-serien med NibeGW (S-serien använder RMU S40 och faller säkert tillbaka till **Ekonomi** vid prisblockering).
+**Rekommenderat för S-serien om du vill att NibePilot ska styra.** Modbus TCP går lokalt i ditt nätverk: snabbt, fungerar utan internet, kostar inget och kräver ingen extra hårdvara. myUplink låter bara ibland NibePilot ändra något, beroende på modell, tillverkare och abonnemang (se nedan).
+
+**Steg för steg**
+
+1. **Nätverk i pumpen.** Pumpen ska vara ansluten till ditt nätverk med kabel eller wifi (meny `5.2`, nätverksinställningar). Ge den gärna en fast IP-adress i routern, så att adressen inte byts.
+2. **Slå på Modbus TCP i pumpen.** Meny `7.5.9` (*Modbus TCP/IP*), port `502` (NIBE-dokument M12676). Skrivning via Modbus måste vara tillåten, annars kan inget ändras.
+3. **Lägg till integrationen i Home Assistant.** *Inställningar → Enheter och tjänster → Lägg till integration →* [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/). Välj **Modbus**, ange adressen `tcp://pumpens-ip:502` och välj din modell.
+4. **Aktivera entiteterna.** Många är avstängda från början. Gå till integrationens entiteter, visa avstängda och aktivera minst utetemperatur, framledning, retur, varmvatten, gradminuter (`40012`), kurva S1 (`40027`) och kurvjustering S1 (`40031`).
+5. **Välj i NibePilot.** I startguiden eller under *System & entiteter*: välj din S-modell och **Modbus TCP (S-serie)**, tryck **Sök & fyll i automatiskt** och **Spara**.
+6. **Kör Simulering först.** Läs beslutsloggen ett par dygn. Vill du att NibePilot ska styra: slå på **S-betan** (*Testa styrning via Modbus TCP*) och välj **Skarp drift**. Bara kurvjustering S1 (`40031`) skrivs.
+
+Har du redan myUplink kan den ligga kvar för appen i mobilen. Välj ändå **Modbus TCP** i NibePilot, så tas värden och styrning från de lokala entiteterna.
+
+**Register.** S-serien använder egna Modbus-register: `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan beta skriver NibePilot inget till S-serien. Välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten, så kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). RMU-40 över UDP och `hotwater_period` gäller bara F-serien med NibeGW (S-serien använder RMU S40 och faller säkert tillbaka till **Ekonomi** vid prisblockering).
 
 ## myUplink
 
@@ -36,7 +49,16 @@ Byter du mellan myUplink och NibeGW/Modbus senare räcker det att aktivera de ny
 
 Som standard skriver NibePilot ingenting via myUplink. Du ser allt i översikten, historiken och rådgivaren, men pumpen styrs av sina egna inställningar.
 
-**Styrning via myUplink (beta, från 1.9.21).** Under *System & entiteter* finns *Testa styrning via myUplink (beta)*. Den är avstängd från början och visar en varning innan den slås på. Då får NibePilot ändra **bara kurvjusteringen S1**, på F- och S-serien:
+**Kan NibePilot styra via myUplink? Det kollar NibePilot själv (från 1.9.24).** myUplink släpper bara igenom ändringar på vissa punkter, och vilka beror på modell, tillverkare och ibland abonnemang (myUplink Premium). Home Assistants myUplink-integration gör en punkt till ett reglage (`number`) bara när molnet säger att den får ändras. När du väljer **myUplink** under *System & entiteter* letar NibePilot därför efter reglaget *Heating offset climate system 1* (punkt `3671` på S-serien, `47011` på F-serien) i Home Assistant. Det läses bara, inget ändras. Sedan visas ett av fyra besked:
+
+- **Din pump tar emot kurvjustering S1 via myUplink:** knappen *Slå på myUplink-styrning (beta)* kopplar reglaget och slår på betan efter varningen. Ett klick.
+- **Kurvjusteringen finns men är avstängd i Home Assistant:** aktivera entiteten under *Inställningar → Enheter och tjänster → myUplink → Entiteter* och ladda om sidan.
+- **Bara övervakning via myUplink:** molnet erbjuder ingen ändringsbar kurvjustering för din pump. För styrning rekommenderas [Modbus TCP](#modbus-tcp-s-serie) på S-serien och [NibeGW](#nibegw) på F-serien.
+- **Kunde inte kontrollera** (demoläge eller ingen kontakt): betan går att slå på som förut och stängs av automatiskt om pumpen inte tar värdet.
+
+NibePilot ändrar aldrig värmekurva, min eller max framledning via myUplink. Punkterna finns (`3667` kurva, `3675` min och `3679` max framledning på S-serien), men det är inte bekräftat att molnet tar emot ändringar, och ett fel där stoppar värmen.
+
+**Styrning via myUplink (beta, från 1.9.21).** Betan är avstängd från början och visar en varning innan den slås på. Då får NibePilot ändra **bara kurvjusteringen S1**, på F- och S-serien:
 
 - bara om Home Assistant visar kurvjusteringen som ett reglage (`number`) med intervallet −10 till +10. Vissa pumpar tar emot ändringar utan abonnemang, andra kräver myUplink Premium;
 - högst 1 K per ändring, högst 12 ändringar och 6 K per dygn;

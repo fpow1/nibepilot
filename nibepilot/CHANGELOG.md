@@ -1,5 +1,14 @@
 # Changelog – NibePilot
 
+## 1.9.24 (2026-12-12) — Rätt väg till styrning: myUplink eller Modbus TCP
+
+- **NibePilot kollar själv om myUplink kan styra din pump.** Väljer du **myUplink** under *System & entiteter* letar NibePilot i Home Assistant efter reglaget *Heating offset climate system 1* (punkt `3671` på S-serien, `47011` på F-serien). Home Assistant gör det till ett reglage bara när myUplink tillåter ändringar, vilket beror på modell, tillverkare och ibland abonnemang. Kollen läser bara och ändrar inget.
+  - **Finns reglaget:** ett klick (efter varningen) kopplar det och slår på myUplink-betan.
+  - **Finns det men är avstängt i Home Assistant:** NibePilot säger var du aktiverar det.
+  - **Finns det inte:** "Bara övervakning via myUplink", med rekommendationen Modbus TCP (S-serien) eller NibeGW (F-serien) och en länk till guiden.
+- **Steg-för-steg-guide för Modbus TCP på S-serien** i [anslutning.md](../docs/anslutning.md#modbus-tcp-s-serie): nätverk (meny 5.2), Modbus TCP (meny 7.5.9), integrationen i Home Assistant, vilka entiteter som ska slås på, valet i NibePilot och S-betan. Länk finns direkt i Modbus TCP-rutan.
+- NibePilot ändrar aldrig värmekurva eller min/max framledning via myUplink. Punkterna är kända (`3667`, `3675`, `3679` på S-serien), men att molnet tar emot ändringar är inte bekräftat.
+
 ## 1.9.23 (2026-12-12) — Små rättelser, ett steg i taget
 
 - **Rapporten kan stängas av eller komma varje månad.** Under *Diagnostik och logg* väljer du *Av*, *Varje vecka* (måndag kl. 08, som förut) eller *Varje månad* (den 1:a kl. 08, med förra månadens siffror). Hade du stängt av veckorapporten förblir den avstängd.

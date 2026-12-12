@@ -510,6 +510,20 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             logger.info("Could not count disabled Nibe entities via WebSocket: %s", exc)
             return None
 
+    async def myuplink_offset_entries(self) -> Optional[list]:
+        """v1.9.24: writable myUplink offset S1 entities (read-only lookup).
+
+        None in demo mode or when the registry cannot be read.
+        """
+        if not self.is_connected_to_ha:
+            return None
+        try:
+            from backend import ha_ws
+            return await asyncio.to_thread(ha_ws.myuplink_offset_entries, self.base_url, self.token, 6.0)
+        except Exception as exc:
+            logger.info("Could not look up myUplink offset entities via WebSocket: %s", exc)
+            return None
+
     async def create_notification(self, title: str, message: str, notification_id: str) -> bool:
         """v1.9.22: HA persistent notification (weekly report). Not a pump write."""
         if not self.is_connected_to_ha:

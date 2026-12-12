@@ -21,7 +21,7 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 | :--- | :--- | :--- |
 | NibeGW / MODBUS 40 (F-serien) | Ja | **Ingen beta.** Välj Skarp drift. Styr kurvjustering och varmvattenläge |
 | Modbus TCP (S-serien) | Ja | Slå på **S-betan** (*Testa styrning via Modbus TCP*) och välj Skarp drift. Bara kurvjustering S1 (40031) |
-| myUplink (F- och S-serien) | Ja | Även F-pumpar: slå på **myUplink-betan** (*Testa styrning via myUplink*) och välj Skarp drift. Bara kurvjustering S1, se [anslutning.md](anslutning.md#myuplink) |
+| myUplink (F- och S-serien) | Ja | NibePilot kollar om myUplink tar emot kurvjustering S1 för din pump (beror på modell, tillverkare och ibland abonnemang). Går det: ett klick slår på **myUplink-betan**, välj sedan Skarp drift. Går det inte: välj Modbus TCP (S) eller NibeGW (F). Se [anslutning.md](anslutning.md#myuplink) |
 
 **Simulering** fungerar för alla pumpar och anslutningar utan beta: NibePilot skriver i loggen vad den skulle ha gjort, men inget skickas till pumpen. Betan och Skarp drift behövs bara för att faktiskt styra. Appen visar bara den beta som hör till din anslutning.
 
@@ -139,11 +139,11 @@ När entiteterna är på: **NibePilot → System & Entiteter → Sök & fyll i N
 
 ## S-pumpar och andra med Modbus TCP
 
-S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) och en del nyare moduler har **Modbus TCP** i pumpen (meny `7.5.9`, port `502`). Den vägen ger fler och snabbare värden än myUplink. **NibePilot övervakar bara S-serien just nu.** Styrning via Modbus TCP kommer som beta när registren är bekräftade på riktiga pumpar.
+S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) och en del nyare moduler har **Modbus TCP** i pumpen (meny `7.5.9`, port `502`). Den vägen ger fler och snabbare värden än myUplink och är **det rekommenderade sättet om NibePilot ska styra en S-pump**: lokalt, utan abonnemang och utan extra hårdvara. Styrning är en beta (S-betan, bara kurvjustering S1 `40031`). Utförlig steg-för-steg-guide: [anslutning.md](anslutning.md#modbus-tcp-s-serie).
 
-1. Slå på Modbus TCP i pumpen. Nibe beskriver det i dokument M12676.
-2. I Home Assistant: lägg till [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) och välj Modbus, adressen `tcp://pumpens-ip`.
-3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Från 1.9.15 skriver NibePilot inget till S-serien eller via myUplink, bara övervakning.
+1. Koppla pumpen till nätverket (meny `5.2`) och slå på Modbus TCP (meny `7.5.9`, NIBE-dokument M12676). Skrivning måste vara tillåten.
+2. I Home Assistant: lägg till [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) och välj Modbus, adressen `tcp://pumpens-ip:502`.
+3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan S-betan skriver NibePilot inget till S-serien.
 4. Välj din S-modell i NibePilots modellväljare först – då anpassas registertips och auto-upptäckt automatiskt till S-seriens register. Välj **Modbus TCP (S-serie)** och kör **Sök & fyll i automatiskt**.
 
 Kör du S-serien via **myUplink** prioriterar NibePilot `binary_sensor.*_alarm` före `sensor.*_alarm_number`, godkänner S1256 `sensor.degree_minutes_40012` (`DM`) och väljer `calculated_supply_climate_system_1` framför `maximum_allowable_calculated_supply`, medan `40159`-switchar och `Hz`-sensorer blockeras från `dm_start_heating` (dold som standard på inverter). RMU-40 över UDP gäller bara F-serien med NibeGW – S-serien använder RMU S40.

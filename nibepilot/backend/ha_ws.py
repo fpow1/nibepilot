@@ -182,3 +182,28 @@ def count_disabled_pump_entities(entries: list) -> Dict[str, int]:
 
 def disabled_pump_entity_counts(base_url: str, token: str, timeout: float = 6.0) -> Optional[Dict[str, int]]:
     return count_disabled_pump_entities(fetch_entity_registry(base_url, token, timeout))
+
+
+# v1.9.24: myUplink offers a pump point as a writable HA number entity
+# only when the cloud marks it writable. The registry unique_id is
+# "<device id>-<point id>"; 3671 is heating offset S1 on the S series,
+# 47011 on the F series (both "Heating offset climate system 1").
+MYUPLINK_OFFSET_POINTS = ("3671", "47011")
+
+
+def find_myuplink_offset_entries(entries: list) -> list:
+    """myUplink number entities for curve offset S1, enabled ones first."""
+    found = []
+    for e in entries or []:
+        if not isinstance(e, dict) or str(e.get("platform") or "") != "myuplink":
+            continue
+        eid = str(e.get("entity_id") or "")
+        point = str(e.get("unique_id") or "").rsplit("-", 1)[-1]
+        if eid.startswith("number.") and point in MYUPLINK_OFFSET_POINTS:
+            found.append({"entity_id": eid, "point": point, "disabled": bool(e.get("disabled_by"))})
+    found.sort(key=lambda x: (x["disabled"], MYUPLINK_OFFSET_POINTS.index(x["point"]), x["entity_id"]))
+    return found
+
+
+def myuplink_offset_entries(base_url: str, token: str, timeout: float = 6.0) -> list:
+    return find_myuplink_offset_entries(fetch_entity_registry(base_url, token, timeout))
