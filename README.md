@@ -23,20 +23,29 @@ Följ, förstå och optimera din värmepump direkt i Home Assistant.
 - **Optimerar efter elpris, väder och innetemperatur:** justerar kurvan lite i taget och lägger varmvattnet på billiga timmar.
 - **Förklarar vad den gör:** beslutsloggen visar vad NibePilot ändrade, eller skulle ha ändrat, och varför.
 - **Visar energi och kostnad:** kWh och kronor för pump, hus och elpatron, räknat från samma dag så att det går att jämföra.
+- **Veckorapport i Home Assistant:** varje måndag en avisering med förra veckans siffror och vad NibePilot gjorde.
 
 NibePilot startar alltid i **Simulering** och skriver ingenting till pumpen förrän du själv slår på **Skarp drift**.
 
 ## Vad kan styras?
 
-| Anslutning i Home Assistant | Pumpar | NibePilot kan |
-| :--- | :--- | :--- |
-| **NibeGW / MODBUS 40** (lokalt) | F-serien, t.ex. F1145, F1245, F1155, F1255, F370, F470, F750 | Övervaka **och styra** kurvjustering och varmvattenläge |
-| **Modbus TCP** (lokalt) | S-serien, t.ex. S1155, S1255, S735, S2125, VVM S325 | Övervaka. Kurvjustering S1 (40031) kan styras som **beta** som du själv slår på |
-| **myUplink** (moln) | F- och S-serien | **Övervaka.** Styrning av kurvjustering S1 finns som avstängd beta du själv slår på |
+| Anslutning i Home Assistant | Pumpar | Simulering | För att NibePilot ska styra |
+| :--- | :--- | :--- | :--- |
+| **NibeGW / MODBUS 40** (lokalt) | F-serien, t.ex. F1145, F1245, F1155, F1255, F370, F470, F750 | Ja, alla | **Ingen beta.** Välj Skarp drift. Styr kurvjustering och varmvattenläge |
+| **Modbus TCP** (lokalt) | S-serien, t.ex. S1155, S1255, S735, S2125, VVM S325 | Ja, alla | Slå på **S-betan** och välj Skarp drift. Styr bara kurvjustering S1 (40031) |
+| **myUplink** (moln) | F- och S-serien | Ja, alla | Slå på **myUplink-betan** och välj Skarp drift, **även på F-pumpar**. Styr bara kurvjustering S1 |
+
+**Simulering** fungerar för alla pumpar och anslutningar, utan beta. NibePilot räknar och skriver i loggen vad den skulle ha gjort, men skriver inget till pumpen.
 
 **En som styr.** Startguiden frågar vem som ska styra pumpen, och en etikett högst upp visar alltid om NibePilot styr, simulerar, är pausad eller bara övervakar. Har du myUplink styr du där och följer pumpen i NibePilot. Ändras kurvjusteringen utanför NibePilot medan den styr, pausar NibePilot där i 6 timmar.
 
 **Automatiken** ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Värden utanför entitetens gränser avvisas, en ändring är högst 1 K, varje skrivning kontrolleras mot pumpen efteråt och det finns tak per dygn. Kurvlutning, stopptemperaturer och min/max framledning kan **du** ändra själv under *Värmekurva & Läge* (F-serien via NibeGW, Skarp drift), med bekräftelse och logg. Gradminuter skrivs aldrig.
+
+**Driftläge Auto rekommenderas.** Låt pumpen stå i *Auto* (meny 4.2 på F-serien). Då stoppar den själv värmen vid stopptemperaturen. Därför har NibePilot inget eget Sommarläge längre.
+
+**Vilken anslutning?** F-pump: NibeGW/MODBUS 40 om du kan. S-pump: Modbus TCP (meny `7.5.9` i pumpen). myUplink bara om inget lokalt går, eftersom den går via molnet, är långsammare och skrivningar kan kräva Premium.
+
+**Vilka pumpar är kartlagda?** Alla modeller i startguiden har register från Home Assistants egna registerfiler (yozik04/nibe 2.27.0) och NIBE:s Modbus-dokument. På riktig pump bekräftat: **F1245** (NibeGW, läsning och styrning) och registren för **VVM S325** (registerexport). Delvis bekräftat av användare: F370, S735, S1256 och F2120 via myUplink. Övriga bygger bara på dokumentation. Hela tabellen med källa per modell: [manualen](docs/manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
 
 ## Kom igång
 
@@ -68,17 +77,21 @@ NibePilot är gratis och öppen källkod. Utvecklingen görs med hjälp av AI, o
 
 **Beta, under development.** NibePilot is built in spare time for the author's own F1245 (ground source), the only pump it can be tested on. Everything else relies on users' feedback. It is developed with the help of AI.
 
-NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, degree minutes, run times, aux heater, borehole and multi-year history), optimises it by electricity price, weather and indoor temperature, explains every decision in a readable log, and shows energy and cost for pump, house and aux heater. It always starts in **Simulation** and writes nothing until you switch on **Active control**.
+NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, degree minutes, run times, aux heater, borehole and multi-year history), optimises it by electricity price, weather and indoor temperature, explains every decision in a readable log, shows energy and cost for pump, house and aux heater, and sends a weekly summary to Home Assistant every Monday. It always starts in **Simulation** and writes nothing until you switch on **Active control**.
 
-| Connection | Pumps | NibePilot can |
-| :--- | :--- | :--- |
-| **NibeGW / MODBUS 40** (local) | F-series | Monitor **and control** curve offset and hot water mode |
-| **Modbus TCP** (local) | S-series | Monitor. Curve offset S1 (40031) can be controlled as an opt-in **beta** |
-| **myUplink** (cloud) | F- and S-series | **Monitor.** Control of curve offset S1 is an opt-in beta, off by default |
+| Connection | Pumps | Simulation | For NibePilot to control |
+| :--- | :--- | :--- | :--- |
+| **NibeGW / MODBUS 40** (local) | F-series | Yes, all | **No beta.** Choose Active control. Controls curve offset and hot water mode |
+| **Modbus TCP** (local) | S-series | Yes, all | Switch on the **S beta** and choose Active control. Curve offset S1 (40031) only |
+| **myUplink** (cloud) | F- and S-series | Yes, all | Switch on the **myUplink beta** and choose Active control. Curve offset S1 only |
+
+**Simulation** works for every pump and connection, no beta needed: NibePilot logs what it would have done and writes nothing.
 
 **One controller per pump.** The wizard asks who controls the pump and a badge always shows it. With myUplink you control in myUplink and follow the pump in NibePilot. If the curve offset is changed outside NibePilot while it controls, NibePilot pauses there for 6 hours.
 
 The **automation** never changes curve slope, stop temperatures, min/max supply or degree minutes; out-of-range values are rejected, one change is at most 1 K, every write is verified afterwards and there are daily caps. **You** can change curve slope, stop temperatures and min/max supply yourself under *Heating curve & mode* (F-series via NibeGW, Active control), with a confirmation and a log entry. Degree minutes are never written.
+
+**Auto operating mode is recommended.** Leave the pump in *Auto* (menu 4.2 on F-series): it stops heating itself at the stop temperature, so NibePilot no longer has a separate summer mode. **Which connection?** F-series: NibeGW/MODBUS 40 if you can. S-series: Modbus TCP (menu `7.5.9` on the pump). myUplink only if nothing local works: it goes through the cloud, is slower and writes may need Premium. **Which pumps are mapped?** Every model in the wizard uses registers from Home Assistant's own register files (yozik04/nibe 2.27.0) and NIBE's Modbus documents. Confirmed on a real pump: **F1245** (NibeGW, read and control) and the **VVM S325** registers (register export). Partly confirmed by users: F370, S735, S1256 and F2120 via myUplink. The rest rely on documentation only. Full table with the source per model: [manual](docs/manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
 
 Install: add `https://github.com/fpow1/nibepilot` as an add-on repository, install **NibePilot**, open it from the sidebar and follow the setup wizard. Report bugs on [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) with pump model, connection, version and the log. Support the project: [buy me a coffee ☕](https://buymeacoffee.com/S9awGNtJrJ).
 

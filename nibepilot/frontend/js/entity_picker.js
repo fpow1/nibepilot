@@ -114,7 +114,7 @@
     hotwater_temp_lux: /lux|lyx|more.*hot.*water|extra.*varmvatten|hw.*boost|more_?hw/i,
     hotwater_period: /period.*hw|hw.*period|period.*varmvatten|periodic.*interval/i,
     fan_speed_mode: /fan|fl.kt|ventilation|(?:^|[^a-z0-9])gq2(?:[^a-z0-9]|$)/i,
-    allow_heating_switch: /allow.*heat|till.t.*v.rme|operational.*mode|driftl.ge/i,
+    allow_heating_switch: /allow.*heat|till.t.*v.rme/i,
     rmu40_sensor_s1: /rmu/i,
     rmu40_sensor_s2: /rmu/i,
     rmu40_sensor_s3: /rmu/i,

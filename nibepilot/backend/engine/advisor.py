@@ -412,9 +412,9 @@ def evaluate_advisor(
             "id": "curve_manual",
             "level": "tip",
             "saving_kr_yr": save_c,
-            "title_sv": f"Värmekurva {cur_curve:.0f} ligger över Nibes riktvärde ({rec_curve_min}–{rec_curve_max})",
-            "title_en": f"Heat curve {cur_curve:.0f} above Nibe guide ({rec_curve_min}–{rec_curve_max})",
-            "body_sv": f"För Energiklass {energy_class} och ditt värmesystem rekommenderas vanligtvis kurva {rec_curve_min}–{rec_curve_max}. En lägre kurva med öppna termostater ger högre COP.",
+            "title_sv": f"Värmekurva {cur_curve:.0f} ligger över tumregeln ({rec_curve_min}–{rec_curve_max})",
+            "title_en": f"Heat curve {cur_curve:.0f} above the rule of thumb ({rec_curve_min}–{rec_curve_max})",
+            "body_sv": f"För Energiklass {energy_class} och ditt värmesystem brukar kurva {rec_curve_min}–{rec_curve_max} räcka (NibePilots tumregel, inte ett NIBE-värde; rätt kurva är den lägsta som håller värmen). En lägre kurva med öppna termostater ger högre COP.",
             "body_en": f"For Energy Class {energy_class} and your emitters, curve {rec_curve_min}–{rec_curve_max} is typical. A flatter curve with open valves improves COP.",
         })
     elif cur_curve < rec_curve_min - 1:
@@ -422,8 +422,8 @@ def evaluate_advisor(
             "id": "curve_manual",
             "level": "tip",
             "saving_kr_yr": 0,
-            "title_sv": f"Värmekurva {cur_curve:.0f} är lägre än typiskt riktvärde ({rec_curve_min}–{rec_curve_max})",
-            "title_en": f"Heat curve {cur_curve:.0f} below typical guide ({rec_curve_min}–{rec_curve_max})",
+            "title_sv": f"Värmekurva {cur_curve:.0f} är lägre än tumregeln ({rec_curve_min}–{rec_curve_max})",
+            "title_en": f"Heat curve {cur_curve:.0f} below the rule of thumb ({rec_curve_min}–{rec_curve_max})",
             "body_sv": "Håller huset värmen vid minusgrader har du en superfin, energieffektiv kurva! Annars höj lutningen +1 steg.",
             "body_en": "If the house stays warm in frost, great! Otherwise raise curve slope by +1.",
         })
@@ -432,10 +432,10 @@ def evaluate_advisor(
             "id": "curve_manual",
             "level": "ok",
             "saving_kr_yr": 0,
-            "title_sv": f"Värmekurva {cur_curve:.0f} matchar Nibes manual ({rec_curve_min}–{rec_curve_max})",
-            "title_en": f"Heat curve {cur_curve:.0f} matches Nibe guide ({rec_curve_min}–{rec_curve_max})",
-            "body_sv": f"Stämmer bra med Energiklass {energy_class} och din radiatortyp/golvvärme.",
-            "body_en": f"Aligns well with Energy Class {energy_class} and your emitter sizing.",
+            "title_sv": f"Värmekurva {cur_curve:.0f} ligger inom tumregeln ({rec_curve_min}–{rec_curve_max})",
+            "title_en": f"Heat curve {cur_curve:.0f} within the rule of thumb ({rec_curve_min}–{rec_curve_max})",
+            "body_sv": f"Stämmer med NibePilots tumregel för energiklass {energy_class} och din radiatortyp/golvvärme. Rätt kurva är den lägsta som håller huset varmt.",
+            "body_en": f"Matches NibePilot's rule of thumb for energy class {energy_class} and your emitters. The right curve is the lowest one that keeps the house warm.",
         })
 
     # Rule 5: Thermal Mass vs Electricity Price Horizon Tuning

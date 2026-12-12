@@ -1,5 +1,44 @@
 # Changelog – NibePilot
 
+## 1.9.22 (2026-12-12) — Larm, meddelanden och avfrostning skiljs åt
+
+- **Kod 221 under avfrostning är inte längre ett larm.** På S-serien sätts larmnumret (31976) till 221 vid varje avfrostning, utan att det syns i pumpens larmlogg. NibePilot visar då "Avfrostning pågår" i en lugn blå rad i stället för ett rött larm, och fortsätter styra.
+- **En larmmodell enligt Nibes egen indelning:** riktiga larm (röd lampa, loggas) och informationsmeddelanden (grön/vit lampa, går över av sig själva). Nya valfria entiteter för S-serien via Modbus TCP och myUplink: `Class 1 alarm` (32196, pumpens egen larmflagga) och `Defrosting (EB100-EP14)` (31820). Klass 1-flaggan avgör alltid när den är kopplad.
+- Utan avfrostningsentitet räknas 221 som larm först om den ligger kvar i 20 minuter. Kod 183 (avfrostning pågår) och 270 (kompressorn förvärms) är alltid meddelanden. Alla andra koder stoppar skrivningar som förut.
+- Tryck *Sök & fyll i automatiskt* under *System & entiteter* och *Spara* för att koppla de nya entiteterna.
+- **Tydligt vilken beta som behövs:** NibeGW (F-serien) behöver ingen beta. Modbus TCP (S-serien) behöver S-betan och myUplink (F och S) behöver myUplink-betan, plus Skarp drift. Appen visar bara betan för din anslutning, med en rad som säger exakt detta. Samma tabell i README och manualen.
+- **Simulering för alla:** etiketten visar "Simulering" på alla anslutningar, även utan beta. NibePilot loggar då vad den skulle ha gjort.
+- **BT16 förångare för frånluftspumpar (#29):** F370, F470, F730, F750 och S735 kan nu koppla `40020` BT16, inte bara luft/vatten.
+- **Genomgång av mappningen för varje modell** mot Home Assistants registerfiler (yozik04/nibe 2.27.0) och NIBE:s Modbus-dokument:
+  - *Tillåt värme / Sommarläge* kunde kopplas mot `47137` **Driftläge** (Auto/Manuellt/Endast tillsats) i stället för `47371` **Tillåt värme**. Nu bara `47371`. Har du `47137` i det fältet: tryck *Sök & fyll i automatiskt* och *Spara*.
+  - Solcells- och EME 20-värden (`42035`, `32177`, `32179`) kopplas inte längre som husets effekt, och pumpens egna prisregister (`41427` m.fl.) inte som elpris.
+  - S-serien: *mer varmvatten* kopplas till läget `40698`, inte antal minuter `40226`. Fläktläget är `40105` (ventilationsläge), inte en givare för fläktvarv. BT16 tas från utedelen (`31623`) eller S735 (`31625`), aldrig från frånluftsmodulen S135 (`30363`).
+  - S-serien: rättade givaralternativ (BT10/BT11, BT6/BT7 var omkastade) och nya register för beräknad framledning, kompressorfrekvens, tillsatseffekt och GP1/GP2.
+  - F2040/F2050/F2120 med VVM eller SMO 40: BT16 från utedelen `44363`.
+- **Sommarläget är borttaget, driftläge Auto rekommenderas.** Enligt NIBE:s registerlista verkar *Tillåt värme* (`47371`) bara i driftläge *Manuellt*. I *Auto* (rekommenderat, meny 4.2) stoppar pumpen själv värmen vid stopptemperaturen, så Sommarläget gjorde ingen nytta. En skrivning mindre till pumpen.
+  - Brickan där Sommarläget satt visar nu **pumpens driftläge** och ett tips om att byta till Auto om pumpen står i Manuellt.
+  - **Ny valfri entitet:** `47137` *Operational mode* (F-serien via NibeGW). **Läses bara, skrivs aldrig.** Tryck *Sök & fyll i automatiskt* och *Spara* för att koppla den.
+  - NibePilot stänger aldrig av *Tillåt värme*. Hade du Sommarläget på före uppdateringen slår NibePilot på *Tillåt värme* igen en gång i Skarp drift och skriver det i loggen. Gamla inställningar läses in utan varningar.
+- **Min och max framledning S1 har egna rader** under *System & entiteter* (47015/47019 på F-serien). Förut syntes inte vad *Sök & fyll i automatiskt* hittade förrän du sparat.
+- **Replay-tester på en riktig vecka från en F1245.** Varje beslut kontrolleras mot säkerhetsgränserna, och hela veckans beslut jämförs med en facitfil så att ändringar i koden inte ändrar styrningen av misstag.
+- **Hälsokoll med kompressorloggen (F-serien via NibeGW).** Nya valfria entiteter som bara läses: kompressorstarter (43416), drifttid (43420), drifttid varmvatten (43424), hetgas BT14 (40018), suggas BT17 (40022) och kondensor ut BT12 (40017), på VVM/SMO 44069/44071/44073/44059/44061/44058. Rådgivningen visar starter per dag och minuter per start, med varning vid korta cykler (tumregel: under 20 min per start eller fler än 24 starter per dygn), och högsta hetgas jämfört med veckan innan. Pumpen har eget hetgasskydd, så NibePilot bedömer ingen gräns. Veckorapporten tar med starter, drifttimmar, varmvattenandel och hetgas jämfört med förra veckan.
+- **Veckorapport i Home Assistant.** Varje måndag kl. 08 kommer en avisering med förra veckans siffror: temperaturer, drifttimmar, starter, el och kostnad, elpatron, elpris när pumpen gick, köldbärare och NibePilots beslut. Förhandsvisning, av/på och *Skicka nu* under *Diagnostik och logg*. Ändrar inget i pumpen.
+- **Rätt anslutning hittas automatiskt för S-pumpar via Modbus TCP.** Nibe-integrationen skapar entiteter som `climate.climate_system_s1`, och de räknades felaktigt som tecken på myUplink. Då blev valet "oklart" och inget kopplades. När inga entiteter alls hittas visar appen nu steg för steg hur du aktiverar de avstängda entiteterna i Home Assistant, och hur många Nibe-entiteter som är avstängda där (läses via Home Assistants entitetsregister, bara läsning).
+- **Färre och rätt förslag i "entiteter som kan kopplas"** under *System & entiteter*: bara platser som passar din pump och inställning. Inga förslag om borrhål 2 med ett borrhål, och inga CO₂- eller fuktgivare från huset när pumpen saknar ventilation. Raden med valfria platser är kortare.
+- **Rådgivaren kallar sina kurvintervall för tumregel**, inte "Nibes manual", eftersom de inte kommer från NIBE.
+- **Genomgång av alla sidor** på mobil, surfplatta och dator, på svenska och engelska:
+  - Ingen sida är längre bredare än skärmen på mobil (beslutsloggen sköt ut 5 px).
+  - Beslutsloggen visar 24-timmarsklocka, läget i ord ("Simuleringsläge") och inte "[Simulering]" två gånger.
+  - Hjälptexter (t.ex. under *Planerad hemkomst*) hade ingen stil och visades i brödtextstorlek. Nu små och grå som övriga.
+  - Värmekurvans graf fyller höjden bredvid reglagen i stället för att lämna en tom yta.
+  - Pumpprofil och husprofil: valen kapas inte längre, och rutnätet går jämnt ut.
+  - Alla entitetsnamn finns på engelska. "Single-writer-skydd" heter "Skydd mot dubbel styrning", "Fläkthastighet Select" heter "Fläktläge".
+  - Rådgivarens rubrik och utfällbara tabeller har samma stil som övriga sidor.
+  - Elpris-sidan: brickan "Elpris +0,00 K" heter "Kurvjustering från elpris".
+  - Långtidshistoriken visade elpatronenergin för hela perioden med etiketten "24h" och en lös klammer. Rättat.
+  - Startguiden nämner myUplink-betan under "Jag styr i myUplink".
+- **Manualen och README säger vilken anslutning du ska välja** för din pump och visar vilka modeller som är kartlagda, på vilken dokumentation, och vilka som är bekräftade på en riktig pump.
+
 ## 1.9.21 (2026-12-12) — Styrning via myUplink som beta
 
 - **Testa styrning via myUplink (beta)** under *System & entiteter*, för F- och S-serien. Avstängd från början, och en tydlig varning visas innan den slås på.

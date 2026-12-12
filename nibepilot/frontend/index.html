@@ -139,6 +139,8 @@
     </section>
 
     <!-- Auto profile warning banner (global: shown on every tab while the profile is unverified) -->
+    <!-- v1.9.22: pump notice (information message or defrost), never red -->
+    <section class="alert-item alert-info hidden" id="pumpNoticeBanner" role="status" style="margin-bottom: 14px;"></section>
     <section class="alert-item alert-warning hidden" id="autoProfileBanner" role="alert" style="margin-bottom: 14px;"></section>
 
     <!-- Compact Live Status Bar (shown ONLY on Overview) -->
@@ -229,7 +231,7 @@
         </div>
       </div>
 
-      <!-- Quick Modes Bar: Sommarläge, Bortaläge & Extra VV -->
+      <!-- Quick Modes Bar: Driftläge, Bortaläge & Extra VV -->
       <div class="quick-modes-bar" id="quickModesBarOverview" style="margin-top: 16px;"></div>
 
       <!-- Energy overview: aux heater energy + electricity use, summed per window -->
@@ -252,7 +254,7 @@
     <section class="tab-pane" id="pane-curve">
       <div class="page-intro">
         <h2 class="page-intro-title" data-i18n="intro_curve_title">Värmekurva, Driftläge & Gränser</h2>
-        <p class="page-intro-sub" data-i18n="intro_curve_sub">Ställ in pumpens grundkurva och stoppgränser direkt, aktivera Sommar- eller Bortaläge med ett tryck och konfigurera elpatronvakten.</p>
+        <p class="page-intro-sub" data-i18n="intro_curve_sub">Ställ in pumpens grundkurva och stoppgränser direkt, aktivera Bortaläge med ett tryck och konfigurera elpatronvakten.</p>
       </div>
 
       <!-- Top Overview Card: Direct Tactile Dials + Live Heating Curve Chart -->
@@ -284,7 +286,7 @@
         <div class="card" id="quickModesCard">
           <div class="card-header">
             <div>
-              <h2 class="card-title" data-i18n="sec_quick_modes_title">Sommarläge & Bortaläge</h2>
+              <h2 class="card-title" data-i18n="sec_quick_modes_title">Driftläge & Bortaläge</h2>
               <div class="card-subtitle" data-i18n="sub_quick_modes_card">Snabblägen med ett klick för varmvattendrift eller sänkt komfort när du reser bort.</div>
             </div>
           </div>
@@ -486,7 +488,7 @@
         <div class="vvai-week-grid" id="vvAiDayCardsGrid"></div>
 
         <!-- Collapsible Detailed 168h Chart -->
-        <details class="adv-details" id="vvAiChartDetails" style="margin-top: 14px;">
+        <details class="adv-disclosure" id="vvAiChartDetails" style="margin-top: 14px;">
           <summary data-i18n="btn_show_vvai_chart">Visa detaljerad 168h veckograf (5 serier)</summary>
           <!-- Clickable 5-Series NibePi Legend Controls -->
           <div class="chart-legend" id="vvAiSeriesToggles" style="margin-top: 12px;">
@@ -654,13 +656,27 @@
           <canvas id="dailyHistoryCanvas"></canvas>
           <div class="chart-tooltip" id="dailyHistoryTooltip"></div>
         </div>
-        <details class="vvai-chart-details" style="margin-top: 12px;">
+        <details class="adv-disclosure" style="margin-top: 12px;">
           <summary data-i18n="btn_show_daily_table">Visa dygnsöversikt i tabell</summary>
           <div style="overflow-x: auto; margin-top: 10px;">
             <table class="log-table" id="dailyHistoryTable"></table>
           </div>
           <div class="chart-caption" id="dailyTableNote" style="margin-top: 8px;"></div>
         </details>
+      </div>
+
+      <div class="card" style="margin-bottom: 18px;" id="weeklyReportCard">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" data-i18n="weekly_title">Veckorapport i Home Assistant</h2>
+            <div class="card-subtitle" data-i18n="weekly_sub">Varje måndag kl. 08 skickar NibePilot en sammanfattning av förra veckan som en avisering i Home Assistant. Den ersätter förra veckans och ändrar inget i pumpen.</div>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <label class="toggle-inline"><input type="checkbox" id="weeklyReportEnabled" /> <span data-i18n="weekly_enabled">Skicka varje vecka</span></label>
+            <button type="button" class="btn" id="btnWeeklySend" data-i18n="weekly_send_now">Skicka nu</button>
+          </div>
+        </div>
+        <div class="weekly-preview" id="weeklyReportPreview"></div>
       </div>
 
       <div class="card">
@@ -691,11 +707,9 @@
     <!-- TAB 10: NIBE ADVISOR, SAVINGS & COST-PER-DEGREE SCALE               -->
     <!-- ================================================================== -->
     <section class="tab-pane" id="pane-advisor">
-      <div class="module-hero">
-        <div class="module-hero-text">
-          <h2 class="module-hero-title" data-i18n="adv_hero_title">Rådgivare, Besparing & Temperaturkostnad</h2>
-          <p class="module-hero-sub" data-i18n="adv_hero_sub">Personliga Nibe-optimeringstips utifrån ditt hus, uppskattad besparing samt interaktiv skala för vad varje grad inne kostar.</p>
-        </div>
+      <div class="page-intro">
+        <h2 class="page-intro-title" data-i18n="adv_hero_title">Rådgivare, Besparing & Temperaturkostnad</h2>
+        <p class="page-intro-sub" data-i18n="adv_hero_sub">Personliga Nibe-optimeringstips utifrån ditt hus, uppskattad besparing samt interaktiv skala för vad varje grad inne kostar.</p>
       </div>
 
       <!-- Row 1: 4 Summary KPIs -->
@@ -982,6 +996,10 @@
   <script src="./js/charts.js"></script>
   <script src="./js/entity_picker.js"></script>
   <script src="./js/forms.js"></script>
+  <script src="./js/weekly.js"></script>
+  <script src="./js/energy_view.js"></script>
+  <script src="./js/diagnostics_view.js"></script>
+  <script src="./js/pump_controls.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

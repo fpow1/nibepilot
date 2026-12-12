@@ -1,0 +1,7 @@
+# Python lint (CI). Pure-stdlib project: only real-error rules (pyflakes F,
+# syntax E9), no style rules, so the check stays quiet and meaningful.
+target-version = "py39"
+line-length = 160
+
+[lint]
+select = ["E9", "F"]

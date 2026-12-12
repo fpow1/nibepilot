@@ -46,7 +46,9 @@ from backend.history_store import HistoryStore
 from backend.pump_models import cop_available, export_catalog_for_client, pump_self_measures_consumption
 from backend.providers.price_provider import PriceProvider
 from backend.providers.weather_provider import WeatherProvider
-from backend.tz_util import configure_logging, set_default_timezone
+from backend.tz_util import configure_logging, local_dt, set_default_timezone
+from backend import weekly_report
+from backend.engine import compressor_health
 
 logger = configure_logging()
 
@@ -127,7 +129,6 @@ class NibePilotApp:
             or bool(cfg.get("solar", {}).get("enabled"))
             or bool(cfg.get("price", {}).get("peak_shaving_enabled"))
             or bool(qm.get("away_mode_enabled"))
-            or bool(qm.get("summer_mode_enabled"))
         )
         ps_patch: Dict[str, Any] = {}
 
@@ -236,6 +237,43 @@ class NibePilotApp:
             self._eval_lock = asyncio.Lock()
         return self._eval_lock
 
+    def build_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        """v1.9.22: summary of the previous full week (see weekly_report.py)."""
+        cfg = self.config_store.get()
+        now = time.time() if now_ts is None else float(now_ts)
+        tz = (cfg.get("location") or {}).get("time_zone")
+        _key, _f, _l, start_ts, end_ts = weekly_report.previous_week(now, tz)
+        rows = self.history_store.get_daily_history(days=16, tz_name=tz).get("days", [])
+        counts = self.history_store.count_decisions(start_ts, end_ts)
+        comp = None
+        try:
+            comp_days = self.history_store.compressor_days(16)
+            first, last = _f, _l
+            this_w = [d for d in comp_days if first <= d["day"] <= last]
+            prev_w = [d for d in comp_days if d["day"] < first][-7:]
+            comp = {"this": compressor_health.week_summary(this_w), "prev": compressor_health.week_summary(prev_w)}
+        except Exception:
+            comp = None
+        return weekly_report.build_report(rows, counts, cfg, now, compressor=comp)
+
+    async def send_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        rep = self.build_weekly_report(now_ts)
+        sent = await self.ha.create_notification(rep["title"], rep["message"], weekly_report.NOTIFICATION_ID)
+        rep["sent"] = bool(sent)
+        if sent:
+            self.config_store.update({"weekly_report_last_week": rep["week"]})
+        return rep
+
+    async def maybe_send_weekly_report(self, now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
+        cfg = self.config_store.get()
+        if not cfg.get("weekly_report_enabled", True) or not self.ha.is_connected_to_ha:
+            return None
+        now = time.time() if now_ts is None else float(now_ts)
+        tz = (cfg.get("location") or {}).get("time_zone")
+        if weekly_report.is_due(now, tz, str(cfg.get("weekly_report_last_week") or "")) is None:
+            return None
+        return await self.send_weekly_report(now)
+
     async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
         async with self._get_eval_lock():
             cfg = self.config_store.get()
@@ -306,7 +344,6 @@ class NibePilotApp:
             now = time.time()
             comb = evaluation.get("combined", {})
             self._apply_house_watchdog(cfg, telemetry, evaluation)
-            new_s1 = comb.get("offset_s1")
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
                 cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=(force_write or self._write_retry_pending)
@@ -314,7 +351,6 @@ class NibePilotApp:
             if overrides:
                 for ok_k, ok_v in overrides.items():
                     comb[ok_k] = ok_v
-                new_s1 = comb.get("offset_s1")
 
             wrote_physically = False
             if op_mode == "active":
@@ -326,6 +362,13 @@ class NibePilotApp:
                     # (any write failed or backoff-skipped) withholds it
                     # and retries next cycle despite the interval.
                     any_failed = bool(getattr(self.ha, "last_apply_any_failed", False))
+                    if cfg.get("allow_heating_restore_pending") and getattr(self.ha, "allow_heating_restored", False):
+                        self.config_store.update({"allow_heating_restore_pending": False})
+                        self.history_store.log_decision(
+                            "active", "control",
+                            "Sommarläget är borttaget. Tillåt värme (47371) är På igen i pumpen.",
+                            "Summer mode was removed. Allow heating (47371) is On again in the pump.",
+                        )
                     self._write_retry_pending = any_failed
                     if actions:
                         wrote_physically = True
@@ -505,7 +548,22 @@ class NibePilotApp:
             daily_rows = self.history_store.get_daily_history(days=400, tz_name=tz).get("days", [])
         except Exception:  # health check is advisory; never break the advisor
             daily_rows = []
-        return evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24, daily_rows=daily_rows)
+        adv = evaluate_advisor(cfg, self.latest_telemetry, self.latest_evaluation, hist_7d, stats_24, daily_rows=daily_rows)
+        # v1.9.22: compressor health from the pump's own log (read only).
+        try:
+            comp = self.compressor_health()
+            adv["compressor"] = comp
+            adv.setdefault("cards", []).extend(comp.get("cards") or [])
+        except Exception as exc:  # advisory only
+            logger.info("Compressor health skipped: %s", exc)
+        return adv
+
+    def compressor_health(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        cfg = self.config_store.get()
+        tz = (cfg.get("location") or {}).get("time_zone")
+        now = time.time() if now_ts is None else float(now_ts)
+        today = local_dt(now, tz).strftime("%Y-%m-%d")
+        return compressor_health.evaluate(self.history_store.compressor_days(15), self.latest_telemetry or {}, today)
 
     async def get_bootstrap(self) -> Dict[str, Any]:
         if not self.latest_evaluation:
@@ -551,7 +609,7 @@ class NibePilotApp:
         if safety.get("watchdog_enabled", True) is False:
             return
         comb = evaluation.get("combined") or {}
-        if comb.get("away_mode_active") or comb.get("summer_mode_active") or comb.get("heating_stopped"):
+        if comb.get("away_mode_active") or comb.get("heating_stopped"):
             return
         indoor = evaluation.get("indoor") or {}
         if not indoor.get("enabled"):
@@ -695,7 +753,10 @@ class NibePilotApp:
         mp = resolve_mapping_profile(cfg)
         can_write = bool(mp.get("auto_write_keys"))
         op = str(cfg.get("operation_mode", "simulation"))
-        if not can_write:
+        if op == "simulation":
+            # v1.9.22: simulation works on every pump and connection, beta or not.
+            mode = "simulation"
+        elif not can_write:
             mode = "monitor"
         elif op == "active":
             mode = "controls"
@@ -1336,11 +1397,8 @@ async def route_request(
             cfg_cur = app.config_store.get()
             tz_name = cfg_cur.get("location", {}).get("time_zone")
             clean_patch: Dict[str, Any] = {}
-            if "summer_mode_enabled" in payload:
-                clean_patch["summer_mode_enabled"] = _parse_strict_bool(
-                    payload["summer_mode_enabled"],
-                    "summer_mode_enabled",
-                )
+            # v1.9.22: summer mode was removed; an old client sending it
+            # is ignored rather than rejected.
             if "away_mode_enabled" in payload:
                 clean_patch["away_mode_enabled"] = _parse_strict_bool(
                     payload["away_mode_enabled"],
@@ -1380,10 +1438,6 @@ async def route_request(
         if clean_patch:
             await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
             op_mode = updated.get("operation_mode", "simulation")
-            if "summer_mode_enabled" in clean_patch:
-                on_off_sv = "aktiverat (endast varmvatten)" if clean_patch["summer_mode_enabled"] else "avaktiverat"
-                on_off_en = "enabled (hot water only)" if clean_patch["summer_mode_enabled"] else "disabled"
-                app.history_store.log_decision(op_mode, "control", f"Sommarläge {on_off_sv}.", f"Summer mode {on_off_en}.")
             if "away_mode_enabled" in clean_patch:
                 ret_txt = str(updated.get("quick_modes", {}).get("away_return_at") or "").strip().replace("T", " ")
                 ret_sv = f" (hemkomst {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
@@ -1552,6 +1606,22 @@ async def route_request(
             "evaluation": eval_res,
             "logs": app.history_store.get_logs(limit=35),
 }, cycle_error))
+
+    if path == "/api/weekly_report" and method == "GET":
+        return _json_response(app.build_weekly_report())
+
+    if path == "/api/weekly_report/send" and method == "POST":
+        if not app.ha.is_connected_to_ha:
+            return _json_response({"error": "Not connected to Home Assistant (demo)."}, status=409)
+        try:
+            return _json_response(await app.send_weekly_report())
+        except Exception as exc:
+            return _json_response({"error": str(exc)}, status=502)
+
+    if path == "/api/disabled_pump_entities" and method == "GET":
+        # v1.9.22: asked only after a discovery found no pump entities.
+        # Read-only entity-registry count; null when unknown (demo, no WS).
+        return _json_response({"counts": await app.ha.disabled_pump_entity_counts()})
 
     if path == "/api/entities" and method == "GET":
         return _json_response({"entities": await app.ha.list_entities()})
@@ -1818,6 +1888,10 @@ async def _background_loop(app: NibePilotApp, stop_event: asyncio.Event) -> None
                 await app.run_cycle(force_write=False)
             except Exception as exc:
                 logger.exception("Error during scheduled 60s control cycle: %s", exc)
+            try:
+                await app.maybe_send_weekly_report()
+            except Exception as exc:
+                logger.warning("Weekly report not sent: %s", exc)
 
 
 async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional[str] = None) -> None:

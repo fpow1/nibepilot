@@ -1,16 +1,18 @@
 # Modellmatris, Anslutningsprofiler & Registeröversikt — NibePilot
 
-> **Gäller från 1.9.15 och går före äldre uppgifter nedan.**
+> **Gäller från 1.9.22 och går före äldre uppgifter nedan.** Vilken anslutning som rekommenderas och vilka modeller som är bekräftade på riktig pump: [manualen](manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
 >
 > | Pump och anslutning | Övervakning och historik | Automatisk styrning |
 > | --- | --- | --- |
 > | F-serien via NibeGW / MODBUS40 | Ja | Ja: kurvjustering, varmvattenläge, tillfällig lyx, VV-period, fläktsteg |
-> | F-serien via myUplink | Ja | Nej |
-> | S-serien via Modbus TCP | Ja | Nej (frivillig beta planeras) |
-> | S-serien via myUplink | Ja | Nej |
+> | F-serien via myUplink | Ja | Bara med myUplink-betan: kurvjustering S1 |
+> | S-serien via Modbus TCP | Ja | Bara med S-betan: kurvjustering S1 (`40031`) |
+> | S-serien via myUplink | Ja | Bara med myUplink-betan: kurvjustering S1 |
 >
 > NibePilot skriver aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter.
-> S-seriens register enligt yozik04/nibe (samma filer som Home Assistant använder): `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten. `30005` är EP21-BT2, `40026`/`40030` hör till klimatsystem 2, `40056` är extern justering med rumsgivare och `40940` är GP12 över Modbus TCP (men gradminuter i myUplink).
+> S-seriens register enligt yozik04/nibe (samma filer som Home Assistant använder): `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (`40226` är bara antal minuter), `40105` ventilationsläge, `31018` beräknad framledning, `31047` kompressorfrekvens, `31028` tillsatseffekt, `31103`/`31105` GP1/GP2, `31820` avfrostning, `32196` klass 1-larm, BT16 `31623` (EB101 utedel) eller `31625`/`31627` (S735). `30363` är S135 (frånluftsmodul) och används inte som BT16.
+>
+> **Kartläggningsrevision 1.9.22 (yozik04/nibe 2.27.0, alla modellfiler):** Tillåt värme mappas bara mot `47371`, aldrig `47137` *Driftläge* (Auto/Manuellt/Endast tillsats). `47371` verkar enligt registerlistan bara i driftläge Manuellt. Solcells-/EME 20-register (`42035`, `32177`, `32179`) och pumpens egna prisregister (`41427`, `411xx`, `46xxx`) används aldrig som husets effekt eller elpris. På F-serien VVM/SMO 40 är BT16 `44363` (EB101-EP14 utedel), inte `40949` (F135). `30005` är EP21-BT2, `40026`/`40030` hör till klimatsystem 2, `40056` är extern justering med rumsgivare och `40940` är GP12 över Modbus TCP (men gradminuter i myUplink).
 
 
 Den här översikten täcker samtliga **22 konkreta pumpmodeller** (plus `custom`, totalt **23 poster**) i [pump_models.py](../nibepilot/backend/pump_models.py) och hur mappning, UI, servervalidering ([entity_specs.py](../nibepilot/backend/entity_specs.py), [safety_validator.py](../nibepilot/backend/engine/safety_validator.py)) och styrlogik skiljer mellan **transport/integration** och **registerschema**.

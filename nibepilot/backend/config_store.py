@@ -41,6 +41,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "energy_counter_since": "",
     # v1.9.17: version whose beta notice the user has acknowledged.
     "beta_notice_ack": "",
+    # v1.9.22: summer mode was removed. When an older config had it ON,
+    # NibePilot may have left Allow heating (47371) OFF in the pump; this
+    # flag turns it back ON once, then clears itself.
+    "allow_heating_restore_pending": False,
+    # v1.9.22: weekly summary as a Home Assistant notification (Monday
+    # 08:00 local). weekly_report_last_week is the ISO week last sent.
+    "weekly_report_enabled": True,
+    "weekly_report_last_week": "",
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
         "model_id": "f1245",
@@ -111,6 +119,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "heater_power": "",
         "priority_mode": "",
         "alarm_number": "",
+        "alarm_class1": "",
+        "pump_operating_mode": "",
+        "compressor_starts_total": "",
+        "compressor_hours_total": "",
+        "compressor_hours_hw": "",
+        "hot_gas_temp": "",
+        "suction_gas_temp": "",
+        "condenser_out_temp": "",
+        "defrosting": "",
         "curve_offset_s1": "",
         "curve_offset_s2": "",
         "curve_offset_s3": "",
@@ -157,7 +174,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "room_sensor_factor_s4": "",
     },
     "quick_modes": {
-        "summer_mode_enabled": False,
         "away_mode_enabled": False,
         "away_curve_drop_k": 2.0,
         "away_hw_mode": "economy",  # "economy", "blocked", "unchanged"
@@ -972,6 +988,16 @@ def _blocked_write_mapping_warnings(config: Dict[str, Any]) -> List[str]:
     return warnings
 
 
+def _migrate_removed_summer_mode(raw: Dict[str, Any]) -> None:
+    """v1.9.22: drop quick_modes.summer_mode_enabled without a load warning.
+    If it was ON, ask for a one-time restore of Allow heating."""
+    qm = raw.get("quick_modes")
+    if isinstance(qm, dict) and "summer_mode_enabled" in qm:
+        was_on = qm.pop("summer_mode_enabled") is True
+        if was_on:
+            raw["allow_heating_restore_pending"] = True
+
+
 def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     warnings: List[str] = []
     sanitized = _sanitize_section(raw, DEFAULT_CONFIG, (), warnings)
@@ -1205,6 +1231,7 @@ class ConfigStore:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 if not isinstance(raw, dict):
                     raise ValueError("config.json root must be a JSON object")
+                _migrate_removed_summer_mode(raw)
             except Exception as exc:
                 logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
                 self._backup_corrupt_file()

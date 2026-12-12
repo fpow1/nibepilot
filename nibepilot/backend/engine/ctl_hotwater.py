@@ -1,0 +1,333 @@
+"""Hot water, fan and RMU-40 decisions of the control engine (split from controller in v1.9.22)."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from backend.pump_models import model_supports_rmu40
+from backend.engine.ctl_common import (  # noqa: F401
+    HW_MODE_TO_CODE,
+)
+
+
+class HotwaterMixin:
+    # ------------------------------------------------------------------
+    # 5. Smart Hot Water (VV-AI 168h OR 5-Level Price Modes + Shower Auto-Lux)
+    # ------------------------------------------------------------------
+    def _hw_mode_from_price_level(self, hw_cfg: Dict[str, Any], hw_level: str) -> str:
+        mapping = {
+            "VERY_CHEAP": str(hw_cfg.get("hw_mode_very_cheap", "luxury")),
+            "CHEAP": str(hw_cfg.get("hw_mode_cheap", "normal")),
+            "NORMAL": str(hw_cfg.get("hw_mode_normal", "normal")),
+            "EXPENSIVE": str(hw_cfg.get("hw_mode_expensive", "economy")),
+            "VERY_EXPENSIVE": str(hw_cfg.get("hw_mode_very_expensive", "blocked")),
+        }
+        return mapping.get(hw_level, "normal")
+
+    def _eval_hotwater(
+        self,
+        config: Dict[str, Any],
+        tel: Dict[str, Any],
+        price_res: Dict[str, Any],
+        vv_ai_res: Dict[str, Any],
+        now_ts: float,
+        combined_res: Optional[Dict[str, Any]] = None,
+        away_state: Optional[Dict[str, Any]] = None,
+        prepared_slots: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        cfg = config.get("hotwater", {})
+        if not cfg.get("enabled", True):
+            return {
+                "enabled": False,
+                "strategy": cfg.get("strategy", "vv_ai"),
+                "demand_mode": "normal",
+                "mode_code": 2,
+                "trigger_temp_lux": False,
+                "block_hw": False,
+                "target_temp_c": None,
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        hw_top = tel.get("hotwater_top")
+        hw_chg = tel.get("hotwater_charging")
+        hw_temp = hw_top if hw_top is not None else hw_chg
+
+        window_sec = max(2, int(cfg.get("shower_window_min", 10))) * 60
+        if hw_temp is not None:
+            self._hw_history.append((now_ts, float(hw_temp)))
+            self._hw_history = [(t, v) for (t, v) in self._hw_history if now_ts - t <= max(window_sec, 1800)]
+
+        strategy = str(cfg.get("strategy", "vv_ai"))
+        demand_mode = "normal"
+        temp_lux = False
+        block_hw = False
+        target_temp_c: Optional[float] = None
+        reason_sv = ""
+        reason_en = ""
+
+        # 1. Immediate Shower Auto-Luxury / Emergency low-temp trigger (overrides everything)
+        if cfg.get("auto_luxury_enabled", True) and hw_temp is not None:
+            cur_hw = float(hw_temp)
+            recent = [v for (t, v) in self._hw_history if now_ts - t <= window_sec]
+            drop = (max(recent) - cur_hw) if recent else 0.0
+            if drop >= float(cfg.get("shower_drop_c", 6.0)):
+                temp_lux = True
+                demand_mode = "luxury"
+                reason_sv = f"VV Auto-Lyx aktiverad (snabbt tapp -{drop:.1f}°C)"
+                reason_en = f"HW Auto-Luxury triggered (rapid drop -{drop:.1f}°C)"
+            elif cur_hw <= float(cfg.get("emergency_lux_below_c", 38.0)):
+                temp_lux = True
+                demand_mode = "luxury"
+                reason_sv = f"VV Auto-Lyx (låg temp {cur_hw:.1f}°C)"
+                reason_en = f"HW Auto-Luxury (low temp {cur_hw:.1f}°C)"
+
+        # 2. VV-AI 168h Learning + Pre-Peak Price Strategy
+        if not temp_lux and strategy == "vv_ai":
+            fallback_hw_level: Optional[str] = None
+            if (
+                not vv_ai_res.get("has_learned_plan", True)
+                and not vv_ai_res.get("want_heat", False)
+                and bool(cfg.get("vv_ai_use_price", True))
+            ):
+                if price_res.get("current_price") is not None:
+                    fallback_hw_level = str(price_res.get("hw_level", "NORMAL"))
+                elif prepared_slots:
+                    active_slot = None
+                    for s in prepared_slots:
+                        st = float(s.get("start_ts", 0))
+                        et = float(s.get("end_ts", st + 3600))
+                        if st <= now_ts < et:
+                            active_slot = s
+                            break
+                    if active_slot is None:
+                        latest_end = max(
+                            float(s.get("end_ts", float(s.get("start_ts", 0)) + 3600))
+                            for s in prepared_slots
+                        )
+                        earliest_start = min(float(s.get("start_ts", 0)) for s in prepared_slots)
+                        if now_ts <= latest_end + 3600.0 and now_ts >= earliest_start - 86400.0:
+                            active_slot = min(
+                                prepared_slots,
+                                key=lambda s: abs(float(s.get("start_ts", 0)) - now_ts),
+                            )
+                    if active_slot is not None:
+                        fallback_hw_level = str(active_slot.get("hw_level", "NORMAL"))
+
+            if fallback_hw_level is not None:
+                hw_level = fallback_hw_level
+                chosen = self._hw_mode_from_price_level(cfg, hw_level)
+                min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+                if chosen in ("blocked", "economy") and hw_temp is not None and float(hw_temp) < min_comfort:
+                    demand_mode = "normal"
+                    block_hw = False
+                    temp_lux = False
+                    reason_sv = f"VV-AI saknar profil – komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                    reason_en = f"VV-AI unlearned weekday – comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                else:
+                    demand_mode = chosen
+                    block_hw = chosen == "blocked"
+                    temp_lux = False
+                    sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                    reason_sv = f"VV-AI saknar profil för dagen – prisstyrd fallback: {sv_names.get(chosen, chosen)} ({hw_level})"
+                    reason_en = f"VV-AI unlearned weekday – price-aware fallback: {chosen.capitalize()} ({hw_level})"
+            else:
+                demand_mode = vv_ai_res.get("demand_mode", "blocked")
+                temp_lux = bool(vv_ai_res.get("want_heat", False))
+                block_hw = demand_mode == "blocked" and not temp_lux
+                target_temp_c = vv_ai_res.get("target_temp_c")
+                reason_sv = vv_ai_res.get("reason_sv", "")
+                reason_en = vv_ai_res.get("reason_en", "")
+
+        # 3. NibePi 5-Level Electricity Price Mode Strategy (Economy / Normal / Luxury / Blocked)
+        elif not temp_lux:
+            hw_level = str(price_res.get("hw_level", "NORMAL"))
+            chosen = self._hw_mode_from_price_level(cfg, hw_level)
+            min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+
+            if chosen in ("blocked", "economy") and hw_temp is not None and float(hw_temp) < min_comfort:
+                demand_mode = "normal"
+                reason_sv = f"VV Komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                reason_en = f"HW Comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+            else:
+                demand_mode = chosen
+                block_hw = chosen == "blocked"
+                temp_lux = chosen == "luxury"
+                sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                reason_sv = f"VV Prisläge: {sv_names.get(demand_mode, demand_mode)} ({hw_level})"
+                reason_en = f"HW Price mode: {demand_mode.capitalize()} ({hw_level})"
+
+        # One comfort step on confirmed export. Temporary lux stays untouched, so the
+        # immersion heater is not pulsed. Away mode and peak shaving below still win.
+        if combined_res and combined_res.get("solar_hw_lift") and not temp_lux:
+            lifted = {"blocked": "economy", "economy": "normal", "normal": "luxury"}.get(demand_mode)
+            if lifted and lifted != demand_mode:
+                demand_mode = lifted
+                block_hw = False
+                sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                reason_sv = f"VV solöverskott: {sv_names.get(demand_mode, demand_mode)}"
+                reason_en = f"HW solar surplus: {demand_mode.capitalize()}"
+
+        # Away mode HW cap (respects min_comfort_temp_c guard if tank gets cold and stops during return preheat)
+        qm = config.get("quick_modes", {})
+        if away_state is None:
+            away_state = self._eval_away_state(config, tel, now_ts)
+        away_active = bool(away_state.get("effective_away_hw", False))
+        away_hw = str(qm.get("away_hw_mode", "economy"))
+        min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+        if away_active and not temp_lux and away_hw in ("economy", "blocked"):
+            below_comfort = hw_temp is not None and float(hw_temp) < min_comfort
+            if not below_comfort:
+                if away_hw == "blocked":
+                    demand_mode = "blocked"
+                    block_hw = True
+                    temp_lux = False
+                    reason_sv = "VV Bortaläge: Stopp/Blockerad"
+                    reason_en = "HW Away mode: Blocked"
+                elif away_hw == "economy" and demand_mode in ("normal", "luxury"):
+                    demand_mode = "economy"
+                    block_hw = False
+                    temp_lux = False
+                    reason_sv = "VV Bortaläge: Ekonomi"
+                    reason_en = "HW Away mode: Economy"
+
+        # Peak Shaving HW pause (unless tank is in emergency low-temp)
+        if (
+            combined_res
+            and combined_res.get("peak_shaving_active")
+            and bool(config.get("price", {}).get("peak_pause_hw", True))
+            and not (hw_temp is not None and float(hw_temp) <= float(cfg.get("emergency_lux_below_c", 38.0)))
+        ):
+            demand_mode = "blocked"
+            block_hw = True
+            temp_lux = False
+            reason_sv = "⚡ VV pausat av Effektvakt"
+            reason_en = "⚡ HW paused by Peak Shaving"
+
+        return {
+            "enabled": True,
+            "strategy": strategy,
+            "demand_mode": demand_mode,
+            "mode_code": HW_MODE_TO_CODE.get(demand_mode, 2),
+            "trigger_temp_lux": temp_lux,
+            "block_hw": block_hw,
+            "target_temp_c": target_temp_c,
+            "reason_sv": reason_sv,
+            "reason_en": reason_en,
+        }
+
+    # ------------------------------------------------------------------
+    # 6. Exhaust Air / FLM Fan control
+    # ------------------------------------------------------------------
+    def _eval_fan(self, config: Dict[str, Any], tel: Dict[str, Any], now_ts: float) -> Dict[str, Any]:
+        profile = config.get("pump_profile", {})
+        has_vent = profile.get("pump_type") == "exhaust" or bool(profile.get("has_flm", False))
+        cfg = config.get("fan", {})
+
+        if not has_vent or not cfg.get("enabled", True):
+            return {
+                "applicable": has_vent,
+                "enabled": bool(cfg.get("enabled", True)) and has_vent,
+                "target_speed": cfg.get("normal_speed", "normal"),
+                "reason_sv": "",
+                "reason_en": "",
+            }
+
+        unverified_keys = set(tel.get("_unverified_entity_keys") or ())
+        if "fan_speed_mode" in unverified_keys:
+            return {
+                "applicable": True,
+                "enabled": False,
+                "target_speed": cfg.get("normal_speed", "normal"),
+                "reason_sv": "Fläktstyrning inaktiverad: overifierad entitet för vald anslutningsprofil.",
+                "reason_en": "Fan control disabled: entity unverified for selected connection profile.",
+            }
+
+        co2 = tel.get("co2_ppm")
+        rh = tel.get("humidity_rh")
+        cpr = tel.get("compressor_freq")
+        outdoor = tel.get("outdoor_temp")
+
+        if rh is not None:
+            self._rh_history.append((now_ts, float(rh)))
+            self._rh_history = [(t, v) for (t, v) in self._rh_history if now_ts - t <= 900]
+
+        speed = str(cfg.get("normal_speed", "normal"))
+        reason_sv = ""
+        reason_en = ""
+
+        if cfg.get("humidity_enabled", True) and rh is not None:
+            rh_val = float(rh)
+            rh_min_recent = min((v for _, v in self._rh_history), default=rh_val)
+            rh_spike = rh_val - rh_min_recent
+            if rh_val >= float(cfg.get("humidity_high_rh", 68)) or rh_spike >= float(cfg.get("humidity_spike_rh", 8.0)):
+                self._humidity_boost_until = now_ts + float(cfg.get("humidity_hold_min", 20)) * 60
+
+            if now_ts < self._humidity_boost_until:
+                speed = "speed_4"
+                reason_sv = f"Fläkt Boost (fukt {rh_val:.0f}% RH)"
+                reason_en = f"Fan Boost (humidity {rh_val:.0f}% RH)"
+
+        if speed == cfg.get("normal_speed", "normal") and cfg.get("co2_enabled", True) and co2 is not None:
+            co2_val = float(co2)
+            if co2_val >= float(cfg.get("co2_high_ppm", 1100)):
+                speed = "speed_4"
+                reason_sv = f"Fläkt Hög (CO₂ {co2_val:.0f} ppm)"
+                reason_en = f"Fan High (CO₂ {co2_val:.0f} ppm)"
+            elif co2_val >= float(cfg.get("co2_med_ppm", 800)):
+                speed = "speed_3"
+                reason_sv = f"Fläkt Förhöjd (CO₂ {co2_val:.0f} ppm)"
+                reason_en = f"Fan Elevated (CO₂ {co2_val:.0f} ppm)"
+
+        if (
+            speed == cfg.get("normal_speed", "normal")
+            and cfg.get("low_cpr_enabled", True)
+            and profile.get("compressor_type") == "inverter"
+        ):
+            if (
+                cpr is not None
+                and outdoor is not None
+                and float(cpr) < float(cfg.get("low_cpr_freq_hz", 35.0))
+                and float(outdoor) <= float(cfg.get("cold_outdoor_limit_c", -5.0))
+            ):
+                speed = "speed_1"
+                reason_sv = f"Fläkt Låg (utetemp {float(outdoor):.1f}°C & låg kompressorfart)"
+                reason_en = f"Fan Low (outdoor {float(outdoor):.1f}°C & low compressor speed)"
+
+        return {
+            "applicable": True,
+            "enabled": True,
+            "target_speed": speed,
+            "reason_sv": reason_sv,
+            "reason_en": reason_en,
+        }
+
+    # ------------------------------------------------------------------
+    # 6b. Virtual RMU-40 Room Sensor Mirror (Optional)
+    # ------------------------------------------------------------------
+    def _eval_rmu40(self, config: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
+        rmu = config.get("rmu40", {})
+        profile = config.get("pump_profile", {})
+        systems = max(1, min(4, int(profile.get("climate_systems", 1))))
+        supported = model_supports_rmu40(profile)
+        enabled = bool(rmu.get("enabled", False)) and supported
+        out: Dict[str, Any] = {
+            "enabled": enabled,
+            "supported": supported,
+            "mode": str(rmu.get("mode", "ha_register")),
+            "systems": systems,
+        }
+        unverified_keys = set(tel.get("_unverified_entity_keys") or ())
+        mode_str = str(rmu.get("mode", "ha_register"))
+        for idx in (1, 2, 3, 4):
+            key_blocked = mode_str != "nibegw_udp" and f"rmu40_sensor_s{idx}" in unverified_keys
+            s_en = enabled and (idx <= systems) and bool(rmu.get(f"s{idx}_enabled", False)) and not key_blocked
+            t_val = tel.get(f"indoor_temp_s{idx}")
+            out[f"s{idx}_enabled"] = s_en
+            out[f"s{idx}_temp"] = round(float(t_val), 1) if t_val is not None else None
+            out[f"s{idx}_status"] = (
+                "unverified"
+                if key_blocked
+                else (("ok" if t_val is not None else "missing") if s_en else "off")
+            )
+        return out

@@ -167,6 +167,13 @@ class HistoryStore:
                     msg_en TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_decision_ts ON decision_log(ts DESC);
+                CREATE TABLE IF NOT EXISTS compressor_daily (
+                    day TEXT PRIMARY KEY,
+                    starts_min REAL, starts_max REAL,
+                    hours_min REAL, hours_max REAL,
+                    hw_hours_min REAL, hw_hours_max REAL,
+                    hot_gas_max REAL
+                );
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(telemetry)").fetchall()}
@@ -571,6 +578,10 @@ class HistoryStore:
         if now - self._last_sample_ts < min_interval_sec:
             return
         self._last_sample_ts = now
+        try:
+            self._record_compressor(telemetry, now, tz_name)
+        except Exception:  # pragma: no cover - health data must never break sampling
+            pass
 
         # E2 (v1.9.13): detect aux-heater start/stop transitions
         # (heater_power 0 -> >0.1 kW and back) and log them to the decision
@@ -671,6 +682,63 @@ class HistoryStore:
             conn.execute(
                 "DELETE FROM decision_log WHERE id NOT IN (SELECT id FROM decision_log ORDER BY id DESC LIMIT 300)"
             )
+
+    def _record_compressor(self, tel: Dict[str, Any], now: float, tz_name: Optional[str]) -> None:
+        """v1.9.22: per-day min/max of the pump's own compressor counters
+        (starts, run hours, hot-water hours) and the day's highest hot gas."""
+        def num(key: str) -> Optional[float]:
+            try:
+                v = float(tel.get(key))
+            except (TypeError, ValueError):
+                return None
+            return v if v == v else None
+
+        starts, hours, hw, hot = num("compressor_starts_total"), num("compressor_hours_total"), num("compressor_hours_hw"), num("hot_gas_temp")
+        if starts is None and hours is None and hw is None and hot is None:
+            return
+        day = local_dt(now, tz_name).strftime("%Y-%m-%d")
+        with self._conn_ctx() as conn:
+            conn.execute("INSERT OR IGNORE INTO compressor_daily (day) VALUES (?)", (day,))
+            for col, val in (("starts", starts), ("hours", hours), ("hw_hours", hw)):
+                if val is not None:
+                    conn.execute(
+                        f"UPDATE compressor_daily SET {col}_min = MIN(COALESCE({col}_min, ?), ?), "
+                        f"{col}_max = MAX(COALESCE({col}_max, ?), ?) WHERE day = ?",
+                        (val, val, val, val, day),
+                    )
+            if hot is not None:
+                conn.execute(
+                    "UPDATE compressor_daily SET hot_gas_max = MAX(COALESCE(hot_gas_max, ?), ?) WHERE day = ?",
+                    (hot, hot, day),
+                )
+
+    def compressor_days(self, days: int = 15) -> List[Dict[str, Any]]:
+        """Per-day deltas of the compressor counters, oldest first. A day's
+        delta is its max minus the previous day's max (or its own min)."""
+        with self._conn_ctx() as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT * FROM compressor_daily ORDER BY day DESC LIMIT ?", (int(days) + 1,)
+            ).fetchall()][::-1]
+        out: List[Dict[str, Any]] = []
+        prev: Optional[Dict[str, Any]] = None
+        for r in rows:
+            item: Dict[str, Any] = {"day": r["day"], "hot_gas_max": r.get("hot_gas_max")}
+            for col in ("starts", "hours", "hw_hours"):
+                hi, lo = r.get(f"{col}_max"), r.get(f"{col}_min")
+                base = prev.get(f"{col}_max") if prev and prev.get(f"{col}_max") is not None else lo
+                item[col] = round(hi - base, 2) if hi is not None and base is not None and hi >= base else None
+            out.append(item)
+            prev = r
+        return out[-int(days):]
+
+    def count_decisions(self, since_ts: float, until_ts: float) -> Dict[str, int]:
+        """v1.9.22: decision-log entries per category in [since, until)."""
+        with self._conn_ctx() as conn:
+            rows = conn.execute(
+                "SELECT category, COUNT(*) AS n FROM decision_log WHERE ts >= ? AND ts < ? GROUP BY category",
+                (float(since_ts), float(until_ts)),
+            ).fetchall()
+        return {str(r["category"]): int(r["n"]) for r in rows}
 
     def get_history(self, hours: int = 24) -> List[Dict[str, Any]]:
         cutoff = time.time() - max(1, min(hours, 168)) * 3600

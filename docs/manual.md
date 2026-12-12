@@ -17,13 +17,57 @@ Kort översikt av de tre sätten: [anslutning.md](anslutning.md). Modellmatris, 
 
 **Vad NibePilot kan göra beror på anslutningen:**
 
-| Anslutning | NibePilot kan |
-| :--- | :--- |
-| NibeGW / MODBUS 40 (F-serien) | Övervaka och styra kurvjustering och varmvattenläge |
-| Modbus TCP (S-serien) | Bara övervaka, tills registren är bekräftade på riktiga pumpar |
-| myUplink | Övervaka. Kurvjustering S1 som beta du själv slår på, se [anslutning.md](anslutning.md#myuplink) |
+| Anslutning | Simulering | För att NibePilot ska styra |
+| :--- | :--- | :--- |
+| NibeGW / MODBUS 40 (F-serien) | Ja | **Ingen beta.** Välj Skarp drift. Styr kurvjustering och varmvattenläge |
+| Modbus TCP (S-serien) | Ja | Slå på **S-betan** (*Testa styrning via Modbus TCP*) och välj Skarp drift. Bara kurvjustering S1 (40031) |
+| myUplink (F- och S-serien) | Ja | Även F-pumpar: slå på **myUplink-betan** (*Testa styrning via myUplink*) och välj Skarp drift. Bara kurvjustering S1, se [anslutning.md](anslutning.md#myuplink) |
+
+**Simulering** fungerar för alla pumpar och anslutningar utan beta: NibePilot skriver i loggen vad den skulle ha gjort, men inget skickas till pumpen. Betan och Skarp drift behövs bara för att faktiskt styra. Appen visar bara den beta som hör till din anslutning.
+
+**Driftläge: Auto rekommenderas.** Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pumpen själv värmen när det är varmt ute (stopptemperatur för värme, normalt 17 °C), och NibePilot styr via kurvjusteringen. NibePilot har därför inget eget Sommarläge längre (borttaget i 1.9.22): värmespärren `47371` verkar enligt NIBE bara i driftläge Manuellt. Kör du Manuellt visar NibePilot ett tips om att byta till Auto. Koppla `Operational mode` (`47137`) så visar NibePilot vilket läge pumpen står i. Den läses bara, och skrivs aldrig.
 
 Automatiken ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Dem kan du ändra själv, se *Ändra pumpens inställningar* nedan. Gradminuter skrivs aldrig. NibeGW och Modbus beskrivs här nedanför.
+
+## Vilken anslutning ska jag välja?
+
+Kort svar: **F-pump med NibeGW/MODBUS 40 om du kan, S-pump med Modbus TCP, myUplink bara om inget lokalt går.** NibeGW och Modbus TCP är lokala (snabba, fungerar utan internet och utan abonnemang). myUplink går via Nibes moln, uppdateras långsammare och skrivningar kan kräva myUplink Premium.
+
+| Din pump | Rekommenderat | Integration i Home Assistant | Varför |
+| :--- | :--- | :--- | :--- |
+| F-serien med RS-485 (F1145/F1245/F1345/F1355, F1155/F1255, F370/F470, F730/F750, VVM 225–500, SMO 20/40) | **NibeGW / MODBUS 40** | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/), läge *NibeGW* (ESP32/ESPHome-gateway) eller *RCU/seriell* | Enda sättet där NibePilot styr fullt utan beta. Kräver en liten gateway på pumpens RS-485-buss och att MODBUS 40 aktiveras i pumpen |
+| S-serien (S1155/S1255, S1156/S1256, S735, VVM S320/S325, SMO S40) | **Modbus TCP** | Samma integration, läge *Modbus* (`tcp://pumpens-ip`). Slå på i pumpen: meny `7.5.9` (NIBE M12676), port `502` | Lokalt, inget abonnemang, ingen extra hårdvara. Styrning via S-betan (bara kurvjustering S1) |
+| F eller S där du inte kan eller vill koppla lokalt | **myUplink** | [myUplink](https://www.home-assistant.io/integrations/myuplink/) (Home Assistants egen) | Ingen hårdvara, men molnberoende och fördröjning på 1–2 minuter. Styrning bara med myUplink-betan |
+| Äldre F-pumpar utan RS-485/nätverk (t.ex. F1226) | Stöds inte ännu | [ha-nibe-service-usb](https://github.com/tumik/ha-nibe-service-usb) finns som eget projekt (USB-serviceporten) | Andra entitetsnamn och ingen register-ID. NibePilot har inte kartlagt den |
+
+Andra integrationer, som den egna myUplink-integrationen [jaroschek/home-assistant-myuplink](https://github.com/jaroschek/home-assistant-myuplink), namnger entiteterna på sitt eget sätt. NibePilot är byggd för Home Assistants inbyggda myUplink-integration. Med en annan integration kan auto-upptäckten missa entiteter, och då väljer du dem själv i listan. [nibe-heatpump-card](https://github.com/supersonical/nibe-heatpump-card) är bara ett visningskort och använder samma S-register som NibePilot (`30002`, `30006`, `30008`, `30009`, `30010`, `31029`, `31047`, `40027`).
+
+## Vilka pumpar är kartlagda, och på vilken dokumentation?
+
+NibePilot kopplar varje funktion till ett **registernummer** som finns i en namngiven källa. Där ingen källa finns lämnas fältet tomt och du väljer själv; ett skrivmål utan verifierat register blockeras alltid.
+
+**Källor:**
+
+- **A. yozik04/nibe 2.27.0** – registerfilerna som Home Assistants Nibe Heat Pump-integration själv använder (en fil per modellfamilj). Samma nummer som blir slutet på entitets-ID:t i Home Assistant.
+- **B. NIBE:s egna dokument** – *MODBUS 40 installatörsmanual* (F-serien, RS-485), *Modbus TCP/IP for S-series* (M12676, meny `7.5.9`, port `502`), NIBE:s S-seriens Modbus-registerlista (larm, avfrostning) och *NIBE Alarm List* (larm 183, 221, 228).
+- **C. Riktiga användare** – registerexport eller entitetslista från en pump i drift.
+
+| Modell i NibePilot | Anslutning | Registerfil (källa A) | NIBE-dokument (B) | Bekräftad på riktig pump (C) |
+| :--- | :--- | :--- | :--- | :--- |
+| F1245 | NibeGW | `f1145_f1245_f1345_f1355` | MODBUS 40 | **Ja**, utvecklarens egen pump i Skarp drift (läsning och styrning) |
+| F1145, F1345, F1355 | NibeGW | `f1145_f1245_f1345_f1355` | MODBUS 40 | Nej, samma registerfil som F1245 |
+| F1155, F1255 | NibeGW | `f1155_f1255` | MODBUS 40 | Nej, bara dokumentation |
+| F370, F470 | NibeGW | `f370_f372_f470` | MODBUS 40 | Delvis: en F370-användare (läsning, BT16) |
+| F730, F750 | NibeGW | `f730_f750` | MODBUS 40 | Nej, bara dokumentation |
+| F2040/F2050/F2120 + VVM, SMO 20/40 | NibeGW | `vvm225_vvm310_vvm320_vvm325_vvm500`, `smo40` | MODBUS 40 | Nej via NibeGW. En F2120-användare kör via myUplink (läsning) |
+| S1155, S1255 | Modbus TCP | `s1155_s1255` | M12676 + registerlista | Nej, bara dokumentation |
+| S1156, S1256 | Modbus TCP / myUplink | `s1156_s1256` | M12676 + registerlista | Delvis: entitetslista från en S1256-användare |
+| S735 | Modbus TCP / myUplink | `s735` | M12676 + registerlista | Delvis: en S735-användare via myUplink (läsning, larm/avfrostning, myUplink-beta) |
+| VVM S320/S325 (F2050/S2125) | Modbus TCP | `vvms320_vvms325` | M12676 + registerlista | **Ja** för registren: registerexport från en VVM S325-användare (gradminuter `40012`, kurva `40027`, offset `40031`) |
+| SMO S40 | Modbus TCP | `smos40` | M12676 + registerlista | Nej, bara dokumentation |
+| Alla via myUplink | myUplink | Namn i klartext, inte registerfiler | – | Delvis (S735, F2120, S1256). Namnen kan skilja mellan pumpar och språk |
+
+*Bekräftad* betyder att någon har kört pumpen med NibePilot och sett rätt värden. *Bara dokumentation* betyder att registren kommer från källa A och B men att ingen har testat. Kör du en sådan pump: låt NibePilot gå i Simulering, jämför värdena med pumpens display och [rapportera](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) vad du ser, så flyttas modellen till *bekräftad*. Alla register per modell: [modellmatris.md](modellmatris.md).
 
 ## NibeGW
 
@@ -80,7 +124,8 @@ Under **Konfiguration**, slå på de här. Kolumnen *Skriver* visar vilka NibePi
 | `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge: Ekonomi, Normal, Lyx | **Skriver** |
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen **Starta extra varmvatten** | **Skriver** |
 | `Period HW` | `number.period_hw_47134` | Paus i varmvattnet vid högt elpris | **Skriver** |
-| `Allow Heating` | `switch.allow_heating_47371` | Sommarläge, stänger av värmen | **Skriver** |
+| `Allow Heating` | `switch.allow_heating_47371` | Tillåt värme. Valfri. NibePilot stänger aldrig av den, och slår bara på den igen om ett äldre Sommarläge lämnat den avslagen | Läser |
+| `Operational mode` | `select.nibe_operational_mode_47137` | Pumpens driftläge (Auto/Manuellt/Endast tillsats). Auto rekommenderas | Läser (skriver aldrig) |
 | `Heat Curve S1` | `number.heat_curve_s1_47007` | Värmekurva S1. Oftast redan på. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Degree Minutes (16 bit)` | `number.degree_minutes_16_bit_43005` | Gradminuter. Ändras aldrig | Läser |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Stopp av värme. Ändras bara när du själv bekräftar | Läser (manuellt) |
@@ -126,7 +171,7 @@ Minst det här, annars blir översikten och styrningen tom:
 - Varmvatten topp (BT7) och laddning (BT6)
 - Gradminuter
 - Kurvjustering S1 och värmekurva S1
-- Varmvattenläge och Tillåt värme (sommarläge)
+- Varmvattenläge
 - Kompressor: status om pumpen är on/off, frekvens i Hz om den är inverter
 - Larm
 
@@ -181,13 +226,22 @@ Under **Översikt** finns kortet **Energi och kostnad** för elpatron, hus och p
 
 När du slår på **Skarp drift** kan du kryssa i **Rensa beslutsloggen**. Då töms loggen och den nya körningen börjar på en tom lista. Kryssar du inte i rutan ligger den gamla loggen kvar.
 
-**Prickarna i menyn:** grön prick vid en modul (Inomhusreglering, Väderprognos, Elpris, Varmvatten, Ventilation) betyder att modulen är påslagen. Vid *Värmekurva & Läge* är pricken grön när NibePilot styr kurvjusteringen i Skarp drift, eller när elpatronvakten eller sommar-/bortaläget är på. Grå prick betyder avstängd.
+**Prickarna i menyn:** grön prick vid en modul (Inomhusreglering, Väderprognos, Elpris, Varmvatten, Ventilation) betyder att modulen är påslagen. Vid *Värmekurva & Läge* är pricken grön när NibePilot styr kurvjusteringen i Skarp drift, eller när elpatronvakten eller bortaläget är på. Grå prick betyder avstängd.
 
 När det ser rätt ut: slå på en modul i taget, till exempel inomhus eller elpris, och läs loggen ett tag. **Skarp drift** frågar om bekräftelse. Skarp drift styr bara på F-serien via NibeGW. Första gången sparas pumpens kurva, offset, varmvattenläge och värmespärr. Paus, simulering och **Återställ pumpens ursprung** lägger tillbaka den. Misslyckas ett värde fortsätter de andra, och loggen visar vilka som inte kom tillbaka.
 
-Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempel via myUplink, skrivs **Ekonomi** så pumpen inte ligger kvar i Lyx under den dyraste timmen. Extra varmvatten, direktreglage och sommarläge använder samma skrivskydd som den vanliga cykeln: bara Skarp drift, ingen annan styrning aktiv, och inget larm.
+Varmvattenläget **Stopp** skriver period `0`. Saknas det registret, till exempel via myUplink, skrivs **Ekonomi** så pumpen inte ligger kvar i Lyx under den dyraste timmen. Extra varmvatten och direktreglage använder samma skrivskydd som den vanliga cykeln: bara Skarp drift, ingen annan styrning aktiv, och inget larm.
 
 **Larm och kvittering:** Ett aktivt larm – eller en kopplad larmgivare som svarar `unknown` eller `unavailable` – stoppar alltid skrivningar till pumpen. Om en numerisk larmgivare ger en känd eller kvarhängande felkod kan just den aktiva koden kvitteras direkt i larmbannern för pågående händelse (och återaktiveras under *Diagnostik*). Kvitteringen nollställs automatiskt när givaren återgår till OK, och nya eller andra larmkoder stoppar alltid driften. Binära larmgivare (`binary_sensor`) kan inte kvitteras.
+
+**Larm, meddelanden och avfrostning (från 1.9.22):** Nibe skiljer på *larm* (röd lampa, loggas, stoppar drift) och *informationsmeddelanden* (grön eller vit lampa, loggas inte, går över av sig själva). NibePilot gör likadant:
+
+- **S-serien:** koppla gärna `Class 1 alarm` (`32196`) och `Defrosting (EB100-EP14)` (`31820`), både via Modbus TCP och myUplink. *Sök & fyll i automatiskt* hittar dem. Klass 1-flaggan bestämmer: står den på 0 är ett nummer i `Alarm number` (`31976`) bara ett meddelande, står den på 1 är det ett riktigt larm.
+- **Kod 221 under avfrostning** är inget larm. Nibes larmlista kallar 221 "Lågtryckslarm", men på S-serien visas koden vid varje avfrostning och syns inte i pumpens larmlogg. Är avfrostning kopplad och aktiv visas "Avfrostning pågår". Är den inte kopplad väntar NibePilot 20 minuter innan 221 räknas som larm.
+- **Kod 183** (avfrostning pågår) och **270** (kompressorn förvärms) är alltid meddelanden.
+- Alla andra koder är larm och stoppar skrivningar som tidigare.
+
+Meddelanden visas som en lugn blå rad högst upp, aldrig som rött larm.
 
 Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två system till samma register.
 
@@ -200,6 +254,10 @@ Kör du NibePi samtidigt, pausa den styrningen först. Då skriver inte två sys
 **Kontroll efter skrivning, tak och vakthund:** Varje skrivning jämförs med pumpens verkliga värde vid nästa avläsningar. Tar pumpen inte värdet inom 5 minuter syns det under *Diagnostik och logg* och skrivningar dit pausas i 30 minuter. Högst 48 skrivningar per entitet och 16 K kurvändring per dygn (ändras under säkerhetsinställningarna). Med inomhusstyrning påslagen sänker NibePilot aldrig kurvan när det är mer än 1,5 °C kallare inne än målet (vakthunden).
 
 **Borrhålskoll:** För bergvärme jämför rådgivningen köldbäraren in (BT10) de senaste 14 dygnen med samma period i fjol, när det finns ett års egen historik, och varnar också om köldbäraren gått ner till −5 °C.
+
+**Hälsokoll med kompressorloggen (från 1.9.22, F-serien via NibeGW):** Slå på `Compressor starts EB100-EP14` (43416), `Tot. op.time compr. EB100-EP14` (43420), `Tot. HW op.time compr. EB100-EP14` (43424), `BT14 Hot Gas Temp` (40018), `BT17 Suction` (40022) och `BT12 Condensor Out` (40017) i Home Assistant och tryck *Sök & fyll i automatiskt*. Inget av dem skrivs. Efter några dygn visar *Rådgivning* starter per dag och minuter per start, med varning vid korta cykler (tumregel: under 20 minuter per start eller fler än 24 starter per dygn), och högsta hetgas senaste veckan jämfört med veckan innan. Pumpen har eget skydd och larm för hetgas, så NibePilot visar bara trenden.
+
+**Veckorapport (från 1.9.22):** Varje måndag kl. 08 skickar NibePilot en sammanfattning av förra veckan som en avisering i Home Assistant: ute- och innetemperatur, drifttimmar och starter, el och kostnad, elpatron, elpris när pumpen gick, lägsta köldbärare och hur många beslut NibePilot tog. Den nya ersätter förra veckans, och inget skrivs till pumpen. Under *Diagnostik och logg* ser du hur rapporten ser ut, kan stänga av den eller trycka *Skicka nu*.
 
 **Diagnostik till felrapporter:** *Ladda ner diagnostik* under *Diagnostik och logg* sparar inställningar, entiteter, skrivkontroller och de senaste 100 loggraderna i en fil. Token döljs och positionen avrundas. Bifoga filen i ditt ärende på GitHub.
 

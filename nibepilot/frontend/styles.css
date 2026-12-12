@@ -2092,9 +2092,11 @@ input[type="range"].apple-range::-moz-range-thumb {
   transform: translateY(-1px);
 }
 
-.quick-mode-btn.is-summer-on {
-  border-color: rgba(48, 209, 88, 0.55);
-  background: rgba(48, 209, 88, 0.12);
+.quick-mode-info { cursor: default; }
+.quick-mode-info:hover { border-color: var(--border); transform: none; }
+.quick-mode-btn.is-op-manual {
+  border-color: rgba(255, 159, 10, 0.55);
+  background: rgba(255, 159, 10, 0.10);
 }
 
 .quick-mode-btn.is-away-on {
@@ -2123,9 +2125,14 @@ input[type="range"].apple-range::-moz-range-thumb {
   white-space: nowrap;
 }
 
-.quick-mode-btn.is-summer-on .quick-mode-pill {
+.quick-mode-btn.is-op-auto .quick-mode-pill {
   background: rgba(48, 209, 88, 0.22);
   color: var(--green);
+}
+
+.quick-mode-btn.is-op-manual .quick-mode-pill {
+  background: rgba(255, 159, 10, 0.22);
+  color: var(--amber);
 }
 
 .quick-mode-btn.is-away-on .quick-mode-pill {
@@ -2773,3 +2780,40 @@ input[type="range"].apple-range::-moz-range-thumb {
 #dailyHistoryTable td,
 .temp-scale-table td { white-space: nowrap; }
 #tempScaleTableWrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* 1.9.22: helper notes had no style and rendered as large body text. */
+.helper-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin-top: 6px;
+}
+.helper-note.warn-note { color: var(--amber); }
+/* 1.9.22: long decision-log words wrap inside the table on phones. */
+.log-table td.log-msg { overflow-wrap: anywhere; }
+@media (max-width: 480px) { .log-table th, .log-table td { padding-left: 6px; padding-right: 6px; } }
+/* 1.9.22: the curve chart fills the height of the tiles beside it
+   instead of leaving an empty area under the chart. */
+.grid-curve-control > div:last-child { display: flex; flex-direction: column; }
+.grid-curve-control .chart-container-compact { flex: 1 1 auto; min-height: 235px; max-height: 560px; }
+/* 1.9.22: house profile options are long; give them room so the
+   chosen option is readable instead of cut off. */
+#formHouseProfile .form-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+#formProfile .form-grid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+
+/* v1.9.22: weekly report card */
+.weekly-preview {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.weekly-preview:empty { display: none; }
+.weekly-title { font-weight: 600; margin-bottom: 2px; }
+.weekly-line { overflow-wrap: anywhere; }
+.toggle-inline { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+.weekly-bullet { padding-left: 14px; position: relative; }
+.weekly-bullet::before { content: "•"; position: absolute; left: 2px; color: var(--muted, inherit); }

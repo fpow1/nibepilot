@@ -1,11 +1,11 @@
 # Anslut värmepumpen
 
-NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home Assistant-entiteter. Välj samma anslutningsprofil i startguiden som du redan använder i Home Assistant (**NibeGW / MODBUS40**, **Modbus TCP** eller **myUplink**). Steg för steg, inklusive husets givare: [manual.md](manual.md). Modellmatris och verifierade källor: [modellmatris.md](modellmatris.md).
+NibePilot anropar inte Nibe eller myUplink själv. Den läser och skriver Home Assistant-entiteter. Välj samma anslutningsprofil i startguiden som du redan använder i Home Assistant (**NibeGW / MODBUS40**, **Modbus TCP** eller **myUplink**). Steg för steg, inklusive husets givare: [manual.md](manual.md). Vilken anslutning du ska välja och vilka pumpar som är kartlagda på vilken dokumentation: [manualen](manual.md#vilken-anslutning-ska-jag-välja). Modellmatris och verifierade källor: [modellmatris.md](modellmatris.md).
 
 | Sätt | När | Var det sätts upp | NibePilot kan |
 | :--- | :--- | :--- | :--- |
 | **NibeGW / MODBUS40** (UDP, lokalt) | F-serien med RS485/RCU, till exempel F1145, F1245, F1155, F1255, F370, F470, F750 | [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) → anslutning **NibeGW** | Övervaka och styra |
-| **Modbus TCP** (S-serie, lokalt) | S-serien och SMO S40 / VVM S med inbyggd nätverks-Modbus (port `502`, M12676) | Samma integration → **Modbus** (`tcp://pumpens-ip`) | Bara övervaka (styrning kommer som beta) |
+| **Modbus TCP** (S-serie, lokalt) | S-serien och SMO S40 / VVM S med inbyggd nätverks-Modbus (port `502`, M12676) | Samma integration → **Modbus** (`tcp://pumpens-ip`) | Övervaka. Kurvjustering S1 med S-betan (av från början) |
 | **myUplink** (moln / distans) | F- & S-serie via molnet | [myUplink](https://www.home-assistant.io/integrations/myuplink/) | Övervaka. Kurvjustering S1 som beta (av från början) |
 
 > **Separat anslutningsprofil & fail-closed:** NibePilot blandar aldrig F-serieregister, S-seriens Modbus TCP-register och myUplink-namn. Kör du **Anpassad modell (`custom`)** med **Auto-serie** måste du välja `F-serie` eller `S-serie` för lokal NibeGW/Modbus TCP — annars förblir profilen overifierad (`0` HA-skrivningar).
@@ -20,7 +20,7 @@ Hela gången, med portar och tabellerna över sensorer och reglage, står i [man
 
 ## Modbus TCP (S-serie)
 
-På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676, meny `7.5.9`, port `502`) och lägger till integrationen med `tcp://pumpens-ip`. S-serien använder egna Modbus-register (`30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Från 1.9.15 skriver NibePilot inget till S-serien eller via myUplink, bara övervakning, så välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten – då kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). RMU-40 över UDP och `hotwater_period` gäller bara F-serien med NibeGW (S-serien använder RMU S40 och faller säkert tillbaka till **Ekonomi** vid prisblockering).
+På S-serien slår du på Modbus TCP i pumpen (Nibe-dokument M12676, meny `7.5.9`, port `502`) och lägger till integrationen med `tcp://pumpens-ip`. S-serien använder egna Modbus-register (`30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan beta skriver NibePilot inget till S-serien eller via myUplink, bara övervakning. Med S-betan (*Testa styrning via Modbus TCP*) skrivs bara kurvjustering S1 (`40031`). Välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten – då kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). RMU-40 över UDP och `hotwater_period` gäller bara F-serien med NibeGW (S-serien använder RMU S40 och faller säkert tillbaka till **Ekonomi** vid prisblockering).
 
 ## myUplink
 

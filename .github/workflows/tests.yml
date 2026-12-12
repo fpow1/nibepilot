@@ -11,6 +11,31 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Lint (ruff + eslint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ruff (Python)
+        run: |
+          python -m pip install --quiet "ruff==0.16.9"
+          ruff check nibepilot/backend tests
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: ESLint (frontend)
+        run: npx --yes eslint@9.39.5 -c eslint.config.mjs nibepilot/frontend
+
   unit-tests:
     name: Python ${{ matrix.python-version }} + frontend syntax
     runs-on: ${{ matrix.os }}

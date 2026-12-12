@@ -144,22 +144,22 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         exclude_pattern=_RETURN_TEMP_EXCLUDE_PATTERN,
         verified_registers={"f_series": ("40012",), "s_series": ("30008",)},
     ),
-    "calc_supply_s1": _temp_spec(verified_registers={"f_series": ("43009",)}),
+    "calc_supply_s1": _temp_spec(verified_registers={"f_series": ("43009",), "s_series": ("31018",)}),
     "supply_temp_s2": _temp_spec(verified_registers={"f_series": ("40007",)}),
     "calc_supply_s2": _temp_spec(verified_registers={"f_series": ("43008",)}),
     "supply_temp_s3": _temp_spec(verified_registers={"f_series": ("40006",)}),
     "calc_supply_s3": _temp_spec(verified_registers={"f_series": ("43007",)}),
     "supply_temp_s4": _temp_spec(verified_registers={"f_series": ("40005",)}),
     "calc_supply_s4": _temp_spec(verified_registers={"f_series": ("43006",)}),
-    "brine_in": _temp_spec(verified_registers={"f_series": ("40015",), "s_series": ("30010", "30011")}),
-    "brine_out": _temp_spec(verified_registers={"f_series": ("40016",), "s_series": ("30011", "30012")}),
+    "brine_in": _temp_spec(verified_registers={"f_series": ("40015",), "s_series": ("30011",)}),
+    "brine_out": _temp_spec(verified_registers={"f_series": ("40016",), "s_series": ("30012",)}),
     "brine_in_2": _temp_spec(),
     "brine_out_2": _temp_spec(),
     "exhaust_temp": _temp_spec(verified_registers={"f_series": ("40025",), "s_series": ("30020",)}),
     "extract_temp": _temp_spec(verified_registers={"f_series": ("40026",), "s_series": ("30021",)}),
-    "evaporator_temp": _temp_spec(verified_registers={"f_series": ("40020",)}),
-    "hotwater_top": _temp_spec(verified_registers={"f_series": ("40013",), "s_series": ("30008", "30009")}),
-    "hotwater_charging": _temp_spec(verified_registers={"f_series": ("40014",), "s_series": ("30009", "30010")}),
+    "evaporator_temp": _temp_spec(verified_registers={"f_series": ("40020", "44363"), "s_series": ("31623", "31625", "31627")}),
+    "hotwater_top": _temp_spec(verified_registers={"f_series": ("40013",), "s_series": ("30009",)}),
+    "hotwater_charging": _temp_spec(verified_registers={"f_series": ("40014",), "s_series": ("30010",)}),
     "indoor_temp_s1": _temp_spec(profile_scoped=False),
     "indoor_temp_s2": _temp_spec(profile_scoped=False),
     "indoor_temp_s3": _temp_spec(profile_scoped=False),
@@ -202,7 +202,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         value_range=(-5000.0, 2000.0),
         exclude_pattern=_DM_CURRENT_EXCLUDE_PATTERN,
-        verified_registers={"f_series": ("43005",)},
+        verified_registers={"f_series": ("43005",), "s_series": ("40012",)},
     ),
     "dm_start_heating": _spec(
         access="read",
@@ -224,7 +224,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         expected_device_classes=("frequency",),
         forbidden_device_classes=("temperature", "power", "energy", "humidity", "carbon_dioxide", "monetary"),
         value_range=(0.0, 180.0),
-        verified_registers={"f_series": ("43136", "41778")},
+        verified_registers={"f_series": ("43136", "41778"), "s_series": ("31047", "31804")},
     ),
     "compressor_state": _spec(
         access="read",
@@ -242,7 +242,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "ppm", "bar"),
         forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
         value_range=(0.0, 100.0),
-        verified_registers={"f_series": ("43437",)},
+        verified_registers={"f_series": ("43437",), "s_series": ("31103",)},
     ),
     "brine_pump_speed": _spec(
         access="read",
@@ -252,7 +252,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "ppm", "bar"),
         forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
         value_range=(0.0, 100.0),
-        verified_registers={"f_series": ("43439",)},
+        verified_registers={"f_series": ("43439",), "s_series": ("31105",)},
     ),
     "heater_power": _spec(
         access="read",
@@ -264,7 +264,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=("temperature", "frequency", "energy", "humidity", "carbon_dioxide", "monetary"),
         value_range=(0.0, 50000.0),
         exclude_pattern=r"including|includ|kwh|of which|varav|(?<![a-z0-9])bt63(?![a-z0-9])",
-        verified_registers={"f_series": ("43084",)},
+        verified_registers={"f_series": ("43084",), "s_series": ("31028",)},
     ),
     "priority_mode": _spec(
         access="read",
@@ -283,6 +283,72 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
         exclude_pattern=_ALARM_EXCLUDE_PATTERN,
         verified_registers={"f_series": ("45001",), "s_series": ("31976",)},
+    ),
+
+    # v1.9.22: compressor log for the health check (read only, never
+    # written). EB100-EP14 on F11xx/F12xx/F13xx/F370/F470/F730/F750
+    # (yozik04/nibe), EB101-EP14 on VVM/SMO with an F2040/F2120 outdoor unit.
+    "compressor_starts_total": _spec(
+        access="read",
+        domains=("sensor",),
+        forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "%", "h"),
+        forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
+        value_range=(0.0, 10_000_000.0),
+        verified_registers={"f_series": ("43416", "44069")},
+    ),
+    "compressor_hours_total": _spec(
+        access="read",
+        domains=("sensor",),
+        forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "%"),
+        forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
+        value_range=(0.0, 1_000_000.0),
+        verified_registers={"f_series": ("43420", "44071")},
+    ),
+    "compressor_hours_hw": _spec(
+        access="read",
+        domains=("sensor",),
+        forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "%"),
+        forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
+        value_range=(0.0, 1_000_000.0),
+        verified_registers={"f_series": ("43424", "44073")},
+    ),
+    "hot_gas_temp": _temp_spec(value_range=(-50.0, 180.0), verified_registers={"f_series": ("40018", "44059")}),
+    "suction_gas_temp": _temp_spec(verified_registers={"f_series": ("40022", "44061")}),
+    "condenser_out_temp": _temp_spec(verified_registers={"f_series": ("40017", "44058")}),
+
+    # v1.9.22: F-series 47137 "Operational mode" (Auto / Manual / Add. heat
+    # only). READ ONLY: NibePilot never writes it. Used to tell whether
+    # Allow Heating (47371) has any effect: per NIBE's register
+    # list it only acts in Manual or Add. heat only.
+    "pump_operating_mode": _spec(
+        access="read",
+        domains=("select", "sensor"),
+        semantic_kind="generic",
+        forbidden_units=NON_DM_UNITS | DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        verified_registers={"f_series": ("47137",)},
+    ),
+
+    # v1.9.22: S-series alarm model. 32196 "Class 1 alarm" (0/1) is the
+    # pump's own "is there a real alarm" flag; 31976 "Alarm number" also
+    # carries notices (Nibe: the lamp flashes white for a notice, red for
+    # an alarm). 31820 "Defrosting (EB100-EP14)" tells defrost from alarm.
+    "alarm_class1": _spec(
+        access="read",
+        domains=("binary_sensor", "sensor"),
+        semantic_kind="generic",
+        forbidden_units=NON_DM_UNITS | DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        verified_registers={"s_series": ("32196",)},
+    ),
+    "defrosting": _spec(
+        access="read",
+        domains=("binary_sensor", "sensor"),
+        semantic_kind="generic",
+        forbidden_units=NON_DM_UNITS | DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        exclude_pattern=r"time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15",
+        verified_registers={"s_series": ("31820",)},
     ),
 
     # Writable control registers
@@ -445,7 +511,9 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         write_domains=("select.", "number."),
         semantic_kind="fan_speed",
         forbidden_units=("°c", "c", "w", "kw", "kwh", "hz", "dm", "gm"),
-        verified_registers={"f_series": ("47260",)},
+        # S-series 40105 "Ventilation mode" (0 normal, 1-4 speed) is the
+        # counterpart of F 47260; 401xx "fan speed N" are % per step.
+        verified_registers={"f_series": ("47260",), "s_series": ("40105",)},
     ),
     "allow_heating_switch": _spec(
         access="read_write",
@@ -705,7 +773,7 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
     "fan_speed_mode": "kräver ventilation (frånluft/FLM)",
     "co2_sensor": "kräver ventilation (frånluft/FLM)",
     "humidity_sensor": "kräver ventilation (frånluft/FLM)",
-    "evaporator_temp": "kräver luft/vatten",
+    "evaporator_temp": "kräver luft/vatten eller frånluft",
     "pump_power_sensor_2": "kräver luft/vatten",
     "compressor_state": "kräver on/off-kompressor",
     "compressor_freq": "kräver inverterkompressor",
@@ -741,6 +809,10 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4",
     "hotwater_temp_lux",
     "fan_speed_mode",
+    "alarm_class1", "defrosting",  # v1.9.22, S-series / myUplink
+    "pump_operating_mode",              # v1.9.22, F-series 47137, read only
+    "compressor_starts_total", "compressor_hours_total", "compressor_hours_hw",  # v1.9.22 health
+    "hot_gas_temp", "suction_gas_temp", "condenser_out_temp",
 })
 
 
@@ -871,7 +943,11 @@ def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None
         return ptype == "ground" and boreholes >= 2
     if key in {"exhaust_temp", "extract_temp", "fan_speed_mode", "co2_sensor", "humidity_sensor"}:
         return has_vent
-    if key in {"evaporator_temp", "pump_power_sensor_2"}:
+    if key == "evaporator_temp":
+        # v1.9.22 (#29): exhaust-air pumps (F370/F470/F730/F750, S735) have
+        # an evaporator BT16 (40020) too, not only air/water outdoor units.
+        return ptype in ("air_water", "exhaust")
+    if key == "pump_power_sensor_2":
         return ptype == "air_water"
     if key == "compressor_state":
         return cpr == "on_off"
@@ -1233,6 +1309,9 @@ _NIBEGW_AUTO_WRITE_KEYS: Tuple[str, ...] = (
     "hotwater_temp_lux",
     "hotwater_period",
     "fan_speed_mode",
+    # v1.9.22: only for restoring Allow heating to ON (one-time after the
+    # summer-mode removal, and the backup restore when leaving Active
+    # control). The automation never turns it OFF.
     "allow_heating_switch",
     "rmu40_sensor_s1",
     "rmu40_sensor_s2",
@@ -1267,7 +1346,9 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "brine_out": ("40016",),
     "exhaust_temp": ("40025",),
     "extract_temp": ("40026",),
-    "evaporator_temp": ("40020",),
+    # 40020 = EB100-BT16 on F1x55/F370/F470/F730/F750; 44363 = EB101-EP14-BT16
+    # (outdoor unit F2040/F2050/F2120) on VVM and SMO 40 (yozik04/nibe 2.27.0).
+    "evaporator_temp": ("40020", "44363"),
     "hotwater_top": ("40013",),
     "hotwater_charging": ("40014",),
     "hw_stop_eco": ("47049",),
@@ -1300,7 +1381,14 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "hotwater_temp_lux": ("48132",),
     "hotwater_period": ("47134",),
     "fan_speed_mode": ("47260",),
-    "allow_heating_switch": ("47371", "47137"),
+    "allow_heating_switch": ("47371",),
+    "pump_operating_mode": ("47137",),
+    "compressor_starts_total": ("43416", "44069"),
+    "compressor_hours_total": ("43420", "44071"),
+    "compressor_hours_hw": ("43424", "44073"),
+    "hot_gas_temp": ("40018", "44059"),
+    "suction_gas_temp": ("40022", "44061"),
+    "condenser_out_temp": ("40017", "44058"),
     "rmu40_sensor_s1": ("10060",),
     "rmu40_sensor_s2": ("10160",),
     "rmu40_sensor_s3": ("10260",),
@@ -1333,12 +1421,31 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "extract_temp": ("30021",),
     "priority_mode": ("31029",),
     "alarm_number": ("31976",),
+    "alarm_class1": ("32196",),
+    "defrosting": ("31820",),
+    # v1.9.22 mapping audit (yozik04/nibe 2.27.0: s1155_s1255, s1156_s1256,
+    # s735, s320_s325): calculated supply, current compressor frequency
+    # (31804 on VVM S320/S325 with an outdoor unit), internal additional
+    # heat power and the GP1/GP2 pump speeds.
+    "calc_supply_s1": ("31018",),
+    "compressor_freq": ("31047", "31804"),
+    "heater_power": ("31028",),
+    "supply_pump_speed": ("31103",),
+    "brine_pump_speed": ("31105",),
+    # v1.9.22: outdoor-unit / compressor-module BT16 (EB101 on VVM S/SMO S,
+    # EP15/EP14 on S735) - never S135 (30363, exhaust-air recovery module);
+    # 40105 "Ventilation mode" is the fan mode; 40698 "More hot water" is
+    # the mode, 40226 is only its duration in minutes.
+    "evaporator_temp": ("31623", "31625", "31627"),
+    "fan_speed_mode": ("40105",),
+    "hotwater_temp_lux": ("40698",),
     # Oscar's VVM S325 register export (2026-10-10): Nibe ID 11 = Gradminuter
     # (HA 40012), but ID 18 (HA 40019) is "Begränsning GM" (DM limit) on his
     # firmware, although yozik04/nibe calls 40019 "Degree minutes (16 bit)".
     # Only 40012 is accepted until that conflict is settled.
     "degree_minutes": ("40012",),
     "heat_curve_s1": ("40027",),
+    "heat_curve_write_s1": ("40027",),
     "curve_offset_s1": ("40031",),
     "hotwater_demand_mode": ("40057",),
 }
@@ -1643,7 +1750,7 @@ _WRITE_SEMANTIC_PATTERNS: Dict[str, re.Pattern[str]] = {
     "hotwater_temp_lux": re.compile(r"lux|lyx|more.*hot.*water|extra.*varmvatten|hw.*boost|more_?hw", re.IGNORECASE),
     "hotwater_period": re.compile(r"period.*hw|hw.*period|period.*varmvatten|periodic.*interval", re.IGNORECASE),
     "fan_speed_mode": re.compile(r"fan|fl.kt|ventilation|(?<![a-z0-9])gq2(?![a-z0-9])", re.IGNORECASE),
-    "allow_heating_switch": re.compile(r"allow.*heat|till.t.*v.rme|operational.*mode|driftl.ge", re.IGNORECASE),
+    "allow_heating_switch": re.compile(r"allow.*heat|till.t.*v.rme", re.IGNORECASE),
     "rmu40_sensor_s1": re.compile(r"rmu", re.IGNORECASE),
     "rmu40_sensor_s2": re.compile(r"rmu", re.IGNORECASE),
     "rmu40_sensor_s3": re.compile(r"rmu", re.IGNORECASE),
