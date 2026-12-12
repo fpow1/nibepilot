@@ -2745,6 +2745,5 @@ input[type="range"].apple-range::-moz-range-thumb {
 .control-badge-monitor { color: var(--text-muted); }
 .s-beta-conflict { margin-top: 8px; }
 @media (max-width: 700px) {
-  .control-badge { font-size: 0; padding: 6px; gap: 0; }
-  .control-badge::before { width: 9px; height: 9px; }
+  .control-badge { font-size: 11px; padding: 4px 9px; order: 3; }
 }
