@@ -89,11 +89,12 @@ class NibePilotApp:
 
     def __init__(self, data_dir: Optional[str] = None) -> None:
         self.config_store = ConfigStore(data_dir=data_dir)
-        self.history_store = HistoryStore(data_dir=data_dir)
+        resolved_data_dir = str(self.config_store.path.parent)
+        self.history_store = HistoryStore(data_dir=resolved_data_dir)
         self.ha = HomeAssistantClient()
         self.weather_provider = WeatherProvider()
         self.price_provider = PriceProvider()
-        self.engine = ControlEngine(data_dir=data_dir, seed_demo=not self.ha.is_connected_to_ha)
+        self.engine = ControlEngine(data_dir=resolved_data_dir, seed_demo=not self.ha.is_connected_to_ha)
 
         self.ha_info: Dict[str, Any] = {}
         self.latest_telemetry: Dict[str, Any] = {}

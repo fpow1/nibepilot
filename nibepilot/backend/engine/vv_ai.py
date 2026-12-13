@@ -267,12 +267,36 @@ class VvAiEngine:
         vv_charging = prio_s == "20" or "hot" in prio_s or "varm" in prio_s
 
         if vv_charging or self._charge_settle_until > now_ts:
-            if vv_charging and not self._charge_active:
-                self._charge_active = True
-                if self._in_event:
-                    self._close_draw_event(hw_cfg, float(bt6), now_ts)
             if vv_charging:
+                self._charge_active = True
                 self._charge_settle_until = now_ts + VV_CHARGE_SETTLE_SEC
+                if self._in_event:
+                    # Keep tracking an already-started draw until BT6 turns upward
+                    # or hits idle timeout so an early switch to HOT WATER does
+                    # not cut off or drop the real shower measurement.
+                    cur = float(bt6)
+                    if self._event_trough is None or cur < self._event_trough:
+                        self._event_trough = cur
+                        self._event_trough_ts = now_ts
+                    if self._last_bt6 is not None and cur < self._last_bt6:
+                        h_idx = week_hour_index(now_ts)
+                        slot = self._event_hour_deg.get(h_idx, {"deg": 0.0, "ts": now_ts})
+                        slot["deg"] += self._last_bt6 - cur
+                        self._event_hour_deg[h_idx] = slot
+                    since_low = now_ts - (self._event_trough_ts or self._event_start_ts or now_ts)
+                    trough = self._event_trough if self._event_trough is not None else cur
+                    recovered = (cur - trough) >= VV_DRAW_RECOVER_DELTA
+                    too_long = (now_ts - (self._event_start_ts or now_ts)) >= VV_DRAW_MAX_SEC
+                    if recovered or since_low >= VV_DRAW_IDLE_CLOSE_SEC or too_long:
+                        self._close_draw_event(hw_cfg, cur, now_ts)
+                        self._event_peak = None
+                        self._event_peak_ts = None
+                        self._last_bt6 = None
+                    else:
+                        self._last_bt6 = cur
+                    return
+            elif self._in_event:
+                self._close_draw_event(hw_cfg, float(bt6), now_ts)
             self._in_event = False
             self._event_start_ts = None
             self._event_trough = None

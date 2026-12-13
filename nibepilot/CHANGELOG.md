@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.29 (2026-12-13) — VV-AI sparas nu permanent i /data och fångar duschar vid snabb varmvattenstart
+
+- **VV-AI sparas nu permanent i `/data` mellan omstarter och uppdateringar:** `NibePilotApp()` skickar nu `ConfigStore`:s verkliga datakatalog (`NIBEPILOT_DATA_DIR`, i produktion `/data`) vidare till både `HistoryStore` och `ControlEngine`/`VvAiEngine`, och `ControlEngine(data_dir=None)` respekterar `NIBEPILOT_DATA_DIR` när variabeln är satt. Tidigare skapades en ny tillfällig `/tmp`-mapp vid varje add-on-start, vilket gjorde att inlärda VV-AI-profiler nollställdes vid uppdatering och omstart.
+- **Full duschmätning när `HOT WATER` slår in mitt under dusch:** Om ett verkligt tapp redan börjat på `BT6` under värme-/vilodrift fortsätter `observe_bt6()` att följa nedgången tills `BT6` vänder uppåt (+0,5 °C) eller tappar av, även om växelventilen slår över till varmvattenladdning direkt under duschen. Rena laddstarter utan föregående tapp ignoreras fortsatt som tidigare.
+- **Tester:** Nya regressionstester i `tests/test_fix_1929_vv_ai_persistence.py` (inkl. fullt produktionsomstartstest med `NibePilotApp(data_dir=None)` och uppspelning av verklig dusch över `HOT WATER`-omslag).
+
 ## 1.9.28 (2026-12-13) — Smartare Elpatronvakt, tydligare förklaringar och versionsvisning
 
 - **Smartare Elpatronvakt (Nivå 1, fail-safe):**

@@ -178,7 +178,13 @@ class TestSmartHeaterGuardV1928(unittest.TestCase):
         self.assertEqual(ha._write_fail_backoff, {})
 
     def test_app_version_and_indoor_drop_config_validation(self) -> None:
-        self.assertEqual(APP_VERSION, "1.9.28")
+        import re
+
+        cfg_yaml = (Path(__file__).resolve().parent.parent / "nibepilot" / "config.yaml").read_text(encoding="utf-8")
+        m = re.search(r'^\s*version\s*:\s*["\']?([^"\'\s#]+)', cfg_yaml, re.MULTILINE)
+        self.assertIsNotNone(m)
+        expected_version = m.group(1)
+        self.assertEqual(APP_VERSION, expected_version)
 
         with tempfile.TemporaryDirectory() as tmp:
             store = ConfigStore(data_dir=tmp)
@@ -193,8 +199,8 @@ class TestSmartHeaterGuardV1928(unittest.TestCase):
                 app = NibePilotApp(data_dir=tmp)
                 raw_health = await route_request(app, "GET", "/api/health", {}, b"")
                 health_json = json.loads(raw_health.split(b"\r\n\r\n", 1)[1].decode("utf-8"))
-                self.assertEqual(health_json["version"], "1.9.28")
-                self.assertEqual(health_json["app_version"], "1.9.28")
+                self.assertEqual(health_json["version"], expected_version)
+                self.assertEqual(health_json["app_version"], expected_version)
 
                 # Populate telemetry/evaluation without network
                 app.latest_telemetry = {"outdoor_temp": -5.0, "updated_ts": time.time()}
@@ -202,9 +208,9 @@ class TestSmartHeaterGuardV1928(unittest.TestCase):
                 boot = await app.get_bootstrap()
                 state = await app.get_live_state_readonly()
                 diag = app.build_diagnostics()
-                self.assertEqual(boot["app_version"], "1.9.28")
-                self.assertEqual(state["app_version"], "1.9.28")
-                self.assertEqual(diag["app_version"], "1.9.28")
+                self.assertEqual(boot["app_version"], expected_version)
+                self.assertEqual(state["app_version"], expected_version)
+                self.assertEqual(diag["app_version"], expected_version)
 
             asyncio.run(_check_api())
 

@@ -12,6 +12,7 @@ Combines:
 from __future__ import annotations
 
 import math
+import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -43,19 +44,21 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._solar_active = False
         self._solar_above_since: Optional[float] = None
         self._solar_below_since: Optional[float] = None
-        # P3-12 (review, v1.9.13): a ControlEngine without data_dir used
-        # to share the VV-AI store /tmp/nibepilot_demo/vv_ai_profile.json
-        # across processes/runs, so schema results could flip between
-        # test runs depending on what an earlier run had learned. Give
-        # such an engine its own fresh temp dir instead. Production is
-        # unaffected: NibePilotApp always passes its data_dir, so the
-        # real store still persists across restarts.
+        # P3-12 (review, v1.9.13) + v1.9.29: a ControlEngine without data_dir
+        # and without NIBEPILOT_DATA_DIR isolates VV-AI into a fresh temp dir
+        # so independent test runs never share /tmp/nibepilot_demo. When
+        # NIBEPILOT_DATA_DIR is set (production via run.sh), respect it so the
+        # learned profile always persists across restarts.
         self._owned_temp_data_dir: Optional[str] = None
         if data_dir is None:
-            import tempfile
+            env_data_dir = os.environ.get("NIBEPILOT_DATA_DIR")
+            if env_data_dir:
+                data_dir = env_data_dir
+            else:
+                import tempfile
 
-            self._owned_temp_data_dir = tempfile.mkdtemp(prefix="nibepilot_engine_")
-            data_dir = self._owned_temp_data_dir
+                self._owned_temp_data_dir = tempfile.mkdtemp(prefix="nibepilot_engine_")
+                data_dir = self._owned_temp_data_dir
         self.vv_ai = VvAiEngine(data_dir=data_dir, seed_demo=seed_demo)
 
     def evaluate(
