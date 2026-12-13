@@ -49,6 +49,10 @@ NibePilot startar alltid i **Simulering** och skriver ingenting till pumpen för
 
 ## Kom igång
 
+[![Lägg till NibePilot i Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Ffpow1%2Fnibepilot)
+
+*1-klicksgenväg via My Home Assistant (eller lägg till manuellt i steg 2 nedan).*
+
 1. Koppla in pumpen i Home Assistant med [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) (NibeGW eller Modbus TCP) eller [myUplink](https://www.home-assistant.io/integrations/myuplink/), och slå på entiteterna. Listan finns i [manualen](docs/manual.md).
 2. I Home Assistant: **Inställningar → Tillägg → Tilläggsbutik → ⋮ → Arkiv**, lägg till `https://github.com/fpow1/nibepilot`.
 3. Installera och starta **NibePilot** och slå på **Visa i sidopanelen**.
@@ -93,7 +97,9 @@ The **automation** never changes curve slope, stop temperatures, min/max supply 
 
 **Auto operating mode is recommended.** Leave the pump in *Auto* (menu 4.2 on F-series): it stops heating itself at the stop temperature, so NibePilot no longer has a separate summer mode. **Which connection?** F-series: NibeGW/MODBUS 40 if you can. S-series: Modbus TCP (menu `7.5.9` on the pump). myUplink only if nothing local works: it goes through the cloud, is slower and writes may need Premium. **Which pumps are mapped?** Every model in the wizard uses registers from Home Assistant's own register files (yozik04/nibe 2.27.0) and NIBE's Modbus documents. Confirmed on a real pump: **F1245** (NibeGW, read and control) and the **VVM S325** registers (register export). Partly confirmed by users: F370, S735, S1256 and F2120 via myUplink. The rest rely on documentation only. Full table with the source per model: [manual](docs/manual.md#vilka-pumpar-är-kartlagda-och-på-vilken-dokumentation).
 
-Install: add `https://github.com/fpow1/nibepilot` as an add-on repository, install **NibePilot**, open it from the sidebar and follow the setup wizard. Report bugs on [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) with pump model, connection, version and the log. Support the project: [buy me a coffee ☕](https://buymeacoffee.com/S9awGNtJrJ).
+[![Add NibePilot to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Ffpow1%2Fnibepilot)
+
+Install: click the badge above (or add `https://github.com/fpow1/nibepilot` as an add-on repository), install **NibePilot**, open it from the sidebar and follow the setup wizard. Report bugs on [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) with pump model, connection, version and the log. Support the project: [buy me a coffee ☕](https://buymeacoffee.com/S9awGNtJrJ).
 
 ## Utveckling / Development
 
