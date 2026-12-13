@@ -479,6 +479,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     def clear_write_backoff(self) -> None:
         self._write_fail_backoff.clear()
         self._write_backoff_conn_error.clear()
+        self.foreign_changes.clear()
         self.last_write_error = None
 
     @property

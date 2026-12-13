@@ -133,6 +133,10 @@ def explain_cycle(
         parts = _parts(evaluation, sv)
         if parts:
             segs.append(f"{'Varför' if sv else 'Why'}: " + ", ".join(parts) + ".")
+        if comb.get("heater_guard_active") or comb.get("peak_shaving_active") or comb.get("alarm_paused"):
+            guard_reason = str(comb.get("reason_sv" if sv else "reason_en") or "").strip()
+            if guard_reason:
+                segs.append(guard_reason if guard_reason.endswith(".") else guard_reason + ".")
         if hw.get("enabled"):
             mode_key = str(hw.get("demand_mode") or "normal")
             name = (_HW_MODE_SV if sv else _HW_MODE_EN).get(mode_key, mode_key)

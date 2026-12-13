@@ -455,10 +455,18 @@ window.NIBEPILOT_I18N = {
     lbl_heater_guard_en: "Aktivera Smart Elpatronvakt (spärrar pris/prognos-boost nära tillsats)",
     lbl_heater_start_dm: "Pumpens tillsatsstart (GM)",
     lbl_heater_margin_dm: "Säkerhetsmarginal innan tillsats (GM)",
+    lbl_heater_indoor_drop_c: "Tillåten innesänkning under måltemp (°C)",
+    desc_heater_indoor_drop_c: "Håller tillbaka kurvhöjning nära elpatronen tills innetempen faktiskt fallit så här mycket under ditt mål.",
     lbl_allow_heater_c: "Tillåt tillsats vid utetemp under (°C)",
+    desc_allow_heater_c: "Reservgräns som bara används om inomhusstyrning är avstängd eller innegivare saknas.",
     lbl_heater_block_drop: "Pausa även prissänkning vid kyla / låg GM (bra för frånluft, t.ex. F730/F750)",
     desc_heater_block_drop: "Förhindrar att dyra timmar bygger upp värmeskuld som sedan triggar elpatronen vid återhämtning.",
     lbl_heater_no_drop_c: "Ingen prissänkning under utetemp (°C)",
+    lbl_heater_guard_tile: "Elpatronvakt",
+    heater_guard_state_active: "Aktiv • Spärrar",
+    heater_guard_state_ready: "På • Redo",
+    heater_guard_state_off: "Av (rekommenderas)",
+    heater_guard_open_sub: "Öppna inställningar →",
 
     sec_price_title: "Elprisstyrning (separat för värme och varmvatten)",
     sec_price_enable: "Aktivera elprisstyrning",
@@ -1210,10 +1218,18 @@ window.NIBEPILOT_I18N = {
     lbl_heater_guard_en: "Enable Smart Heater Guard (blocks price/weather boost near backup heat)",
     lbl_heater_start_dm: "Pump aux heater start (DM)",
     lbl_heater_margin_dm: "Safety margin before aux heater (DM)",
+    lbl_heater_indoor_drop_c: "Allowed indoor drop below target (°C)",
+    desc_heater_indoor_drop_c: "Holds back curve boosts near the aux heater until indoor temperature drops this far below target.",
     lbl_allow_heater_c: "Allow aux heater below outdoor temp (°C)",
+    desc_allow_heater_c: "Fallback threshold used only when indoor control is disabled or no indoor sensor is mapped.",
     lbl_heater_block_drop: "Also pause price cuts when cold / near heater DM (great for exhaust-air F730/F750)",
     desc_heater_block_drop: "Prevents expensive hours from building up heat debt that triggers the immersion heater during recovery.",
     lbl_heater_no_drop_c: "Block price cuts below outdoor temp (°C)",
+    lbl_heater_guard_tile: "Heater Guard",
+    heater_guard_state_active: "Active • Guarding",
+    heater_guard_state_ready: "On • Ready",
+    heater_guard_state_off: "Off (recommended)",
+    heater_guard_open_sub: "Open settings →",
 
     sec_price_title: "Electricity Price Optimization (Separate Heat & HW Horizons)",
     sec_price_enable: "Enable electricity price optimization",
@@ -1597,9 +1613,16 @@ window.NIBEPILOT_HELP = {
     "safety.heater_guard_enabled": {
       title: "Smart Elpatronvakt (Tillsatsskydd)",
       what: "Skyddar dig från att värmepumpens dyra elpatron (tillsatsvärme) råkar starta när systemet vill förvärma huset på billig el.",
-      on: "Om gradminuterna närmar sig gränsen där elpatronen normalt startar stoppas all extra kurvhöjning direkt – för elpatron drar 3–4 gånger mer el än kompressorn!",
+      on: "Spärrar alltid extra pris- och väderhöjningar nära elpatronstarten (oavsett utetemperatur), dämpar prishöjningar vid sträng kyla och håller tillbaka små innetemp-höjningar tills innetempen faktiskt fallit under din tillåtna innesänkning.",
       off: "Kurvhöjningar begränsas inte av hur nära elpatronstarten pumpen ligger.",
       tip: "Tips: Låt alltid denna vara PÅ – den räddar hela elprisbesparingen kalla dagar."
+    },
+    "safety.heater_guard_indoor_drop_c": {
+      title: "Tillåten innesänkning under måltemp",
+      what: "Bestämmer hur mycket innetempen får ligga under ditt mål innan NibePilot släpper fram kurvhöjning nära elpatronstarten.",
+      on: "Vid små avvikelser (t.ex. 0,2–0,4 °C under mål) hålls onödiga knuffar tillbaka så elpatronen inte triggas i onödan.",
+      off: "Faller huset mer än gränsen släpps inomhusregleringen fram så komforten säkras.",
+      tip: "Tips: 1,0 °C är lagom i de flesta hus – då får aldrig små svängningar dra igång elpatronen."
     },
     "price.enabled": {
       title: "Elprisoptimering",
@@ -1838,9 +1861,16 @@ window.NIBEPILOT_HELP = {
     "safety.heater_guard_enabled": {
       title: "Smart Auxiliary Heater Guard",
       what: "Prevents pre-heating boosts from accidentally triggering the expensive backup electric heater.",
-      on: "Blocks positive price/weather curve boosts whenever degree minutes approach the backup heater threshold.",
+      on: "Always blocks price and weather boosts near the aux heater regardless of outdoor temp, dampens cold-weather price boosts, and holds back small indoor boosts until the room drops past your allowed indoor drop.",
       off: "Curve boosts are not restricted by backup heater proximity.",
       tip: "Tip: Always keep this ON to protect your electricity savings!"
+    },
+    "safety.heater_guard_indoor_drop_c": {
+      title: "Allowed Indoor Drop Below Target",
+      what: "Sets how far indoor temperature may sit below target before indoor curve boost is allowed near the aux heater.",
+      on: "Small dips (like 0.2–0.4 °C below target) are held back so they do not trigger the aux heater unnecessarily.",
+      off: "Once indoor temp drops past this threshold, indoor heating boost passes through normally.",
+      tip: "Tip: 1.0 °C works well for most homes."
     },
     "price.enabled": {
       title: "Electricity Price Optimization",

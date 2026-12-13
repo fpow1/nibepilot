@@ -9,6 +9,7 @@ WORKDIR /app
 
 COPY backend /app/backend
 COPY frontend /app/frontend
+COPY config.yaml /app/config.yaml
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 

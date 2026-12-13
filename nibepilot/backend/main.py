@@ -53,6 +53,23 @@ from backend.engine import compressor_health
 logger = configure_logging()
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+_VERSION_RE = re.compile(r'^\s*version\s*:\s*["\']?([^"\'\s#]+)')
+
+
+def _read_addon_version() -> str:
+    """Read the add-on version string from config.yaml without YAML dependencies."""
+    cfg_path = _APP_ROOT / "config.yaml"
+    try:
+        for line in cfg_path.read_text(encoding="utf-8").splitlines():
+            m = _VERSION_RE.match(line)
+            if m:
+                return m.group(1).strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
+APP_VERSION = _read_addon_version()
 MAX_HEADER_BYTES = 16 * 1024
 MAX_BODY_BYTES = 1024 * 1024  # 1 MB safety cap
 MAX_TRAILER_LINES = 32
@@ -613,6 +630,7 @@ class NibePilotApp:
         cfg_now = self.config_store.get()
         mp = resolve_mapping_profile(cfg_now)
         return {
+            "app_version": APP_VERSION,
             "config": _sanitize_config_for_client(cfg_now),
             "config_warnings": list(self.config_store.load_warnings),
             "pump_models": export_catalog_for_client(),
@@ -760,6 +778,7 @@ class NibePilotApp:
             }
         ev = self.latest_evaluation or {}
         return {
+            "app_version": APP_VERSION,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "mapping_profile": {k: mp.get(k) for k in ("id", "connection_type", "effective_series", "verified", "reason", "s_control_beta", "myuplink_control_beta")}
             | {"auto_write_keys": list(mp.get("auto_write_keys") or ())},
@@ -832,6 +851,7 @@ class NibePilotApp:
         cfg_now = self.config_store.get()
         mp = resolve_mapping_profile(cfg_now)
         return {
+            "app_version": APP_VERSION,
             "config": _sanitize_config_for_client(cfg_now),
             "config_warnings": list(self.config_store.load_warnings),
             "mapping_profile": {
@@ -1290,7 +1310,7 @@ async def route_request(
         path = path.rstrip("/")
 
     if path == "/api/health" and method == "GET":
-        return _json_response({"ok": True, "mode": app.ha.mode})
+        return _json_response({"ok": True, "mode": app.ha.mode, "version": APP_VERSION, "app_version": APP_VERSION})
 
     if path == "/api/bootstrap" and method == "GET":
         return _json_response(await app.get_bootstrap())

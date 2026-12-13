@@ -177,6 +177,7 @@
   function applyBootstrapData(boot) {
     const { state } = NP;
     state.config = boot.config;
+    if (boot.app_version) state.appVersion = boot.app_version;
     if (boot.pump_models) state.pumpModels = boot.pump_models;
     if (boot.connection_profiles) state.connectionProfiles = boot.connection_profiles;
     if (boot.entity_specs) state.entitySpecs = boot.entity_specs;
@@ -210,6 +211,7 @@
         }
       }
       state.telemetry = snap.telemetry || state.telemetry;
+      if (snap.app_version) state.appVersion = snap.app_version;
       state.evaluation = snap.evaluation || state.evaluation;
       if (snap.advisor) state.advisor = snap.advisor;
       state.stats24h = snap.stats_24h || state.stats24h;
@@ -360,6 +362,20 @@
     document.querySelectorAll("#navTabs .nav-tab").forEach((btn) => {
       btn.addEventListener("click", () => activateTab(btn.dataset.tab));
     });
+
+    const priceStripEl = document.getElementById("priceLiveStrip");
+    if (priceStripEl) {
+      priceStripEl.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-jump-safety]");
+        if (!btn) return;
+        activateTab("curve");
+        requestAnimationFrame(() => {
+          const target = document.getElementById("formSafety");
+          const card = target ? target.closest(".card") : null;
+          if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
+    }
 
     const sbBtn = document.getElementById("btnSidebarToggle");
     const sbBackdrop = document.getElementById("sidebarBackdrop");
@@ -1378,14 +1394,16 @@
       const el = document.getElementById(id);
       if (!el) return;
       el.innerHTML = tiles
-        .map(
-          (item) => `
-          <div class="live-mini-box">
+        .map((item) => {
+          const tag = item.jumpSafety ? 'button type="button" class="live-mini-box is-clickable" data-jump-safety="1"' : 'div class="live-mini-box"';
+          const closeTag = item.jumpSafety ? "button" : "div";
+          return `
+          <${tag}>
             <div class="live-mini-label">${escapeHtml(item.label)}</div>
             <div class="live-mini-val ${escapeHtml(item.cls || "")}">${escapeHtml(item.val)}</div>
             ${item.sub ? `<div class="live-mini-sub">${escapeHtml(item.sub)}</div>` : ""}
-          </div>`
-        )
+          </${closeTag}>`;
+        })
         .join("");
       NP.queueStripBalance();
     };
@@ -1420,10 +1438,26 @@
     }
 
     const combRes = ev.combined || {};
+    const guardCfgOn = Boolean(c.safety && c.safety.heater_guard_enabled);
+    const guardIsActive = Boolean(combRes.heater_guard_active);
+    const dmStartVal = Number((c.safety && c.safety.heater_start_dm) ?? -400);
+    const dmMarginVal = Number((c.safety && c.safety.heater_margin_dm) ?? 90);
+    const dmFloorVal = Math.round(dmStartVal + dmMarginVal);
+    const indoorDropCfg = Number((c.safety && c.safety.heater_guard_indoor_drop_c) ?? 1.0);
+    const guardStateTxt = !guardCfgOn
+      ? t("heater_guard_state_off")
+      : guardIsActive
+      ? t("heater_guard_state_active")
+      : t("heater_guard_state_ready");
+    const guardStateCls = !guardCfgOn ? "amber" : guardIsActive ? "amber" : "green";
+    const guardSubTxt = guardCfgOn
+      ? `${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`
+      : t("heater_guard_open_sub");
     renderStrip("safetyLiveStrip", [
       { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
       { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
+      { label: t("lbl_heater_guard_tile"), val: guardStateTxt, sub: guardSubTxt, cls: guardStateCls },
     ]);
 
     const wRes = ev.weather || {};
@@ -1475,6 +1509,13 @@
           none: state.lang === "en" ? "No prices" : "Inga priser",
         })[pRes.source] || "—",
         sub: pRes.source === "spot_api" ? (state.lang === "en" ? "Spot price" : "Spotpris") : "",
+      },
+      {
+        label: t("lbl_heater_guard_tile"),
+        val: guardStateTxt,
+        sub: t("heater_guard_open_sub"),
+        cls: guardStateCls,
+        jumpSafety: true,
       },
     ]);
     {

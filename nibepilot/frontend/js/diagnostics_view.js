@@ -17,11 +17,13 @@
       const learnedSlots = vvaiProf.filter((v) => Number(v) > 0.2).length;
       const tz = (state.config.location && state.config.location.time_zone) || state.haInfo.time_zone || "Europe/Stockholm";
 
+      const verLabel = state.appVersion ? `v${state.appVersion}` : "";
+      const locLabel = state.haInfo.location_name || state.haInfo.connection_mode || "Demo";
       const healthTiles = [
         {
           label: t("hlth_ha_conn"),
           val: state.haInfo.connected ? "Online" : "Simulator",
-          sub: state.haInfo.location_name || state.haInfo.connection_mode || "Demo",
+          sub: verLabel ? `${verLabel} · ${locLabel}` : locLabel,
         },
         {
           label: t("hlth_tz"),

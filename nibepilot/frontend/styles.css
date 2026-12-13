@@ -2051,6 +2051,18 @@ input[type="range"].apple-range::-moz-range-thumb {
   gap: 3px;
 }
 
+.live-mini-box.is-clickable {
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.live-mini-box.is-clickable:hover {
+  border-color: var(--accent);
+}
+
 .live-mini-label {
   font-size: 11px;
   font-weight: 600;

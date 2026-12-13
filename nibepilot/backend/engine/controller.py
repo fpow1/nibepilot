@@ -535,7 +535,12 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
 
         w_off = float(weather_res.get("offset", 0.0))
         p_off = float(price_res.get("offset", 0.0))
+        in_s1_off = float(indoor_res.get("offset_s1", 0.0))
+        in_s2_off = float(indoor_res.get("offset_s2", 0.0))
+        in_s3_off = float(indoor_res.get("offset_s3", 0.0))
+        in_s4_off = float(indoor_res.get("offset_s4", 0.0))
         guard_active = False
+        indoor_guard_held = False
         guard_sv = ""
         guard_en = ""
         solar = solar_res if solar_res is not None else {}
@@ -549,33 +554,105 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         if saf.get("heater_guard_enabled", False):
             dm = _measured_degree_minutes(tel)
             heater_kw = float(tel.get("heater_power") or 0.0)
-            allow_below = float(saf.get("allow_heater_below_outdoor_c", -10.0))
+            allow_below = float(saf.get("allow_heater_below_outdoor_c", -20.0))
+            indoor_drop_limit = float(saf.get("heater_guard_indoor_drop_c", 1.0))
             dm_floor = float(saf.get("heater_start_dm", -400.0)) + float(saf.get("heater_margin_dm", 90.0))
             block_drop = bool(saf.get("heater_guard_block_price_drop", True))
             no_drop_below = float(saf.get("heater_guard_no_drop_below_c", -5.0))
 
-            not_extreme_cold = outdoor is None or float(outdoor) > allow_below
             near_heater = (dm is not None and float(dm) <= dm_floor) or heater_kw > 0.1
             too_cold_for_drop = outdoor is not None and float(outdoor) <= no_drop_below
             # Surplus electricity is still a poor reason to pull in the immersion heater.
             heater_blocks_solar = near_heater
 
-            if not_extreme_cold and near_heater and (p_off > 0 or w_off > 0):
+            in_temp_s1 = indoor_res.get("indoor_temp_s1")
+            target_s1 = indoor_res.get("target_s1")
+            has_indoor_guard = bool(indoor_res.get("enabled")) and in_temp_s1 is not None and target_s1 is not None
+            indoor_drop_c = (float(target_s1) - float(in_temp_s1)) if has_indoor_guard else None
+            indoor_needs_heater = indoor_drop_c is not None and indoor_drop_c >= indoor_drop_limit - 1e-6
+            outdoor_allows_heater = (not has_indoor_guard) and (outdoor is not None and float(outdoor) <= allow_below)
+            allow_indoor_near_heater = indoor_needs_heater or outdoor_allows_heater
+
+            if heater_kw > 0.1 and dm is not None and float(dm) <= dm_floor:
+                near_sv = f"elpatron {heater_kw:.1f} kW, GM {float(dm):.0f} ≤ {dm_floor:.0f}"
+                near_en = f"aux heater {heater_kw:.1f} kW, DM {float(dm):.0f} ≤ {dm_floor:.0f}"
+            elif heater_kw > 0.1:
+                near_sv = f"elpatron {heater_kw:.1f} kW aktiv"
+                near_en = f"aux heater {heater_kw:.1f} kW active"
+            else:
+                near_sv = f"GM {float(dm) if dm is not None else 0:.0f} nära tillsats {dm_floor:.0f}"
+                near_en = f"DM {float(dm) if dm is not None else 0:.0f} near aux {dm_floor:.0f}"
+
+            guard_notes_sv: List[str] = []
+            guard_notes_en: List[str] = []
+
+            # Rule A: dampen speculative price boosts in deep cold before near_heater is reached.
+            if not near_heater and outdoor is not None and float(outdoor) < no_drop_below and p_off > 0:
+                boost_damp = max(0.0, 1.0 - (no_drop_below - float(outdoor)) * 0.12)
+                damped_p = round(p_off * boost_damp, 2)
+                if damped_p < p_off - 0.01:
+                    guard_active = True
+                    p_off = damped_p
+                    guard_notes_sv.append(f"ute {float(outdoor):.1f} °C → dämpar prishöjning till {p_off:+.1f} K")
+                    guard_notes_en.append(f"outdoor {float(outdoor):.1f} °C → damping price boost to {p_off:+.1f} K")
+
+            # Rule B: always block speculative price/weather boosts near aux heater regardless of outdoor temp.
+            if near_heater and (p_off > 0 or w_off > 0):
                 guard_active = True
                 p_off = min(0.0, p_off)
                 w_off = min(0.0, w_off)
-                guard_sv = f"Elpatronvakt aktiv (GM {float(dm) if dm is not None else 0:.0f} nära tillsatsgräns {dm_floor:.0f} → spärrar kurvhöjning)"
-                guard_en = f"Heater guard active (DM {float(dm) if dm is not None else 0:.0f} near backup threshold {dm_floor:.0f} → boost blocked)"
+                guard_notes_sv.append(f"{near_sv} → spärrar pris-/väderhöjning")
+                guard_notes_en.append(f"{near_en} → blocking price/weather boost")
 
+            # Rule C: hold back small indoor boosts near aux heater while inside allowed indoor drop.
+            if near_heater and not allow_indoor_near_heater:
+                held_any = False
+                if in_s1_off > 0:
+                    in_s1_off = 0.0
+                    held_any = True
+                if in_s2_off > 0:
+                    in_s2_off = 0.0
+                    held_any = True
+                if in_s3_off > 0:
+                    in_s3_off = 0.0
+                    held_any = True
+                if in_s4_off > 0:
+                    in_s4_off = 0.0
+                    held_any = True
+                if held_any:
+                    indoor_guard_held = True
+                    guard_active = True
+                    if has_indoor_guard:
+                        guard_notes_sv.append(
+                            f"{near_sv} → håller tillbaka inne-höjning ({float(in_temp_s1):.1f} °C inom {indoor_drop_limit:.1f} °C från mål {float(target_s1):.1f} °C)"
+                        )
+                        guard_notes_en.append(
+                            f"{near_en} → holding indoor boost ({float(in_temp_s1):.1f} °C within {indoor_drop_limit:.1f} °C of target {float(target_s1):.1f} °C)"
+                        )
+                    else:
+                        guard_notes_sv.append(f"{near_sv} → håller tillbaka inne-höjning")
+                        guard_notes_en.append(f"{near_en} → holding indoor boost")
+
+            # Rule D: block price cuts when cold or near aux heater.
             if block_drop and (near_heater or too_cold_for_drop) and p_off < 0:
                 guard_active = True
                 p_off = 0.0
                 if too_cold_for_drop and not near_heater:
-                    guard_sv = f"Elpatronvakt aktiv (ute {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → spärrar prissänkning för att undvika tillsats)"
-                    guard_en = f"Heater guard active (outdoor {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → price drop blocked to avoid aux heater)"
+                    guard_notes_sv.append(f"ute {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → spärrar prissänkning")
+                    guard_notes_en.append(f"outdoor {float(outdoor):.1f} °C ≤ {no_drop_below:.0f} °C → blocking price cut")
                 else:
-                    guard_sv = f"Elpatronvakt aktiv (GM {float(dm) if dm is not None else 0:.0f} nära tillsatsgräns {dm_floor:.0f} → pausar prissänkning)"
-                    guard_en = f"Heater guard active (DM {float(dm) if dm is not None else 0:.0f} near backup threshold {dm_floor:.0f} → price drop paused)"
+                    guard_notes_sv.append(f"{near_sv} → pausar prissänkning")
+                    guard_notes_en.append(f"{near_en} → pausing price cut")
+
+            # Rule E: keep visibility active whenever the aux heater is running.
+            if heater_kw > 0.1 and not guard_active:
+                guard_active = True
+                guard_notes_sv.append(f"{near_sv} → bevakar (extra kurvhöjning spärrad)")
+                guard_notes_en.append(f"{near_en} → guarding (extra boost blocked)")
+
+            if guard_notes_sv:
+                guard_sv = f"Elpatronvakt aktiv ({' • '.join(guard_notes_sv)})"
+                guard_en = f"Heater guard active ({' • '.join(guard_notes_en)})"
 
         has_auto_mod = (
             bool(indoor_res.get("enabled"))
@@ -670,7 +747,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             solar["reason_sv"] = ""
             solar["reason_en"] = ""
 
-        raw_s1 = _clamp(base_s1 + float(indoor_res.get("offset_s1", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
+        raw_s1 = _clamp(base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
         cur_s1 = tel.get("current_offset_s1")
         # Apply tighter 0.55-step hysteresis only when automatic modulation is active,
         # and ALWAYS release immediately when raw_s1 returns to base_s1 (never get stuck at +/-1!)
@@ -698,13 +775,13 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 return _round_step(float(cur), step)
             return _round_step(raw, step)
 
-        raw_s2 = _clamp(base_s2 + float(indoor_res.get("offset_s2", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel))
+        raw_s2 = _clamp(base_s2 + in_s2_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel))
         final_s2 = _hysteresis(2, raw_s2, base_s2) if systems >= 2 else None
         base_s3 = float(ps.get("base_offset_s3", 0.0))
-        raw_s3 = _clamp(base_s3 + float(indoor_res.get("offset_s3", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s3 + min_rel), min(10.0, base_s3 + max_rel))
+        raw_s3 = _clamp(base_s3 + in_s3_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s3 + min_rel), min(10.0, base_s3 + max_rel))
         final_s3 = _hysteresis(3, raw_s3, base_s3) if systems >= 3 else None
         base_s4 = float(ps.get("base_offset_s4", 0.0))
-        raw_s4 = _clamp(base_s4 + float(indoor_res.get("offset_s4", 0.0)) + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s4 + min_rel), min(10.0, base_s4 + max_rel))
+        raw_s4 = _clamp(base_s4 + in_s4_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s4 + min_rel), min(10.0, base_s4 + max_rel))
         final_s4 = _hysteresis(4, raw_s4, base_s4) if systems >= 4 else None
 
         dm_override_final = (
@@ -758,6 +835,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "away_mode_active": away_any,
             "away_preheat_active": bool(away_state.get("preheat_active", False)),
             "heater_guard_active": guard_active,
+            "heater_guard_indoor_blocked": indoor_guard_held,
             "peak_shaving_active": peak_shaving_active,
             "solar_active": solar_active,
             "solar_hw_lift": solar_hw_lift,

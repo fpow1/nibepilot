@@ -1,5 +1,17 @@
 # Changelog – NibePilot
 
+## 1.9.28 (2026-12-13) — Smartare Elpatronvakt, tydligare förklaringar och versionsvisning
+
+- **Smartare Elpatronvakt (Nivå 1, fail-safe):**
+  - Spärrar alltid pris- och väderhöjningar nära elpatronen oavsett utetemperatur (tar bort `-10 °C`-undantaget för prishöjning).
+  - Dämpar prishöjningar stegvis vid sträng kyla under `heater_guard_no_drop_below_c` även innan gradminuterna nått tillsatsgränsen.
+  - Ny inställning **Tillåten innesänkning under måltemp (°C)** (`safety.heater_guard_indoor_drop_c`, standard `1,0 °C`): håller tillbaka små innetemp-höjningar nära elpatronstarten tills innetempen faktiskt fallit under den tillåtna gränsen.
+  - Sänker standardvärdet för reservgränsen `allow_heater_below_outdoor_c` från `-10 °C` till `-20 °C` (används bara när inomhusstyrning är avstängd eller innegivare saknas), samt markerar `heater_guard_active` tydligt när elpatronen faktiskt går.
+- **Tydligare förklaringar & snabbgenväg i gränssnittet:** `explain_cycle()` tar nu med elpatronvaktens, effektvaktens eller larmpausens orsak i klartext; *Elpris*-fliken har en klickbar *Elpatronvakt*-bricka som hoppar direkt till inställningen under *Värmekurva & Gränser*, och *Elpatronvakt*-kortet visar status och gränser live.
+- **Rensar pausvarning vid sparning:** `clear_write_backoff()` rensar nu även `foreign_changes` när användaren sparar inställningar, så den gula pausvarningen försvinner direkt.
+- **Riktig add-on-version (`app_version`):** Läses ur `config.yaml` (inkl. `COPY config.yaml /app/config.yaml` i `Dockerfile`), skickas i `/api/health`, `/api/bootstrap`, `/api/state` och diagnostikfilen samt visas under *Diagnostik & Logg*.
+- **Tester:** Nya regressionstester i `tests/test_fix_1928_heater_guard.py`.
+
 ## 1.9.27 (2026-12-13) — Rätt hemkoordinater för väderprognos, synlig väderkälla och samstämd prognostemperatur
 
 - **Automatisk synk av Home Assistants hemkoordinater:** Vid uppstart hämtas `latitude` och `longitude` från HA `/config` även när startguiden redan är klar om inställningen fortfarande stod kvar på Stockholms standardvärde (`59.3293, 18.0686`). Egna inmatade koordinater rörs aldrig.
