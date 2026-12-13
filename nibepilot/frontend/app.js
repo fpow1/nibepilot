@@ -1433,6 +1433,16 @@
       { label: state.lang === "en" ? "Wind" : "Vindstyrka", val: fmt(wRes.forecast_wind, 1, " m/s") },
       { label: state.lang === "en" ? "Solar" : "Solinstrålning", val: fmt(wRes.forecast_solar_wm2, 0, " W/m²") },
       { label: t("lbl_weather_part"), val: `${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 2)} K`, cls: weaOff !== 0 ? "amber" : "" },
+      {
+        label: state.lang === "en" ? "Weather source" : "Väderkälla",
+        val: ({
+          ha_entity: state.lang === "en" ? "HA weather" : "HA-väder",
+          open_meteo: "Open-Meteo",
+          demo: state.lang === "en" ? "Demo" : "Demo",
+          none: state.lang === "en" ? "No forecast" : "Ingen prognos",
+        })[wRes.source] || "—",
+        sub: wRes.source_detail || "",
+      },
     ]);
 
     const pRes = ev.price || {};

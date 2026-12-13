@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.27 (2026-12-13) — Rätt hemkoordinater för väderprognos, synlig väderkälla och samstämd prognostemperatur
+
+- **Automatisk synk av Home Assistants hemkoordinater:** Vid uppstart hämtas `latitude` och `longitude` från HA `/config` även när startguiden redan är klar om inställningen fortfarande stod kvar på Stockholms standardvärde (`59.3293, 18.0686`). Egna inmatade koordinater rörs aldrig.
+- **Rätt väderkälla, tidszon och enhet:** `source: "auto"` använder mappad HA-väderentitet (inkl. `weather.get_forecasts`) om koordinaterna fortfarande är orörda Stockholms-default; `source: "ha_entity"` kan aldrig längre få tillbaka gammal Open-Meteo-cache; naiva tidsstämplar från HA tolkas i lokal tidszon; `°F` konverteras till `°C`; Open-Meteo hämtar `3` dygn (`forecast_days=3`); och demoprognosen startar på aktuell utetemperatur.
+- **Samstämd prognos & synlig väderkälla:** KPI-rutan *Prognos (+6h)* och förklaringstexten visar samma faktiska prognostemperatur som vädergrafen (styrningens `forecast_adjust`-kalibrering är oförändrad), och en ny bricka *Väderkälla* visar om prognosen kommer från HA-entitet, Open-Meteo (med koordinater) eller Demo.
+- **Tester:** 8 nya regressionstester (`tests/test_fix_1927_weather_location.py`, totalt 290 tester).
+
 ## 1.9.26 (2026-12-13) — Säkrare historik, kompressorhälsa, tätade skrivskydd och graf-/loggfixar
 
 - **Långtidshistoriken skyddas vid 7-dagarsrensning:** avslutade dygn i `daily_summary` skrivs inte längre över med delvis rensade 1-minutsrader, och dygn med `0 kWh` + elprisdata sparas som `0,0 kr` (så kostnadsstatusen blir fullständig).

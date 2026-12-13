@@ -428,6 +428,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         horizon_wind = float(horizon_pt.get("wind_ms", avg_wind) or 0.0)
         avg_solar = sum(float(p.get("solar_wm2", 0.0) or 0.0) for p in near_pts) / len(near_pts)
 
+        display_temp = f_temp_raw if f_temp_raw is not None else f_temp
+
         # v1.9.23: with the module off the forecast is still shown (the
         # entity is mapped), but it never changes the offset.
         if not cfg.get("enabled", False):
@@ -437,7 +439,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 "temp_component": 0.0,
                 "wind_component": 0.0,
                 "sun_component": 0.0,
-                "forecast_temp": round(float(f_temp), 1) if f_temp is not None else None,
+                "forecast_temp": round(float(display_temp), 1) if display_temp is not None else None,
+                "forecast_temp_calibrated": round(float(f_temp), 1) if f_temp is not None else None,
                 "forecast_wind": round(horizon_wind, 1),
                 "forecast_solar_wm2": round(avg_solar, 0),
                 "reason_sv": "",
@@ -454,8 +457,9 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             temp_drop = float(out_now) - float(f_temp)
             temp_comp = temp_drop * nibe_curve_ratio
             if abs(temp_comp) >= 0.25:
-                notes_sv.append(f"Prognos {float(f_temp):.1f}°C om {int(cfg.get('lookahead_hours', 6))}h ({temp_comp:+.1f})")
-                notes_en.append(f"Forecast {float(f_temp):.1f}°C in {int(cfg.get('lookahead_hours', 6))}h ({temp_comp:+.1f})")
+                shown_t = float(display_temp if display_temp is not None else f_temp)
+                notes_sv.append(f"Prognos {shown_t:.1f}°C om {int(cfg.get('lookahead_hours', 6))}h ({temp_comp:+.1f})")
+                notes_en.append(f"Forecast {shown_t:.1f}°C in {int(cfg.get('lookahead_hours', 6))}h ({temp_comp:+.1f})")
 
         # NibePi Wind Chill (`13.12 + 0.6215*T - 13.956*v^0.16 + 0.48669*T*v^0.16` from lib/weather.js line 86)
         ref_t = float(f_temp) if f_temp is not None else (float(out_now) if out_now is not None else 0.0)
@@ -489,7 +493,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "temp_component": round(temp_comp, 2),
             "wind_component": round(wind_comp, 2),
             "sun_component": round(sun_comp, 2),
-            "forecast_temp": round(float(f_temp), 1) if f_temp is not None else None,
+            "forecast_temp": round(float(display_temp), 1) if display_temp is not None else None,
+            "forecast_temp_calibrated": round(float(f_temp), 1) if f_temp is not None else None,
             "forecast_wind": round(horizon_wind, 1),
             "forecast_solar_wm2": round(avg_solar, 0),
             "reason_sv": ", ".join(notes_sv),

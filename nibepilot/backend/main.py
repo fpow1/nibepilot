@@ -108,9 +108,35 @@ class NibePilotApp:
             if self.ha_info.get("time_zone"):
                 loc_patch["time_zone"] = self.ha_info["time_zone"]
                 set_default_timezone(self.ha_info["time_zone"])
-            if not cfg.get("wizard_completed"):
-                loc_patch["latitude"] = self.ha_info.get("latitude", 59.3293)
-                loc_patch["longitude"] = self.ha_info.get("longitude", 18.0686)
+            cur_loc = cfg.get("location") or {}
+            try:
+                cur_lat = float(cur_loc.get("latitude", 59.3293))
+                cur_lon = float(cur_loc.get("longitude", 18.0686))
+                cur_is_default = abs(cur_lat - 59.3293) < 1e-4 and abs(cur_lon - 18.0686) < 1e-4
+            except (TypeError, ValueError):
+                cur_is_default = True
+            raw_ha_lat = self.ha_info.get("latitude")
+            raw_ha_lon = self.ha_info.get("longitude")
+            try:
+                ha_lat = None if isinstance(raw_ha_lat, bool) or raw_ha_lat is None else float(raw_ha_lat)
+                ha_lon = None if isinstance(raw_ha_lon, bool) or raw_ha_lon is None else float(raw_ha_lon)
+            except (TypeError, ValueError):
+                ha_lat = None
+                ha_lon = None
+            ha_coords_valid = (
+                ha_lat is not None
+                and ha_lon is not None
+                and math.isfinite(ha_lat)
+                and math.isfinite(ha_lon)
+                and -90.0 <= ha_lat <= 90.0
+                and -180.0 <= ha_lon <= 180.0
+            )
+            ha_differs_from_default = ha_coords_valid and (
+                abs(ha_lat - 59.3293) >= 1e-4 or abs(ha_lon - 18.0686) >= 1e-4
+            )
+            if ha_coords_valid and (not cfg.get("wizard_completed") or (cur_is_default and ha_differs_from_default)):
+                loc_patch["latitude"] = ha_lat
+                loc_patch["longitude"] = ha_lon
             if loc_patch:
                 self.config_store.update({"location": loc_patch})
         await self.run_cycle(force_write=False)
@@ -326,6 +352,10 @@ class NibePilotApp:
                 price_ev["source"] = self.price_provider.last_source
                 price_ev["source_note_sv"] = self.price_provider.last_note_sv
                 price_ev["source_note_en"] = self.price_provider.last_note_en
+            weather_ev = evaluation.setdefault("weather", {})
+            if isinstance(weather_ev, dict):
+                weather_ev["source"] = self.weather_provider.last_source
+                weather_ev["source_detail"] = self.weather_provider.last_source_detail
             if evaluation.get("away", {}).get("auto_ended") and (
                 bool(cfg.get("quick_modes", {}).get("away_mode_enabled", False))
                 or bool(cfg.get("quick_modes", {}).get("away_return_at"))

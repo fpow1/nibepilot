@@ -9,25 +9,31 @@ import math
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from backend.tz_util import local_dt
+from backend.tz_util import get_tzinfo, local_dt
 
 logger = logging.getLogger("nibepilot.weather")
 
 
-def _iso_to_ts(iso_str: str) -> Optional[float]:
+def _iso_to_ts(iso_str: str, tz_name: Optional[str] = None) -> Optional[float]:
     if not iso_str:
         return None
     try:
         clean = iso_str.replace("Z", "+00:00")
         dt = datetime.fromisoformat(clean)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=get_tzinfo(tz_name))
         return dt.timestamp()
     except Exception:
         return None
+
+
+def _format_coords(lat: float, lon: float) -> str:
+    ns = "N" if lat >= 0 else "S"
+    ew = "E" if lon >= 0 else "W"
+    return f"{abs(lat):.2f}°{ns}, {abs(lon):.2f}°{ew}"
 
 
 def _extract_service_forecast(data: Any, entity_id: str) -> List[Dict[str, Any]]:
@@ -72,6 +78,8 @@ class WeatherProvider:
         self._cache: List[Dict[str, Any]] = []
         self._cache_until: float = 0.0
         self._cache_key: str = ""
+        self.last_source: str = "none"
+        self.last_source_detail: str = ""
 
     async def get_forecast(
         self,
@@ -86,49 +94,71 @@ class WeatherProvider:
         lat = float(loc.get("latitude", 59.3293))
         lon = float(loc.get("longitude", 18.0686))
         tz_name = loc.get("time_zone")
+        is_default_stockholm = abs(lat - 59.3293) < 1e-4 and abs(lon - 18.0686) < 1e-4
 
-        # 1. Try HA weather entity forecast attribute if explicitly requested
-        if source in ("ha_entity", "auto") and ha_weather_state:
+        async def _try_ha_entity() -> List[Dict[str, Any]]:
+            if not ha_weather_state:
+                return []
+            eid = str(ha_weather_state.get("entity_id") or "")
             parsed = self._parse_ha_weather(ha_weather_state, tz_name=tz_name)
-            if not parsed and source == "ha_entity":
+            if not parsed and eid:
                 parsed = await self._forecast_via_ha_service(
-                    ha_client, str(ha_weather_state.get("entity_id") or ""), tz_name
+                    ha_client,
+                    eid,
+                    tz_name,
+                    state_attrs=ha_weather_state.get("attributes"),
                 )
-            if parsed and source == "ha_entity":
+            return parsed
+
+        # 1. Try HA weather entity when explicitly chosen OR when in auto with an untouched Stockholm default
+        if ha_weather_state and (source == "ha_entity" or (source == "auto" and is_default_stockholm)):
+            parsed = await _try_ha_entity()
+            if parsed:
+                self.last_source = "ha_entity"
+                self.last_source_detail = str(ha_weather_state.get("entity_id") or "")
                 return parsed
 
         # 2. Try Open-Meteo (MET Nordic / SMHI models in Scandinavia, includes exact W/m² solar)
         now = time.time()
-        cache_key = f"{lat:.3f},{lon:.3f}"
-        if self._cache and now < self._cache_until and self._cache_key == cache_key:
-            return self._cache
-
         if source in ("auto", "coordinates"):
+            cache_key = f"{lat:.3f},{lon:.3f}"
+            if self._cache and now < self._cache_until and self._cache_key == cache_key:
+                self.last_source = "open_meteo"
+                self.last_source_detail = _format_coords(lat, lon)
+                return self._cache
             fetched = await asyncio.to_thread(self._fetch_open_meteo_sync, lat, lon)
             if fetched:
                 self._cache = fetched
                 self._cache_until = now + 1800  # 30 min cache
                 self._cache_key = cache_key
+                self.last_source = "open_meteo"
+                self.last_source_detail = _format_coords(lat, lon)
                 return fetched
 
         # 3. Fallback to HA weather state if Open-Meteo was unreachable (e.g. offline LAN)
-        if ha_weather_state:
-            parsed = self._parse_ha_weather(ha_weather_state, tz_name=tz_name)
-            if not parsed:
-                parsed = await self._forecast_via_ha_service(
-                    ha_client, str(ha_weather_state.get("entity_id") or ""), tz_name
-                )
+        if ha_weather_state and source != "ha_entity":
+            parsed = await _try_ha_entity()
             if parsed:
+                self.last_source = "ha_entity"
+                self.last_source_detail = str(ha_weather_state.get("entity_id") or "")
                 return parsed
 
         # 4. Demo forecast only. In Skarp drift a failed fetch must not invent a cold front.
         if str(config.get("operation_mode", "simulation")) != "active":
+            self.last_source = "demo"
+            self.last_source_detail = ""
             return self._synthetic_forecast(current_outdoor, tz_name=tz_name)
         logger.warning("Weather sources unavailable in active mode — weather offset stays at 0")
+        self.last_source = "none"
+        self.last_source_detail = ""
         return []
 
     async def _forecast_via_ha_service(
-        self, ha_client: Any, entity_id: str, tz_name: Optional[str]
+        self,
+        ha_client: Any,
+        entity_id: str,
+        tz_name: Optional[str],
+        state_attrs: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """HA 2024.3 removed the forecast attribute. The weather.get_forecasts service replaces it."""
         if ha_client is None or not getattr(ha_client, "is_connected_to_ha", False) or not entity_id:
@@ -145,8 +175,11 @@ class WeatherProvider:
         forecast = _extract_service_forecast(data, entity_id)
         if not forecast:
             return []
+        cached_attrs = ((getattr(ha_client, "_last_states_cache", {}) or {}).get(entity_id) or {}).get("attributes")
+        attrs = dict(cached_attrs or state_attrs or {})
+        attrs["forecast"] = forecast
         return self._parse_ha_weather(
-            {"entity_id": entity_id, "attributes": {"forecast": forecast}},
+            {"entity_id": entity_id, "attributes": attrs},
             tz_name=tz_name,
         )
 
@@ -159,12 +192,14 @@ class WeatherProvider:
             return []
         result: List[Dict[str, Any]] = []
         wind_unit = str(attrs.get("wind_speed_unit", "m/s")).lower()
+        temp_unit = str(attrs.get("temperature_unit", "°C")).strip().lower()
+        is_fahrenheit = "f" in temp_unit
         for item in raw_fc:
             # P2-4 (v1.9.13): a malformed HA forecast item (non-numeric
             # temperature/wind/solar) used to crash weather fetching.
             # Skip the bad hour instead.
             try:
-                ts = _iso_to_ts(str(item.get("datetime", "")))
+                ts = _iso_to_ts(str(item.get("datetime", "")), tz_name=tz_name)
                 if ts is None:
                     continue
                 wind = float(item.get("wind_speed") or 0.0)
@@ -176,6 +211,8 @@ class WeatherProvider:
                 else:
                     solar = float(solar)
                 temp = float(item["temperature"]) if item.get("temperature") is not None else None
+                if temp is not None and is_fahrenheit:
+                    temp = round((temp - 32.0) * 5.0 / 9.0, 1)
             except (TypeError, ValueError, AttributeError):
                 logger.warning("Skipping malformed HA forecast item: %r", item)
                 continue
@@ -194,7 +231,7 @@ class WeatherProvider:
             "longitude": round(lon, 4),
             "hourly": "temperature_2m,wind_speed_10m,shortwave_radiation",
             "wind_speed_unit": "ms",
-            "forecast_days": 2,
+            "forecast_days": 3,
             "timezone": "UTC",
         })
         url = f"https://api.open-meteo.com/v1/forecast?{params}"
@@ -236,11 +273,13 @@ class WeatherProvider:
     ) -> List[Dict[str, Any]]:
         base_temp = float(current_outdoor) if current_outdoor is not None else -2.0
         now_hour = int(time.time() // 3600) * 3600
+        h0 = local_dt(float(now_hour), tz_name).hour
+        diurnal_0 = -3.2 * math.cos(((h0 - 4) / 24.0) * 2.0 * math.pi)
         pts: List[Dict[str, Any]] = []
         for h in range(-2, 34):
             ts = float(now_hour + h * 3600)
             local_h = local_dt(ts, tz_name).hour
-            diurnal = -3.2 * math.cos(((local_h - 4) / 24.0) * 2.0 * math.pi)
+            diurnal = -3.2 * math.cos(((local_h - 4) / 24.0) * 2.0 * math.pi) - diurnal_0
             front_trend = -1.6 * math.sin(max(0, h) / 9.0)
             temp = round(base_temp + diurnal * 0.55 + front_trend, 1)
             wind = round(4.2 + 3.4 * abs(math.sin((h + 3) / 7.0)), 1)
