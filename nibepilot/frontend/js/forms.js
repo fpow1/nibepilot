@@ -684,6 +684,14 @@
         sliderField("indoor.away_drop_c", "lbl_away_drop", c.indoor.away_drop_c, 0, 6, 0.5, " °C", false, "desc_away_drop") +
         `</div>` +
         subFeatureBox(
+          "indoor.draft_guard_enabled",
+          "lbl_draft_guard",
+          Boolean(c.indoor.draft_guard_enabled),
+          sliderField("indoor.draft_drop_c", "lbl_draft_drop", c.indoor.draft_drop_c ?? 0.6, 0.3, 2.0, 0.1, " °C", false, "desc_draft_drop") +
+            sliderField("indoor.draft_hold_min", "lbl_draft_hold", c.indoor.draft_hold_min ?? 45, 15, 120, 5, " min", false, "desc_draft_hold"),
+          "desc_draft_guard"
+        ) +
+        subFeatureBox(
           "indoor.dm_brake_enabled",
           "lbl_dm_brake",
           c.indoor.dm_brake_enabled,

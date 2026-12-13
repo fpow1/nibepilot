@@ -543,7 +543,7 @@
     });
 
     const MASTER_CASCADES = {
-      "indoor.enabled": ["indoor.dm_brake_enabled", "indoor.dm_reset_enabled"],
+      "indoor.enabled": ["indoor.draft_guard_enabled", "indoor.dm_brake_enabled", "indoor.dm_reset_enabled"],
       "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled"],
       "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled", "price.fast_start_dm_enabled"],
       "hotwater.enabled": [
@@ -1415,13 +1415,32 @@
     const dmUnmeasuredSub = dmUnmeasured
       ? (state.lang === "en" ? "Write register (unmeasured)" : "Skrivregister (omätt)")
       : "";
-    renderStrip("indoorLiveStrip", [
+    const draftCfgOn = Boolean(c.indoor && c.indoor.enabled && c.indoor.draft_guard_enabled);
+    const draftActive = Boolean(indRes.draft_guard_active);
+    const indoorStripItems = [
       { label: state.lang === "en" ? "Indoor Temp S1" : "Inomhustemperatur", val: fmt(tel.indoor_temp_s1, 2, " °C"), sub: `${t("lbl_target_short")}: ${fmt(indRes.target_s1 ?? (c.indoor && c.indoor.target_s1), 1, " °C")}`, cls: "accent" },
       { label: state.lang === "en" ? "Deviation" : "Avvikelse", val: devPct !== null && devPct !== undefined ? `${devPct >= 0 ? "+" : ""}${fmt(devPct, 1)} %` : "—", cls: devPct !== null && Math.abs(devPct) > 2 ? "amber" : "" },
       { label: state.lang === "en" ? "Curve Offset" : "Kurvjustering", val: `${indOff >= 0 ? "+" : ""}${fmt(indOff, 2)} K`, cls: indOff > 0 ? "amber" : indOff < 0 ? "green" : "" },
       { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
-    ]);
+    ];
+    if (draftCfgOn || draftActive) {
+      const frozenTxt = indRes.draft_guard_frozen_s1 !== null && indRes.draft_guard_frozen_s1 !== undefined
+        ? `${t("draft_guard_holding_prefix")} ${fmt(indRes.draft_guard_frozen_s1, 1, " °C")}`
+        : "";
+      const remTxt = indRes.draft_guard_remaining_min !== null && indRes.draft_guard_remaining_min !== undefined
+        ? `${indRes.draft_guard_remaining_min} ${t("draft_guard_min_left")}`
+        : "";
+      const activeSub = [frozenTxt, remTxt].filter(Boolean).join(" · ");
+      const armedSub = `≥ ${fmt((c.indoor && c.indoor.draft_drop_c) ?? 0.6, 1, " °C")} / 30 min · ${Math.round((c.indoor && c.indoor.draft_hold_min) ?? 45)} min`;
+      indoorStripItems.push({
+        label: t("draft_guard_tile_lbl"),
+        val: draftActive ? t("draft_guard_active_val") : t("draft_guard_ready_val"),
+        sub: draftActive ? activeSub : armedSub,
+        cls: draftActive ? "amber" : "green",
+      });
+    }
+    renderStrip("indoorLiveStrip", indoorStripItems);
     const blockedZones = (ev.combined && ev.combined.curve_blocked_zones) || [];
     if (blockedZones.length) {
       const indoorEl = document.getElementById("indoorLiveStrip");

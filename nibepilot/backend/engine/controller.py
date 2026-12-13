@@ -33,6 +33,13 @@ from backend.engine.ctl_diagnostics import DiagnosticsScheduleMixin
 from backend.engine.ctl_price import PriceSolarMixin
 
 
+_DRAFT_WINDOW_SEC = 1800.0
+_DRAFT_SPIKE_JUMP_C = 1.5
+_DRAFT_RECOVERY_MARGIN_C = 0.2
+_DRAFT_EMERGENCY_BELOW_TARGET_C = 3.0
+_DRAFT_EMERGENCY_ABS_FLOOR_C = 10.0
+
+
 class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
     """Deterministic + rolling-memory controller for Nibe heat pumps."""
 
@@ -40,6 +47,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._hw_history: List[Tuple[float, float]] = []
         self._rh_history: List[Tuple[float, float]] = []
         self._indoor_history: Dict[int, List[Tuple[float, float]]] = {}
+        self._draft_history: Dict[int, List[Tuple[float, float]]] = {}
+        self._draft_guard_state: Dict[int, Dict[str, Any]] = {}
         self._humidity_boost_until: float = 0.0
         self._solar_active = False
         self._solar_above_since: Optional[float] = None
@@ -243,6 +252,99 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._indoor_history[sys_idx] = hist
         return round(sum(v for _, v in hist) / len(hist), 2)
 
+    def _eval_draft_guard(
+        self,
+        sys_idx: int,
+        raw_val: Optional[float],
+        target: float,
+        now_ts: float,
+        enabled: bool,
+        drop_threshold_c: float,
+        hold_min: float,
+    ) -> Tuple[Optional[float], Optional[Dict[str, Any]]]:
+        """Freeze indoor reference briefly when sensor plunges from an open window or local cold shock."""
+        if not enabled or raw_val is None:
+            self._draft_guard_state.pop(sys_idx, None)
+            return raw_val, None
+
+        raw_f = float(raw_val)
+        hist = self._draft_history.setdefault(sys_idx, [])
+        if hist and now_ts < hist[-1][0]:
+            hist = []
+            self._draft_guard_state.pop(sys_idx, None)
+        hist = [(t, v) for (t, v) in hist if now_ts - t <= _DRAFT_WINDOW_SEC]
+        if hist and now_ts == hist[-1][0]:
+            hist[-1] = (now_ts, raw_f)
+        else:
+            hist.append((now_ts, raw_f))
+        self._draft_history[sys_idx] = hist
+
+        # Fail-safe emergency release: never starve heating if room gets genuinely very cold.
+        if raw_f <= float(target) - _DRAFT_EMERGENCY_BELOW_TARGET_C or raw_f <= _DRAFT_EMERGENCY_ABS_FLOOR_C:
+            if sys_idx in self._draft_guard_state:
+                self._draft_guard_state.pop(sys_idx, None)
+                self._draft_history[sys_idx] = [(now_ts, raw_f)]
+            return raw_f, None
+
+        st = self._draft_guard_state.get(sys_idx)
+        if st is not None:
+            if raw_f >= st["frozen_temp"] - _DRAFT_RECOVERY_MARGIN_C - 1e-6:
+                self._draft_guard_state.pop(sys_idx, None)
+                self._draft_history[sys_idx] = [(now_ts, raw_f)]
+                return raw_f, None
+            if now_ts >= st["expires_ts"]:
+                self._draft_guard_state.pop(sys_idx, None)
+                # Reset history on timeout so a short hold time (< 30 min) does not re-trigger immediately.
+                self._draft_history[sys_idx] = [(now_ts, raw_f)]
+                return raw_f, None
+            st["drop_c"] = round(max(float(st["drop_c"]), float(st["frozen_temp"]) - raw_f), 2)
+            rem_min = max(1, int(math.ceil((float(st["expires_ts"]) - now_ts) / 60.0)))
+            return float(st["frozen_temp"]), {
+                "frozen_temp": float(st["frozen_temp"]),
+                "remaining_min": rem_min,
+                "drop_c": float(st["drop_c"]),
+            }
+
+        # Ignore drops that stay above target (e.g. airing out fireplace warmth).
+        if raw_f >= float(target):
+            return raw_f, None
+
+        # Filter isolated single-sample upward sensor glitches from earlier points.
+        earlier: List[float] = []
+        n_hist = len(hist)
+        for idx, (ts_item, val_item) in enumerate(hist[:-1]):
+            if ts_item >= now_ts:
+                continue
+            if 0 < idx < n_hist - 1:
+                prev_v = hist[idx - 1][1]
+                next_v = hist[idx + 1][1]
+                if val_item - prev_v > _DRAFT_SPIKE_JUMP_C and val_item - next_v > _DRAFT_SPIKE_JUMP_C:
+                    continue
+            earlier.append(val_item)
+
+        if earlier:
+            peak_val = max(earlier)
+            drop = peak_val - raw_f
+            if drop >= float(drop_threshold_c) - 1e-6:
+                frozen = round(min(peak_val, float(target)), 2)
+                if frozen > raw_f + 1e-6:
+                    hold_sec = max(60.0, float(hold_min) * 60.0)
+                    st = {
+                        "frozen_temp": frozen,
+                        "started_ts": now_ts,
+                        "expires_ts": now_ts + hold_sec,
+                        "drop_c": round(drop, 2),
+                    }
+                    self._draft_guard_state[sys_idx] = st
+                    rem_min = max(1, int(math.ceil(float(hold_min))))
+                    return frozen, {
+                        "frozen_temp": frozen,
+                        "remaining_min": rem_min,
+                        "drop_c": float(st["drop_c"]),
+                    }
+
+        return raw_f, None
+
     def _eval_indoor(
         self,
         config: Dict[str, Any],
@@ -270,9 +372,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         )
 
         if not cfg.get("enabled", True):
+            self._draft_guard_state.clear()
             return {
                 "enabled": False,
                 "indoor_temp_s1": float(in_s1) if in_s1 is not None else None,
+                "effective_indoor_temp_s1": float(in_s1) if in_s1 is not None else None,
                 "target_s1": round(target_s1, 2),
                 "target_s2": round(target_s2, 2),
                 "target_s3": round(target_s3, 2),
@@ -284,12 +388,19 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 "offset_s4": 0.0,
                 "dm_override": None,
                 "dm_action": "none",
+                "draft_guard_active": False,
+                "draft_guard_frozen_s1": None,
+                "draft_guard_remaining_min": None,
+                "draft_guard_drop_c": None,
                 "reason_sv": "",
                 "reason_en": "",
             }
 
         deadband = float(cfg.get("deadband_c", 0.2))
         max_off = float(cfg.get("max_indoor_offset", 3.0))
+        draft_enabled = bool(cfg.get("draft_guard_enabled", False))
+        draft_drop_c = float(cfg.get("draft_drop_c", 0.6))
+        draft_hold_min = float(cfg.get("draft_hold_min", 45.0))
 
         dm_cur = _measured_degree_minutes(tel)
         targets = {1: target_s1, 2: target_s2, 3: target_s3, 4: target_s4}
@@ -302,11 +413,27 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             notes_en.append(f"Away mode active (-{away_drop:.1f}°C)")
 
         now_val = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
-        smoothed_in: Dict[int, Optional[float]] = {}
+        effective_in: Dict[int, Optional[float]] = {}
+        draft_infos: Dict[int, Optional[Dict[str, Any]]] = {}
         for idx in range(1, systems + 1):
             raw_in = tel.get(f"indoor_temp_s{idx}")
-            in_val = self._smooth_indoor(idx, raw_in, now_val)
-            smoothed_in[idx] = in_val
+            smooth_val = self._smooth_indoor(idx, raw_in, now_val)
+            draft_eff, draft_info = self._eval_draft_guard(
+                idx, raw_in, targets[idx], now_val, draft_enabled, draft_drop_c, draft_hold_min
+            )
+            in_val = draft_eff if draft_info is not None else smooth_val
+            effective_in[idx] = in_val
+            draft_infos[idx] = draft_info
+            if draft_info is not None:
+                sys_tag = "" if systems == 1 and idx == 1 else f" S{idx}"
+                notes_sv.append(
+                    f"Vädringsskydd{sys_tag} aktivt (fall -{draft_info['drop_c']:.1f}°C → "
+                    f"håller {draft_info['frozen_temp']:.1f}°C, {draft_info['remaining_min']} min kvar)"
+                )
+                notes_en.append(
+                    f"Draft guard{sys_tag} active (drop -{draft_info['drop_c']:.1f}°C → "
+                    f"holding {draft_info['frozen_temp']:.1f}°C, {draft_info['remaining_min']} min left)"
+                )
             if in_val is not None:
                 t_val = targets[idx]
                 diff = t_val - float(in_val)
@@ -329,7 +456,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         dm_action = "none"
         prio_l = str(tel.get("priority_mode", "")).strip().lower()
         is_hw_prio = "hot" in prio_l or "varm" in prio_l or prio_l == "20"
-        smooth_s1 = smoothed_in.get(1)
+        smooth_s1 = effective_in.get(1)
         if smooth_s1 is not None and dm_cur is not None and not is_hw_prio:
             overheat = float(smooth_s1) - target_s1
             cur_dm_val = float(dm_cur)
@@ -355,9 +482,12 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                     notes_sv.append(f"GM-broms till {dm_start:.0f} (övertemp +{overheat:.1f}°C)")
                     notes_en.append(f"DM brake to {dm_start:.0f} (overheat +{overheat:.1f}°C)")
 
+        draft_active_info = draft_infos.get(1) or next((d for d in draft_infos.values() if d is not None), None)
+        eff_s1 = effective_in.get(1)
         return {
             "enabled": True,
             "indoor_temp_s1": float(in_s1) if in_s1 is not None else None,
+            "effective_indoor_temp_s1": round(float(eff_s1), 2) if eff_s1 is not None else (float(in_s1) if in_s1 is not None else None),
             "target_s1": round(target_s1, 2),
             "target_s2": round(target_s2, 2),
             "target_s3": round(target_s3, 2),
@@ -369,6 +499,10 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "offset_s4": round(offset_s4, 2),
             "dm_override": dm_override,
             "dm_action": dm_action,
+            "draft_guard_active": any(v is not None for v in draft_infos.values()),
+            "draft_guard_frozen_s1": draft_infos[1]["frozen_temp"] if draft_infos.get(1) else None,
+            "draft_guard_remaining_min": draft_active_info["remaining_min"] if draft_active_info else None,
+            "draft_guard_drop_c": draft_active_info["drop_c"] if draft_active_info else None,
             "reason_sv": ", ".join(notes_sv),
             "reason_en": ", ".join(notes_en),
         }
@@ -568,7 +702,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             # Surplus electricity is still a poor reason to pull in the immersion heater.
             heater_blocks_solar = near_heater
 
-            in_temp_s1 = indoor_res.get("indoor_temp_s1")
+            in_temp_s1 = (
+                indoor_res.get("effective_indoor_temp_s1")
+                if indoor_res.get("effective_indoor_temp_s1") is not None
+                else indoor_res.get("indoor_temp_s1")
+            )
             target_s1 = indoor_res.get("target_s1")
             has_indoor_guard = bool(indoor_res.get("enabled")) and in_temp_s1 is not None and target_s1 is not None
             indoor_drop_c = (float(target_s1) - float(in_temp_s1)) if has_indoor_guard else None

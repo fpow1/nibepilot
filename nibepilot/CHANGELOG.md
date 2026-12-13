@@ -1,5 +1,14 @@
 # Changelog – NibePilot
 
+## 1.9.32 (2026-12-13) — Valbart vädrings- & chockfallsskydd för inomhusgivare
+
+- **Vädrings- & chockfallsskydd (av som standard, aktiveras under *Inomhusreglering*):**
+  - Upptäcker plötsliga lokala temperaturfall inom 30 minuter (standard `0,6 °C`, valbart `0,3–2,0 °C`) — exempelvis öppet vädringsfönster, altandörr eller lokal kyla vid givaren — och fryser tillfälligt en referenstemperatur från före fallet (högst upp till måltemperaturen) under upp till vald hålltid (standard `45 min`, valbart `15–120 min`).
+  - Skyddar både inomhusregleringen och elpatronvaktens innesänkningsspärr (`heater_guard_indoor_drop_c`) så elementen inte värms skållheta i onödan, medan den verkliga mätta temperaturen alltid visas i gränssnittet.
+  - Alltid fail-safe: släpper direkt när rummet återhämtar sig inom `0,2 °C` från fryst nivå, vid nödsäkerhet (`≥ 3,0 °C` under mål eller `≤ 10,0 °C`), eller när max hålltid löper ut (utan att trigga om i loop). Enstaka spikhopp uppåt och avkylning över måltemp (t.ex. utvädrad kaminvärme) filtreras bort.
+- **Gränssnitt & förklaringar:** Snygg utfällbar inställningsbox direkt under *Inomhusreglering*, live-statusbricka (*Redo* / *Aktivt*) i `indoorLiveStrip`, hjälptext i `?`-guiden samt klartext i `explain_cycle()` och beslutsloggen.
+- **Dokumentation & tester:** Uppdaterar `docs/moduler.md`, `docs/manual.md` och `README.md`, samt lägger till omfattande regressionstester i `tests/test_fix_1932_draft_guard.py`.
+
 ## 1.9.31 (2026-12-13) — S-serie EEV-kalibrering (kod 561) hanteras som driftinformation
 
 - **S-serie EEV-kalibrering (kod `561`) blockerar inte längre styrningen:** Lägger till NIBE S1156/S1256:s periodiska kalibrering av den elektroniska expansionsventilen (`561` i `INFO_ALARM_CODES` i `ha_common.py`) som neutral driftinformation i stället för ett aktivt larm på register `31976`. Om pumpen rapporterar ett verkligt klass 1-larm (`alarm_class1`) fortsätter det alltid att blockera styrningen.

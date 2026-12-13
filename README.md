@@ -20,7 +20,7 @@ Följ, förstå och optimera din värmepump direkt i Home Assistant.
 ## Vad gör NibePilot?
 
 - **Visar hur pumpen jobbar:** flödesschema i realtid, temperaturer, gradminuter, drifttider, elpatron, borrhål och historik i flera år.
-- **Optimerar efter elpris, väder och innetemperatur:** justerar kurvan lite i taget och lägger varmvattnet på billiga timmar.
+- **Optimerar efter elpris, väder och innetemperatur:** justerar kurvan lite i taget (med valbart vädrings- och chockfallsskydd samt elpatronvakt) och lägger varmvattnet på billiga timmar.
 - **Förklarar vad den gör:** beslutsloggen visar vad NibePilot ändrade, eller skulle ha ändrat, och varför.
 - **Visar energi och kostnad:** kWh och kronor för pump, hus och elpatron, räknat från samma dag så att det går att jämföra.
 - **Rapport i Home Assistant:** varje vecka eller månad en avisering med siffrorna för perioden och vad NibePilot gjorde. Kan stängas av.
@@ -77,7 +77,7 @@ NibePilot är gratis och öppen källkod. Utvecklingen görs med hjälp av AI, o
 
 **Beta, under development.** NibePilot is built in spare time for the author's own F1245 (ground source), the only pump it can be tested on. Everything else relies on users' feedback. It is developed with the help of AI.
 
-NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, degree minutes, run times, aux heater, borehole and multi-year history), optimises it by electricity price, weather and indoor temperature, explains every decision in a readable log, shows energy and cost for pump, house and aux heater, and sends a weekly summary to Home Assistant every Monday. It always starts in **Simulation** and writes nothing until you switch on **Active control**.
+NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, degree minutes, run times, aux heater, borehole and multi-year history), optimises it by electricity price, weather and indoor temperature (including an optional draft & open-window guard and smart aux-heater guard), explains every decision in a readable log, shows energy and cost for pump, house and aux heater, and sends a weekly summary to Home Assistant every Monday. It always starts in **Simulation** and writes nothing until you switch on **Active control**.
 
 | Connection | Pumps | Simulation | For NibePilot to control |
 | :--- | :--- | :--- | :--- |
