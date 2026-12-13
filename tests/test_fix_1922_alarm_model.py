@@ -70,14 +70,19 @@ class TestAlarmModel(unittest.TestCase):
     def test_class1_flag_on_is_always_an_alarm(self):
         tel, _ = _run(221, defrost="1", class1="1")
         self.assertTrue(tel["alarm_active"])
+        tel561, _ = _run(561, class1="1")
+        self.assertTrue(tel561["alarm_active"])
         tel0, _ = _run(0, class1="Alarm")
         self.assertTrue(tel0["alarm_active"])
 
     def test_info_codes_are_notices(self):
-        for code in (183, 270):
+        for code in (183, 270, 561):
             tel, _ = _run(code)
             self.assertFalse(tel["alarm_active"], code)
             self.assertTrue(tel["alarm_notice"], code)
+            if code == 561:
+                self.assertIn("EEV", tel["pump_notice_sv"])
+                self.assertIn("EEV", tel["pump_notice_en"])
 
     def test_other_codes_stay_alarms(self):
         for code in (163, 222, 228):

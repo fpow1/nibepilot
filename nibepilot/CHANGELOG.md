@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.9.31 (2026-12-13) — S-serie EEV-kalibrering (kod 561) hanteras som driftinformation
+
+- **S-serie EEV-kalibrering (kod `561`) blockerar inte längre styrningen:** Lägger till NIBE S1156/S1256:s periodiska kalibrering av den elektroniska expansionsventilen (`561` i `INFO_ALARM_CODES` i `ha_common.py`) som neutral driftinformation i stället för ett aktivt larm på register `31976`. Om pumpen rapporterar ett verkligt klass 1-larm (`alarm_class1`) fortsätter det alltid att blockera styrningen.
+- **Tester:** Utökar `tests/test_fix_1922_alarm_model.py` med regressionstester för kod `561` (både som normal driftinfo och med aktivt klass 1-larm).
+
 ## 1.9.30 (2026-12-13) — Höjt dygnstak i S-betan, synlig version i översikten och tydligare rådgivartexter
 
 - **Höjt dygnstak i S-seriens Modbus TCP-beta (`12 K` / `36` skrivningar per dygn):** Efter bekräftad stabil drift på riktiga S-pumpar höjs S-betans dygnstak från `6 K / 24` till `12 K / 36` (fortsatt max `1,0 K` per skrivning och återläsningskontroll efter varje skrivning; myUplink-molnbetan behåller sitt snävare molntak).

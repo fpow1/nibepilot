@@ -83,10 +83,13 @@ NON_ACKABLE_ALARM_CODES = frozenset({"on", "true", "problem", "active", "aktivt 
 # TIF M12658EN alarm list SMO 40, NIBE Modbus S-series document (Active
 # alarm 2195 / HA 32196 "Class 1 alarm", Alarm number 1975 / HA 31976),
 # yozik04/nibe register files.
-# Codes Nibe lists as information messages, never alarms:
+# Codes Nibe lists as information messages, never alarms (plus S1156/S1256
+# periodic EEV calibration pause on register 31976; alarm_class1 == True
+# still takes precedence in _classify_alarm):
 INFO_ALARM_CODES: Dict[int, Tuple[str, str]] = {
     183: ("Avfrostning pågår", "Defrosting in progress"),
     270: ("Kompressorn förvärms (kallstart)", "Compressor preheating (cold start)"),
+    561: ("Kalibrering av expansionsventil (EEV)", "Expansion valve (EEV) calibration"),
 }
 # Codes that the S-series alarm number shows during a normal defrost
 # (reported on an S735 via myUplink: 221 comes and goes with every
