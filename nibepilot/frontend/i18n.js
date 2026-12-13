@@ -384,7 +384,7 @@ window.NIBEPILOT_I18N = {
     btn_download_diag: "Ladda ner diagnostik (bifoga i ärendet)",
     cap_title: "Det här kan NibePilot göra med din anslutning",
     cap_nibegw: "Övervakning, historik och styrning. NibePilot ändrar bara kurvjustering och varmvattenläge, max 1 K per skrivning. Kurvlutning, stopptemperaturer, min/max framledning och gradminuter ändras aldrig.",
-    cap_modbus_tcp_beta: "S-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1 (register 40031), högst 1 K per skrivning, högst 6 K och 24 skrivningar per dygn. Varje skrivning kontrolleras efteråt. Tar pumpen inte värdet stängs betan av automatiskt.",
+    cap_modbus_tcp_beta: "S-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1 (register 40031), högst 1 K per skrivning, högst 12 K och 36 skrivningar per dygn. Varje skrivning kontrolleras efteråt. Tar pumpen inte värdet stängs betan av automatiskt.",
     lbl_s_beta: "Testa styrning via Modbus TCP (S-beta)",
     dial_min_supply: "Min framledning S1",
     dial_min_supply_hint: "Lägsta temperatur pumpen skickar ut till värmesystemet.",
@@ -1147,7 +1147,7 @@ window.NIBEPILOT_I18N = {
     btn_download_diag: "Download diagnostics (attach to the issue)",
     cap_title: "What NibePilot can do with your connection",
     cap_nibegw: "Monitoring, history and control. NibePilot only changes the curve offset and hot water mode, at most 1 K per write. Curve slope, stop temperatures, min/max supply and degree minutes are never changed.",
-    cap_modbus_tcp_beta: "S-series control (beta) is on: NibePilot may only change curve offset S1 (register 40031), at most 1 K per write, at most 6 K and 24 writes per day. Every write is checked afterwards; if the pump does not take the value, the beta switches itself off.",
+    cap_modbus_tcp_beta: "S-series control (beta) is on: NibePilot may only change curve offset S1 (register 40031), at most 1 K per write, at most 12 K and 36 writes per day. Every write is checked afterwards; if the pump does not take the value, the beta switches itself off.",
     lbl_s_beta: "Test control via Modbus TCP (S beta)",
     dial_min_supply: "Min supply S1",
     dial_min_supply_hint: "Lowest temperature the pump sends to the heating system.",
@@ -1725,7 +1725,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.s_control_beta": {
       title: "Testa S-styrning (beta)",
       what: "Låter NibePilot styra en S-pump via Modbus TCP, men bara kurvjusteringen S1 (register 40031).",
-      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning och 6 K per dygn. Varje skrivning kontrolleras efteråt, och betan stängs av automatiskt om pumpen inte tar värdet.",
+      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning och 12 K (36 skrivningar) per dygn. Varje skrivning kontrolleras efteråt, och betan stängs av automatiskt om pumpen inte tar värdet.",
       off: "Bara övervakning. NibePilot skriver ingenting till pumpen.",
       tip: "Kör några dygn i Simulering först och jämför loggen med pumpens display. Rapportera resultatet med formuläret för S-serien på GitHub."
     },
@@ -1973,7 +1973,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.s_control_beta": {
       title: "Test S-series control (beta)",
       what: "Lets NibePilot control an S pump over Modbus TCP, but only curve offset S1 (register 40031).",
-      on: "NibePilot may change curve offset S1, at most 1 K per write and 6 K per day. Every write is checked afterwards, and the beta switches itself off if the pump does not take the value.",
+      on: "NibePilot may change curve offset S1, at most 1 K per write and 12 K (36 writes) per day. Every write is checked afterwards, and the beta switches itself off if the pump does not take the value.",
       off: "Monitoring only. NibePilot writes nothing to the pump.",
       tip: "Run a few days in Simulation first and compare the log with the pump display. Report the result with the S-series form on GitHub."
     },

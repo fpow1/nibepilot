@@ -436,10 +436,10 @@ def evaluate_advisor(
             "id": "enable_price",
             "level": "tip",
             "saving_kr_yr": pot_pr,
-            "title_sv": "Elprisstyrning är avstängd",
-            "title_en": "Electricity price optimization is OFF",
-            "body_sv": f"Att flytta värmen till dygnets billigaste timmar sparar typiskt 7–12 % (~{pot_pr:.0f} kr/år).",
-            "body_en": f"Shifting heating to the cheapest hours typically saves 7–12% (~{pot_pr:.0f} SEK/yr).",
+            "title_sv": "NibePilots elprisstyrning är avstängd",
+            "title_en": "NibePilot electricity price optimization is OFF",
+            "body_sv": f"Avser NibePilots egen modul (kan även testas riskfritt i Simuleringsläge). Att flytta värmen till billiga timmar ger schablonmässigt 7–12 % (~{pot_pr:.0f} kr/år) mot en fast värmekurva utan prisstyrning (ej jämfört med NIBE:s egen Smart prisanpassning).",
+            "body_en": f"Refers to NibePilot's own module (safe to try in Simulation mode too). Shifting heat to cheap hours is a rough estimate of 7–12% (~{pot_pr:.0f} SEK/yr) vs a fixed curve without price control (not measured against NIBE Smart Price Adaption).",
         })
 
     if not hw_cfg.get("enabled", False):
@@ -449,10 +449,10 @@ def evaluate_advisor(
             "id": "enable_vvai",
             "level": "tip",
             "saving_kr_yr": pot_hw,
-            "title_sv": "VV-AI (smart varmvatten) är avstängd",
-            "title_en": "VV-AI smart hot water is OFF",
-            "body_sv": f"VV-AI lär sig hushållets duschvanor och laddar beredaren under billiga timmar (~{pot_hw:.0f} kr/år).",
-            "body_en": f"VV-AI learns your shower schedule and heats during cheap hours (~{pot_hw:.0f} SEK/yr).",
+            "title_sv": "NibePilots VV-AI (smart varmvatten) är avstängd",
+            "title_en": "NibePilot VV-AI smart hot water is OFF",
+            "body_sv": f"Avser NibePilots egen modul (kan testas i Simuleringsläge). VV-AI lär sig duschvanor och laddar under billiga timmar — schablonuppskattning ~{pot_hw:.0f} kr/år mot fast varmvattenladdning utan prisstyrning.",
+            "body_en": f"Refers to NibePilot's own module (safe to try in Simulation mode). VV-AI learns shower patterns and charges during cheap hours — rough estimate ~{pot_hw:.0f} SEK/yr vs fixed hot water charging without price control.",
         })
 
     if aux_kwh_24h > 1.0 and avg_out > -6.0:

@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.30 (2026-12-13) — Höjt dygnstak i S-betan, synlig version i översikten och tydligare rådgivartexter
+
+- **Höjt dygnstak i S-seriens Modbus TCP-beta (`12 K` / `36` skrivningar per dygn):** Efter bekräftad stabil drift på riktiga S-pumpar höjs S-betans dygnstak från `6 K / 24` till `12 K / 36` (fortsatt max `1,0 K` per skrivning och återläsningskontroll efter varje skrivning; myUplink-molnbetan behåller sitt snävare molntak).
+- **Synlig version i sidomenyn & översikten:** Aktuellt versionsnummer (`v1.9.30`) visas nu direkt i sidohuvudet på alla flikar (utöver *Diagnostik & Logg* och diagnostikfilen).
+- **Tydligare texter på rådgivarkorten:** Förtydligar att "avstängda funktioner" gäller NibePilots egna moduler (och går att testa riskfritt i *Simuleringsläge*), samt att besparingssiffrorna är schablonuppskattningar mot fast värmekurva utan elprisstyrning.
+
 ## 1.9.29 (2026-12-13) — VV-AI sparas nu permanent i /data och fångar duschar vid snabb varmvattenstart
 
 - **VV-AI sparas nu permanent i `/data` mellan omstarter och uppdateringar:** `NibePilotApp()` skickar nu `ConfigStore`:s verkliga datakatalog (`NIBEPILOT_DATA_DIR`, i produktion `/data`) vidare till både `HistoryStore` och `ControlEngine`/`VvAiEngine`, och `ControlEngine(data_dir=None)` respekterar `NIBEPILOT_DATA_DIR` när variabeln är satt. Tidigare skapades en ny tillfällig `/tmp`-mapp vid varje add-on-start, vilket gjorde att inlärda VV-AI-profiler nollställdes vid uppdatering och omstart.

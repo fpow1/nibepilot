@@ -1951,9 +1951,10 @@
     if (!state.config) return;
     const prof = state.config.pump_profile || {};
     document.getElementById("headerModelTitle").textContent = `NibePilot • ${prof.model_name || "Nibe"}`;
+    const verPrefix = state.appVersion ? `v${state.appVersion} • ` : "";
     document.getElementById("headerConnSubtitle").textContent = state.haInfo.connected
-      ? `${t("subtitle_connected")} (${state.haInfo.location_name || ""})`
-      : t("subtitle_demo");
+      ? `${verPrefix}${t("subtitle_connected")} (${state.haInfo.location_name || ""})`
+      : `${verPrefix}${t("subtitle_demo")}`;
 
     const curMode = state.config.operation_mode || "simulation";
     document.querySelectorAll("#modePills .mode-pill").forEach((b) => {

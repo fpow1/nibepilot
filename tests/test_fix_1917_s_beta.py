@@ -53,6 +53,9 @@ class TestSBeta(unittest.TestCase):
         ha._last_states_cache[OFFSET_40031] = {"entity_id": OFFSET_40031, "state": "0", "attributes": {}}
         for i in range(6):
             ha._record_daily_write(OFFSET_40031, "curve_offset_s1", float(i), float(i + 1))
+        self.assertIsNone(ha.daily_cap_block_reason(OFFSET_40031, "curve_offset_s1", 1.0, cfg))
+        for i in range(6, 12):
+            ha._record_daily_write(OFFSET_40031, "curve_offset_s1", float(i), float(i + 1))
         self.assertIsNotNone(ha.daily_cap_block_reason(OFFSET_40031, "curve_offset_s1", 1.0, cfg))
 
 
