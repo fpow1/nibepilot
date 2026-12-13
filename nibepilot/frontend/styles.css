@@ -802,7 +802,7 @@ body {
 .legend-swatch-price {
   background: linear-gradient(90deg, rgba(46, 158, 79, 0.35) 50%, rgba(236, 70, 71, 0.35) 50%);
 }
-.chart-container { transition: height 0.15s ease; }
+/* No CSS height transition: canvas sizing reads getBoundingClientRect() synchronously after height changes. */
 
 /* Apple Inset-Grouped Settings Forms */
 .form-grid {

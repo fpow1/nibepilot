@@ -26,6 +26,23 @@
     return { ctx, w, h };
   }
 
+  function clearChartPointer(canvas, tooltipId) {
+    canvas.onpointermove = null;
+    canvas.onpointerdown = null;
+    canvas.onpointerleave = null;
+    canvas.onmousemove = null;
+    canvas.onmouseleave = null;
+    const host = canvas.parentElement;
+    if (host) {
+      const cross = host.querySelector(".chart-crosshair");
+      if (cross) cross.style.display = "none";
+    }
+    if (tooltipId) {
+      const tip = document.getElementById(tooltipId);
+      if (tip) tip.style.display = "none";
+    }
+  }
+
   // ==================================================================
   // v1.9.25: shared chart look. One time axis, stacked panels (one
   // unit per panel, never two y-axes), fixed colours per quantity and
@@ -117,7 +134,10 @@
         if (v < lo) lo = v;
         if (v > hi) hi = v;
       });
-      if (s.type === "bars") lo = Math.min(lo, 0);
+      if (s.type === "bars") {
+        lo = Math.min(lo, 0);
+        hi = Math.max(hi, 0);
+      }
     });
     (panel.hLines || []).forEach((hl) => {
       lo = Math.min(lo, hl.v);
@@ -496,6 +516,7 @@
       tip.style.left = `${left}px`;
       tip.style.top = `${Math.max(4, plotTop)}px`;
     };
+    canvas.onpointerdown = canvas.onpointermove;
     canvas.onpointerleave = hide;
     canvas.onmousemove = null;
     canvas.onmouseleave = null;
@@ -734,6 +755,7 @@
     NP.paintLegendKeys(canvas.closest(".card"));
     canvas.parentElement.style.height = "300px";
     if (!wk.length) {
+      clearChartPointer(canvas, "vvAiTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
       ctx.clearRect(0, 0, w, h);
       return;
@@ -837,6 +859,7 @@
     const small = ["offset_s1", "outdoor_temp", "degree_minutes"].filter((k) => vis[k]).length;
     host.style.height = `${230 + small * 86}px`;
     if (hist.length < 2) {
+      clearChartPointer(canvas, "historyTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
       ctx.clearRect(0, 0, w, h);
       return;
@@ -954,6 +977,7 @@
     NP.paintLegendKeys(canvas.closest(".card"));
     const hasIndoor = hist.some((p) => num(p.indoor_temp_s1) !== null);
     if (hist.length < 2 || !hasIndoor) {
+      clearChartPointer(canvas, "indoorChartTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = col.muted;
@@ -1024,6 +1048,7 @@
     const offWrap = document.getElementById("weatherLegendOffset");
     if (offWrap) offWrap.style.display = weatherOn ? "" : "none";
     if (!sched.length) {
+      clearChartPointer(canvas, "weatherChartTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
       ctx.clearRect(0, 0, w, h);
       return;
@@ -1104,6 +1129,7 @@
     NP.paintLegendKeys(canvas.closest(".card"));
     canvas.parentElement.style.height = "320px";
     if (!sched.length) {
+      clearChartPointer(canvas, "scheduleTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
       ctx.clearRect(0, 0, w, h);
       return;
@@ -1168,6 +1194,7 @@
     const num = finiteOrNull;
     canvas.parentElement.style.height = "330px";
     if (!days.length) {
+      clearChartPointer(canvas, "dailyHistoryTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = col.muted;

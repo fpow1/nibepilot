@@ -554,6 +554,15 @@ CURVE_FIT_SHARE = 0.7
 CURVE_FIT_MIN_SPREAD_C = 5.0
 
 
+def _is_non_heating_priority(val: Any) -> bool:
+    s = str(val or "").strip().lower()
+    if not s:
+        return False
+    if s in ("hotwater", "hot_water", "hot water", "varmvatten", "vv", "20", "cooling", "kylning", "pool"):
+        return True
+    return any(tok in s for tok in ("hot water", "hotwater", "varmvatten", "cool", "kyl", "pool"))
+
+
 def _curve_fit(history_rows: List[Dict[str, Any]], config: Dict[str, Any], cur_curve: float) -> Dict[str, Any]:
     """v1.9.25: does the heating curve fit the house? From the last 7 days.
 
@@ -581,7 +590,7 @@ def _curve_fit(history_rows: List[Dict[str, Any]], config: Dict[str, Any], cur_c
         r for r in rows
         if r.get("indoor_temp_s1") is not None and r.get("offset_s1") is not None
         and r.get("outdoor_temp") is not None and float(r["outdoor_temp"]) < stop - 1.0
-        and str(r.get("priority_mode") or "") != "hotwater"
+        and not _is_non_heating_priority(r.get("priority_mode"))
     ]
     days = (float(rows[-1]["ts"]) - float(rows[0]["ts"])) / 86400.0
     hours = len(heat) * step / 3600.0
@@ -648,12 +657,19 @@ def _curve_fit_card(fit: Dict[str, Any], cur_curve: float, series: str) -> Optio
     slope = float(fit.get("slope_k", 0.0))
     cold_o, mild_o = fit.get("cold_out_c"), fit.get("mild_out_c")
     if st == "ok":
+        spread = float(fit.get("spread_c") or 0.0)
+        if spread >= CURVE_FIT_MIN_SPREAD_C:
+            body_sv = f"Senaste veckan höll huset måltemperaturen utan att NibePilot behövde lägga till mer än ±1 K i snitt (nu {extra:+.1f} K), både när det var kallt och milt. Behåll kurvan."
+            body_en = f"Last week the house held its target without NibePilot adding more than ±1 K on average (now {extra:+.1f} K), in cold and mild weather alike. Keep the curve."
+        else:
+            body_sv = f"Senaste veckan höll huset måltemperaturen utan att NibePilot behövde lägga till mer än ±1 K i snitt (nu {extra:+.1f} K). Utetemperaturen varierade mindre än {CURVE_FIT_MIN_SPREAD_C:.0f} °C, så lutningen prövas först vid större väderomslag. Behåll kurvan."
+            body_en = f"Last week the house held its target without NibePilot adding more than ±1 K on average (now {extra:+.1f} K). Outdoor temperature varied less than {CURVE_FIT_MIN_SPREAD_C:.0f} °C, so the slope is only tested on wider weather swings. Keep the curve."
         return {
             "id": "curve_fit", "level": "ok", "saving_kr_yr": 0,
             "title_sv": f"Värmekurva {c} passar huset",
             "title_en": f"Heating curve {c} fits the house",
-            "body_sv": f"Senaste veckan höll huset måltemperaturen utan att NibePilot behövde lägga till mer än ±1 K i snitt (nu {extra:+.1f} K), både när det var kallt och milt. Behåll kurvan.",
-            "body_en": f"Last week the house held its target without NibePilot adding more than ±1 K on average (now {extra:+.1f} K), in cold and mild weather alike. Keep the curve.",
+            "body_sv": body_sv,
+            "body_en": body_en,
         }
     if st in ("raise_curve", "lower_curve"):
         up = st == "raise_curve"

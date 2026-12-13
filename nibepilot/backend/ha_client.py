@@ -298,13 +298,32 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         expected = st.get("state")
         if expected is None:
             return
+        requested_give_up = float(give_up_sec or self.VERIFY_GIVE_UP_SEC)
+        existing = self._pending_verify.get(eid)
+        if existing:
+            self._pending_verify[eid] = {
+                "expected": str(expected),
+                "key": entity_key or existing.get("key") or "",
+                "at": float(existing.get("at", time.monotonic())),
+                "checks": int(existing.get("checks", 0)),
+                "give_up": min(float(existing.get("give_up", self.VERIFY_GIVE_UP_SEC)), requested_give_up),
+            }
+            return
         self._pending_verify[eid] = {
             "expected": str(expected),
             "key": entity_key or "",
             "at": time.monotonic(),
             "checks": 0,
-            "give_up": float(give_up_sec or self.VERIFY_GIVE_UP_SEC),
+            "give_up": requested_give_up,
         }
+
+    @staticmethod
+    def _is_intentional_write_pause(backoff_entry: Any) -> bool:
+        """True for deliberate pauses (foreign-change or verify failure), not transient HA errors."""
+        if not isinstance(backoff_entry, tuple) or len(backoff_entry) < 3:
+            return False
+        reason = str(backoff_entry[2] or "")
+        return reason == "foreign_change" or reason.startswith("Pumpen tog inte värdet:")
 
     # --- v1.9.21: Smart price adaption guard for the myUplink beta ---------
     SMART_PRICE_RE = re.compile(r"smart.?price|smart.?pris|prisanpass", re.IGNORECASE)

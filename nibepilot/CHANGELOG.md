@@ -1,5 +1,14 @@
 # Changelog – NibePilot
 
+## 1.9.26 (2026-12-13) — Säkrare historik, kompressorhälsa, tätade skrivskydd och graf-/loggfixar
+
+- **Långtidshistoriken skyddas vid 7-dagarsrensning:** avslutade dygn i `daily_summary` skrivs inte längre över med delvis rensade 1-minutsrader, och dygn med `0 kWh` + elprisdata sparas som `0,0 kr` (så kostnadsstatusen blir fullständig).
+- **Kompressorhälsa läses nu in från Home Assistant:** de sex kompressorentiteterna från 1.9.22 (starter, drifttimmar, VV-timmar, BT14 hetgas inkl. över 110 °C, BT17 suggas och BT12 kondensor ut) hamnar nu i telemetrin och historiken.
+- **Tätade skrivskydd och bättre samspel:** lägesbyten och återställningar serialiseras mot bakgrundscykeln (`_eval_lock`), verifieringstimern efter skrivning nollställs inte av upprepade skrivningar, avsiktliga pauser (manuell ändring på pumpen / verifieringspaus) ger inte längre falska skrivfelloggar, SPA- och dygnstaksblockeringar syns kvar i felmeddelandet, S-beta och myUplink-beta tvingar alltid max `1,0 K` per skrivning, direktändring av kurvjustering går via samma skydd, extern bortalägesbrytare kan inte dra ner grundförskjutningen, och återställning av *Tillåt värme* klarmarkeras inte när entiteten är `unavailable`.
+- **Kurvrådgivare & entitetsupptäckt:** rådgivaren filtrerar bort riktiga HA-varmvattenlägen (`Hot water`, `Varmvatten`, `20`, `cooling`) och skriver tydligt när utetemperaturen varierat mindre än 5 °C. Upptäckten avvisar nu *starta manuell avfrostning* från `defrosting`, veckoscheman (*fredag* m.fl.) från `hotwater_demand_mode` och `40940` från S-seriens Modbus TCP-gradminuter (#35).
+- **Grafer & gränssnitt:** tog bort höjdtransitionen som kunde göra grafer suddiga och hårkorset snett, lade till `safety`/`manual` under *System* och `heater` under *Styrning* i loggfiltren, fixade färger i långtidshistorikens förklaring, visade fasta elprisreglage direkt vid val av `pricing_mode`, fixade negativa elprisstaplar, mobiltryck (`onpointerdown`) och rensning av peklyssnare på tomma grafer.
+- **Tester:** 13 nya regressionstester (`tests/test_fix_1926_safety_and_history.py`, totalt 282 tester).
+
 ## 1.9.25 (2026-12-12) — Kurvråd från dina mätdata och renare grafer
 
 - **Kurvrådet bygger på hur ditt hus beter sig, inte på en tabell.** Den gamla tumregeln ("kurva 6–7") kunde säga emot en kurva som fungerar bra, och "kurva 8 ligger inom 6–7" var ett fel. Nu tittar rådgivaren på de senaste 7 dygnens värmetimmar med innegivare: hur mycket extra NibePilot fick justera, och om det behovet växer när det blir kallare.

@@ -193,6 +193,12 @@ class TelemetryMixin:
             "extra_room_2",
             "co2_sensor",
             "humidity_sensor",
+            "compressor_starts_total",
+            "compressor_hours_total",
+            "compressor_hours_hw",
+            "hot_gas_temp",
+            "suction_gas_temp",
+            "condenser_out_temp",
         ]
         alias_out = {
             "co2_sensor": "co2_ppm",

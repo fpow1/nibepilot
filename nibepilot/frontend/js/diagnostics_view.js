@@ -136,9 +136,9 @@
     const filteredLogs = (state.logs || []).filter((row) => {
       if (flt === "all") return true;
       const cat = String(row.category || "").toLowerCase();
-      if (flt === "control") return ["control", "simulation", "price", "weather", "indoor"].includes(cat);
+      if (flt === "control") return ["control", "simulation", "price", "weather", "indoor", "heater"].includes(cat);
       if (flt === "hotwater") return cat === "hotwater";
-      if (flt === "system") return ["config", "mode"].includes(cat);
+      if (flt === "system") return ["config", "mode", "safety", "manual"].includes(cat);
       return true;
     });
 
@@ -261,21 +261,8 @@
     }
 
     const legEl = document.getElementById("dailyChartLegend");
-    if (legEl) {
-      const legItems = [];
-      if (ptype === "ground") {
-        legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #38bdf8;"></span>${escapeHtml(isEn ? "Brine In" : "KB In")}</span>`);
-        legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #60a5fa;"></span>${escapeHtml(isEn ? "Brine Out" : "KB Ut")}</span>`);
-        if (hasHole2) {
-          legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #2dd4bf;"></span>${escapeHtml(isEn ? "Hole 2 In" : "Hål 2 In")}</span>`);
-        }
-      } else {
-        legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #ff9f0a;"></span>${escapeHtml(isEn ? "Supply Avg" : "Framledning")}</span>`);
-      }
-      legItems.push(`<span class="legend-item"><span class="legend-line" style="background: #bf5af2;"></span>${escapeHtml(isEn ? "Outdoor Avg" : "Utetemp snitt")}</span>`);
-      legItems.push(`<span class="legend-item"><span class="legend-swatch" style="background: rgba(48,209,88,0.4);"></span>${escapeHtml(isEn ? "Compressor h" : "Kompressor h")}</span>`);
-      legItems.push(`<span class="legend-item"><span class="legend-swatch" style="background: rgba(255,69,58,0.65);"></span>${escapeHtml(isEn ? "Aux heater h" : "Elpatron h")}</span>`);
-      legEl.innerHTML = legItems.join("");
+    if (legEl && !days.length) {
+      legEl.innerHTML = "";
     }
 
     const tblEl = document.getElementById("dailyHistoryTable");

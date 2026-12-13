@@ -322,6 +322,8 @@ class SafetyValidator:
         max_step = float(saf.get("max_offset_change_per_write", 1.0) or 0.0)
         if max_step <= 0.0:
             max_step = 1.0
+        if profile.get("s_control_beta") or profile.get("myuplink_control_beta"):
+            max_step = min(max_step, 1.0)
         if bool(comb.get("auto_heating_enabled")):
             ent = config.get("entities", {})
             blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}

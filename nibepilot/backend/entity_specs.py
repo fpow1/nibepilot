@@ -347,7 +347,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         semantic_kind="generic",
         forbidden_units=NON_DM_UNITS | DM_UNITS,
         forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
-        exclude_pattern=r"time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15",
+        exclude_pattern=r"time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15|start|manuell|manual",
         verified_registers={"s_series": ("31820",)},
     ),
 
@@ -485,6 +485,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         domains=("select",),
         write_domains=("select.",),
         semantic_kind="select",
+        exclude_pattern=r"schedul|schema|mandag|tisdag|onsdag|torsdag|fredag|lordag|sondag|måndag|lördag|söndag|monday|tuesday|wednesday|thursday|friday|saturday|sunday",
         verified_registers={"f_series": ("47041",), "s_series": ("40057",)},
     ),
     "hotwater_temp_lux": _spec(

@@ -336,8 +336,20 @@ class HistoryStore:
                 day_key = local_dt(float(r["ts"]), tz_name).strftime("%Y-%m-%d")
                 by_day.setdefault(day_key, []).append(r)
 
+            today_key = local_dt(now, tz_name).strftime("%Y-%m-%d")
+            existing_samples: Dict[str, int] = {}
+            if by_day:
+                placeholders = ",".join("?" for _ in by_day)
+                for er in conn.execute(
+                    f"SELECT day, samples FROM daily_summary WHERE day IN ({placeholders})",
+                    tuple(by_day.keys()),
+                ).fetchall():
+                    existing_samples[str(er["day"])] = int(er["samples"] or 0)
+
             upserts: List[Tuple[Any, ...]] = []
             for day_key, day_rows in sorted(by_day.items()):
+                if day_key < today_key and existing_samples.get(day_key, 0) > len(day_rows):
+                    continue
                 out_vals: List[float] = []
                 in_vals: List[float] = []
                 sup_vals: List[float] = []
@@ -361,6 +373,7 @@ class HistoryStore:
                 trans_starts = 0
                 prev_running = False
                 has_pump_pwr = False
+                has_pump_price = False
                 pump_kwh = 0.0
                 pump_cost_sek = 0.0
                 kwh_price_num = 0.0
@@ -368,6 +381,7 @@ class HistoryStore:
                 # E3 (v1.9.13): measured aux-heater energy — integrate
                 # heater_power over time, same pattern as pump_kwh.
                 has_heater_pwr = False
+                has_heater_price = False
                 heater_kwh = 0.0
                 # Cost (v1.9.13): each sample's energy x that sample's
                 # current price (Tibber/spot, the telemetry `price`
@@ -376,15 +390,14 @@ class HistoryStore:
                 # energy exists that day, so a missing price is never
                 # silently replaced by a fabricated price.
                 heater_cost_sek = 0.0
-                heater_price_den = 0.0
                 # Consumption overview (v1.9.13): measured house energy
                 # from the mapped house power sensor. Signed integration:
                 # the house sensor is net power (import positive, export
                 # negative), so the day total is net consumption.
                 has_house_pwr = False
+                has_house_price = False
                 house_kwh = 0.0
                 house_cost_sek = 0.0
-                house_price_den = 0.0
                 # P3-7 (v1.9.13): count inter-sample gaps that hit the
                 # 1800 s dt cap, so the day can be marked as gappy
                 # instead of silently under-counting hours/energy.
@@ -452,22 +465,23 @@ class HistoryStore:
                         step_kwh_h = max(0.0, float(r["heater_power"])) * (dt_sec / 3600.0)
                         heater_kwh += step_kwh_h
                         if r["price"] is not None:
+                            has_heater_price = True
                             heater_cost_sek += step_kwh_h * float(r["price"])
-                            heater_price_den += step_kwh_h
 
                     if r["house_power_kw"] is not None:
                         has_house_pwr = True
                         step_kwh_house = float(r["house_power_kw"]) * (dt_sec / 3600.0)
                         house_kwh += step_kwh_house
                         if r["price"] is not None:
+                            has_house_price = True
                             house_cost_sek += step_kwh_house * float(r["price"])
-                            house_price_den += abs(step_kwh_house)
 
                     if r["pump_power_kw"] is not None:
                         has_pump_pwr = True
                         step_kwh = max(0.0, float(r["pump_power_kw"])) * (dt_sec / 3600.0)
                         pump_kwh += step_kwh
                         if r["price"] is not None:
+                            has_pump_price = True
                             p_row = float(r["price"])
                             pump_cost_sek += step_kwh * p_row
                             kwh_price_num += step_kwh * p_row
@@ -510,16 +524,17 @@ class HistoryStore:
                     _safe_avg(price_all, 3),
                     run_price_final,
                     round(pump_kwh, 2) if has_pump_pwr else None,
-                    round(pump_cost_sek, 1) if (has_pump_pwr and kwh_price_den > 0.0) else None,
+                    round(pump_cost_sek, 1) if (has_pump_pwr and has_pump_price) else None,
                     round(heater_kwh, 2) if has_heater_pwr else None,
-                    round(heater_cost_sek, 1) if (has_heater_pwr and heater_price_den > 0.0) else None,
+                    round(heater_cost_sek, 1) if (has_heater_pwr and has_heater_price) else None,
                     round(house_kwh, 2) if has_house_pwr else None,
-                    round(house_cost_sek, 1) if (has_house_pwr and house_price_den > 0.0) else None,
+                    round(house_cost_sek, 1) if (has_house_pwr and has_house_price) else None,
                     1 if gap_count > 0 else 0,
                     now,
                 ))
 
-            conn.executemany(
+            if upserts:
+                conn.executemany(
                 """
                 INSERT INTO daily_summary (
                     day, samples, outdoor_avg, outdoor_min, outdoor_max, indoor_avg,
@@ -562,8 +577,8 @@ class HistoryStore:
                     has_gaps=excluded.has_gaps,
                     updated_ts=excluded.updated_ts
                 """,
-                upserts,
-            )
+                    upserts,
+                )
             self._last_rollup_ts = now
             return len(upserts)
 

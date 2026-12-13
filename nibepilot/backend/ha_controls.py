@@ -89,15 +89,18 @@ class ControlsMixin:
         now_mono = time.monotonic()
         any_failed = False
         any_skipped = False
+        any_policy_block = False
 
         async def _try_write(eid: str, value_desc: str, coro_fn, record_action: bool = True, *, entity_key: Optional[str] = None) -> bool:
-            nonlocal any_failed, any_skipped
+            nonlocal any_failed, any_skipped, any_policy_block
             backoff = self._write_fail_backoff.get(eid)
             if backoff and now_mono < backoff[0]:
-                # P1-2 (v1.9.13): a backoff-skipped write is also an
-                # incomplete cycle — it must count as failed so the
-                # cycle is retried and _last_write_ts is withheld.
-                any_skipped = True
+                # P1-2 (v1.9.13): a transient backoff-skipped write is
+                # an incomplete cycle and must retry; an intentional pause
+                # (foreign_change / verify failure) must NOT force retries
+                # or spam failure logs every minute.
+                if not self._is_intentional_write_pause(backoff):
+                    any_skipped = True
                 return False
             new_num = _parse_float(value_desc)
             is_myuplink_beta = resolve_mapping_profile(config).get("control_beta") == "myuplink"
@@ -108,6 +111,7 @@ class ControlsMixin:
                     if self.last_write_error != msg:
                         logger.warning(msg)
                     self.last_write_error = msg
+                    any_policy_block = True
                     return False
             cap_reason = self.daily_cap_block_reason(eid, entity_key, new_num, config)
             if cap_reason:
@@ -115,7 +119,8 @@ class ControlsMixin:
                 if eid not in caps["logged"]:
                     caps["logged"].add(eid)
                     logger.warning("Skrivning stoppad av dygnstak: %s", cap_reason)
-                    self.last_write_error = f"Dygnstak: {cap_reason}"
+                self.last_write_error = f"Dygnstak: {cap_reason}"
+                any_policy_block = True
                 return False
             prev_num = self._cached_float(eid)
             token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
@@ -336,21 +341,28 @@ class ControlsMixin:
             "allow_heating_switch", allow_eid, config=config, entity_obj=self._last_states_cache.get(allow_eid)
         ):
             if allow_eid.startswith("select."):
-                await _try_write(
+                wrote_allow = await _try_write(
                     allow_eid,
                     "auto",
                     lambda target=allow_eid: self._select_option_fuzzy_if_changed(target, "auto"),
                     entity_key="allow_heating_switch",
                 )
             else:
-                await _try_write(
+                wrote_allow = await _try_write(
                     allow_eid,
                     "on",
                     lambda target=allow_eid: self._trigger_entity_if_changed(target, True),
                     entity_key="allow_heating_switch",
                 )
-            # Done when the write went through or the switch was already ON.
-            self.allow_heating_restored = not any_failed and not any_skipped
+            # Done when the write went through, or the entity was confirmed
+            # already ON/Auto in cache (never clear if skipped as unavailable).
+            cached_allow = self._last_states_cache.get(allow_eid) or {}
+            allow_state = str(cached_allow.get("state", "")).strip().lower()
+            already_restored = allow_state in ("on", "true", "1", "auto", "0")
+            self.allow_heating_restored = bool(
+                wrote_allow
+                or (not any_failed and not any_skipped and not any_policy_block and already_restored)
+            )
 
         # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink & S-series)
         rmu_res = evaluation.get("rmu40", {})
@@ -385,7 +397,7 @@ class ControlsMixin:
                             entity_key=e_key,
                         )
 
-        if not any_failed and not self._write_fail_backoff:
+        if not any_failed and not any_policy_block and not self._write_fail_backoff:
             self.last_write_error = None
 
         # P1-2 (v1.9.13): report partial cycles to main.py so it can
@@ -684,6 +696,17 @@ class ControlsMixin:
             return written
 
         ent = config.get("entities", {})
+        profile = resolve_mapping_profile(config)
+        is_myuplink_beta = profile.get("control_beta") == "myuplink"
+        saf = config.get("safety", {}) or {}
+        try:
+            max_step = float(saf.get("max_offset_change_per_write", 1.0) or 0.0)
+        except (TypeError, ValueError):
+            max_step = 1.0
+        if max_step <= 0.0:
+            max_step = 1.0
+        if profile.get("s_control_beta") or profile.get("myuplink_control_beta"):
+            max_step = min(max_step, 1.0)
         direct_map = [
             ("heat_curve_s1", "heat_curve_write_s1"),
             ("heat_curve_s2", "heat_curve_write_s2"),
@@ -703,13 +726,34 @@ class ControlsMixin:
             if ps_key in changed_ps and SafetyValidator.entity_target_allowed(
                 ent_key, target_eid, config=config, entity_obj=self._last_states_cache.get(target_eid)
             ):
+                target_val = float(ps[ps_key])
+                is_offset = ent_key.startswith("curve_offset_s")
+                cur_v = self._cached_float(target_eid) if is_offset else None
+                if is_offset:
+                    if is_myuplink_beta:
+                        sp = self.smart_price_adaption_on()
+                        if sp:
+                            msg = f"myUplink-beta: Smart prisanpassning är på ({sp}). Stäng av den i pumpen eller myUplink, annars styr två system."
+                            logger.warning(msg)
+                            self.last_write_error = msg
+                            continue
+                    if cur_v is not None and abs(target_val - cur_v) > max_step:
+                        target_val = round(cur_v + (max_step if target_val > cur_v else -max_step), 2)
+                    cap_reason = self.daily_cap_block_reason(target_eid, ent_key, target_val, config)
+                    if cap_reason:
+                        logger.warning("Direktskrivning stoppad av dygnstak: %s", cap_reason)
+                        self.last_write_error = f"Dygnstak: {cap_reason}"
+                        continue
                 token = _WRITE_CTX.set((ent_key, config))
                 try:
-                    if await self._set_number_if_changed(ent[ent_key], float(ps[ps_key])):
-                        written.append(f"{ps_key}={ps[ps_key]}")
+                    if await self._set_number_if_changed(target_eid, target_val):
+                        written.append(f"{ps_key}={target_val}")
+                        if is_offset:
+                            self._record_daily_write(target_eid, ent_key, cur_v, self._cached_float(target_eid))
+                            self._queue_verify(target_eid, ent_key, MYUPLINK_BETA_VERIFY_GIVE_UP_SEC if is_myuplink_beta else None)
                 except Exception as exc:
-                    self.last_error = f"Direct write failed ({ent[ent_key]}): {exc}"
-                    logger.error("Failed direct write %s -> %s: %s", ps_key, ent[ent_key], exc)
+                    self.last_error = f"Direct write failed ({target_eid}): {exc}"
+                    logger.error("Failed direct write %s -> %s: %s", ps_key, target_eid, exc)
                 finally:
                     _WRITE_CTX.reset(token)
         return written

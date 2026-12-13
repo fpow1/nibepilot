@@ -610,6 +610,7 @@
               "pump_profile.boreholes",
               "hotwater.strategy",
               "price.source",
+              "price.pricing_mode",
               "weather.source",
               "rmu40.mode",
             ].includes(el.dataset.cfgStr)

@@ -320,7 +320,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "defrosting": [
         r"^(binary_sensor|sensor)\..*(?<![0-9])31820(?![0-9])",
         r"^(binary_sensor|sensor)\..*defrosting.*eb100.*ep14",
-        r"^(binary_sensor|sensor)\..*(?<![a-z])(defrosting|avfrostning)(?!.*(time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15))",
+        r"^(binary_sensor|sensor)\..*(?<![a-z])(defrosting|avfrostning)(?!.*(time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15|start|manuell|manual))",
     ],
     "outdoor_temp": [r"(?<![0-9])30002(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
     "heat_curve_s1": [r"(?<![0-9])40027(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
@@ -384,7 +384,6 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "min_supply_s1_write": [r"^number\..*(min.*supply.*1|min.*framledning)"],
     "max_supply_s1_write": [r"^number\..*(max.*supply.*1|max.*framledning)"],
     "degree_minutes_write": [
-        r"^number\..*(?<![0-9])40940(?![0-9])",
         r"^number\..*(?<![0-9])40018(?![0-9])",
         r"^number\..*(degree.*minute|gradminut)",
     ],
@@ -410,7 +409,7 @@ _MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
     "defrosting": [
         r"^(binary_sensor|sensor)\..*(?<![0-9])31820(?![0-9])",
         r"^(binary_sensor|sensor)\..*defrosting.*eb100.*ep14",
-        r"^(binary_sensor|sensor)\..*(?<![a-z])(defrosting|avfrostning)(?!.*(time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15))",
+        r"^(binary_sensor|sensor)\..*(?<![a-z])(defrosting|avfrostning)(?!.*(time|tid|index|count|antal|allow|air.?flow|passive|eb10[1-8]|ep15|start|manuell|manual))",
     ],
     "outdoor_temp": [r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
     "heat_curve_s1": [r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],

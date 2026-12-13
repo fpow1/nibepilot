@@ -129,6 +129,7 @@ class NibePilotApp:
             or bool(cfg.get("solar", {}).get("enabled"))
             or bool(cfg.get("price", {}).get("peak_shaving_enabled"))
             or bool(qm.get("away_mode_enabled"))
+            or bool(tel.get("away_mode"))
         )
         ps_patch: Dict[str, Any] = {}
 
@@ -347,7 +348,7 @@ class NibePilotApp:
                 evaluation,
                 tz_name=cfg.get("location", {}).get("time_zone"),
             )
-            op_mode = cfg.get("operation_mode", "simulation")
+            op_mode = self.config_store.get().get("operation_mode", "simulation")
 
             now = time.time()
             comb = evaluation.get("combined", {})
@@ -1277,43 +1278,44 @@ async def route_request(
     if path == "/api/config" and method in ("POST", "PUT", "PATCH"):
         try:
             patch = _parse_json_object(body)
-            prev_cfg = app.config_store.get()
-            prev_mode = prev_cfg.get("operation_mode", "simulation")
             # Preserve stored Tibber API token when the client submits the masked placeholder
             if isinstance(patch.get("price"), dict) and patch["price"].get("tibber_api_token") == TOKEN_MASK:
                 patch["price"].pop("tibber_api_token", None)
-            updated = app.config_store.update(patch)
+            async with app._get_eval_lock():
+                prev_cfg = app.config_store.get()
+                prev_mode = prev_cfg.get("operation_mode", "simulation")
+                updated = app.config_store.update(patch)
+                app.ha.clear_write_backoff()
+                if prev_mode != "active" and updated.get("operation_mode") == "active":
+                    updated = await _capture_backup_if_needed(app, updated)
+                if prev_mode == "active" and updated.get("operation_mode") != "active":
+                    restore_block = SafetyValidator.restore_write_block_reason(
+                        updated, require_active=False, telemetry=app.latest_telemetry
+                    )
+                    if restore_block:
+                        app.history_store.log_decision(
+                            updated.get("operation_mode", "simulation"),
+                            "safety",
+                            f"Automatisk backupåterställning blockerad av säkerhetskontroll ({restore_block}).",
+                            f"Automatic backup restore blocked by safety validator ({restore_block}).",
+                        )
+                    else:
+                        via_snapshot = (
+                            SafetyValidator.restore_snapshot_profile(updated) is not None
+                            and not resolve_mapping_profile(updated).get("verified")
+                        )
+                        await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
+                        if via_snapshot:
+                            app.history_store.log_decision(
+                                updated.get("operation_mode", "simulation"),
+                                "safety",
+                                "Automatisk backupåterställning kördes via senast verifierade snapshot-profilen (nuvarande profil overifierad).",
+                                "Automatic backup restore ran via the last verified snapshot profile (current profile unverified).",
+                            )
+                if isinstance(patch.get("pump_settings"), dict):
+                    await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
-        app.ha.clear_write_backoff()
-        if prev_mode != "active" and updated.get("operation_mode") == "active":
-            updated = await _capture_backup_if_needed(app, updated)
-        if prev_mode == "active" and updated.get("operation_mode") != "active":
-            restore_block = SafetyValidator.restore_write_block_reason(
-                updated, require_active=False, telemetry=app.latest_telemetry
-            )
-            if restore_block:
-                app.history_store.log_decision(
-                    updated.get("operation_mode", "simulation"),
-                    "safety",
-                    f"Automatisk backupåterställning blockerad av säkerhetskontroll ({restore_block}).",
-                    f"Automatic backup restore blocked by safety validator ({restore_block}).",
-                )
-            else:
-                via_snapshot = (
-                    SafetyValidator.restore_snapshot_profile(updated) is not None
-                    and not resolve_mapping_profile(updated).get("verified")
-                )
-                await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
-                if via_snapshot:
-                    app.history_store.log_decision(
-                        updated.get("operation_mode", "simulation"),
-                        "safety",
-                        "Automatisk backupåterställning kördes via senast verifierade snapshot-profilen (nuvarande profil overifierad).",
-                        "Automatic backup restore ran via the last verified snapshot profile (current profile unverified).",
-                    )
-        if isinstance(patch.get("pump_settings"), dict):
-            await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=True)
         app.history_store.log_decision(
             updated.get("operation_mode", "simulation"),
@@ -1331,22 +1333,23 @@ async def route_request(
 }, cycle_error))
 
     if path == "/api/boost_hotwater" and method == "POST":
-        cfg_now = app.config_store.get()
-        ok = await app.ha.trigger_manual_hotwater_boost(cfg_now, app.latest_telemetry)
-        if ok:
-            app.history_store.log_decision(
-                cfg_now.get("operation_mode", "simulation"),
-                "hotwater",
-                "Manuell Tillfällig Lyx (Extra varmvatten) aktiverad.",
-                "Manual Temporary Luxury (Extra hot water) triggered.",
-            )
-        else:
-            app.history_store.log_decision(
-                cfg_now.get("operation_mode", "simulation"),
-                "safety",
-                "Manuell varmvattenboost blockerades av skrivskyddet.",
-                "Manual hot water boost was blocked by the write guard.",
-            )
+        async with app._get_eval_lock():
+            cfg_now = app.config_store.get()
+            ok = await app.ha.trigger_manual_hotwater_boost(cfg_now, app.latest_telemetry)
+            if ok:
+                app.history_store.log_decision(
+                    cfg_now.get("operation_mode", "simulation"),
+                    "hotwater",
+                    "Manuell Tillfällig Lyx (Extra varmvatten) aktiverad.",
+                    "Manual Temporary Luxury (Extra hot water) triggered.",
+                )
+            else:
+                app.history_store.log_decision(
+                    cfg_now.get("operation_mode", "simulation"),
+                    "safety",
+                    "Manuell varmvattenboost blockerades av skrivskyddet.",
+                    "Manual hot water boost was blocked by the write guard.",
+                )
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         return _json_response(_with_cycle_error({
             "ok": ok,
@@ -1371,120 +1374,122 @@ async def route_request(
             )
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
-        prev_cfg = app.config_store.get()
-        prev_mode = prev_cfg.get("operation_mode", "simulation")
-        # Capture original pump values before the first Active Control write, and fill gaps on later starts.
-        if prev_mode != "active" and new_mode == "active":
-            prev_cfg = await _capture_backup_if_needed(app, prev_cfg)
-            if clear_log:
-                app.history_store.clear_logs()
-        updated = app.config_store.update({"operation_mode": new_mode})
-        mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
-        mode_names_en = {"simulation": "Simulation mode", "active": "Active control", "paused": "Paused"}
-        app.history_store.log_decision(
-            new_mode,
-            "mode",
-            f"Driftläge ändrat till: {mode_names_sv[new_mode]}",
-            f"Operation mode changed to: {mode_names_en[new_mode]}",
-        )
-        # Failsafe: when leaving Active Control for Paused/Simulation, restore pump to safe base settings!
-        if prev_mode == "active" and new_mode in ("paused", "simulation"):
-            restore_block = SafetyValidator.restore_write_block_reason(
-                updated, require_active=False, telemetry=app.latest_telemetry
+        async with app._get_eval_lock():
+            prev_cfg = app.config_store.get()
+            prev_mode = prev_cfg.get("operation_mode", "simulation")
+            # Capture original pump values before the first Active Control write, and fill gaps on later starts.
+            if prev_mode != "active" and new_mode == "active":
+                prev_cfg = await _capture_backup_if_needed(app, prev_cfg)
+                if clear_log:
+                    app.history_store.clear_logs()
+            updated = app.config_store.update({"operation_mode": new_mode})
+            mode_names_sv = {"simulation": "Simuleringsläge", "active": "Skarp drift", "paused": "Pausad"}
+            mode_names_en = {"simulation": "Simulation mode", "active": "Active control", "paused": "Paused"}
+            app.history_store.log_decision(
+                new_mode,
+                "mode",
+                f"Driftläge ändrat till: {mode_names_sv[new_mode]}",
+                f"Operation mode changed to: {mode_names_en[new_mode]}",
             )
-            if restore_block:
-                app.history_store.log_decision(
-                    new_mode,
-                    "safety",
-                    f"Failsafe: återställning blockerad av säkerhetskontroll ({restore_block}).",
-                    f"Failsafe: restore blocked by safety validator ({restore_block}).",
+            # Failsafe: when leaving Active Control for Paused/Simulation, restore pump to safe base settings!
+            if prev_mode == "active" and new_mode in ("paused", "simulation"):
+                restore_block = SafetyValidator.restore_write_block_reason(
+                    updated, require_active=False, telemetry=app.latest_telemetry
                 )
-            else:
-                via_snapshot = (
-                    SafetyValidator.restore_snapshot_profile(updated) is not None
-                    and not resolve_mapping_profile(updated).get("verified")
-                )
-                restored = await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
-                if restored:
-                    used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
-                    snapshot_note_sv = (
-                        " (via senast verifierade snapshot-profilen, nuvarande profil overifierad)"
-                        if via_snapshot
-                        else ""
+                if restore_block:
+                    app.history_store.log_decision(
+                        new_mode,
+                        "safety",
+                        f"Failsafe: återställning blockerad av säkerhetskontroll ({restore_block}).",
+                        f"Failsafe: restore blocked by safety validator ({restore_block}).",
                     )
-                    snapshot_note_en = (
-                        " (via last verified snapshot profile, current profile unverified)"
-                        if via_snapshot
-                        else ""
+                else:
+                    via_snapshot = (
+                        SafetyValidator.restore_snapshot_profile(updated) is not None
+                        and not resolve_mapping_profile(updated).get("verified")
                     )
-                    msg_sv = (
-                        "Failsafe: återställde pumpen till sparad backup."
-                        if used_backup
-                        else "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ."
-                    ) + snapshot_note_sv
-                    msg_en = (
-                        "Failsafe: restored the pump to the saved backup snapshot."
-                        if used_backup
-                        else "Failsafe: restored pump to base curve, normal hot water & heating ON."
-                    ) + snapshot_note_en
-                    app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en)
+                    restored = await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
+                    if restored:
+                        used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
+                        snapshot_note_sv = (
+                            " (via senast verifierade snapshot-profilen, nuvarande profil overifierad)"
+                            if via_snapshot
+                            else ""
+                        )
+                        snapshot_note_en = (
+                            " (via last verified snapshot profile, current profile unverified)"
+                            if via_snapshot
+                            else ""
+                        )
+                        msg_sv = (
+                            "Failsafe: återställde pumpen till sparad backup."
+                            if used_backup
+                            else "Failsafe: återställde pannan till grundkurva, normalt varmvatten & värme PÅ."
+                        ) + snapshot_note_sv
+                        msg_en = (
+                            "Failsafe: restored the pump to the saved backup snapshot."
+                            if used_backup
+                            else "Failsafe: restored pump to base curve, normal hot water & heating ON."
+                        ) + snapshot_note_en
+                        app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en)
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=(new_mode == "active"))
         return _json_response(_with_cycle_error({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)}, cycle_error))
 
     if path == "/api/quick_modes" and method == "POST":
         try:
             payload = _parse_json_object(body)
-            cfg_cur = app.config_store.get()
-            tz_name = cfg_cur.get("location", {}).get("time_zone")
-            clean_patch: Dict[str, Any] = {}
-            # v1.9.22: summer mode was removed; an old client sending it
-            # is ignored rather than rejected.
-            if "away_mode_enabled" in payload:
-                clean_patch["away_mode_enabled"] = _parse_strict_bool(
-                    payload["away_mode_enabled"],
-                    "away_mode_enabled",
-                )
-            if "away_curve_drop_k" in payload:
-                raw_drop = payload["away_curve_drop_k"]
-                if isinstance(raw_drop, bool) or not isinstance(raw_drop, (int, float)):
-                    raise ValueError("Invalid away_curve_drop_k: expected finite number")
-                drop_val = float(raw_drop)
-                if not math.isfinite(drop_val):
-                    raise ValueError("Invalid away_curve_drop_k: expected finite number")
-                clean_patch["away_curve_drop_k"] = drop_val
-            if "away_hw_mode" in payload:
-                raw_hw = payload["away_hw_mode"]
-                if not isinstance(raw_hw, str) or raw_hw not in ("economy", "blocked", "unchanged"):
-                    raise ValueError("Invalid away_hw_mode")
-                clean_patch["away_hw_mode"] = raw_hw
-            if "away_preheat_enabled" in payload:
-                clean_patch["away_preheat_enabled"] = _parse_strict_bool(
-                    payload["away_preheat_enabled"],
-                    "away_preheat_enabled",
-                )
-            if "away_return_at" in payload:
-                raw_ret = payload["away_return_at"]
-                if raw_ret is not None and not isinstance(raw_ret, str):
-                    raise ValueError("Invalid away_return_at: expected string")
-                ret_str = (raw_ret or "").strip()
-                if ret_str and parse_local_return_ts(ret_str, tz_name) is None:
-                    return _json_response({"ok": False, "error": "Invalid away_return_at datetime format."}, status=400)
-                clean_patch["away_return_at"] = ret_str
-            elif "away_mode_enabled" in clean_patch and not clean_patch["away_mode_enabled"]:
-                clean_patch["away_return_at"] = ""
-            updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else cfg_cur
+            async with app._get_eval_lock():
+                cfg_cur = app.config_store.get()
+                tz_name = cfg_cur.get("location", {}).get("time_zone")
+                clean_patch: Dict[str, Any] = {}
+                # v1.9.22: summer mode was removed; an old client sending it
+                # is ignored rather than rejected.
+                if "away_mode_enabled" in payload:
+                    clean_patch["away_mode_enabled"] = _parse_strict_bool(
+                        payload["away_mode_enabled"],
+                        "away_mode_enabled",
+                    )
+                if "away_curve_drop_k" in payload:
+                    raw_drop = payload["away_curve_drop_k"]
+                    if isinstance(raw_drop, bool) or not isinstance(raw_drop, (int, float)):
+                        raise ValueError("Invalid away_curve_drop_k: expected finite number")
+                    drop_val = float(raw_drop)
+                    if not math.isfinite(drop_val):
+                        raise ValueError("Invalid away_curve_drop_k: expected finite number")
+                    clean_patch["away_curve_drop_k"] = drop_val
+                if "away_hw_mode" in payload:
+                    raw_hw = payload["away_hw_mode"]
+                    if not isinstance(raw_hw, str) or raw_hw not in ("economy", "blocked", "unchanged"):
+                        raise ValueError("Invalid away_hw_mode")
+                    clean_patch["away_hw_mode"] = raw_hw
+                if "away_preheat_enabled" in payload:
+                    clean_patch["away_preheat_enabled"] = _parse_strict_bool(
+                        payload["away_preheat_enabled"],
+                        "away_preheat_enabled",
+                    )
+                if "away_return_at" in payload:
+                    raw_ret = payload["away_return_at"]
+                    if raw_ret is not None and not isinstance(raw_ret, str):
+                        raise ValueError("Invalid away_return_at: expected string")
+                    ret_str = (raw_ret or "").strip()
+                    if ret_str and parse_local_return_ts(ret_str, tz_name) is None:
+                        return _json_response({"ok": False, "error": "Invalid away_return_at datetime format."}, status=400)
+                    clean_patch["away_return_at"] = ret_str
+                elif "away_mode_enabled" in clean_patch and not clean_patch["away_mode_enabled"]:
+                    clean_patch["away_return_at"] = ""
+                updated = app.config_store.update({"quick_modes": clean_patch}) if clean_patch else cfg_cur
+                if clean_patch:
+                    await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
+                    op_mode = updated.get("operation_mode", "simulation")
+                    if "away_mode_enabled" in clean_patch:
+                        ret_txt = str(updated.get("quick_modes", {}).get("away_return_at") or "").strip().replace("T", " ")
+                        ret_sv = f" (hemkomst {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
+                        ret_en = f" (return {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
+                        on_off_sv = f"aktiverat{ret_sv}" if clean_patch["away_mode_enabled"] else "avaktiverat"
+                        on_off_en = f"enabled{ret_en}" if clean_patch["away_mode_enabled"] else "disabled"
+                        app.history_store.log_decision(op_mode, "control", f"Bortaläge {on_off_sv}.", f"Away mode {on_off_en}.")
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             return _json_response({"error": str(exc)}, status=400)
-        if clean_patch:
-            await app.ha.sync_quick_modes_to_ha(updated, clean_patch, app.latest_telemetry)
-            op_mode = updated.get("operation_mode", "simulation")
-            if "away_mode_enabled" in clean_patch:
-                ret_txt = str(updated.get("quick_modes", {}).get("away_return_at") or "").strip().replace("T", " ")
-                ret_sv = f" (hemkomst {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
-                ret_en = f" (return {ret_txt})" if (clean_patch["away_mode_enabled"] and ret_txt) else ""
-                on_off_sv = f"aktiverat{ret_sv}" if clean_patch["away_mode_enabled"] else "avaktiverat"
-                on_off_en = f"enabled{ret_en}" if clean_patch["away_mode_enabled"] else "disabled"
-                app.history_store.log_decision(op_mode, "control", f"Bortaläge {on_off_sv}.", f"Away mode {on_off_en}.")
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=(updated.get("operation_mode") == "active"))
         return _json_response(_with_cycle_error({
             "config": _sanitize_config_for_client(updated),
@@ -1512,54 +1517,55 @@ async def route_request(
         })
 
     if path == "/api/backup/restore" and method == "POST":
-        cfg_now = app.config_store.get()
-        if not cfg_now.get("pump_backup_snapshot"):
-            return _json_response({"ok": False, "error": "No pump backup snapshot saved yet."}, status=400)
-        block = SafetyValidator.restore_write_block_reason(
-            cfg_now,
-            require_active=True,
-            telemetry=app.latest_telemetry,
-        )
-        if block:
-            app.history_store.log_decision(
-                cfg_now.get("operation_mode", "simulation"),
-                "safety",
-                f"Återställning från backup blockerad av säkerhetskontroll ({block}).",
-                f"Backup restore blocked by safety validator ({block}).",
+        async with app._get_eval_lock():
+            cfg_now = app.config_store.get()
+            if not cfg_now.get("pump_backup_snapshot"):
+                return _json_response({"ok": False, "error": "No pump backup snapshot saved yet."}, status=400)
+            block = SafetyValidator.restore_write_block_reason(
+                cfg_now,
+                require_active=True,
+                telemetry=app.latest_telemetry,
             )
-            return _json_response(
-                {
-                    "ok": False,
-                    "blocked": True,
-                    "reason": block,
-                    "error": f"Backup restore blocked by safety validator ({block}).",
-                    "config": _sanitize_config_for_client(cfg_now),
-                    "logs": app.history_store.get_logs(limit=35),
-                },
-                status=409,
+            if block:
+                app.history_store.log_decision(
+                    cfg_now.get("operation_mode", "simulation"),
+                    "safety",
+                    f"Återställning från backup blockerad av säkerhetskontroll ({block}).",
+                    f"Backup restore blocked by safety validator ({block}).",
+                )
+                return _json_response(
+                    {
+                        "ok": False,
+                        "blocked": True,
+                        "reason": block,
+                        "error": f"Backup restore blocked by safety validator ({block}).",
+                        "config": _sanitize_config_for_client(cfg_now),
+                        "logs": app.history_store.get_logs(limit=35),
+                    },
+                    status=409,
+                )
+            restored = await app.ha.restore_safe_defaults(
+                cfg_now,
+                require_active=True,
+                telemetry=app.latest_telemetry,
             )
-        restored = await app.ha.restore_safe_defaults(
-            cfg_now,
-            require_active=True,
-            telemetry=app.latest_telemetry,
-        )
-        failed = list(app.ha.restore_failures)
-        updated = app.config_store.update({"operation_mode": "simulation"})
-        if failed:
-            missed = ", ".join(str(item.get("target")) for item in failed)
-            app.history_store.log_decision(
-                "simulation",
-                "safety",
-                f"Återställningen blev ofullständig. Inte återställda: {missed}.",
-                f"Restore was incomplete. Not restored: {missed}.",
-            )
-        else:
-            app.history_store.log_decision(
-                "simulation",
-                "safety",
-                f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
-                f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
-            )
+            failed = list(app.ha.restore_failures)
+            updated = app.config_store.update({"operation_mode": "simulation"})
+            if failed:
+                missed = ", ".join(str(item.get("target")) for item in failed)
+                app.history_store.log_decision(
+                    "simulation",
+                    "safety",
+                    f"Återställningen blev ofullständig. Inte återställda: {missed}.",
+                    f"Restore was incomplete. Not restored: {missed}.",
+                )
+            else:
+                app.history_store.log_decision(
+                    "simulation",
+                    "safety",
+                    f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
+                    f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
+                )
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         return _json_response(_with_cycle_error({
             "ok": not failed,
@@ -1874,10 +1880,11 @@ async def route_request(
         return _json_response(_with_cycle_error({"evaluation": eval_res, "logs": app.history_store.get_logs(limit=35)}, cycle_error))
 
     if path == "/api/config/reset" and method == "POST":
-        prev_cfg = app.config_store.get()
-        if prev_cfg.get("operation_mode") == "active":
-            await app.ha.restore_safe_defaults(prev_cfg, telemetry=app.latest_telemetry)
-        fresh = app.config_store.reset()
+        async with app._get_eval_lock():
+            prev_cfg = app.config_store.get()
+            if prev_cfg.get("operation_mode") == "active":
+                await app.ha.restore_safe_defaults(prev_cfg, telemetry=app.latest_telemetry)
+            fresh = app.config_store.reset()
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         app.history_store.log_decision(
             fresh.get("operation_mode", "simulation"),
@@ -1965,6 +1972,10 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
         await stop_event.wait()
 
     bg_task.cancel()
+    try:
+        await bg_task
+    except asyncio.CancelledError:
+        pass
     # Failsafe on graceful shutdown (add-on stop / update / HA restart): restore pump to safe base defaults
     cfg_exit = app.config_store.get()
     if cfg_exit.get("operation_mode") == "active":
