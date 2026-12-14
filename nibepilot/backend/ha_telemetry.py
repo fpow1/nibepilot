@@ -277,7 +277,9 @@ class TelemetryMixin:
                     misconfigured_entities.append(f"{k}={eid} ({err_v})")
             tel[out_key] = parsed_v
 
-        # Stale Sensor Watchdog: detect frozen/dead battery sensors via HA `last_updated`
+        # Stale Sensor Watchdog: detect frozen/dead battery sensors via HA `last_reported`
+        # (HA 2024.4+ updates `last_reported` even when temperature holds steady; fall back to
+        # `last_updated` / `last_changed` for older HA versions or mocked states).
         stale_max_min = float(config.get("safety", {}).get("stale_sensor_max_min", 150.0))
         stale_max_sec = max(15.0, stale_max_min) * 60.0
         now_utc = datetime.now(timezone.utc)
@@ -292,21 +294,27 @@ class TelemetryMixin:
                     tel[skey] = None
                 continue
             if eid in by_id and tel.get(skey) is not None:
-                lu_raw = str(by_id[eid].get("last_updated") or by_id[eid].get("last_changed") or "").strip()
-                if lu_raw:
+                state_item = by_id[eid]
+                parsed_dts: List[datetime] = []
+                for ts_field in ("last_reported", "last_updated", "last_changed"):
+                    raw_ts = str(state_item.get(ts_field) or "").strip()
+                    if not raw_ts:
+                        continue
                     try:
-                        ts_dt = datetime.fromisoformat(lu_raw.replace("Z", "+00:00"))
+                        ts_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
                         if ts_dt.tzinfo is None:
                             ts_dt = ts_dt.replace(tzinfo=timezone.utc)
-                        age_sec = (now_utc - ts_dt).total_seconds()
-                        if age_sec > stale_max_sec:
-                            stale_mins = int(age_sec // 60)
-                            stale_entities.append(f"{eid} ({stale_mins} min)")
-                            # Reset frozen indoor sensor to None so indoor module falls back to 0.0
-                            if skey.startswith("indoor_temp_"):
-                                tel[skey] = None
+                        parsed_dts.append(ts_dt)
                     except ValueError:
-                        pass
+                        continue
+                if parsed_dts:
+                    age_sec = (now_utc - max(parsed_dts)).total_seconds()
+                    if age_sec > stale_max_sec:
+                        stale_mins = int(age_sec // 60)
+                        stale_entities.append(f"{eid} ({stale_mins} min)")
+                        # Reset frozen indoor sensor to None so indoor module falls back to 0.0
+                        if skey.startswith("indoor_temp_"):
+                            tel[skey] = None
         if stale_entities:
             tel["_stale_entities"] = stale_entities
 

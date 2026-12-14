@@ -179,7 +179,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     "hw_stop_lux": _temp_spec(
         domains=("number", "sensor"),
         value_range=(25.0, 80.0),
-        verified_registers={"f_series": ("47047",)},
+        verified_registers={"f_series": ("47047",), "s_series": ("40063",)},
     ),
 
     # Degree minutes & compressor / runtime
@@ -1191,10 +1191,10 @@ _MYUPLINK_STRONG_NAME_SLUGS: Tuple[str, ...] = (
 # and keep the semantic-only check, so the same false-blocking error
 # class cannot occur for them.
 _MYUPLINK_WRITE_PARAM_SLUGS: Dict[str, Tuple[str, ...]] = {
-    "curve_offset_s1": ("heating_offset",),
-    "curve_offset_s2": ("heating_offset",),
-    "curve_offset_s3": ("heating_offset",),
-    "curve_offset_s4": ("heating_offset",),
+    "curve_offset_s1": ("heating_offset", "kurvjustering", "forskjutning"),
+    "curve_offset_s2": ("heating_offset", "kurvjustering", "forskjutning"),
+    "curve_offset_s3": ("heating_offset", "kurvjustering", "forskjutning"),
+    "curve_offset_s4": ("heating_offset", "kurvjustering", "forskjutning"),
     "heat_curve_write_s1": ("heating_curve",),
     "heat_curve_write_s2": ("heating_curve",),
     "heat_curve_write_s3": ("heating_curve",),
@@ -1449,6 +1449,7 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "heat_curve_write_s1": ("40027",),
     "curve_offset_s1": ("40031",),
     "hotwater_demand_mode": ("40057",),
+    "hw_stop_lux": ("40063",),
 }
 
 _NIBEGW_ONLY_REGISTERS: FrozenSet[str] = frozenset({
@@ -1459,10 +1460,10 @@ _S_SERIES_ONLY_REGISTERS: FrozenSet[str] = frozenset({
     # NOTE: "40026"/"40030" are deliberately NOT in this set: 40026 is
     # also the F-series (NibeGW) extract-air register, so rejecting it
     # here would break F1245 extract_temp. The new S-only registers
-    # 40027/40031/40057 have no F-series use.
+    # 40027/40031/40057/40063 have no F-series use.
     "40027", "40031", "40056", "40057", "40697", "40698", "40940", "40159", "40063",
 })
-_UNVERIFIED_BARE_REGISTERS: FrozenSet[str] = frozenset({"40159", "40063"})
+_UNVERIFIED_BARE_REGISTERS: FrozenSet[str] = frozenset({"40159"})
 
 CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
     "nibegw": {
@@ -1729,7 +1730,7 @@ def _auto_write_keys_for(conn_type: str, eff_series: str, prof: Any, prof_def: D
 
 
 _MYUPLINK_FORBIDDEN_REGS: FrozenSet[str] = frozenset({
-    "10060", "10160", "10260", "10360", "47134", "40159", "40063",
+    "10060", "10160", "10260", "10360", "47134", "40159",
 })
 _BARE_NIBE_REG5_EID_RE = re.compile(r"^[a-z0-9_]+\.nibe(?:_[sf])?_[134]\d{4}(?:_\d+)?$")
 
@@ -1912,8 +1913,10 @@ def validate_entity_for_profile(
             return False, f"entity '{eid}' belongs to another integration, not modbus_tcp"
         if entity_key == "alarm_number" and domain not in ("sensor",):
             return False, f"alarm domain '{domain}' is not Modbus TCP alarm sensor"
-        if any(r in _NIBEGW_ONLY_REGISTERS for r in reg5_hits) or any(r in _UNVERIFIED_BARE_REGISTERS for r in reg5_hits):
+        if any(r in _NIBEGW_ONLY_REGISTERS for r in reg5_hits):
             return False, f"NibeGW/F-series register in '{eid}' is not valid for modbus_tcp"
+        if any(r in _UNVERIFIED_BARE_REGISTERS for r in reg5_hits):
+            return False, f"unverified register in '{eid}' is not valid for modbus_tcp"
         allowed_regs = (prof.get("verified_registers") or {}).get(entity_key) or ()
         if reg5_hits and allowed_regs and not any(r in allowed_regs for r in reg5_hits):
             return False, f"register {reg5_hits[0]} in '{eid}' does not match modbus_tcp '{entity_key}'"
@@ -1987,6 +1990,34 @@ def _check_myuplink_write_evidence(entity_key: str, entity_obj: Any) -> Tuple[bo
     expected = extract_field_climate_system(entity_key)
     if expected and f"climate_system_{expected}" in text:
         return True, ""
+    if entity_key.startswith("curve_offset_") and isinstance(entity_obj, dict):
+        attrs = entity_obj.get("attributes")
+        if isinstance(attrs, dict) and re.search(r"(?:^|_)offset(?:_|$)", text):
+            tokens = set(text.split("_"))
+            bad_substrings = (
+                "cool", "kyl", "calibrat", "kalibrer", "room", "rum",
+                "sensor", "givare", "pool", "hot_water", "varmvatten",
+                "fan", "flakt", "brine", "compressor", "kompressor",
+            )
+            if not any(b in text for b in bad_substrings) and not any(t in ("hw", "temp", "dhw") for t in tokens):
+                min_raw, max_raw, step_raw = attrs.get("min"), attrs.get("max"), attrs.get("step")
+                if min_raw is not None and max_raw is not None:
+                    try:
+                        min_f = float(min_raw)
+                        max_f = float(max_raw)
+                        step_ok = step_raw is None or (
+                            math.isfinite(float(step_raw)) and abs(float(step_raw) - 1.0) < 1e-6
+                        )
+                        if (
+                            math.isfinite(min_f)
+                            and math.isfinite(max_f)
+                            and abs(min_f + 10.0) < 1e-6
+                            and abs(max_f - 10.0) < 1e-6
+                            and step_ok
+                        ):
+                            return True, ""
+                    except (TypeError, ValueError):
+                        pass
     marker = f" or climate_system_{expected} marker" if expected else ""
     return False, (
         f"myUplink write target '{eid}' lacks a known myUplink parameter "

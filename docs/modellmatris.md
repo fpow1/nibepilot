@@ -91,6 +91,7 @@ NibePilot skiljer på **integrationstyp** (`pump_profile.connection_type`) och *
   - `binary_sensor.*_alarm` visar aktivt larm (`on`/`off`), medan numerisk `*_alarm_number` (`688` / `219`) ligger kvar med historisk larmkod.
   - `calculated_supply_climate_system_1` ska användas för beräknad framledning S1 — **inte** `maximum_allowable_calculated_supply` (`60 °C`).
   - Sökning efter `40159` matchade `switch.step_controlled_additional_heat_accessory` (inte `dm_start_heating`).
+  - `number.stop_temperature_hw_high_temperature_40063` observerad på S1256-13 (Modbus TCP) som stopptemperatur för varmvatten i Lyx (`hw_stop_lux`).
 - **VVM S325 (HA `myuplink`):**
   - `degree_minutes` exponerades enbart som skrivbar `number.*` (utan separat `sensor.*`) och markeras av NibePilot som **omätt (`~... GM`)** för skydd och historik.
   - Kurventiteter (`curve_offset_s1` / `heat_curve_write_s1`) saknades i vissa myUplink-uppsättningar beroende på användarplan/exponering.

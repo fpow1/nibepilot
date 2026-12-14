@@ -1,5 +1,15 @@
 # Changelog – NibePilot
 
+## 1.9.33 (2026-12-14) — Fix för fryst givare (last_reported), tydligare failsafe-logg, S1256 register 40063 och F370 myUplink
+
+- **Fryst/föråldrad givare läser `last_reported` (`ha_telemetry.py`):** Kontrollerar nu senaste giltiga tidsstämpel bland HA:s `last_reported`, `last_updated` och `last_changed`. När en ute- eller rumsgivare står helt stilla i flera timmar uppdaterar HA `last_reported` utan att ändra `last_updated` — tidigare flaggade NibePilot det felaktigt som en fryst givare efter 150 minuter och återgick till `0,0`.
+- **Tydligare loggning i Diagnostik (`main.py`):**
+  - Failsafe-återställning av pumpen vid omstart/uppdatering eller lägesbyte loggar nu alltid exakt vilka värden som återställdes i *Beslutslogg i realtid* (så återställningar tillbaka till grundläge/backup aldrig sker tyst).
+  - Om en verkligt föråldrad/saknad givare blockerar skrivning loggas det tydligt en gång (utan loggspam varje minut).
+- **S1256 / Modbus TCP register `40063` (`entity_specs.py`, `ha_common.py`, `entity_picker.js`, `docs/modellmatris.md`):** Bekräftar och lägger till `40063` (`number.stop_temperature_hw_high_temperature_40063`) för `hw_stop_lux` i S-serien (Modbus TCP), inklusive auto-upptäckt, samt delar upp felmeddelandet för overifierade register så de inte längre felaktigt benämns som F-serie/NibeGW.
+- **F370 via myUplink (`entity_specs.py`, `main.py`):** Godkänner entitet med `_offset` för `curve_offset_s1`..`s4` när live-attributen från HA bekräftar exakt `-10..+10` och steg `1` (och namnet inte gäller kylning, kalibrering, rumsgivare eller varmvatten), samt rensar uppstartsvarningen när live-status bekräftats.
+- **Tester:** Nya regressionstester för samtliga fyra rättningar i `tests/test_fix_1933_user_reports.py`.
+
 ## 1.9.32 (2026-12-13) — Valbart vädrings- & chockfallsskydd för inomhusgivare
 
 - **Vädrings- & chockfallsskydd (av som standard, aktiveras under *Inomhusreglering*):**

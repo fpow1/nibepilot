@@ -105,6 +105,7 @@ class NibePilotApp:
         # the next cycle despite the write interval (passed as force_write
         # to the validator until one full cycle succeeds).
         self._write_retry_pending: bool = False
+        self._last_stale_block_sig: str = ""
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -349,7 +350,21 @@ class NibePilotApp:
                     "Alarm sensor returned to OK — previous alarm acknowledgement was cleared automatically.",
                 )
             if self.config_store.load_warnings:
-                telemetry["_config_warnings"] = list(self.config_store.load_warnings)
+                cache = getattr(self.ha, "_last_states_cache", {}) or {}
+                filtered_warnings: List[str] = []
+                for warn_txt in self.config_store.load_warnings:
+                    if warn_txt.startswith("Blockerad skrivmappning:"):
+                        m_blk = re.search(r"'([a-z0-9_]+)'\s+pekar\s+p[åa]\s+([a-z0-9_]+\.[a-z0-9_]+)", warn_txt)
+                        if m_blk:
+                            w_key, w_eid = m_blk.group(1), m_blk.group(2)
+                            live_obj = cache.get(w_eid)
+                            if live_obj and SafetyValidator.entity_target_allowed(
+                                w_key, w_eid, config=cfg, entity_obj=live_obj
+                            ):
+                                continue
+                    filtered_warnings.append(warn_txt)
+                if filtered_warnings:
+                    telemetry["_config_warnings"] = filtered_warnings
             cfg = self._sync_pump_readbacks_into_config(cfg, telemetry)
 
             weather_fc = await self.weather_provider.get_forecast(
@@ -412,6 +427,7 @@ class NibePilotApp:
             wrote_physically = False
             if op_mode == "active":
                 if approved:
+                    self._last_stale_block_sig = ""
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     actions = await self.ha.apply_controls(cfg, evaluation)
                     # P1-2 (v1.9.13): _last_write_ts is set ONLY on a
@@ -454,12 +470,24 @@ class NibePilotApp:
                             "All writes failed — no write reached the pump, retrying next cycle.",
                         )
                 elif comb.get("alarm_paused") or bool(cfg.get("safety", {}).get("external_controller_active", False)):
+                    self._last_stale_block_sig = ""
                     self.history_store.log_decision(
                         "active",
                         "safety",
                         f"[Säkerhetsmotor] {saf_sv}",
                         f"[Safety Validator] {saf_en}",
                     )
+                elif "föråldrad" in saf_sv.lower() or "stale" in saf_en.lower():
+                    if saf_en != self._last_stale_block_sig:
+                        self._last_stale_block_sig = saf_en
+                        self.history_store.log_decision(
+                            "active",
+                            "safety",
+                            f"[Säkerhetsmotor] {saf_sv}",
+                            f"[Safety Validator] {saf_en}",
+                        )
+                else:
+                    self._last_stale_block_sig = ""
             elif op_mode == "simulation":
                 exp_sv, exp_en = explain_cycle("simulation", telemetry, evaluation)
                 self.history_store.log_decision(
@@ -1355,13 +1383,24 @@ async def route_request(
                             SafetyValidator.restore_snapshot_profile(updated) is not None
                             and not resolve_mapping_profile(updated).get("verified")
                         )
-                        await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
-                        if via_snapshot:
+                        restored = await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
+                        if restored:
+                            detail = ", ".join(f"{a['target']}={a['value']}" for a in restored)
+                            snap_note_sv = (
+                                " (via senast verifierade snapshot-profilen, nuvarande profil overifierad)"
+                                if via_snapshot
+                                else ""
+                            )
+                            snap_note_en = (
+                                " (via last verified snapshot profile, current profile unverified)"
+                                if via_snapshot
+                                else ""
+                            )
                             app.history_store.log_decision(
                                 updated.get("operation_mode", "simulation"),
                                 "safety",
-                                "Automatisk backupåterställning kördes via senast verifierade snapshot-profilen (nuvarande profil overifierad).",
-                                "Automatic backup restore ran via the last verified snapshot profile (current profile unverified).",
+                                f"Failsafe: återställde pumpen vid lägesbyte ({detail}){snap_note_sv}.",
+                                f"Failsafe: restored pump on mode change ({detail}){snap_note_en}.",
                             )
                 if isinstance(patch.get("pump_settings"), dict):
                     await app.ha.apply_direct_pump_settings(updated, patch["pump_settings"], app.latest_telemetry)
@@ -2032,7 +2071,18 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
     if cfg_exit.get("operation_mode") == "active":
         logger.info("Graceful shutdown in Active mode — restoring safe pump defaults...")
         try:
-            await asyncio.wait_for(app.ha.restore_safe_defaults(cfg_exit, telemetry=app.latest_telemetry), timeout=12.0)
+            restored_exit = await asyncio.wait_for(
+                app.ha.restore_safe_defaults(cfg_exit, telemetry=app.latest_telemetry),
+                timeout=12.0,
+            )
+            if restored_exit:
+                detail = ", ".join(f"{a['target']}={a['value']}" for a in restored_exit)
+                app.history_store.log_decision(
+                    "active",
+                    "safety",
+                    f"Failsafe vid omstart/uppdatering: återställde pumpen ({detail}).",
+                    f"Failsafe on restart/update: restored pump ({detail}).",
+                )
             if app.ha.restore_failures:
                 logger.warning("Shutdown restore incomplete: %s", app.ha.restore_failures)
         except Exception as exc:

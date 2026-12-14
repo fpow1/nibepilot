@@ -347,7 +347,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_charging": [r"(?<![0-9])30010(?![0-9])", r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
     "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
-    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx|stop.*temp.*hw.*high|stop.*hw.*high)"],
     "degree_minutes": [
         # v1.9.15: degree minutes on Modbus TCP = 40012 (Nibe ID 11, confirmed
         # in a VVM S325 register export). 40019 is "Begränsning GM" there and
@@ -436,7 +436,7 @@ _MYUPLINK_DISCOVERY_RULES: Dict[str, List[str]] = {
     "hotwater_charging": [r"(?<![a-z0-9])bt6(?![a-z0-9])", r"hot.*water.*charg", r"hw.*load", r"varmvatten.*ladd"],
     "hw_stop_eco": [r"^(number|sensor)\..*(stop.*temp.*eco|stop.*hw.*eco|stopptemp.*ekonomi)"],
     "hw_stop_normal": [r"^(number|sensor)\..*(stop.*temp.*norm|stop.*hw.*norm|stopptemp.*normal)"],
-    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx)"],
+    "hw_stop_lux": [r"^(number|sensor)\..*(stop.*temp.*lux|stop.*hw.*lux|stopptemp.*lyx|stop.*temp.*hw.*high|stop.*hw.*high)"],
     "degree_minutes": [r"^sensor\..*(degree.*minute|gradminut)"],
     "dm_start_heating": [r"^(number|sensor)\..*(dm.*start.*heat|dm.*start.*compressor|start.*compressor|start.*kompressor|start.*gm|start.*dm)"],
     "compressor_freq": [r"compressor.*freq", r"kompressor.*frekvens"],

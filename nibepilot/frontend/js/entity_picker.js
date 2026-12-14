@@ -91,9 +91,9 @@
   // deliberately NOT here: 40026 is also the F-series NibeGW extract
   // register). 40027/40031/40057 are the real HA suffixes (off-by-one).
   const S_SERIES_ONLY_REGS = new Set(["40027", "40031", "40056", "40057", "40698", "40940", "40159", "40063"]);
-  const UNVERIFIED_BARE_REGS = new Set(["40159", "40063"]);
+  const UNVERIFIED_BARE_REGS = new Set(["40159"]);
 
-  const MYUPLINK_FORBIDDEN_REGS = new Set(["10060", "10160", "10260", "10360", "47134", "40159", "40063"]);
+  const MYUPLINK_FORBIDDEN_REGS = new Set(["10060", "10160", "10260", "10360", "47134", "40159"]);
   const BARE_NIBE_REG5_RE = /^[a-z0-9_]+\.nibe(?:_[sf])?_[134]\d{4}(?:_\d+)?$/;
 
   const WRITE_SEMANTIC_PATTERNS = {
