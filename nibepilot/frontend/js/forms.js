@@ -75,7 +75,7 @@
       </div>`;
   }
 
-  function selectField(path, labelKey, val, options) {
+  function selectField(path, labelKey, val, options, descKey = "") {
     const { t, escapeHtml } = NP;
     const optsHtml = options
       .map(
@@ -83,9 +83,13 @@
           `<option value="${escapeHtml(ov)}" ${String(val) === String(ov) ? "selected" : ""}>${escapeHtml(ol)}</option>`
       )
       .join("");
+    const labelHtml = descKey
+      ? `<span class="toggle-label-wrap"><label>${escapeHtml(t(labelKey))}</label><button type="button" class="help-badge" data-help-key="${escapeHtml(path)}" title="?">?</button></span>`
+      : `<label>${escapeHtml(t(labelKey))}</label>`;
     return `
       <div class="field">
-        <label>${escapeHtml(t(labelKey))}</label>
+        ${labelHtml}
+        ${descKey ? `<div class="field-desc">${escapeHtml(t(descKey))}</div>` : ""}
         <select data-cfg-str="${escapeHtml(path)}">${optsHtml}</select>
       </div>`;
   }
@@ -930,10 +934,16 @@
             ["vv_ai", t("opt_hw_vvai")],
             ["price_levels", t("opt_hw_price_levels")],
           ]) +
-          selectField("hotwater.vv_ai_cycle_weeks", "lbl_vvai_cycle_weeks", String(c.hotwater.vv_ai_cycle_weeks ?? 1), [
-            ["1", t("opt_vvai_cycle_1w")],
-            ["2", t("opt_vvai_cycle_2w")],
-          ]) +
+          selectField(
+            "hotwater.vv_ai_cycle_weeks",
+            "lbl_vvai_cycle_weeks",
+            String(c.hotwater.vv_ai_cycle_weeks ?? 1),
+            [
+              ["1", t("opt_vvai_cycle_1w")],
+              ["2", t("opt_vvai_cycle_2w")],
+            ],
+            "desc_vvai_cycle"
+          ) +
           `</div>` +
           toggleField("hotwater.vv_ai_learning_enabled", "lbl_vvai_learn_en", c.hotwater.vv_ai_learning_enabled, false, "desc_vvai_learn") +
           toggleField("hotwater.vv_ai_use_price", "lbl_vvai_use_price", c.hotwater.vv_ai_use_price, false, "desc_vvai_price") +

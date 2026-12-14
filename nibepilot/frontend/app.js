@@ -1629,7 +1629,7 @@
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "24h Hot Water Runtime" : "VV-drifttid senaste 24h"}</div>
             <div class="kpi-value">${escapeHtml(fmt(state.stats24h && state.stats24h.hotwater_hours_24h, 1, " h"))}</div>
-            <div class="kpi-sub">${hwCfg.strategy === "vv_ai" ? t("hw_strategy_vvai") : t("hw_strategy_price")}</div>
+            <div class="kpi-sub">${hwCfg.strategy === "vv_ai" ? `${t("hw_strategy_vvai")} (${Number(hwCfg.vv_ai_cycle_weeks) === 2 ? "336 h" : "168 h"})` : t("hw_strategy_price")}</div>
           </div>
         </div>
         ${reason ? `<div class="info-box-section" style="margin-top: 0;">${escapeHtml(reason)}</div>` : ""}

@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.35 (2026-12-14) — Tydligare VV-AI-etiketter & texter för 1/2-veckorscykel och 1h-laddning
+
+- **Uppdaterar VV-AI-etiketter, beskrivningar och hjälpbrickor (`i18n.js`, `forms.js`, `app.js`, `index.html`):**
+  - Tar bort hårdkodade hänvisningar till `168h` och *"de 2 billigaste timmarna"* så rubriker, strategietiketten på statuskortet (`Strategi: VV-AI (168 h)` / `(336 h)`) och hjälptexter stämmer för både 1-veckors-, 2-veckors- och 1h-laddningsläge.
+  - Kortar ner 2-veckorsvalet i rullgardinen (`2 veckor (336 h) – udda & jämn vecka`) så texten inte klipps i mobila/smala fält och lägger till en `?`-hjälpknapp samt förklarande undertext direkt under *VV-AI Inlärningscykel*.
+
 ## 1.9.34 (2026-12-14) — VV-AI: stäng Period HW vid uppnådd måltemp, 1h standardladdning, 2-veckorscykel (udda/jämn) och parallell elprisstyrning under inlärning
 
 - **Stänger `Period HW → 0` direkt när VV-AI nått måltemperaturen (`vv_ai.py`):** Tidigare stängdes bara *Tillfällig lyx* när `BT7` nådde planens måltemp, medan `Period HW = 20 min` låg kvar resten av fönstret och fick värmepumpen att ladda vidare mot övre stopptemp och starta korta efterladdningar utan vattenuttag. Nu pausas varmvattnet direkt och stängningen sparas över omstart.
