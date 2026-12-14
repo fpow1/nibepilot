@@ -118,23 +118,35 @@ class HotwaterMixin:
                 hw_level = fallback_hw_level
                 chosen = self._hw_mode_from_price_level(cfg, hw_level)
                 min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+                in_warmup = not bool(vv_ai_res.get("warmup_complete", True))
+                obs_h = int(vv_ai_res.get("observed_hours", 0))
+                req_h = int(vv_ai_res.get("required_observed_hours", 168))
                 if chosen in ("blocked", "economy") and hw_temp is not None and float(hw_temp) < min_comfort:
                     demand_mode = "normal"
                     block_hw = False
                     temp_lux = False
-                    reason_sv = f"VV-AI saknar profil – komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
-                    reason_en = f"VV-AI unlearned weekday – comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                    if in_warmup:
+                        reason_sv = f"VV-AI samlar in data ({obs_h}/{req_h} h) – komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                        reason_en = f"VV-AI collecting data ({obs_h}/{req_h} h) – comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                    else:
+                        reason_sv = f"VV-AI saknar profil – komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+                        reason_en = f"VV-AI unlearned weekday – comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
                 else:
                     demand_mode = chosen
                     block_hw = chosen == "blocked"
                     temp_lux = False
                     sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
-                    reason_sv = f"VV-AI saknar profil för dagen – prisstyrd fallback: {sv_names.get(chosen, chosen)} ({hw_level})"
-                    reason_en = f"VV-AI unlearned weekday – price-aware fallback: {chosen.capitalize()} ({hw_level})"
+                    if in_warmup:
+                        reason_sv = f"VV-AI samlar in data ({obs_h}/{req_h} h) – elprisstyrning: {sv_names.get(chosen, chosen)} ({hw_level})"
+                        reason_en = f"VV-AI collecting data ({obs_h}/{req_h} h) – price control: {chosen.capitalize()} ({hw_level})"
+                    else:
+                        reason_sv = f"VV-AI saknar profil för dagen – prisstyrd fallback: {sv_names.get(chosen, chosen)} ({hw_level})"
+                        reason_en = f"VV-AI unlearned weekday – price-aware fallback: {chosen.capitalize()} ({hw_level})"
             else:
                 demand_mode = vv_ai_res.get("demand_mode", "blocked")
-                temp_lux = bool(vv_ai_res.get("want_heat", False))
-                block_hw = demand_mode == "blocked" and not temp_lux
+                vv_want_heat = bool(vv_ai_res.get("want_heat", False))
+                temp_lux = vv_want_heat and demand_mode == "luxury"
+                block_hw = (demand_mode == "blocked") and not vv_want_heat
                 target_temp_c = vv_ai_res.get("target_temp_c")
                 reason_sv = vv_ai_res.get("reason_sv", "")
                 reason_en = vv_ai_res.get("reason_en", "")

@@ -13,8 +13,17 @@
     if (healthEl && state.config) {
       const activeDefs = NP.getActiveEntityDefs ? NP.getActiveEntityDefs() : [];
       const mappedCnt = activeDefs.filter(([, ek]) => Boolean((state.config.entities[ek] || "").trim())).length;
-      const vvaiProf = (state.evaluation && state.evaluation.vv_ai && state.evaluation.vv_ai.profile_168) || [];
+      const vvai = (state.evaluation && state.evaluation.vv_ai) || {};
+      const vvaiProf = vvai.profile_168 || [];
       const learnedSlots = vvaiProf.filter((v) => Number(v) > 0.2).length;
+      const obsHours = Number(vvai.observed_hours ?? 0);
+      const reqHours = Number(vvai.required_observed_hours ?? ((state.config.hotwater && Number(state.config.hotwater.vv_ai_cycle_weeks) === 2) ? 336 : 168));
+      const warmupDone = vvai.warmup_complete !== false;
+      const paritySub = Number(vvai.cycle_weeks) === 2
+        ? (state.lang === "en"
+            ? ` · ${vvai.active_week_parity === "even" ? "Even" : "Odd"} w${vvai.active_iso_week || ""}`
+            : ` · ${vvai.active_week_parity === "even" ? "Jämn" : "Udda"} v.${vvai.active_iso_week || ""}`)
+        : "";
       const tz = (state.config.location && state.config.location.time_zone) || state.haInfo.time_zone || "Europe/Stockholm";
 
       const verLabel = state.appVersion ? `v${state.appVersion}` : "";
@@ -37,8 +46,10 @@
         },
         {
           label: t("hlth_vvai"),
-          val: `${learnedSlots} / 168 h`,
-          sub: state.lang === "en" ? "Hours with recorded usage" : "Veckotimmar med registrerat tapp",
+          val: `${obsHours} / ${reqHours} h`,
+          sub: state.lang === "en"
+            ? `${warmupDone ? "Active" : "Learning"} · ${learnedSlots} draw h${paritySub}`
+            : `${warmupDone ? "Aktiv" : "Samlar data"} · ${learnedSlots} tapptimmar${paritySub}`,
         },
       ];
       const telNow = state.telemetry || {};

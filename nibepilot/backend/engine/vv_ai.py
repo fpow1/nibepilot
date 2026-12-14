@@ -54,6 +54,12 @@ def local_date_key(ts: float, tz_name: Optional[str] = None) -> str:
     return dt.strftime("%Y-%m-%d")
 
 
+def iso_week_info(ts: float, tz_name: Optional[str] = None) -> Tuple[int, str]:
+    dt = local_dt(ts, tz_name)
+    iso_week = int(dt.isocalendar()[1])
+    return iso_week, ("even" if iso_week % 2 == 0 else "odd")
+
+
 class VvAiEngine:
     """Persistent 168-hour hot water learning & pre-peak price optimizer."""
 
@@ -84,6 +90,14 @@ class VvAiEngine:
             try:
                 parsed = json.loads(self.store_path.read_text(encoding="utf-8"))
                 if isinstance(parsed.get("profile"), list) and len(parsed["profile"]) == 168:
+                    for p_key in ("profile_even", "profile_odd"):
+                        if not isinstance(parsed.get(p_key), list) or len(parsed[p_key]) != 168:
+                            parsed[p_key] = [0.0] * 168
+                    for o_key in ("observed_168", "observed_even", "observed_odd"):
+                        if not isinstance(parsed.get(o_key), list) or len(parsed[o_key]) != 168:
+                            parsed[o_key] = [False] * 168
+                        else:
+                            parsed[o_key] = [bool(x) for x in parsed[o_key]]
                     parsed.setdefault("temp_plan", [0.0] * 168)
                     parsed.setdefault("mode_plan", [0] * 168)
                     parsed.setdefault("meta", {})
@@ -92,6 +106,9 @@ class VvAiEngine:
                 pass
 
         profile = [0.0] * 168
+        profile_even = [0.0] * 168
+        profile_odd = [0.0] * 168
+        observed_flag = bool(seed_demo)
         if seed_demo:
             # Seed a realistic family pattern (weekday morning showers 07:00 + evening 20:00, weekend 09:00 + 19:00)
             for day in range(7):
@@ -99,12 +116,23 @@ class VvAiEngine:
                 if day < 5:
                     profile[base + 7] = 5.4
                     profile[base + 20] = 4.2
+                    profile_even[base + 7] = 5.4
+                    profile_even[base + 20] = 4.2
+                    profile_odd[base + 7] = 4.2
                 else:
                     profile[base + 9] = 6.8
                     profile[base + 19] = 4.6
+                    profile_even[base + 9] = 6.8
+                    profile_even[base + 19] = 4.6
+                    profile_odd[base + 9] = 4.8
 
         fresh = {
             "profile": profile,
+            "profile_even": profile_even,
+            "profile_odd": profile_odd,
+            "observed_168": [observed_flag] * 168,
+            "observed_even": [observed_flag] * 168,
+            "observed_odd": [observed_flag] * 168,
             "temp_plan": [0.0] * 168,
             "mode_plan": [0] * 168,
             "meta": {
@@ -122,6 +150,11 @@ class VvAiEngine:
         tmp = self.store_path.with_suffix(".tmp")
         persist = {
             "profile": obj["profile"],
+            "profile_even": obj.get("profile_even", [0.0] * 168),
+            "profile_odd": obj.get("profile_odd", [0.0] * 168),
+            "observed_168": obj.get("observed_168", [False] * 168),
+            "observed_even": obj.get("observed_even", [False] * 168),
+            "observed_odd": obj.get("observed_odd", [False] * 168),
             "temp_plan": obj.get("temp_plan", [0.0] * 168),
             "mode_plan": obj.get("mode_plan", [0] * 168),
             "meta": {
@@ -147,9 +180,16 @@ class VvAiEngine:
     def reset_profile(self) -> None:
         with self._lock:
             self.store["profile"] = [0.0] * 168
+            self.store["profile_even"] = [0.0] * 168
+            self.store["profile_odd"] = [0.0] * 168
+            self.store["observed_168"] = [False] * 168
+            self.store["observed_even"] = [False] * 168
+            self.store["observed_odd"] = [False] * 168
             self.store["temp_plan"] = [0.0] * 168
             self.store["mode_plan"] = [0] * 168
             self.store["meta"]["closed_until_ts"] = 0.0
+            self.store["meta"]["min_active"] = False
+            self.store["meta"]["min_target"] = None
             self._save_store_obj(self.store)
 
     # ------------------------------------------------------------------
@@ -178,13 +218,17 @@ class VvAiEngine:
         try:
             old_dt = datetime.strptime(old_key, "%Y-%m-%d")
             new_dt = datetime.strptime(new_key, "%Y-%m-%d")
-            # 1) Decay finished day's 24 slots if unseen
-            self._decay_weekday(old_dt.weekday(), seen_old, decay_factor)
+            old_parity = "even" if int(old_dt.isocalendar()[1]) % 2 == 0 else "odd"
+            # 1) Decay finished day's 24 slots if unseen (1w and matching parity 2w profile)
+            self._decay_weekday(self.store["profile"], old_dt.weekday(), seen_old, decay_factor)
+            self._decay_weekday(self.store[f"profile_{old_parity}"], old_dt.weekday(), seen_old, decay_factor)
             # 2) Decay any skipped offline days
             cur = old_dt + timedelta(days=1)
             guard = 0
             while cur < new_dt and guard < 32:
-                self._decay_weekday(cur.weekday(), [False] * 168, decay_factor)
+                cur_parity = "even" if int(cur.isocalendar()[1]) % 2 == 0 else "odd"
+                self._decay_weekday(self.store["profile"], cur.weekday(), [False] * 168, decay_factor)
+                self._decay_weekday(self.store[f"profile_{cur_parity}"], cur.weekday(), [False] * 168, decay_factor)
                 cur += timedelta(days=1)
                 guard += 1
         except Exception:
@@ -197,23 +241,25 @@ class VvAiEngine:
         meta["last_decay_key"] = new_key
         self._save_store_obj(self.store)
 
-    def _decay_weekday(self, weekday: int, seen: List[bool], factor: float) -> None:
+    def _decay_weekday(self, target_profile: List[float], weekday: int, seen: List[bool], factor: float) -> None:
         start = weekday * 24
         for i in range(start, start + 24):
             if not seen[i]:
-                self.store["profile"][i] = round(float(self.store["profile"][i]) * factor, 3)
+                target_profile[i] = round(float(target_profile[i]) * factor, 3)
 
     def _register_draw(self, hw_cfg: Dict[str, Any], drop_deg: float, learn_ts: float) -> None:
         if not math.isfinite(drop_deg) or drop_deg <= 0.1:
             return
         idx = week_hour_index(learn_ts)
+        _, parity = iso_week_info(learn_ts)
         self._apply_daily_decay_if_needed(hw_cfg, learn_ts)
         meta = self.store["meta"]
         meta["seen_today"][idx] = True
         alpha = self._alpha(hw_cfg)
-        old_val = float(self.store["profile"][idx] or 0.0)
-        blended = old_val * (1.0 - alpha) + drop_deg * alpha
-        self.store["profile"][idx] = round(blended, 3)
+        for p_key in ("profile", f"profile_{parity}"):
+            old_val = float(self.store[p_key][idx] or 0.0)
+            blended = old_val * (1.0 - alpha) + drop_deg * alpha
+            self.store[p_key][idx] = round(blended, 3)
         meta["last_learn_ts"] = learn_ts
         meta["last_drop_deg"] = round(drop_deg, 2)
         meta["last_index"] = idx
@@ -262,6 +308,19 @@ class VvAiEngine:
     ) -> None:
         if not hw_cfg.get("vv_ai_learning_enabled", True) or bt6 is None:
             return
+
+        cur_idx = week_hour_index(now_ts)
+        _, parity = iso_week_info(now_ts)
+        obs_changed = False
+        if not self.store["observed_168"][cur_idx]:
+            self.store["observed_168"][cur_idx] = True
+            obs_changed = True
+        obs_p_key = f"observed_{parity}"
+        if not self.store[obs_p_key][cur_idx]:
+            self.store[obs_p_key][cur_idx] = True
+            obs_changed = True
+        if obs_changed:
+            self._save_store_obj(self.store)
 
         prio_s = str(priority_mode or "").lower()
         vv_charging = prio_s == "20" or "hot" in prio_s or "varm" in prio_s
@@ -409,13 +468,15 @@ class VvAiEngine:
                 continue
             if b["cheap_start"] is None:
                 return True
-            second = vv_wrap(b["cheap_start"] + 1)
-            if hour_idx == b["cheap_start"] or hour_idx == second:
+            cheap_len = min(int(b.get("cheap_len", 2)), int(b["len"]))
+            if any(hour_idx == vv_wrap(b["cheap_start"] + k) for k in range(cheap_len)):
                 allowed = True
                 continue
-            until_peak = vv_wrap(b["peak"] - hour_idx)
-            if until_peak in (1, 2) and until_peak < vv_wrap(b["peak"] - second):
-                allowed = True
+            if cheap_len >= 2:
+                second = vv_wrap(b["cheap_start"] + 1)
+                until_peak = vv_wrap(b["peak"] - hour_idx)
+                if until_peak in (1, 2) and until_peak < vv_wrap(b["peak"] - second):
+                    allowed = True
         return allowed
 
     @staticmethod
@@ -424,8 +485,9 @@ class VvAiEngine:
         for b in blocks:
             cs = b.get("cheap_start")
             if cs is not None:
-                mask[cs] = True
-                mask[vv_wrap(cs + 1)] = True
+                cheap_len = min(int(b.get("cheap_len", 2)), int(b["len"]))
+                for k in range(cheap_len):
+                    mask[vv_wrap(cs + k)] = True
         return mask
 
     def build_plan_and_evaluate(
@@ -443,7 +505,20 @@ class VvAiEngine:
                 bt6 = bt7
             self.observe_bt6(hw_cfg, bt6, str(telemetry.get("priority_mode", "heating")), now_ts)
 
-            profile = [max(0.0, float(v)) for v in self.store["profile"]]
+            cycle_weeks = 2 if int(hw_cfg.get("vv_ai_cycle_weeks", 1)) >= 2 else 1
+            require_full_cycle = bool(hw_cfg.get("vv_ai_require_full_cycle", True))
+            active_iso_week, active_parity = iso_week_info(now_ts)
+            active_profile_key = f"profile_{active_parity}" if cycle_weeks == 2 else "profile"
+            profile = [max(0.0, float(v)) for v in self.store[active_profile_key]]
+
+            observed_168_cnt = sum(1 for x in self.store["observed_168"] if x)
+            observed_even_cnt = sum(1 for x in self.store["observed_even"] if x)
+            observed_odd_cnt = sum(1 for x in self.store["observed_odd"] if x)
+            observed_hours = (observed_even_cnt + observed_odd_cnt) if cycle_weeks == 2 else observed_168_cnt
+            required_observed_hours = 336 if cycle_weeks == 2 else 168
+            warmup_complete = (not require_full_cycle) or (observed_hours >= required_observed_hours)
+            learned_draw_hours = sum(1 for v in profile if v > 0.2)
+
             price_by_idx = self._build_hourly_price_map_168(price_slots, now_ts)
 
             small_thr = float(hw_cfg.get("vv_ai_day_small_c", 1.0))
@@ -457,7 +532,7 @@ class VvAiEngine:
 
             use_price = bool(hw_cfg.get("vv_ai_use_price", True))
             price_win_h = max(2, min(24, int(hw_cfg.get("vv_ai_price_window_hours", 7))))
-            preheat_h = max(1, min(12, int(hw_cfg.get("vv_ai_preheat_hours", 2))))
+            preheat_h = max(1, min(12, int(hw_cfg.get("vv_ai_preheat_hours", 1))))
 
             day_sum = [0.0] * 7
             for i in range(168):
@@ -541,24 +616,27 @@ class VvAiEngine:
                         temp_plan[idx] = stop_t
 
                     cheap_start: Optional[int] = None
-                    from_slot = max(start_slot, peak_slot - max(2, price_win_h))
-                    best_pair = float("inf")
-                    for s in range(from_slot, end_slot - 1):
-                        p1 = price_by_idx[vv_wrap(s)]
-                        p2 = price_by_idx[vv_wrap(s + 1)]
-                        if p1 is None or p2 is None:
-                            continue
-                        if (p1 + p2) < best_pair or (abs((p1 + p2) - best_pair) < 1e-6 and (cheap_start is None or s > cheap_start)):
-                            best_pair = p1 + p2
-                            cheap_start = s
-                    if cheap_start is None and min_heat_len == 1 and price_by_idx[vv_wrap(start_slot)] is not None:
-                        cheap_start = start_slot
+                    if min_heat_len == 1:
+                        if price_by_idx[vv_wrap(start_slot)] is not None:
+                            cheap_start = start_slot
+                    else:
+                        from_slot = max(start_slot, peak_slot - max(2, price_win_h))
+                        best_pair = float("inf")
+                        for s in range(from_slot, end_slot - 1):
+                            p1 = price_by_idx[vv_wrap(s)]
+                            p2 = price_by_idx[vv_wrap(s + 1)]
+                            if p1 is None or p2 is None:
+                                continue
+                            if (p1 + p2) < best_pair or (abs((p1 + p2) - best_pair) < 1e-6 and (cheap_start is None or s > cheap_start)):
+                                best_pair = p1 + p2
+                                cheap_start = s
 
                     heat_blocks.append({
                         "start": vv_wrap(start_slot),
                         "len": min_heat_len,
                         "peak": vv_wrap(peak_slot),
                         "cheap_start": vv_wrap(cheap_start) if cheap_start is not None else None,
+                        "cheap_len": 1 if min_heat_len == 1 else 2,
                     })
 
             self.store["temp_plan"] = temp_plan
@@ -568,7 +646,8 @@ class VvAiEngine:
             # Evaluate current hour decision (per VV-AI 02:00..02:00 weekday)
             cur_idx = week_hour_index(now_ts)
             cur_day = ((cur_idx // 24 + 6) % 7) if (cur_idx % 24) < 2 else (cur_idx // 24)
-            has_learned_plan = bool(day_has_plan[cur_day])
+            effective_day_has_plan = day_has_plan if warmup_complete else [False] * 7
+            has_learned_plan = bool(effective_day_has_plan[cur_day])
             cur_plan_mode = mode_plan[cur_idx]
             cur_plan_temp = temp_plan[cur_idx]
             min_temp_c = float(hw_cfg.get("min_comfort_temp_c", 42.0))
@@ -585,6 +664,8 @@ class VvAiEngine:
             # Priority 1: Minimum comfort floor failsafe (BT7 < min_temp -> heat to min_temp + 4°C)
             min_active = bool(meta.get("min_active", False))
             min_target = meta.get("min_target")
+            prev_min_active = min_active
+            prev_min_target = min_target
             if bt7_val is not None:
                 if not min_active and bt7_val < min_temp_c:
                     min_target = min(lux_stop, min_temp_c + 4.0)
@@ -601,35 +682,49 @@ class VvAiEngine:
                         min_target = None
                 meta["min_active"] = min_active
                 meta["min_target"] = min_target
+                if min_active != prev_min_active or min_target != prev_min_target:
+                    self._save_store_obj(self.store)
 
             # Priority 2: Planned VV-AI pre-peak window (price-gated if use_price is enabled)
             allowed_this_hour = self._plan_heat_allowed(heat_blocks, cur_idx) if use_price else True
             closed_until = float(meta.get("closed_until_ts") or 0.0)
 
-            if not want_heat and cur_plan_mode > 0 and cur_plan_temp > 0 and allowed_this_hour:
+            if not want_heat and warmup_complete and cur_plan_mode > 0 and cur_plan_temp > 0 and allowed_this_hour:
                 mode_map = {1: "economy", 2: "normal", 3: "luxury"}
-                active_mode_name = mode_map.get(cur_plan_mode, "normal")
+                planned_mode_name = mode_map.get(cur_plan_mode, "normal")
                 if now_ts >= closed_until:
                     target_temp = cur_plan_temp
                     if bt7_val is None or bt7_val < target_temp:
                         want_heat = True
+                        active_mode_name = planned_mode_name
                         mode_sv = {"economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}[active_mode_name]
                         reason_sv = f"VV-AI Planerad laddning före duschtopp ({mode_sv} → {target_temp:.0f}°C)"
                         reason_en = f"VV-AI Planned pre-peak charge ({active_mode_name.capitalize()} → {target_temp:.0f}°C)"
                     else:
-                        # Target reached: close remainder of this planned window so it doesn't short-cycle
+                        # Target reached: close remainder of this planned window & pause HW immediately
+                        active_mode_name = "blocked"
                         rest = 0
                         while rest < 23 and mode_plan[vv_wrap(cur_idx + rest + 1)] > 0:
                             rest += 1
                         hour_start = int(now_ts // 3600) * 3600
-                        meta["closed_until_ts"] = float(hour_start + (rest + 1) * 3600)
+                        new_closed = float(hour_start + (rest + 1) * 3600)
+                        if abs(new_closed - closed_until) > 1.0:
+                            meta["closed_until_ts"] = new_closed
+                            self._save_store_obj(self.store)
+                        else:
+                            meta["closed_until_ts"] = new_closed
                         reason_sv = f"VV-AI Måltemp uppnådd ({bt7_val:.1f}°C ≥ {target_temp:.0f}°C) – vilar till nästa peak"
                         reason_en = f"VV-AI Target reached ({bt7_val:.1f}°C ≥ {target_temp:.0f}°C) – resting until next peak"
                 else:
+                    active_mode_name = "blocked"
                     reason_sv = "VV-AI Fönster redan färdigladdat – vilar"
                     reason_en = "VV-AI Window already charged – resting"
             elif not want_heat:
-                if not has_learned_plan:
+                if not warmup_complete:
+                    active_mode_name = "normal"
+                    reason_sv = f"VV-AI samlar in data ({observed_hours}/{required_observed_hours} h) – kör Normalläge tills cykeln är klar"
+                    reason_en = f"VV-AI collecting data ({observed_hours}/{required_observed_hours} h) – running Normal mode until full cycle learned"
+                elif not has_learned_plan:
                     active_mode_name = "normal"
                     reason_sv = "VV-AI saknar inlärd profil för denna veckodag – kör Nibes vanliga Normalläge"
                     reason_en = "VV-AI has no learned profile for this weekday yet – running Nibe Normal mode fallback"
@@ -664,7 +759,16 @@ class VvAiEngine:
                 "want_heat": want_heat,
                 "demand_mode": active_mode_name,
                 "has_learned_plan": has_learned_plan,
-                "day_has_plan_7": day_has_plan,
+                "day_has_plan_7": effective_day_has_plan,
+                "cycle_weeks": cycle_weeks,
+                "active_week_parity": active_parity,
+                "active_iso_week": active_iso_week,
+                "observed_hours": observed_hours,
+                "required_observed_hours": required_observed_hours,
+                "observed_even_hours": observed_even_cnt,
+                "observed_odd_hours": observed_odd_cnt,
+                "warmup_complete": warmup_complete,
+                "learned_draw_hours": learned_draw_hours,
                 "target_temp_c": target_temp,
                 "current_hour_of_week": cur_idx,
                 "mode_plan_168": mode_plan,

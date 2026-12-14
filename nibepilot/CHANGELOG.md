@@ -1,5 +1,17 @@
 # Changelog – NibePilot
 
+## 1.9.34 (2026-12-14) — VV-AI: stäng Period HW vid uppnådd måltemp, 1h standardladdning, 2-veckorscykel (udda/jämn) och parallell elprisstyrning under inlärning
+
+- **Stänger `Period HW → 0` direkt när VV-AI nått måltemperaturen (`vv_ai.py`):** Tidigare stängdes bara *Tillfällig lyx* när `BT7` nådde planens måltemp, medan `Period HW = 20 min` låg kvar resten av fönstret och fick värmepumpen att ladda vidare mot övre stopptemp och starta korta efterladdningar utan vattenuttag. Nu pausas varmvattnet direkt och stängningen sparas över omstart.
+- **Slutar trigga *Tillfällig lyx* vid vanlig VV-AI-laddning & väljer `ONE TIME INCREASE` (`ctl_hotwater.py`, `ha_writes.py`):** VV-AI använder *Tillfällig lyx* enbart när planen verkligen begär **Lyx** (samt vid Duschvakt Auto-Lyx och manuell boost) — komfortgolv, *Ekonomi* och *Normal* öppnar bara `Period HW` i rätt läge. Dessutom prioriteras `"ONE TIME INCREASE"` framför `"3H"` i `ha_writes.py` vid engångshöjning på F-serien.
+- **`1 h` laddlängd som ny standard + fixad 1h-selektion (`config_store.py`, `vv_ai.py`):** Planerad uppvärmningslängd ändras från `2 h` till `1 h` och buggen där `1 h` ändå markerade två timmar rättas, så bara den enskilt billigaste timmen före varje duschtopp öppnas.
+- **Valbar 2-veckorscykel för udda & jämn vecka (`336 h`) + riktig inlärningsspärr (`vv_ai.py`, `forms.js`, `app.js`, `diagnostics_view.js`, `i18n.js`):**
+  - Nytt val under *Varmvatten* (`hotwater.vv_ai_cycle_weeks`): **1 vecka (168 h)** eller **2 veckor (336 h, udda & jämn ISO-vecka)** — perfekt för hushåll med barn varannan vecka eller återkommande 2-veckorsschema utan att lugna veckor raderar eller triggar barnveckans laddningar.
+  - Ny spärr **Vänta på hel inlärningscykel** (`hotwater.vv_ai_require_full_cycle`, på som standard): spårar verkligt observerade timmar (`168 h` respektive `336 h`) och kör elprisstyrning/Normalläge som trygg fallback i både realtid och 36h-schema tills cykeln är komplett.
+  - Parallell bakgrundsinlärning när strategin **Elprisnivåer** är vald: `vv_ai_learning_enabled` och `vv_ai_cycle_weeks` visas nu även under *Elprisnivåer* så VV-AI kan samla data i bakgrunden medan 5-stegs prisnivåerna styr.
+  - Diagnostikbrickan och VV-AI-kortet visar nu verklig observerad inlärningsprogress (`X / 168 h` eller `X / 336 h`) och aktiv jämn/udda vecka.
+- **Tester & dokumentation:** Uppdaterar `docs/moduler.md` och `docs/manual.md`, uppdaterar relevanta integrations-/replay-tester samt lägger till regressionstester i `tests/test_fix_1934_vv_ai_improvements.py`.
+
 ## 1.9.33 (2026-12-14) — Fix för fryst givare (last_reported), tydligare failsafe-logg, S1256 register 40063 och F370 myUplink
 
 - **Fryst/föråldrad givare läser `last_reported` (`ha_telemetry.py`):** Kontrollerar nu senaste giltiga tidsstämpel bland HA:s `last_reported`, `last_updated` och `last_changed`. När en ute- eller rumsgivare står helt stilla i flera timmar uppdaterar HA `last_reported` utan att ändra `last_updated` — tidigare flaggade NibePilot det felaktigt som en fryst givare efter 150 minuter och återgick till `0,0`.

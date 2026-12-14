@@ -969,9 +969,18 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
         self.assertFalse(res_other_day["hotwater"]["block_hw"])
         self.assertEqual(res_other_day["schedule"][0]["hw_mode"], "normal")
 
-        # Once the CURRENT weekday has a learned peak (hour 21:00 vs now 12:00), non-planned hours rest as "blocked"
+        # Before full 168h cycle is observed, a single peak does not block the day yet
         eng.vv_ai.store["profile"][(cur_idx + 9) % 168] = 6.5
+        res_warming = eng.evaluate(cfg, {"hotwater_top": 49.0}, [], slots, now_ts=now)
+        self.assertFalse(res_warming["vv_ai"]["warmup_complete"])
+        self.assertFalse(res_warming["vv_ai"]["has_learned_plan"])
+        self.assertEqual(res_warming["vv_ai"]["demand_mode"], "normal")
+        self.assertFalse(res_warming["hotwater"]["block_hw"])
+
+        # Once full 168h cycle is observed AND the CURRENT weekday has a learned peak, non-planned hours rest as "blocked"
+        eng.vv_ai.store["observed_168"] = [True] * 168
         res_learned = eng.evaluate(cfg, {"hotwater_top": 49.0}, [], slots, now_ts=now)
+        self.assertTrue(res_learned["vv_ai"]["warmup_complete"])
         self.assertTrue(res_learned["vv_ai"]["has_learned_plan"])
         self.assertEqual(res_learned["vv_ai"]["demand_mode"], "blocked")
         self.assertTrue(res_learned["hotwater"]["block_hw"])

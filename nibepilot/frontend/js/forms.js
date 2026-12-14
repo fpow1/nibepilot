@@ -930,6 +930,10 @@
             ["vv_ai", t("opt_hw_vvai")],
             ["price_levels", t("opt_hw_price_levels")],
           ]) +
+          selectField("hotwater.vv_ai_cycle_weeks", "lbl_vvai_cycle_weeks", String(c.hotwater.vv_ai_cycle_weeks ?? 1), [
+            ["1", t("opt_vvai_cycle_1w")],
+            ["2", t("opt_vvai_cycle_2w")],
+          ]) +
           `</div>` +
           toggleField("hotwater.vv_ai_learning_enabled", "lbl_vvai_learn_en", c.hotwater.vv_ai_learning_enabled, false, "desc_vvai_learn") +
           toggleField("hotwater.vv_ai_use_price", "lbl_vvai_use_price", c.hotwater.vv_ai_use_price, false, "desc_vvai_price") +
@@ -942,11 +946,18 @@
           showerGuardBox +
           advSection(
             "hw_adv",
-            `<div class="slider-stack" style="margin-bottom: 12px;">` +
+            toggleField(
+              "hotwater.vv_ai_require_full_cycle",
+              "lbl_vvai_require_full",
+              c.hotwater.vv_ai_require_full_cycle ?? true,
+              false,
+              "desc_vvai_require_full"
+            ) +
+              `<div class="slider-stack" style="margin-bottom: 12px;">` +
               sliderField("hotwater.vv_ai_learning_rate", "lbl_vvai_rate", c.hotwater.vv_ai_learning_rate ?? 10, 1, 10, 1, " %", false, "desc_vvai_rate") +
               sliderField("hotwater.vv_ai_min_drop_c", "lbl_vvai_min_drop", c.hotwater.vv_ai_min_drop_c ?? 3.0, 1, 10, 0.5, " °C") +
               sliderField("hotwater.vv_ai_price_window_hours", "lbl_vvai_price_win", c.hotwater.vv_ai_price_window_hours ?? 7, 2, 16, 1, " h") +
-              sliderField("hotwater.vv_ai_preheat_hours", "lbl_vvai_preheat", c.hotwater.vv_ai_preheat_hours ?? 2, 1, 6, 1, " h") +
+              sliderField("hotwater.vv_ai_preheat_hours", "lbl_vvai_preheat", c.hotwater.vv_ai_preheat_hours ?? 1, 1, 6, 1, " h") +
               sliderField("hotwater.vv_ai_peak_threshold_c", "lbl_vvai_peak_thr", c.hotwater.vv_ai_peak_threshold_c ?? 3.0, 1, 10, 0.5, " °C") +
               `</div>` +
               `<button type="button" class="btn" id="btnResetVvAi">${escapeHtml(t("btn_reset_vvai"))}</button>`
@@ -969,7 +980,16 @@
           `<div class="slider-stack">` +
           sliderField("hotwater.min_comfort_temp_c", "lbl_min_comfort", c.hotwater.min_comfort_temp_c ?? 42.0, 35, 50, 1, " °C", false, "desc_min_comfort") +
           `</div>` +
-          showerGuardBox;
+          showerGuardBox +
+          `<div class="info-box-section" style="margin-top: 10px;">` +
+          toggleField("hotwater.vv_ai_learning_enabled", "lbl_vvai_bg_learn", c.hotwater.vv_ai_learning_enabled, false, "desc_vvai_learn") +
+          (c.hotwater.vv_ai_learning_enabled
+            ? selectField("hotwater.vv_ai_cycle_weeks", "lbl_vvai_cycle_weeks", String(c.hotwater.vv_ai_cycle_weeks ?? 1), [
+                ["1", t("opt_vvai_cycle_1w")],
+                ["2", t("opt_vvai_cycle_2w")],
+              ])
+            : "") +
+          `</div>`;
       }
     }
     document.getElementById("formHotwater").innerHTML =
@@ -1274,7 +1294,12 @@
     });
     document.querySelectorAll("[data-cfg-str]").forEach((el) => {
       const v = el.value.trim();
-      if (el.dataset.cfgStr === "safety.offset_step" || el.dataset.cfgStr === "pump_profile.climate_systems" || el.dataset.cfgStr === "pump_profile.boreholes") {
+      if (
+        el.dataset.cfgStr === "safety.offset_step" ||
+        el.dataset.cfgStr === "pump_profile.climate_systems" ||
+        el.dataset.cfgStr === "pump_profile.boreholes" ||
+        el.dataset.cfgStr === "hotwater.vv_ai_cycle_weeks"
+      ) {
         setDeep(patch, el.dataset.cfgStr, Number(v));
       } else {
         setDeep(patch, el.dataset.cfgStr, v);

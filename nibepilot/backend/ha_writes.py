@@ -196,7 +196,19 @@ class WritePrimitivesMixin:
         options = (st or {}).get("attributes", {}).get("options", [])
         synonyms = {
             "off": ["off", "av", "från", "0"],
-            "one_time": ["one time", "engångs", "3 timmar", "3 hours", "3h", "3", "4", "on"],
+            "one_time": [
+                "one time increase",
+                "one_time_increase",
+                "one time",
+                "engångshöjning",
+                "engångs",
+                "3 timmar",
+                "3 hours",
+                "3h",
+                "3",
+                "4",
+                "on",
+            ],
             "economy": ["economy", "ekonomi", "small", "liten", "low", "0"],
             "normal": ["normal", "medium", "medel", "1"],
             "luxury": ["luxury", "lyx", "large", "stor", "high", "2"],

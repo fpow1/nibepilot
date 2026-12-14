@@ -57,7 +57,7 @@ Rådgivaren visar anläggningshälsa 0–100, kompressorcykler mot verklig start
 
 Båda lägena har duschvakt och ett golv på BT7.
 
-1. **VV-AI** lär sig 168 timmar från tapp på BT6, ignorerar laddning och stilleståndsförlust, kräver en tydlig dal mellan toppar innan en andra daglig laddningstopp planeras, och lägger de två billigaste timmarna före varje dusch. För oinlärda veckodagar som saknar profil följer både realtidsstyrningen och 36h-schemat elprisläget när prisstyrning (`vv_ai_use_price`) är aktivt (annars Normal). Under komfortgolvet (till exempel 42 °C) laddas beredaren direkt.
+1. **VV-AI** lär sig från tapp på BT6 i antingen en gemensam **1-veckorsprofil (`168 h`)** eller separata profiler för **udda och jämn ISO-vecka (`336 h`, `vv_ai_cycle_weeks = 2`)** för t.ex. hushåll med barn varannan vecka. Den ignorerar laddning och stilleståndsförlust, kräver en tydlig dal mellan toppar innan en andra daglig laddningstopp planeras, och väljer de billigaste timmarna före varje dusch (standard **1 h** laddfönster, bara *Tillfällig lyx* när planen begär Lyx, och stänger `Period HW → 0` direkt när måltemp är nådd). Så länge en hel inlärningscykel inte har observerats ännu (`vv_ai_require_full_cycle`, på som standard) kör både realtidsstyrningen och 36h-schemat elprisläget när prisstyrning (`vv_ai_use_price`) är aktivt (annars Normal), och du kan även samla in VV-AI-data i bakgrunden medan strategin **Fem prisnivåer** styr. Under komfortgolvet (till exempel 42 °C) laddas beredaren direkt.
 2. **Fem prisnivåer** sätter Ekonomi, Normal, Lyx eller vila direkt från elpriset. Vila skriver period `0`. Saknas periodregistret skrivs Ekonomi.
 
 ## Fläkt
