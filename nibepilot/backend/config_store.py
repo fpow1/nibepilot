@@ -340,7 +340,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "vv_ai_price_window_hours": 7,
         "vv_ai_preheat_hours": 1,
         "vv_ai_cycle_weeks": 1,  # 1 = 168h weekly, 2 = 336h biweekly (even/odd ISO weeks)
-        "vv_ai_require_full_cycle": True,
         "vv_ai_day_small_c": 1.0,
         "vv_ai_day_medium_c": 3.0,
         "vv_ai_day_large_c": 6.0,

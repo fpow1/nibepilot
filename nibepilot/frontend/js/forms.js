@@ -946,14 +946,7 @@
           showerGuardBox +
           advSection(
             "hw_adv",
-            toggleField(
-              "hotwater.vv_ai_require_full_cycle",
-              "lbl_vvai_require_full",
-              c.hotwater.vv_ai_require_full_cycle ?? true,
-              false,
-              "desc_vvai_require_full"
-            ) +
-              `<div class="slider-stack" style="margin-bottom: 12px;">` +
+            `<div class="slider-stack" style="margin-bottom: 12px;">` +
               sliderField("hotwater.vv_ai_learning_rate", "lbl_vvai_rate", c.hotwater.vv_ai_learning_rate ?? 10, 1, 10, 1, " %", false, "desc_vvai_rate") +
               sliderField("hotwater.vv_ai_min_drop_c", "lbl_vvai_min_drop", c.hotwater.vv_ai_min_drop_c ?? 3.0, 1, 10, 0.5, " °C") +
               sliderField("hotwater.vv_ai_price_window_hours", "lbl_vvai_price_win", c.hotwater.vv_ai_price_window_hours ?? 7, 2, 16, 1, " h") +

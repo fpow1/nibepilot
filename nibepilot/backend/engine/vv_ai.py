@@ -506,7 +506,6 @@ class VvAiEngine:
             self.observe_bt6(hw_cfg, bt6, str(telemetry.get("priority_mode", "heating")), now_ts)
 
             cycle_weeks = 2 if int(hw_cfg.get("vv_ai_cycle_weeks", 1)) >= 2 else 1
-            require_full_cycle = bool(hw_cfg.get("vv_ai_require_full_cycle", True))
             active_iso_week, active_parity = iso_week_info(now_ts)
             active_profile_key = f"profile_{active_parity}" if cycle_weeks == 2 else "profile"
             profile = [max(0.0, float(v)) for v in self.store[active_profile_key]]
@@ -516,7 +515,7 @@ class VvAiEngine:
             observed_odd_cnt = sum(1 for x in self.store["observed_odd"] if x)
             observed_hours = (observed_even_cnt + observed_odd_cnt) if cycle_weeks == 2 else observed_168_cnt
             required_observed_hours = 336 if cycle_weeks == 2 else 168
-            warmup_complete = (not require_full_cycle) or (observed_hours >= required_observed_hours)
+            warmup_complete = observed_hours >= required_observed_hours
             learned_draw_hours = sum(1 for v in profile if v > 0.2)
 
             price_by_idx = self._build_hourly_price_map_168(price_slots, now_ts)

@@ -24,13 +24,11 @@ class TestVvAiImprovementsV1934(unittest.TestCase):
     def test_default_preheat_is_1h_and_config_validation_rules(self) -> None:
         self.assertEqual(DEFAULT_CONFIG["hotwater"]["vv_ai_preheat_hours"], 1)
         self.assertEqual(DEFAULT_CONFIG["hotwater"]["vv_ai_cycle_weeks"], 1)
-        self.assertTrue(DEFAULT_CONFIG["hotwater"]["vv_ai_require_full_cycle"])
 
         merged_2w = copy.deepcopy(DEFAULT_CONFIG)
         merged_2w["hotwater"]["vv_ai_cycle_weeks"] = 2
-        merged_2w["hotwater"]["vv_ai_require_full_cycle"] = False
         validate_config_patch(
-            {"hotwater": {"vv_ai_cycle_weeks": 2, "vv_ai_require_full_cycle": False}},
+            {"hotwater": {"vv_ai_cycle_weeks": 2}},
             merged_2w,
             reject_unknown=True,
         )
@@ -247,21 +245,21 @@ class TestVvAiImprovementsV1934(unittest.TestCase):
             # 36h schedule must also use price levels, not block during warmup
             self.assertTrue(any(s["hw_mode"] != "blocked" for s in res_warm["schedule"]))
 
-            # Once all 336h (168 even + 168 odd) are observed, VV-AI activates cleanly
+            # Even with 335/336 hours observed (1 hour missing), VV-AI MUST stay in warmup fallback
             eng.vv_ai.store["observed_even"] = [True] * 168
-            eng.vv_ai.store["observed_odd"] = [True] * 168
+            eng.vv_ai.store["observed_odd"] = [i != 0 for i in range(168)]
+            res_335 = eng.evaluate(cfg_vv, {"hotwater_top": 49.0, "hotwater_charging": 47.0}, [], slots, now_ts=t_later)
+            self.assertEqual(res_335["vv_ai"]["observed_hours"], 335)
+            self.assertFalse(res_335["vv_ai"]["warmup_complete"])
+            self.assertFalse(res_335["vv_ai"]["has_learned_plan"])
+
+            # Once all 336h (168 even + 168 odd) are observed, VV-AI activates cleanly
+            eng.vv_ai.store["observed_odd"][0] = True
             res_ready = eng.evaluate(cfg_vv, {"hotwater_top": 49.0, "hotwater_charging": 47.0}, [], slots, now_ts=t_later)
+            self.assertEqual(res_ready["vv_ai"]["observed_hours"], 336)
             self.assertTrue(res_ready["vv_ai"]["warmup_complete"])
             self.assertTrue(res_ready["vv_ai"]["has_learned_plan"])
             self.assertEqual(res_ready["hotwater"]["demand_mode"], "blocked")
-
-            # Also verify vv_ai_require_full_cycle=False activates immediately with learned weekday
-            eng.vv_ai.store["observed_even"] = [False] * 168
-            cfg_no_wait = copy.deepcopy(cfg_vv)
-            cfg_no_wait["hotwater"]["vv_ai_require_full_cycle"] = False
-            res_imm = eng.evaluate(cfg_no_wait, {"hotwater_top": 49.0, "hotwater_charging": 47.0}, [], slots, now_ts=t_later)
-            self.assertTrue(res_imm["vv_ai"]["warmup_complete"])
-            self.assertTrue(res_imm["vv_ai"]["has_learned_plan"])
 
     def test_biweekly_odd_even_profiles_isolated_from_draws_and_decay(self) -> None:
         tz = timezone(timedelta(hours=1))
@@ -282,7 +280,6 @@ class TestVvAiImprovementsV1934(unittest.TestCase):
                     "vv_ai_learning_enabled": True,
                     "vv_ai_cycle_weeks": 2,
                     "vv_ai_use_price": False,
-                    "vv_ai_require_full_cycle": True,
                 }
             )
             # Record large shower in EVEN week 50 on Monday 19:00
