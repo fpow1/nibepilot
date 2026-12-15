@@ -588,6 +588,7 @@ class HistoryStore:
         evaluation: Dict[str, Any],
         min_interval_sec: float = 55.0,
         tz_name: Optional[str] = None,
+        recorded_offset_s1: Optional[float] = None,
     ) -> None:
         now = time.time()
         if now - self._last_sample_ts < min_interval_sec:
@@ -665,7 +666,7 @@ class HistoryStore:
                     telemetry.get("pump_power_kw"),
                     telemetry.get("house_power_kw"),
                     str(telemetry.get("priority_mode", "heating")),
-                    evaluation.get("combined", {}).get("offset_s1"),
+                    recorded_offset_s1 if recorded_offset_s1 is not None else evaluation.get("combined", {}).get("offset_s1"),
                     evaluation.get("price", {}).get("current_price"),
                     cpr_start,
                 ),

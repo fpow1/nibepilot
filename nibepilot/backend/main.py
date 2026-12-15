@@ -406,11 +406,6 @@ class NibePilotApp:
             self.latest_evaluation = evaluation
             self._last_cycle_ts = time.time()
 
-            self.history_store.record_sample(
-                telemetry,
-                evaluation,
-                tz_name=cfg.get("location", {}).get("time_zone"),
-            )
             op_mode = self.config_store.get().get("operation_mode", "simulation")
 
             now = time.time()
@@ -423,6 +418,12 @@ class NibePilotApp:
             if overrides:
                 for ok_k, ok_v in overrides.items():
                     comb[ok_k] = ok_v
+
+            is_rate_limit = ("skrivintervallskydd" in saf_sv.lower()) or ("write rate limit" in saf_en.lower())
+            write_blocked_hard = (op_mode == "active" and not approved and not is_rate_limit)
+            evaluation["write_blocked"] = write_blocked_hard
+            evaluation["write_block_reason_sv"] = saf_sv if write_blocked_hard else ""
+            evaluation["write_block_reason_en"] = saf_en if write_blocked_hard else ""
 
             wrote_physically = False
             if op_mode == "active":
@@ -497,12 +498,24 @@ class NibePilotApp:
                     f"[Simulation] {exp_en}",
                 )
 
+            recorded_off = comb.get("offset_s1")
+            if op_mode == "active" and not wrote_physically and telemetry.get("current_offset_s1") is not None:
+                recorded_off = telemetry.get("current_offset_s1")
+            self.history_store.record_sample(
+                telemetry,
+                evaluation,
+                tz_name=cfg.get("location", {}).get("time_zone"),
+                recorded_offset_s1=recorded_off,
+            )
+
             # v1.9.17: plain-language "what is happening now" for the UI.
             now_sv, now_en = explain_cycle(
                 "active" if op_mode == "active" else "simulation",
                 telemetry,
                 evaluation,
                 [{"target": "x"}] if wrote_physically else None,
+                blocked_reason_sv=evaluation["write_block_reason_sv"],
+                blocked_reason_en=evaluation["write_block_reason_en"],
             )
             evaluation["explain_sv"] = now_sv
             evaluation["explain_en"] = now_en

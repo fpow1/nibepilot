@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -24,6 +25,44 @@ from backend.ha_common import (  # noqa: F401
     _parse_float,
     logger,
     validate_temperature,
+)
+
+
+def _entity_freshest_dt(state_item: Optional[Dict[str, Any]]) -> Optional[datetime]:
+    if not isinstance(state_item, dict):
+        return None
+    parsed_dts: List[datetime] = []
+    for ts_field in ("last_reported", "last_updated", "last_changed"):
+        raw_ts = str(state_item.get(ts_field) or "").strip()
+        if not raw_ts:
+            continue
+        try:
+            ts_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            if ts_dt.tzinfo is None:
+                ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+            parsed_dts.append(ts_dt)
+        except ValueError:
+            continue
+    return max(parsed_dts) if parsed_dts else None
+
+
+_PUMP_HEARTBEAT_KEYS = (
+    "supply_temp_s1",
+    "return_temp",
+    "calc_supply_s1",
+    "degree_minutes",
+    "hotwater_top",
+    "hotwater_charging",
+    "brine_in",
+    "brine_out",
+    "exhaust_temp",
+    "extract_temp",
+    "evaporator_temp",
+    "compressor_freq",
+    "supply_pump_speed",
+    "brine_pump_speed",
+    "heater_power",
+    "priority_mode",
 )
 
 
@@ -280,9 +319,26 @@ class TelemetryMixin:
         # Stale Sensor Watchdog: detect frozen/dead battery sensors via HA `last_reported`
         # (HA 2024.4+ updates `last_reported` even when temperature holds steady; fall back to
         # `last_updated` / `last_changed` for older HA versions or mocked states).
+        # Hardwired pump outdoor (BT1) and Nibe room (BT50/RMU) sensors can sit on an exact
+        # tenth of a degree overnight without emitting `last_reported`; if other live pump
+        # telemetry is actively updating within stale_max_sec, the pump connection is alive.
         stale_max_min = float(config.get("safety", {}).get("stale_sensor_max_min", 150.0))
         stale_max_sec = max(15.0, stale_max_min) * 60.0
         now_utc = datetime.now(timezone.utc)
+        pump_heartbeat_fresh = False
+        for hb_key in _PUMP_HEARTBEAT_KEYS:
+            hb_eid = ent_map.get(hb_key, "")
+            if not hb_eid or hb_eid not in by_id:
+                continue
+            hb_item = by_id[hb_eid]
+            hb_state = str(hb_item.get("state") or "").strip().lower()
+            if hb_state in ("", "unknown", "unavailable", "none"):
+                continue
+            hb_dt = _entity_freshest_dt(hb_item)
+            if hb_dt is not None and (now_utc - hb_dt).total_seconds() <= stale_max_sec:
+                pump_heartbeat_fresh = True
+                break
+
         stale_entities: List[str] = []
         for skey in ("indoor_temp_s1", "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4", "outdoor_temp"):
             eid = ent_map.get(skey, "")
@@ -294,22 +350,21 @@ class TelemetryMixin:
                     tel[skey] = None
                 continue
             if eid in by_id and tel.get(skey) is not None:
-                state_item = by_id[eid]
-                parsed_dts: List[datetime] = []
-                for ts_field in ("last_reported", "last_updated", "last_changed"):
-                    raw_ts = str(state_item.get(ts_field) or "").strip()
-                    if not raw_ts:
-                        continue
-                    try:
-                        ts_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
-                        if ts_dt.tzinfo is None:
-                            ts_dt = ts_dt.replace(tzinfo=timezone.utc)
-                        parsed_dts.append(ts_dt)
-                    except ValueError:
-                        continue
-                if parsed_dts:
-                    age_sec = (now_utc - max(parsed_dts)).total_seconds()
+                freshest_dt = _entity_freshest_dt(by_id[eid])
+                if freshest_dt is not None:
+                    age_sec = (now_utc - freshest_dt).total_seconds()
                     if age_sec > stale_max_sec:
+                        is_wired_nibe_room = skey.startswith("indoor_temp_") and bool(
+                            re.search(r"(?:^|[._-])(bt50|40033|30027|rmu)(?:$|[._-])", eid.lower())
+                        )
+                        if pump_heartbeat_fresh and (skey == "outdoor_temp" or is_wired_nibe_room):
+                            logger.debug(
+                                "Skipping stale flag for hardwired pump sensor %s (%s): unchanged for %d min while pump heartbeat is fresh",
+                                skey,
+                                eid,
+                                int(age_sec // 60),
+                            )
+                            continue
                         stale_mins = int(age_sec // 60)
                         stale_entities.append(f"{eid} ({stale_mins} min)")
                         # Reset frozen indoor sensor to None so indoor module falls back to 0.0

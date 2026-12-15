@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.36 (2026-12-15) — Skydd för trådbunden utegivare, ärlig status vid blockerad skrivning, VV-Lyx-spärr mot Larm 163 & städning av GM-reglage
+
+- **Trådbunden utegivare (BT1) & Nibe-rumsgivare (`BT50`/`RMU`) fryser inte längre styrningen när pumpen lever (`ha_telemetry.py`):** Om `outdoor_temp` (eller en trådbunden `BT50`/`RMU`-rumsgivare) har ett giltigt numeriskt värde som står helt stilla i mer än `150 min` utan ny `last_reported`, samtidigt som övrig trådbunden telemetri från värmepumpen (`BT2`, `BT3`, `DM`, `BT7`/`BT6`, kompressor m.m.) uppdateras färskt, flaggas givaren inte längre som fryst. Verkligt döda batterigivare i rum eller tappad pumpanslutning (`unavailable`/`unknown`/alla pumpgivare gamla) fortsätter alltid att utlösa skyddet.
+- **Ärlig kurvjustering & tydlig spärrindikator när skrivningar blockeras (`explain.py`, `main.py`, `history_store.py`, `app.js`):** När `SafetyValidator` blockerar skrivning (t.ex. vid larm eller fryst givare) visar översikten och historiken nu pumpens **verkliga** uppmätta kurvjustering (t.ex. `+1,0 K`) tillsammans med `⛔ Skrivning blockerad` och önskat värde (`önskat: +4,0 K`), i stället för att felaktigt visa önskat värde som aktivt i pumpen.
+- **Stoppar onödig `Lyx`-laddning som kan ge högtemp-larm 163 (`ctl_hotwater.py`):** Under VV-AI:s insamling/oinlärd-fallback begränsas prisstyrningen nu till högst **Normal** (aldrig **Lyx**), och i strategin **Elprisnivåer** hoppas **Lyx** över automatiskt (`→ Normal`) när varmvattentempen (`BT7`) redan ligger på eller över normalstopp (`stop_temp_normal_c`).
+- **Tar bort döda GM-skrivreglage från gränssnittet (`forms.js`, `app.js`, fixar #51):** Tar bort de tre reglagen för gradminutsskrivning (`dm_brake_enabled`, `dm_reset_enabled`, `fast_start_dm_enabled`) och skrivfältet `degree_minutes_write` ur UI:t eftersom gradminuter aldrig skrivs sedan `1.9.15` (full bakåtkompatibilitet för befintlig `config.json` behålls).
+- **Dokumentation & tester:** Uppdaterar `docs/moduler.md` och `docs/manual.md` samt lägger till regressionstester i `tests/test_fix_1936_core_safeguards.py`.
+
 ## 1.9.35 (2026-12-14) — Tydligare VV-AI-etiketter & texter för 1/2-veckorscykel och 1h-laddning
 
 - **Uppdaterar VV-AI-etiketter, beskrivningar och hjälpbrickor (`i18n.js`, `forms.js`, `app.js`, `index.html`):**

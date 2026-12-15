@@ -304,7 +304,6 @@
       ["writes", "min_supply_s1_write", withHint("min_supply_s1_write", "Min framledning S1"), true],
       ["writes", "max_supply_s1_write", withHint("max_supply_s1_write", "Max framledning S1"), true],
       ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme", req("valfri; läses, NibePilot stänger aldrig av den", "optional; read, NibePilot never turns it off")), true],
-      ["writes", "degree_minutes_write", withHint("degree_minutes_write", "Gradminuter (skrivbar)"), true],
       ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläktläge", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
       ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],
       ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2", req("kräver RMU-40 aktiverad + klimatsystem 2", "requires RMU-40 enabled + climate system 2")), (rmuEnabled && systemsCount >= 2) || mapped("rmu40_sensor_s2")],
@@ -316,8 +315,8 @@
       [
         "pumps",
         "dm_start_heating",
-        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor eller snabbstart", "optional · requires on/off compressor or fast start")),
-        cprType === "on_off" || Boolean(c.price && c.price.fast_start_dm_enabled) || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
+        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor", "optional · requires on/off compressor")),
+        cprType === "on_off" || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
       ],
       ["pumps", "supply_pump_speed", withHint("supply_pump_speed", "GP1 Värmebärarpump %"), true],
       ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_pump_speed")],
@@ -695,21 +694,6 @@
             sliderField("indoor.draft_hold_min", "lbl_draft_hold", c.indoor.draft_hold_min ?? 45, 15, 120, 5, " min", false, "desc_draft_hold"),
           "desc_draft_guard"
         ) +
-        subFeatureBox(
-          "indoor.dm_brake_enabled",
-          "lbl_dm_brake",
-          c.indoor.dm_brake_enabled,
-          sliderField("indoor.dm_slow_diff_c", "lbl_dm_slow_diff", c.indoor.dm_slow_diff_c, 0.1, 2.0, 0.1, " °C", true) +
-            sliderField("indoor.dm_slow_target", "lbl_dm_slow_target", c.indoor.dm_slow_target, -150, 0, 5, " GM"),
-          "desc_dm_brake"
-        ) +
-        subFeatureBox(
-          "indoor.dm_reset_enabled",
-          "lbl_dm_reset",
-          c.indoor.dm_reset_enabled,
-          sliderField("indoor.dm_stop_diff_c", "lbl_dm_stop_diff", c.indoor.dm_stop_diff_c, 0.3, 3.0, 0.1, " °C", true),
-          "desc_dm_reset"
-        ) +
         advSection(
           "indoor_adv",
           `<div class="slider-stack">` +
@@ -848,7 +832,6 @@
           sliderField("price.min_indoor_offset_c", "lbl_price_indoor_floor", c.price.min_indoor_offset_c ?? -0.5, -3.0, 1.0, 0.1, " °C", true),
           "desc_price_indoor_guard"
         ) +
-        toggleField("price.fast_start_dm_enabled", "lbl_price_fast_start", c.price.fast_start_dm_enabled, false, "desc_price_fast_start") +
         toggleField("price.include_vat", "lbl_inc_vat", c.price.include_vat, false) +
         advSection(
           "price_adv",

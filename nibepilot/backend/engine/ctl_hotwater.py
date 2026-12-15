@@ -117,6 +117,8 @@ class HotwaterMixin:
             if fallback_hw_level is not None:
                 hw_level = fallback_hw_level
                 chosen = self._hw_mode_from_price_level(cfg, hw_level)
+                if chosen == "luxury":
+                    chosen = "normal"
                 min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
                 in_warmup = not bool(vv_ai_res.get("warmup_complete", True))
                 obs_h = int(vv_ai_res.get("observed_hours", 0))
@@ -156,11 +158,18 @@ class HotwaterMixin:
             hw_level = str(price_res.get("hw_level", "NORMAL"))
             chosen = self._hw_mode_from_price_level(cfg, hw_level)
             min_comfort = float(cfg.get("min_comfort_temp_c", 42.0))
+            norm_stop = float(tel.get("hw_stop_normal") or cfg.get("stop_temp_normal_c", 52.0))
 
             if chosen in ("blocked", "economy") and hw_temp is not None and float(hw_temp) < min_comfort:
                 demand_mode = "normal"
                 reason_sv = f"VV Komfortvakt behåller Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
                 reason_en = f"HW Comfort guard keeps Normal ({float(hw_temp):.1f}°C < {min_comfort:.0f}°C)"
+            elif chosen == "luxury" and hw_temp is not None and float(hw_temp) >= norm_stop:
+                demand_mode = "normal"
+                block_hw = False
+                temp_lux = False
+                reason_sv = f"VV Prisläge: Normal (tank redan {float(hw_temp):.1f}°C ≥ {norm_stop:.0f}°C – undviker onödig Lyx)"
+                reason_en = f"HW Price mode: Normal (tank already {float(hw_temp):.1f}°C ≥ {norm_stop:.0f}°C – skipping unnecessary Luxury)"
             else:
                 demand_mode = chosen
                 block_hw = chosen == "blocked"

@@ -94,6 +94,8 @@ def explain_cycle(
     telemetry: Dict[str, Any],
     evaluation: Dict[str, Any],
     actions: Optional[List[Dict[str, Any]]] = None,
+    blocked_reason_sv: str = "",
+    blocked_reason_en: str = "",
 ) -> Tuple[str, str]:
     """Return (sv, en) plain-language text for one control cycle.
 
@@ -106,14 +108,32 @@ def explain_cycle(
     texts: Dict[bool, str] = {}
     for sv in (True, False):
         segs: List[str] = []
+        blk_reason = str(blocked_reason_sv if sv else blocked_reason_en or "").strip()
         if new is not None:
             changed = cur is None or abs(new - cur) >= 0.05
             if mode == "active":
-                if changed and actions:
+                if blk_reason:
+                    shown_cur = _k(cur if cur is not None else new, sv)
+                    want_note = (
+                        f" ({'önskat' if sv else 'target'}: {_k(new, sv)} K)"
+                        if (cur is not None and changed)
+                        else ""
+                    )
+                    reason_dot = blk_reason if blk_reason.endswith(".") else f"{blk_reason}."
+                    segs.append(
+                        f"{'Skrivning blockerad — kurvjusteringen S1 ligger kvar på' if sv else 'Writes blocked — curve offset S1 stays at'} "
+                        f"{shown_cur} K{want_note}. {reason_dot}"
+                    )
+                elif changed and actions:
                     frm = f" {'från' if sv else 'from'} {_k(cur, sv)}" if cur is not None else ""
                     segs.append(
                         f"{'Ändrade kurvjusteringen S1' if sv else 'Changed curve offset S1'}{frm} "
                         f"{'till' if sv else 'to'} {_k(new, sv)} K."
+                    )
+                elif cur is not None and changed:
+                    segs.append(
+                        f"{'Kurvjusteringen S1 ligger kvar på' if sv else 'Curve offset S1 stays at'} "
+                        f"{_k(cur, sv)} K ({'inväntar skrivning till' if sv else 'awaiting write to'} {_k(new, sv)} K)."
                     )
                 else:
                     segs.append(

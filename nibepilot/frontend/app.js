@@ -543,9 +543,9 @@
     });
 
     const MASTER_CASCADES = {
-      "indoor.enabled": ["indoor.draft_guard_enabled", "indoor.dm_brake_enabled", "indoor.dm_reset_enabled"],
+      "indoor.enabled": ["indoor.draft_guard_enabled"],
       "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled"],
-      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled", "price.fast_start_dm_enabled"],
+      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled"],
       "hotwater.enabled": [
         "hotwater.vv_ai_learning_enabled",
         "hotwater.vv_ai_use_price",
@@ -2074,12 +2074,19 @@
     const pr = ev.price || {};
     const tot = comb.offset_s1 !== undefined ? comb.offset_s1 : 0;
     const isEn = state.lang === "en";
+    const writeBlocked = Boolean(ev.write_blocked);
+    const actualOff = tel.current_offset_s1 !== null && tel.current_offset_s1 !== undefined ? Number(tel.current_offset_s1) : null;
+    const shownCurve = writeBlocked && actualOff !== null ? actualOff : tot;
+    const blockedNote =
+      writeBlocked && actualOff !== null && Math.abs(actualOff - tot) >= 0.05
+        ? ` (${isEn ? "blocked, target" : "blockerad, önskad"} ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K)`
+        : (writeBlocked ? ` (${isEn ? "blocked" : "blockerad"})` : "");
     const priceBit =
       pr.current_price !== null && pr.current_price !== undefined
         ? `${isEn ? "Price" : "Elpris"} ${fmt(pr.current_price, 2)} kr/kWh`
         : "";
     const shortParts = [
-      `${isEn ? "Curve" : "Kurva"} ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K`,
+      `${isEn ? "Curve" : "Kurva"} ${shownCurve >= 0 ? "+" : ""}${fmt(shownCurve, 1)} K${blockedNote}`,
       priceBit,
       `${t("lbl_hw_chip")} ${hwModeName(hw.demand_mode || "normal")}`,
     ].filter(Boolean);
@@ -2114,6 +2121,9 @@
       chipsHtml += `<span class="chip">${escapeHtml(t("lbl_price_part"))}: ${pri >= 0 ? "+" : ""}${fmt(pri, 1)}</span>`;
     }
     chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_total_offset"))}: ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K</span>`;
+    if (writeBlocked) {
+      chipsHtml += `<span class="chip chip-guard" style="border-color: var(--red, #ff453a); color: var(--red, #ff453a);">⛔ ${escapeHtml(isEn ? "Writes blocked" : "Skrivning blockerad")}</span>`;
+    }
     const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
     for (let z = 2; z <= systemsCount; z++) {
       const zOff = comb[`offset_s${z}`];
