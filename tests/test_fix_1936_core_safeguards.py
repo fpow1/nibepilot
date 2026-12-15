@@ -265,6 +265,49 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
 
         asyncio.run(_run())
 
+        # Also verify foreign_change intentional pause on curve_offset_s1 surfaces write_blocked & honest offset
+        async def _run_foreign_pause() -> None:
+            import time as _time
+
+            with tempfile.TemporaryDirectory() as tmp:
+                app = NibePilotApp(data_dir=tmp)
+                app.config_store.update(
+                    {
+                        "operation_mode": "active",
+                        "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw"},
+                        "pump_settings": {"base_offset_s1": 1.0},
+                        "indoor": {"enabled": True, "target_s1": 22.0, "gain_s1": 2.0, "max_indoor_offset": 3.0},
+                        "entities": {
+                            "curve_offset_s1": "number.offset_s1",
+                            "outdoor_temp": "sensor.bt1",
+                            "indoor_temp_s1": "sensor.room",
+                            "supply_temp_s1": "sensor.bt2",
+                        },
+                    }
+                )
+                now_iso = datetime.now(timezone.utc).isoformat()
+                states = {
+                    "number.offset_s1": {"entity_id": "number.offset_s1", "state": "1.0", "last_updated": now_iso, "attributes": {"min": -10, "max": 10, "step": 1}},
+                    "sensor.bt1": {"entity_id": "sensor.bt1", "state": "-1.4", "last_updated": now_iso, "attributes": {"unit_of_measurement": "°C"}},
+                    "sensor.room": {"entity_id": "sensor.room", "state": "20.5", "last_updated": now_iso, "attributes": {"unit_of_measurement": "°C"}},
+                    "sensor.bt2": {"entity_id": "sensor.bt2", "state": "35.0", "last_updated": now_iso, "attributes": {"unit_of_measurement": "°C"}},
+                }
+                app.ha = self._ha_with_states(states)
+                app.ha._known_values["number.offset_s1"] = "1.0"
+                app.ha._write_fail_backoff["number.offset_s1"] = (_time.monotonic() + 3600.0, 1, "foreign_change")
+                app.history_store._last_sample_ts = 0.0
+                res = await app.run_cycle()
+                self.assertTrue(res["write_blocked"])
+                self.assertEqual(res["combined"]["offset_s1"], 2.0)
+                self.assertIn("extern ändring", res["write_block_reason_sv"])
+                self.assertIn("ligger kvar på +1,0 K", res["explain_sv"])
+                self.assertIn("önskat: +2,0 K", res["explain_sv"])
+                hist = app.history_store.get_history(hours=1)
+                self.assertTrue(hist)
+                self.assertEqual(hist[-1]["offset_s1"], 1.0)
+
+        asyncio.run(_run_foreign_pause())
+
     def test_warmup_and_warm_tank_cap_luxury_to_prevent_alarm_163(self) -> None:
         tz = timezone(timedelta(hours=1))
         t_cheap = datetime(2026, 12, 15, 3, 0, tzinfo=tz).timestamp()
@@ -296,6 +339,7 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
             self.assertEqual(res_warm["price"]["hw_level"], "VERY_CHEAP")
             self.assertEqual(res_warm["hotwater"]["demand_mode"], "normal")
             self.assertFalse(res_warm["hotwater"]["trigger_temp_lux"])
+            self.assertFalse(any(s.get("hw_mode") == "luxury" for s in res_warm["schedule"]))
 
             # 2. In explicit price_levels strategy: tank already warm (53.7 >= 52.0) -> skip LUXURY (-> normal)
             cfg_pl = copy.deepcopy(cfg)

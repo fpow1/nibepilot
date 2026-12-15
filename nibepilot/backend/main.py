@@ -431,6 +431,12 @@ class NibePilotApp:
                     self._last_stale_block_sig = ""
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     actions = await self.ha.apply_controls(cfg, evaluation)
+                    curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
+                    curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
+                    if curve_blk_sv and not write_blocked_hard:
+                        evaluation["write_blocked"] = True
+                        evaluation["write_block_reason_sv"] = curve_blk_sv
+                        evaluation["write_block_reason_en"] = curve_blk_en or curve_blk_sv
                     # P1-2 (v1.9.13): _last_write_ts is set ONLY on a
                     # fully successful write cycle. A partial cycle
                     # (any write failed or backoff-skipped) withholds it

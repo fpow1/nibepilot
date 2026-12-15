@@ -38,6 +38,8 @@ class ControlsMixin:
         # P1-2 (v1.9.13): reset the partial-cycle flag; the HA-connected
         # path below sets it again when a write fails or is skipped.
         self.last_apply_any_failed = False
+        self.last_apply_curve_block_sv = ""
+        self.last_apply_curve_block_en = ""
         actions: List[Dict[str, str]] = []
         op_mode = config.get("operation_mode", "simulation")
         # Hard server-side lock: NEVER write to Home Assistant outside Active Control or when external controller is active
@@ -101,6 +103,18 @@ class ControlsMixin:
                 # or spam failure logs every minute.
                 if not self._is_intentional_write_pause(backoff):
                     any_skipped = True
+                elif entity_key == "curve_offset_s1":
+                    reason = str(backoff[2] or "")
+                    if reason == "foreign_change":
+                        self.last_apply_curve_block_sv = (
+                            "Pausad p.g.a. extern ändring av kurvjusteringen (spara inställningarna för att återuppta direkt)."
+                        )
+                        self.last_apply_curve_block_en = (
+                            "Paused due to external curve offset change (save settings to resume immediately)."
+                        )
+                    else:
+                        self.last_apply_curve_block_sv = f"Pausad efter verifieringsfel ({reason})."
+                        self.last_apply_curve_block_en = f"Paused after verification failure ({reason})."
                 return False
             new_num = _parse_float(value_desc)
             is_myuplink_beta = resolve_mapping_profile(config).get("control_beta") == "myuplink"
@@ -111,6 +125,11 @@ class ControlsMixin:
                     if self.last_write_error != msg:
                         logger.warning(msg)
                     self.last_write_error = msg
+                    if entity_key == "curve_offset_s1":
+                        self.last_apply_curve_block_sv = msg
+                        self.last_apply_curve_block_en = (
+                            f"myUplink beta: Smart Price Adaption is active ({sp}). Disable it in pump or myUplink."
+                        )
                     any_policy_block = True
                     return False
             cap_reason = self.daily_cap_block_reason(eid, entity_key, new_num, config)
@@ -120,6 +139,9 @@ class ControlsMixin:
                     caps["logged"].add(eid)
                     logger.warning("Skrivning stoppad av dygnstak: %s", cap_reason)
                 self.last_write_error = f"Dygnstak: {cap_reason}"
+                if entity_key == "curve_offset_s1":
+                    self.last_apply_curve_block_sv = f"Dygnstak nått: {cap_reason}"
+                    self.last_apply_curve_block_en = f"Daily write cap reached: {cap_reason}"
                 any_policy_block = True
                 return False
             prev_num = self._cached_float(eid)

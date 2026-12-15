@@ -271,6 +271,8 @@ class DiagnosticsScheduleMixin:
                 if (not vv_warmup_complete) or (not slot_day_learned and raw_m == 0):
                     if use_vv_price and has_real_prices:
                         hw_name = self._hw_mode_from_price_level(hw_cfg, hw_lvl)
+                        if hw_name == "luxury":
+                            hw_name = "normal"
                         hw_code = HW_MODE_TO_CODE.get(hw_name, 2)
                         # P3-1 (v1.9.13): blocked hours report null, not
                         # 0.0 °C — 0.0 is indistinguishable from a real
