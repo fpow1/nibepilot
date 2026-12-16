@@ -327,7 +327,7 @@ _MODBUS_TCP_DISCOVERY_RULES: Dict[str, List[str]] = {
     ],
     "outdoor_temp": [r"(?<![0-9])30002(?![0-9])", r"(?<![a-z0-9])bt1(?![a-z0-9])", r"outdoor.*temp", r"outd.*temp", r"utetemp", r"utomhus.*temp"],
     "heat_curve_s1": [r"(?<![0-9])40027(?![0-9])", r"heating.*curve", r"heat.*curve(?![a-z0-9])", r"v.rmekurva"],
-    "supply_temp_s1": [r"(?<![0-9])30006(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
+    "supply_temp_s1": [r"(?<![0-9])30006(?![0-9])", r"(?<![0-9])31691(?![0-9])", r"(?<![a-z0-9])bt2(?![a-z0-9])", r"(?<![a-z0-9])bt25(?![a-z0-9])", r"supply.*temp.*s1", r"supply.*line", r"framledning"],
     "return_temp": [r"(?<![0-9])30008(?![0-9])", r"(?<![a-z0-9])bt3(?![a-z0-9])", r"return.*temp", r"returtemp", r"returledning"],
     "calc_supply_s1": [r"(?<![0-9])31018(?![0-9])", r"calculated.*supply.*climate.*system.*1", r"calc.*supply.*s1", r"calculated.*supply", r"ber.*framledning"],
     "supply_temp_s2": [r"supply.*temp.*s2", r"framledning.*s2"],

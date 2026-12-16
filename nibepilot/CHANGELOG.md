@@ -8,7 +8,10 @@
 - **Omstarts-failsafe återställer grundförskjutningen (`ha_controls.py`, `main.py`):** Vid tilläggs-omstart eller uppdatering återställer failsafe nu till konfigurerad `base_offset_s1..s4` (`prefer_base_offset=True`) i stället för ett äldre backup-snapshotvärde.
 - **Mjuk vindramp i väderkompensationen (`controller.py`, `explain.py`):** Vindens köldeffekt rampas nu linjärt över `4 m/s` ovanför `wind_threshold_ms` i stället för att göra ett abrupt `±1,7 K`-hopp vid exakt `5,0 m/s`, och förklaringstexten redovisar även vindstyrkan när vindkomponenten bidrar.
 - **Skiljer på `unavailable`/saknad utegivare och föråldrad utegivare (`ha_telemetry.py`, `safety_validator.py`, `main.py`):** Säkerhetsmotorns spärr och beslutslogg anger nu tydligt om utegivaren saknas/är otillgänglig (`saknas eller ogiltig: unavailable`) jämfört med att den faktiskt inte rapporterat på >150 minuter (`är föråldrad: XX min`).
-- **Dokumentation & tester:** Uppdaterar `docs/manual.md`, anpassar `tests/test_fix_1917_s_beta.py` och lägger till regressionstester i `tests/test_fix_1937_step_cap_wind.py`.
+- **Ytterligare verifierade register (#55 & #6, `entity_specs.py`, `ha_common.py`, `ha_discovery.py`, `entity_picker.js`):**
+  - Godkänner **`31691`** (`EB100-BT2`) som `supply_temp_s1` i S-serien (utöver `30006`, #55).
+  - Godkänner **`40047` / `40048`** (`BT61` / `BT62`) som fram- och returledning S1 på F-serien, och prioriterar `40047`/`BT61` + `40048`/`BT62` före `40008`/`BT2` (som sitter före växelventilen) vid auto-upptäckt för **F750** (#6).
+- **Dokumentation & tester:** Uppdaterar `docs/manual.md` och `docs/modellmatris.md`, anpassar `tests/test_fix_1917_s_beta.py` och `tests/test_fix_1915_write_gate.py` samt lägger till regressionstester i `tests/test_fix_1937_step_cap_wind.py`.
 
 ## 1.9.36 (2026-12-15) — Skydd för trådbunden utegivare, ärlig status vid blockerad skrivning, VV-Lyx-spärr mot Larm 163 & städning av GM-reglage
 

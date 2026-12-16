@@ -73,7 +73,7 @@ class TestWriteGate1915(unittest.TestCase):
 
     def test_s_series_register_map_matches_yozik04(self):
         regs = CONNECTION_PROFILES["modbus_tcp"]["verified_registers"]
-        self.assertEqual(regs["supply_temp_s1"], ("30006",))
+        self.assertEqual(regs["supply_temp_s1"], ("30006", "31691"))
         self.assertEqual(regs["outdoor_temp"], ("30002",))
         self.assertEqual(regs["return_temp"], ("30008",))
         self.assertEqual(regs["heat_curve_s1"], ("40027",))

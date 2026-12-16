@@ -27,6 +27,7 @@ from backend.engine.ctl_common import _round_step  # noqa: E402
 from backend.engine.controller import ControlEngine  # noqa: E402
 from backend.engine.explain import explain_cycle  # noqa: E402
 from backend.engine.safety_validator import SafetyValidator  # noqa: E402
+from backend.entity_specs import resolve_mapping_profile, validate_entity_for_profile  # noqa: E402
 from backend.ha_client import HomeAssistantClient  # noqa: E402
 from backend.ha_common import nibe_write_context  # noqa: E402
 from backend.main import NibePilotApp, route_request  # noqa: E402
@@ -785,6 +786,116 @@ class TestStepCapWindV1937(unittest.TestCase):
             # Mode exit / backup restore (prefer_base_offset=False) still uses backup snapshot 0.0
             acts_backup = asyncio.run(app2.ha.restore_safe_defaults(cfg_loaded, prefer_base_offset=False))
             self.assertEqual(acts_backup, [{"target": "number.offset_47011", "value": "0.0"}])
+
+    def test_s_series_31691_supply_temp_validated_and_discovered(self) -> None:
+        s_prof = resolve_mapping_profile({
+            "pump_profile": {"model_id": "s735", "pump_series": "s_series", "connection_type": "modbus_tcp", "climate_systems": 1}
+        })
+        f_prof = resolve_mapping_profile({
+            "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
+        })
+        ent_31691 = {
+            "entity_id": "sensor.nibe_s_eb100_bt2_31691",
+            "friendly_name": "EB100-BT2 Supply line (31691)",
+            "unit": "°C",
+            "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"},
+        }
+        self.assertTrue(validate_entity_for_profile("supply_temp_s1", ent_31691, s_prof)[0])
+        self.assertFalse(validate_entity_for_profile("supply_temp_s1", ent_31691, f_prof)[0])
+
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def list_only_31691():
+            return [ent_31691]
+
+        ha.list_entities = list_only_31691  # type: ignore[method-assign]
+        res_only = asyncio.run(ha.auto_discover(connection_type="modbus_tcp", pump_series="s_series", model_id="s735"))
+        self.assertEqual(res_only["matched_entities"].get("supply_temp_s1"), "sensor.nibe_s_eb100_bt2_31691")
+
+        ent_30006 = {
+            "entity_id": "sensor.nibe_s735_supply_line_bt2_30006",
+            "friendly_name": "Supply line (BT2) 30006",
+            "unit": "°C",
+            "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"},
+        }
+
+        async def list_both():
+            return [ent_31691, ent_30006]
+
+        ha.list_entities = list_both  # type: ignore[method-assign]
+        res_both = asyncio.run(ha.auto_discover(connection_type="modbus_tcp", pump_series="s_series", model_id="s735"))
+        self.assertEqual(res_both["matched_entities"].get("supply_temp_s1"), "sensor.nibe_s735_supply_line_bt2_30006")
+
+    def test_f750_40047_40048_bt61_bt62_validated_and_preferred(self) -> None:
+        f_prof = resolve_mapping_profile({
+            "pump_profile": {"model_id": "f750", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
+        })
+        s_prof = resolve_mapping_profile({
+            "pump_profile": {"model_id": "s735", "pump_series": "s_series", "connection_type": "modbus_tcp", "climate_systems": 1}
+        })
+        bt2_40008 = {
+            "entity_id": "sensor.nibe_f750_bt2_40008",
+            "friendly_name": "Supply line (BT2) 40008",
+            "unit": "°C",
+            "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"},
+        }
+        bt61_40047 = {
+            "entity_id": "sensor.nibe_f750_bt61_40047",
+            "friendly_name": "Supply line (BT61) 40047",
+            "unit": "°C",
+            "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"},
+        }
+        bt3_40012 = {
+            "entity_id": "sensor.nibe_f750_bt3_40012",
+            "friendly_name": "Return line (BT3) 40012",
+            "unit": "°C",
+            "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"},
+        }
+        bt62_40048 = {
+            "entity_id": "sensor.nibe_f750_bt62_40048",
+            "friendly_name": "Return line (BT62) 40048",
+            "unit": "°C",
+            "attributes": {"unit_of_measurement": "°C", "device_class": "temperature"},
+        }
+        self.assertTrue(validate_entity_for_profile("supply_temp_s1", bt61_40047, f_prof)[0])
+        self.assertTrue(validate_entity_for_profile("return_temp", bt62_40048, f_prof)[0])
+        self.assertFalse(validate_entity_for_profile("supply_temp_s1", bt61_40047, s_prof)[0])
+        self.assertFalse(validate_entity_for_profile("return_temp", bt62_40048, s_prof)[0])
+
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def list_f750_nibegw():
+            return [bt2_40008, bt61_40047, bt3_40012, bt62_40048]
+
+        ha.list_entities = list_f750_nibegw  # type: ignore[method-assign]
+        res_f750 = asyncio.run(ha.auto_discover(connection_type="nibegw", pump_series="f_series", model_id="f750"))
+        self.assertEqual(res_f750["matched_entities"].get("supply_temp_s1"), "sensor.nibe_f750_bt61_40047")
+        self.assertEqual(res_f750["matched_entities"].get("return_temp"), "sensor.nibe_f750_bt62_40048")
+
+        # Other F-series models (e.g. F1245) keep BT2 (40008) & BT3 (40012)
+        res_f1245 = asyncio.run(ha.auto_discover(connection_type="nibegw", pump_series="f_series", model_id="f1245"))
+        self.assertEqual(res_f1245["matched_entities"].get("supply_temp_s1"), "sensor.nibe_f750_bt2_40008")
+        self.assertEqual(res_f1245["matched_entities"].get("return_temp"), "sensor.nibe_f750_bt3_40012")
+
+        # F750 via myUplink (no register suffix) also prefers BT61/BT62 over BT2/BT3
+        mu_bt2 = {"entity_id": "sensor.f750_supply_bt2", "friendly_name": "Supply line (BT2)", "unit": "°C", "attributes": {"unit_of_measurement": "°C"}}
+        mu_bt61 = {"entity_id": "sensor.f750_supply_bt61", "friendly_name": "Supply line (BT61)", "unit": "°C", "attributes": {"unit_of_measurement": "°C"}}
+        mu_bt3 = {"entity_id": "sensor.f750_return_bt3", "friendly_name": "Return line (BT3)", "unit": "°C", "attributes": {"unit_of_measurement": "°C"}}
+        mu_bt62 = {"entity_id": "sensor.f750_return_bt62", "friendly_name": "Return line (BT62)", "unit": "°C", "attributes": {"unit_of_measurement": "°C"}}
+
+        async def list_f750_myuplink():
+            return [mu_bt2, mu_bt61, mu_bt3, mu_bt62]
+
+        ha.list_entities = list_f750_myuplink  # type: ignore[method-assign]
+        res_mu_f750 = asyncio.run(ha.auto_discover(connection_type="myuplink", pump_series="f_series", model_id="f750"))
+        self.assertEqual(res_mu_f750["matched_entities"].get("supply_temp_s1"), "sensor.f750_supply_bt61")
+        self.assertEqual(res_mu_f750["matched_entities"].get("return_temp"), "sensor.f750_return_bt62")
 
 
 if __name__ == "__main__":
