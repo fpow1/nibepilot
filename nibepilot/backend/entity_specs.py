@@ -56,10 +56,11 @@ _DM_START_EXCLUDE_PATTERN = (
 )
 _DM_CURRENT_EXCLUDE_PATTERN = r"cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14"
 _RETURN_TEMP_EXCLUDE_PATTERN = r"degree.*minute|gradminut"
-_CURVE_OFFSET_EXCLUDE_PATTERN = (
-    r"(?<![a-z0-9])bt\d+(?![a-z0-9])|cooling|kyl|sensor|givare|outdoor|utetemp|utomhus|supply|framledning|return|retur"
+_CURVE_OFFSET_READ_EXCLUDE_PATTERN = (
+    r"(?<![a-z0-9])bt\d+(?![a-z0-9])|cooling|kyl|outdoor|utetemp|utomhus|supply|framledning|return|retur"
     r"|brine|k.ldb.rare|condenser|kondensor|hot.?water|varmvatten|exhaust|fr.nluft|extract|avluft|evaporator|f.r.ngare"
 )
+_CURVE_OFFSET_EXCLUDE_PATTERN = _CURVE_OFFSET_READ_EXCLUDE_PATTERN + r"|sensor|givare"
 _HEAT_CURVE_EXCLUDE_PATTERN = r"offset|f.rskjutning|kurvjustering|change in curve|cooling|kyl"
 _ALARM_EXCLUDE_PATTERN = (
     r"condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171"
@@ -352,6 +353,16 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     ),
 
     # Writable control registers
+    "curve_offset_read_s1": _spec(
+        access="read",
+        domains=("sensor", "number"),
+        semantic_kind="curve_offset",
+        forbidden_units=("°f", "f", "hz", "w", "kw", "wh", "kwh", "dm", "gm", "%", "ppm"),
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES - {"temperature"},
+        value_range=(-15.0, 15.0),
+        exclude_pattern=_CURVE_OFFSET_READ_EXCLUDE_PATTERN,
+        verified_registers={"f_series": ("47011",), "s_series": ("40031",)},
+    ),
     "curve_offset_s1": _spec(
         access="read_write",
         domains=("number",),
@@ -1365,6 +1376,7 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "heater_power": ("43084",),
     "priority_mode": ("43086",),
     "alarm_number": ("45001",),
+    "curve_offset_read_s1": ("47011",),
     "curve_offset_s1": ("47011",),
     "curve_offset_s2": ("47010",),
     "curve_offset_s3": ("47009",),
@@ -1447,6 +1459,7 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "degree_minutes": ("40012",),
     "heat_curve_s1": ("40027",),
     "heat_curve_write_s1": ("40027",),
+    "curve_offset_read_s1": ("40031",),
     "curve_offset_s1": ("40031",),
     "hotwater_demand_mode": ("40057",),
     "hw_stop_lux": ("40063",),
