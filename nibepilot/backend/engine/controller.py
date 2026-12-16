@@ -599,15 +599,18 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 notes_en.append(f"Forecast {shown_t:.1f}°C in {int(cfg.get('lookahead_hours', 6))}h ({temp_comp:+.1f})")
 
         # NibePi Wind Chill (`13.12 + 0.6215*T - 13.956*v^0.16 + 0.48669*T*v^0.16` from lib/weather.js line 86)
+        # Smooth linear ramp across [wind_threshold_ms, wind_threshold_ms + 4 m/s] to avoid abrupt step jumps.
         ref_t = float(f_temp) if f_temp is not None else (float(out_now) if out_now is not None else 0.0)
+        wind_thresh = max(2.0, float(cfg.get("wind_threshold_ms", 5.0)))
         if (
             cfg.get("wind_enabled", False)
-            and horizon_wind >= max(2.0, float(cfg.get("wind_threshold_ms", 5.0)))
+            and horizon_wind > wind_thresh
             and ref_t <= float(cfg.get("wind_max_outdoor_c", 10.0))
         ):
             v_pow = math.pow(horizon_wind, 0.16)
             feel_t = 13.12 + (0.6215 * ref_t) - (13.956 * v_pow) + (0.48669 * ref_t * v_pow)
-            chill_deg = max(0.0, ref_t - feel_t) * float(cfg.get("wind_factor", 1.0))
+            wind_ramp = _clamp((horizon_wind - wind_thresh) / 4.0, 0.0, 1.0)
+            chill_deg = max(0.0, ref_t - feel_t) * wind_ramp * float(cfg.get("wind_factor", 1.0))
             wind_comp = chill_deg * nibe_curve_ratio
             if wind_comp >= 0.2:
                 notes_sv.append(f"Vind {horizon_wind:.1f} m/s köldeffekt {feel_t:.1f}°C ({wind_comp:+.1f})")
@@ -660,7 +663,15 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         base_s2 = float(ps.get("base_offset_s2", 0.0))
         min_off = max(-10.0, base_s1 + float(saf.get("min_total_offset", -4.0)))
         max_off = min(10.0, base_s1 + float(saf.get("max_total_offset", 4.0)))
-        step = float(saf.get("offset_step", 1.0))
+        cfg_step = max(0.1, float(saf.get("offset_step", 1.0)))
+
+        def _eff_step(sys_idx: int) -> float:
+            hw_s = tel.get(f"curve_offset_step_s{sys_idx}")
+            try:
+                hw_f = float(hw_s) if hw_s is not None else 0.0
+            except (TypeError, ValueError):
+                hw_f = 0.0
+            return max(cfg_step, hw_f) if (math.isfinite(hw_f) and hw_f > 0.0) else cfg_step
 
         if away_state is None:
             away_state = self._eval_away_state(
@@ -888,33 +899,24 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             solar["reason_sv"] = ""
             solar["reason_en"] = ""
 
+        def _hysteresis(sys_idx: int, raw: float, base: float) -> float:
+            z_step = _eff_step(sys_idx)
+            cur = tel.get(f"current_offset_s{sys_idx}")
+            returning_to_base = abs(raw - base) < 0.05
+            if (
+                has_auto_mod
+                and not returning_to_base
+                and cur is not None
+                and abs(raw - float(cur)) <= 0.55 * z_step + 1e-9
+            ):
+                return _round_step(float(cur), z_step)
+            return _round_step(raw, z_step)
+
         raw_s1 = _clamp(base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
-        cur_s1 = tel.get("current_offset_s1")
-        # Apply tighter 0.55-step hysteresis only when automatic modulation is active,
-        # and ALWAYS release immediately when raw_s1 returns to base_s1 (never get stuck at +/-1!)
-        returning_to_base = abs(raw_s1 - base_s1) < 0.05
-        if has_auto_mod and not returning_to_base and step >= 1.0 and cur_s1 is not None and abs(raw_s1 - float(cur_s1)) <= 0.55:
-            final_s1 = _round_step(float(cur_s1), step)
-        else:
-            final_s1 = _round_step(raw_s1, step)
+        final_s1 = _hysteresis(1, raw_s1, base_s1)
 
         min_rel = float(saf.get("min_total_offset", -4.0))
         max_rel = float(saf.get("max_total_offset", 4.0))
-        # P2-12 (v1.9.13): the 0.55 K hysteresis used to apply to S1 only;
-        # S2–S4 were rounded straight to the step and could jump ±4 K in
-        # one cycle. Apply the same hysteresis per system, using that
-        # system's current offset and its own return-to-base release.
-        def _hysteresis(sys_idx: int, raw: float, base: float) -> float:
-            cur = tel.get(f"current_offset_s{sys_idx}")
-            if (
-                has_auto_mod
-                and abs(raw - base) >= 0.05
-                and step >= 1.0
-                and cur is not None
-                and abs(raw - float(cur)) <= 0.55
-            ):
-                return _round_step(float(cur), step)
-            return _round_step(raw, step)
 
         raw_s2 = _clamp(base_s2 + in_s2_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel))
         final_s2 = _hysteresis(2, raw_s2, base_s2) if systems >= 2 else None
@@ -968,6 +970,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "base_offset_s3": base_s3,
             "base_offset_s4": base_s4,
             "raw_s1": round(raw_s1, 2),
+            "effective_offset_step_s1": _eff_step(1),
             "offset_s1": final_s1,
             "offset_s2": final_s2,
             "offset_s3": final_s3,

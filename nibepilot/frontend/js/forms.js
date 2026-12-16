@@ -868,11 +868,12 @@
       sliderField("safety.min_total_offset", "lbl_min_total_off", c.safety.min_total_offset, -10, 0, 0.5, " K") +
       sliderField("safety.max_total_offset", "lbl_max_total_off", c.safety.max_total_offset, 0, 10, 0.5, " K", true) +
       selectField("safety.offset_step", "lbl_offset_step", c.safety.offset_step, [
-        ["1.0", "1.0 K (F-serien standard)"],
-        ["0.5", "0.5 K (S-serien / finsteg)"],
+        ["1.0", t("opt_step_1k")],
+        ["0.5", t("opt_step_05k")],
       ]) +
       sliderField("safety.min_write_interval_min", "lbl_write_int", c.safety.min_write_interval_min, 1, 30, 1, " min") +
       sliderField("safety.max_offset_change_per_write", "lbl_max_step_write", c.safety.max_offset_change_per_write || 1, 0.5, 4, 0.5, " K") +
+      sliderField("safety.max_offset_kelvin_per_day", "lbl_max_kelvin_day", c.safety.max_offset_kelvin_per_day ?? 24, 8, 64, 2, " K", false, "desc_max_kelvin_day") +
       `</div>` +
       toggleField("safety.external_controller_active", "lbl_ext_ctrl_active", Boolean(c.safety.external_controller_active), false, "desc_ext_ctrl_active") +
       subFeatureBox(

@@ -17,7 +17,7 @@ from backend.entity_specs import (
     MYUPLINK_BETA_MAX_WRITES_PER_DAY,
     resolve_mapping_profile,
 )
-from backend.tz_util import set_default_timezone
+from backend.tz_util import local_dt, set_default_timezone
 from backend.ha_common import (  # noqa: F401
     DEFROST_LINKED_ALARM_CODES,
     DEFROST_LINKED_GRACE_SEC,
@@ -152,8 +152,8 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     # --- v1.9.17: daily caps -------------------------------------------
     _CAP_EXEMPT_PREFIXES = ("rmu40_sensor_",)
 
-    def _caps_today(self) -> Dict[str, Any]:
-        day = time.strftime("%Y-%m-%d", time.localtime())
+    def _caps_today(self, tz_name: Optional[str] = None) -> Dict[str, Any]:
+        day = local_dt(time.time(), tz_name).strftime("%Y-%m-%d")
         if self._daily_caps.get("day") != day:
             self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set()}
         return self._daily_caps
@@ -163,19 +163,15 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
             return None
         safety = config.get("safety", {}) if isinstance(config, dict) else {}
+        tz_name = (config.get("location") or {}).get("time_zone") if isinstance(config, dict) else None
         max_writes = int(safety.get("max_writes_per_entity_per_day") or 48)
-        max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 16.0)
+        max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 24.0)
         beta = resolve_mapping_profile(config).get("control_beta")
-        if beta == "s_modbus":
-            # S-series local Modbus TCP beta: confirmed on real S-pumps;
-            # still tighter than F-series (16 K / 48) and max 1 K per write.
-            max_writes = min(max_writes, 36)
-            max_kelvin = min(max_kelvin, 12.0)
-        elif beta == "myuplink":
-            # v1.9.21 myUplink beta: cloud writes, tighter still.
+        if beta == "myuplink":
+            # v1.9.21 myUplink beta: cloud writes stay tightly capped for cloud API limits.
             max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)
             max_kelvin = min(max_kelvin, MYUPLINK_BETA_MAX_KELVIN_PER_DAY)
-        caps = self._caps_today()
+        caps = self._caps_today(tz_name)
         if int(caps["writes"].get(eid, 0)) >= max_writes:
             return f"{eid}: dagens tak på {max_writes} skrivningar är nått"
         if entity_key.startswith("curve_offset_s") and new_value is not None:

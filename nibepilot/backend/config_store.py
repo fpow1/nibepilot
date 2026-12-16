@@ -315,7 +315,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "stale_sensor_max_min": 150.0,
         # v1.9.17: daily write caps (per entity and total curve change).
         "max_writes_per_entity_per_day": 48,
-        "max_offset_kelvin_per_day": 16.0,
+        "max_offset_kelvin_per_day": 24.0,
         # v1.9.17: house watchdog (never lower the curve on a cold house).
         "watchdog_enabled": True,
         "watchdog_cold_margin_c": 1.5,

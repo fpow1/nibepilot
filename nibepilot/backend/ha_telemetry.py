@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import math
 import re
 import time
 import urllib.error
@@ -315,6 +316,16 @@ class TelemetryMixin:
                 if err_v:
                     misconfigured_entities.append(f"{k}={eid} ({err_v})")
             tel[out_key] = parsed_v
+            if k in ("curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4"):
+                step_key = f"curve_offset_step_s{k[-1]}"
+                step_val = (
+                    _parse_float((by_id[eid].get("attributes") or {}).get("step"))
+                    if eid and eid in by_id
+                    else None
+                )
+                tel[step_key] = (
+                    step_val if (step_val is not None and math.isfinite(step_val) and step_val > 0) else None
+                )
 
         # Stale Sensor Watchdog: detect frozen/dead battery sensors via HA `last_reported`
         # (HA 2024.4+ updates `last_reported` even when temperature holds steady; fall back to
@@ -345,7 +356,12 @@ class TelemetryMixin:
             if not eid:
                 continue
             if eid not in by_id or tel.get(skey) is None:
-                stale_entities.append(f"{eid} (saknas eller ogiltig)")
+                if eid in by_id:
+                    raw_st = str(by_id[eid].get("state") or "").strip().lower()
+                    detail = f"saknas eller ogiltig: {raw_st}" if raw_st else "saknas eller ogiltig"
+                else:
+                    detail = "saknas eller ogiltig"
+                stale_entities.append(f"{eid} ({detail})")
                 if skey.startswith("indoor_temp_"):
                     tel[skey] = None
                 continue

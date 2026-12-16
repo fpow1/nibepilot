@@ -284,11 +284,19 @@ class SafetyValidator:
             # Only block if outdoor_temp itself is stale (stale indoor sensor is already safely zeroed)
             ent = config.get("entities", {})
             out_eid = str(ent.get("outdoor_temp") or "")
-            if out_eid and any(out_eid in s for s in stale_list):
+            matched = next((s for s in stale_list if out_eid and out_eid in s), None)
+            if matched:
+                if "saknas eller ogiltig" in matched:
+                    return (
+                        False,
+                        f"Blockerad: kritisk utegivare saknas eller är otillgänglig ({matched}).",
+                        f"Blocked: critical outdoor sensor is missing or unavailable ({matched}).",
+                        {},
+                    )
                 return (
                     False,
-                    f"Blockerad: kritisk utegivare är föråldrad ({out_eid}).",
-                    f"Blocked: critical outdoor sensor is stale ({out_eid}).",
+                    f"Blockerad: kritisk utegivare är föråldrad ({matched}).",
+                    f"Blocked: critical outdoor sensor is stale ({matched}).",
                     {},
                 )
 

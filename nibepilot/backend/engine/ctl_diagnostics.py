@@ -201,7 +201,12 @@ class DiagnosticsScheduleMixin:
         base_s1 = float(ps.get("base_offset_s1", 0.0))
         min_off = max(-10.0, base_s1 + float(saf.get("min_total_offset", -4.0)))
         max_off = min(10.0, base_s1 + float(saf.get("max_total_offset", 4.0)))
-        step = float(saf.get("offset_step", 1.0))
+        cfg_step = max(0.1, float(saf.get("offset_step", 1.0)))
+        try:
+            hw_step = float(tel.get("curve_offset_step_s1")) if tel.get("curve_offset_step_s1") is not None else 0.0
+        except (TypeError, ValueError):
+            hw_step = 0.0
+        step = max(cfg_step, hw_step) if hw_step > 0.0 else cfg_step
         in_off = float(indoor_res.get("offset_s1", 0.0))
         strategy = str(hw_cfg.get("strategy", "vv_ai"))
 

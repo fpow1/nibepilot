@@ -63,7 +63,14 @@ def _parts(evaluation: Dict[str, Any], sv: bool) -> List[str]:
     w_off = _num(weather.get("offset"))
     if w_off:
         fc = _num(weather.get("forecast_temp"))
-        detail = f" ({'prognos' if sv else 'forecast'} {_f(fc, 1, sv)} °C)" if fc is not None else ""
+        w_wind_c = _num(weather.get("wind_component"))
+        w_wind = _num(weather.get("forecast_wind"))
+        w_details: List[str] = []
+        if fc is not None:
+            w_details.append(f"{'prognos' if sv else 'forecast'} {_f(fc, 1, sv)} °C")
+        if w_wind_c is not None and w_wind_c >= 0.2 and w_wind is not None:
+            w_details.append(f"{'vind' if sv else 'wind'} {_f(w_wind, 1, sv)} m/s")
+        detail = f" ({', '.join(w_details)})" if w_details else ""
         out.append(f"{'väder' if sv else 'weather'} {_k(w_off, sv)}{detail}")
     solar = evaluation.get("solar") or {}
     s_off = _num(solar.get("boost_applied"))

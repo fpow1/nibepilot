@@ -106,6 +106,7 @@ class NibePilotApp:
         # to the validator until one full cycle succeeds).
         self._write_retry_pending: bool = False
         self._last_stale_block_sig: str = ""
+        self._last_curve_block_sig: str = ""
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -433,10 +434,21 @@ class NibePilotApp:
                     actions = await self.ha.apply_controls(cfg, evaluation)
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
-                    if curve_blk_sv and not write_blocked_hard:
-                        evaluation["write_blocked"] = True
-                        evaluation["write_block_reason_sv"] = curve_blk_sv
-                        evaluation["write_block_reason_en"] = curve_blk_en or curve_blk_sv
+                    if curve_blk_sv:
+                        if not write_blocked_hard:
+                            evaluation["write_blocked"] = True
+                            evaluation["write_block_reason_sv"] = curve_blk_sv
+                            evaluation["write_block_reason_en"] = curve_blk_en or curve_blk_sv
+                        if curve_blk_sv != self._last_curve_block_sig:
+                            self._last_curve_block_sig = curve_blk_sv
+                            self.history_store.log_decision(
+                                "active",
+                                "safety",
+                                f"[Säkerhetsmotor] {curve_blk_sv}",
+                                f"[Safety Validator] {curve_blk_en or curve_blk_sv}",
+                            )
+                    else:
+                        self._last_curve_block_sig = ""
                     # P1-2 (v1.9.13): _last_write_ts is set ONLY on a
                     # fully successful write cycle. A partial cycle
                     # (any write failed or backoff-skipped) withholds it
@@ -484,7 +496,12 @@ class NibePilotApp:
                         f"[Säkerhetsmotor] {saf_sv}",
                         f"[Safety Validator] {saf_en}",
                     )
-                elif "föråldrad" in saf_sv.lower() or "stale" in saf_en.lower():
+                elif (
+                    "föråldrad" in saf_sv.lower()
+                    or "stale" in saf_en.lower()
+                    or "otillgänglig" in saf_sv.lower()
+                    or "unavailable" in saf_en.lower()
+                ):
                     if saf_en != self._last_stale_block_sig:
                         self._last_stale_block_sig = saf_en
                         self.history_store.log_decision(
