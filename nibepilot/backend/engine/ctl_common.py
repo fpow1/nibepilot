@@ -20,7 +20,9 @@ HW_MODE_TO_CODE = {
 def _round_step(value: float, step: float) -> float:
     if step <= 0:
         return round(value, 2)
-    rounded = round(value / step) * step
+    q = value / step
+    steps = math.floor(q + 0.5 + 1e-12) if q >= 0 else -math.floor(-q + 0.5 + 1e-12)
+    rounded = steps * step
     if abs(rounded) < 1e-9:
         return 0.0
     return round(rounded, 2)

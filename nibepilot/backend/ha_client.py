@@ -148,6 +148,9 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         # else changed it (pump display, myUplink, an HA automation).
         self._known_values: Dict[str, str] = {}
         self.foreign_changes: List[Dict[str, Any]] = []
+        # v1.9.37: per-zone last physical curve offset write (ts, dir (+1/-1), new_val)
+        # used by controller anti-reversal hold guard.
+        self._last_curve_write: Dict[int, Tuple[float, int, float]] = {}
 
     # --- v1.9.17: daily caps -------------------------------------------
     _CAP_EXEMPT_PREFIXES = ("rmu40_sensor_",)
@@ -188,6 +191,12 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         caps["writes"][eid] = int(caps["writes"].get(eid, 0)) + 1
         if entity_key.startswith("curve_offset_s") and prev is not None and new is not None:
             caps["kelvin"] = float(caps["kelvin"]) + abs(float(new) - float(prev))
+            if abs(float(new) - float(prev)) >= 0.05 and entity_key[-1].isdigit():
+                self._last_curve_write[int(entity_key[-1])] = (
+                    time.time(),
+                    1 if float(new) > float(prev) else -1,
+                    float(new),
+                )
 
     def daily_caps_summary(self) -> Dict[str, Any]:
         caps = self._caps_today()
@@ -477,6 +486,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._write_fail_backoff.clear()
         self._write_backoff_conn_error.clear()
         self.foreign_changes.clear()
+        self._last_curve_write.clear()
         self.last_write_error = None
 
     @property

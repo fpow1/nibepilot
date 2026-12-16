@@ -88,7 +88,9 @@ class WritePrimitivesMixin:
             return False
         if step_v is not None and step_v > 0:
             base = min_v if min_v is not None else 0.0
-            value = base + round((value - base) / step_v) * step_v
+            q_step = (value - base) / step_v
+            n_steps = math.floor(q_step + 0.5 + 1e-12) if q_step >= 0 else -math.floor(-q_step + 0.5 + 1e-12)
+            value = base + n_steps * step_v
             step_str = f"{step_v:.6f}".rstrip("0").rstrip(".")
             decimals = len(step_str.split(".", 1)[1]) if "." in step_str else 0
             value = round(value, min(4, decimals))

@@ -23,10 +23,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
 
 from backend.config_store import DEFAULT_CONFIG  # noqa: E402
+from backend.engine.ctl_common import _round_step  # noqa: E402
 from backend.engine.controller import ControlEngine  # noqa: E402
 from backend.engine.explain import explain_cycle  # noqa: E402
 from backend.engine.safety_validator import SafetyValidator  # noqa: E402
 from backend.ha_client import HomeAssistantClient  # noqa: E402
+from backend.ha_common import nibe_write_context  # noqa: E402
 from backend.main import NibePilotApp  # noqa: E402
 
 
@@ -126,7 +128,7 @@ class TestStepCapWindV1937(unittest.TestCase):
 
         eng = ControlEngine()
         ts0 = 1_765_840_000.0
-        # raw_s1 = 1.0 + (21.0 - 20.13) * 2 = 2.74. With cur = 2.5, delta = 0.24 <= 0.275 -> hold 2.5
+        # raw_s1 = 1.0 + (21.0 - 20.13) * 2 = 2.74. With cur = 2.5, delta = 0.24 <= 0.275 (0.55 * 0.5) -> hold 2.5
         res_hold = eng.evaluate(
             cfg,
             {"indoor_temp_s1": 20.13, "current_offset_s1": 2.5, "curve_offset_step_s1": 0.5},
@@ -137,12 +139,12 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertEqual(res_hold["combined"]["effective_offset_step_s1"], 0.5)
         self.assertEqual(res_hold["combined"]["offset_s1"], 2.5)
 
-        # Fresh engine (no 15-min smoothing lag): raw_s1 = 1.0 + (21.0 - 20.10) * 2 = 2.80.
-        # delta = 0.30 > 0.275 -> moves to 3.0
+        # Fresh engine (no 15-min smoothing lag): raw_s1 = 1.0 + (21.0 - 20.07) * 2 = 2.86.
+        # delta = 0.36 > 0.275 -> moves to 3.0
         eng_move = ControlEngine()
         res_move = eng_move.evaluate(
             cfg,
-            {"indoor_temp_s1": 20.10, "current_offset_s1": 2.5, "curve_offset_step_s1": 0.5},
+            {"indoor_temp_s1": 20.07, "current_offset_s1": 2.5, "curve_offset_step_s1": 0.5},
             [],
             [],
             now_ts=ts0,
@@ -406,6 +408,176 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertIn("är föråldrad", sv_s)
         self.assertIn("min)", sv_s)
         self.assertIn("is stale", en_s)
+
+    def test_half_up_rounding_never_truncates_half_step(self) -> None:
+        self.assertEqual(_round_step(2.5, 1.0), 3.0)
+        self.assertEqual(_round_step(-2.5, 1.0), -3.0)
+        self.assertEqual(_round_step(1.5, 1.0), 2.0)
+        self.assertEqual(_round_step(0.0, 1.0), 0.0)
+
+        posted = []
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+        eid = "number.s735_offset_40031"
+        ha._last_states_cache[eid] = {
+            "entity_id": eid,
+            "state": "0",
+            "attributes": {"min": -10, "max": 10, "step": 1},
+        }
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST":
+                posted.append(payload)
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["pump_profile"] = {
+            "model_id": "s735",
+            "pump_series": "s_series",
+            "connection_type": "modbus_tcp",
+            "climate_systems": 1,
+            "s_control_beta": True,
+        }
+        with nibe_write_context("curve_offset_s1", cfg):
+            changed = asyncio.run(ha._set_number_if_changed(eid, 2.5))
+        self.assertTrue(changed)
+        self.assertEqual(posted[-1]["value"], 3.0)
+
+    def test_055_step_deadband_holds_noise(self) -> None:
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["pump_settings"]["base_offset_s1"] = 1.0
+        cfg["indoor"]["enabled"] = True
+        cfg["indoor"]["target_s1"] = 23.0
+        cfg["indoor"]["gain_s1"] = 2.0
+
+        ts0 = 1_765_840_000.0
+        # step=1.0 -> deadband 0.55 K: raw_s1 = 1.0 + (23.0 - 22.73)*2 = 1.54 (delta 0.54 <= 0.55 from cur=1.0)
+        eng1 = ControlEngine()
+        res1 = eng1.evaluate(cfg, {"indoor_temp_s1": 22.73, "current_offset_s1": 1.0, "curve_offset_step_s1": 1.0}, [], [], now_ts=ts0)
+        self.assertEqual(res1["combined"]["offset_s1"], 1.0)
+
+        # step=0.5 -> deadband 0.275 K: raw_s1 = 1.0 + (23.0 - 22.12)*2 = 2.76 (delta 0.26 <= 0.275 from cur=2.5)
+        cfg["safety"]["offset_step"] = 0.5
+        eng2 = ControlEngine()
+        res2 = eng2.evaluate(cfg, {"indoor_temp_s1": 22.12, "current_offset_s1": 2.5, "curve_offset_step_s1": 0.5}, [], [], now_ts=ts0)
+        self.assertEqual(res2["combined"]["offset_s1"], 2.5)
+
+    def test_reversal_hold_30_min_and_overrides(self) -> None:
+        self.assertEqual(DEFAULT_CONFIG["safety"]["curve_reversal_hold_min"], 30)
+
+        ha = HomeAssistantClient()
+        eid = "number.s735_offset_40031"
+        ts_write = 1_765_840_000.0
+        with patch("backend.ha_client.time.time", return_value=ts_write):
+            ha._record_daily_write(eid, "curve_offset_s1", 3.0, 2.0)  # dir = -1, written to +2.0
+        self.assertIn(1, ha._last_curve_write)
+        self.assertEqual(ha._last_curve_write[1][1], -1)
+
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["pump_settings"]["base_offset_s1"] = 0.0
+        cfg["indoor"]["enabled"] = True
+        cfg["indoor"]["target_s1"] = 23.0
+        cfg["indoor"]["gain_s1"] = 2.0
+
+        # 20 min after a -1 write (+3 -> +2), raw = +2.7 -> would reverse to +3 (+0.7 > 0.60, < 1.5),
+        # so 30-min anti-reversal hold keeps +2.0!
+        eng = ControlEngine()
+        res_hold = eng.evaluate(
+            cfg,
+            {
+                "indoor_temp_s1": 21.65,  # raw = +2.70
+                "current_offset_s1": 2.0,
+                "curve_offset_step_s1": 1.0,
+                "_last_curve_write": dict(ha._last_curve_write),
+            },
+            [],
+            [],
+            now_ts=ts_write + 20 * 60,
+        )
+        self.assertEqual(res_hold["combined"]["offset_s1"], 2.0)
+
+        # Same direction continues freely within 20 min: raw = +1.2 -> moves down to +1.0
+        eng_same = ControlEngine()
+        res_same = eng_same.evaluate(
+            cfg,
+            {
+                "indoor_temp_s1": 22.40,  # raw = +1.20, delta 0.80 > 0.60, dir = -1 (same as last write)
+                "current_offset_s1": 2.0,
+                "curve_offset_step_s1": 1.0,
+                "_last_curve_write": dict(ha._last_curve_write),
+            },
+            [],
+            [],
+            now_ts=ts_write + 20 * 60,
+        )
+        self.assertEqual(res_same["combined"]["offset_s1"], 1.0)
+
+        # Urgent override (peak shaving or heater guard) releases hold immediately
+        cfg_peak = copy.deepcopy(cfg)
+        cfg_peak["price"]["peak_shaving_enabled"] = True
+        cfg_peak["price"]["peak_limit_kw"] = 5.0
+        cfg_peak["price"]["peak_start_hour"] = 0
+        cfg_peak["price"]["peak_end_hour"] = 24
+        cfg_peak["pump_settings"]["base_offset_s1"] = 2.0
+        ha_up = HomeAssistantClient()
+        with patch("backend.ha_client.time.time", return_value=ts_write):
+            ha_up._record_daily_write(eid, "curve_offset_s1", 1.0, 2.0)  # dir = +1
+        eng_urg = ControlEngine()
+        res_urg = eng_urg.evaluate(
+            cfg_peak,
+            {
+                "indoor_temp_s1": 23.0,
+                "current_offset_s1": 2.0,
+                "house_power_kw": 7.0,
+                "curve_offset_step_s1": 1.0,
+                "_last_curve_write": dict(ha_up._last_curve_write),
+            },
+            [],
+            [],
+            now_ts=ts_write + 5 * 60,
+        )
+        self.assertLess(res_urg["combined"]["offset_s1"], 2.0)
+
+        # Large >= 1.5*step reversal (raw = +3.6 -> +4.0, delta 1.6 >= 1.5) bypasses hold
+        cfg_big = copy.deepcopy(cfg)
+        cfg_big["indoor"]["max_indoor_offset"] = 4.0
+        eng_big = ControlEngine()
+        res_big = eng_big.evaluate(
+            cfg_big,
+            {
+                "indoor_temp_s1": 21.20,  # raw = +3.60 -> +4.0
+                "current_offset_s1": 2.0,
+                "curve_offset_step_s1": 1.0,
+                "_last_curve_write": dict(ha._last_curve_write),
+            },
+            [],
+            [],
+            now_ts=ts_write + 20 * 60,
+        )
+        self.assertEqual(res_big["combined"]["offset_s1"], 4.0)
+
+        # After 31 min (> 30 min hold), normal reversal to +3.0 is allowed
+        eng_rel = ControlEngine()
+        res_rel = eng_rel.evaluate(
+            cfg,
+            {
+                "indoor_temp_s1": 21.65,
+                "current_offset_s1": 2.0,
+                "curve_offset_step_s1": 1.0,
+                "_last_curve_write": dict(ha._last_curve_write),
+            },
+            [],
+            [],
+            now_ts=ts_write + 31 * 60,
+        )
+        self.assertEqual(res_rel["combined"]["offset_s1"], 3.0)
+
+        # clear_write_backoff() clears recorded curve writes too
+        ha.clear_write_backoff()
+        self.assertEqual(ha._last_curve_write, {})
 
 
 if __name__ == "__main__":

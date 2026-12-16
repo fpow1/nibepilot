@@ -899,6 +899,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             solar["reason_sv"] = ""
             solar["reason_en"] = ""
 
+        hold_sec = max(0.0, float(saf.get("curve_reversal_hold_min", 30.0) or 0.0)) * 60.0
+        urgent_override = guard_active or peak_shaving_active
+        eval_now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+        last_cw_map = tel.get("_last_curve_write") if isinstance(tel.get("_last_curve_write"), dict) else {}
+
         def _hysteresis(sys_idx: int, raw: float, base: float) -> float:
             z_step = _eff_step(sys_idx)
             cur = tel.get(f"current_offset_s{sys_idx}")
@@ -910,7 +915,15 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 and abs(raw - float(cur)) <= 0.55 * z_step + 1e-9
             ):
                 return _round_step(float(cur), z_step)
-            return _round_step(raw, z_step)
+            cand = _round_step(raw, z_step)
+            if has_auto_mod and not returning_to_base and not urgent_override and hold_sec > 0 and cur is not None:
+                last_cw = last_cw_map.get(sys_idx)
+                want_dir = 1 if cand > float(cur) + 1e-9 else (-1 if cand < float(cur) - 1e-9 else 0)
+                if last_cw and want_dir != 0 and want_dir == -int(last_cw[1]):
+                    age_s = eval_now - float(last_cw[0])
+                    if 0.0 <= age_s < hold_sec and abs(raw - float(cur)) < 1.5 * z_step:
+                        return _round_step(float(cur), z_step)
+            return cand
 
         raw_s1 = _clamp(base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
         final_s1 = _hysteresis(1, raw_s1, base_s1)

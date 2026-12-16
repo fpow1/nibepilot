@@ -579,6 +579,8 @@ class TelemetryMixin:
         w_eid = ent_map.get("weather_entity", "")
         if w_eid and w_eid in by_id:
             raw_extras["weather_state"] = by_id[w_eid]
+        if getattr(self, "_last_curve_write", None):
+            tel["_last_curve_write"] = dict(self._last_curve_write)
 
         return tel, raw_extras
 

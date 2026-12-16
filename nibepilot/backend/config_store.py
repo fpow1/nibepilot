@@ -316,6 +316,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # v1.9.17: daily write caps (per entity and total curve change).
         "max_writes_per_entity_per_day": 48,
         "max_offset_kelvin_per_day": 24.0,
+        "curve_reversal_hold_min": 30,
         # v1.9.17: house watchdog (never lower the curve on a cold house).
         "watchdog_enabled": True,
         "watchdog_cold_margin_c": 1.5,
@@ -594,6 +595,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("safety", "stale_sensor_max_min"): (1, 1440),
     ("safety", "max_writes_per_entity_per_day"): (1, 288),
     ("safety", "max_offset_kelvin_per_day"): (1.0, 64.0),
+    ("safety", "curve_reversal_hold_min"): (0, 120),
     ("safety", "watchdog_cold_margin_c"): (0.5, 5.0),
     ("safety", "foreign_change_pause_hours"): (0.0, 48.0),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
