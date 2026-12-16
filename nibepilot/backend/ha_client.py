@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.entity_specs import (
@@ -142,11 +143,13 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self.write_verify_ok_count: int = 0
         # v1.9.17: daily write caps (per local day, in memory).
         self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set()}
+        self._daily_caps_path: Optional[Path] = None
         # v1.9.17: foreign-change detection. Last curve offset value that
         # NibePilot wrote or accepted, per entity id. A different value on
         # a later read, with no write of ours in flight, means something
         # else changed it (pump display, myUplink, an HA automation).
         self._known_values: Dict[str, str] = {}
+        self._own_write_at: Dict[str, float] = {}
         self.foreign_changes: List[Dict[str, Any]] = []
         # v1.9.37: per-zone last physical curve offset write (ts, dir (+1/-1), new_val)
         # used by controller anti-reversal hold guard.
@@ -155,10 +158,58 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     # --- v1.9.17: daily caps -------------------------------------------
     _CAP_EXEMPT_PREFIXES = ("rmu40_sensor_",)
 
+    def set_state_dir(self, data_dir: str) -> None:
+        self._daily_caps_path = Path(data_dir) / "daily_caps.json"
+        self._load_daily_caps()
+
+    def _load_daily_caps(self, tz_name: Optional[str] = None) -> None:
+        if not self._daily_caps_path or not self._daily_caps_path.is_file():
+            return
+        try:
+            raw = json.loads(self._daily_caps_path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(raw, dict):
+            return
+        today = local_dt(time.time(), tz_name).strftime("%Y-%m-%d")
+        if str(raw.get("day") or "") != today:
+            return
+        writes_raw = raw.get("writes") if isinstance(raw.get("writes"), dict) else {}
+        writes: Dict[str, int] = {}
+        for k, v in writes_raw.items():
+            try:
+                writes[str(k)] = max(0, int(v))
+            except (TypeError, ValueError):
+                continue
+        try:
+            kelvin = max(0.0, float(raw.get("kelvin") or 0.0))
+        except (TypeError, ValueError):
+            kelvin = 0.0
+        self._daily_caps = {"day": today, "writes": writes, "kelvin": kelvin, "logged": set()}
+
+    def _save_daily_caps(self) -> None:
+        if not self._daily_caps_path:
+            return
+        payload = {
+            "day": str(self._daily_caps.get("day") or ""),
+            "writes": dict(self._daily_caps.get("writes") or {}),
+            "kelvin": round(float(self._daily_caps.get("kelvin") or 0.0), 3),
+        }
+        try:
+            self._daily_caps_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self._daily_caps_path.with_name(f"{self._daily_caps_path.name}.tmp.{os.getpid()}")
+            tmp_path.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp_path, self._daily_caps_path)
+        except OSError as exc:
+            logger.debug("Could not persist daily caps: %s", exc)
+
     def _caps_today(self, tz_name: Optional[str] = None) -> Dict[str, Any]:
         day = local_dt(time.time(), tz_name).strftime("%Y-%m-%d")
-        if self._daily_caps.get("day") != day:
+        old_day = self._daily_caps.get("day")
+        if old_day != day:
             self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set()}
+            if old_day:
+                self._save_daily_caps()
         return self._daily_caps
 
     def daily_cap_block_reason(self, eid: str, entity_key: Optional[str], new_value: Optional[float], config: Dict[str, Any]) -> Optional[str]:
@@ -170,7 +221,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         max_writes = int(safety.get("max_writes_per_entity_per_day") or 48)
         max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 24.0)
         beta = resolve_mapping_profile(config).get("control_beta")
-        if beta == "myuplink":
+        if beta == "s_modbus":
+            # S-series local Modbus TCP beta stays hard-capped until beta verified.
+            max_writes = min(max_writes, 36)
+            max_kelvin = min(max_kelvin, 12.0)
+        elif beta == "myuplink":
             # v1.9.21 myUplink beta: cloud writes stay tightly capped for cloud API limits.
             max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)
             max_kelvin = min(max_kelvin, MYUPLINK_BETA_MAX_KELVIN_PER_DAY)
@@ -197,6 +252,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     1 if float(new) > float(prev) else -1,
                     float(new),
                 )
+        self._save_daily_caps()
 
     def daily_caps_summary(self) -> Dict[str, Any]:
         caps = self._caps_today()
@@ -304,6 +360,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         expected = st.get("state")
         if expected is None:
             return
+        self._own_write_at[eid] = time.monotonic()
         requested_give_up = float(give_up_sec or self.VERIFY_GIVE_UP_SEC)
         existing = self._pending_verify.get(eid)
         if existing:
@@ -423,6 +480,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         return failed
 
     FOREIGN_WATCH_KEYS = ("curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4")
+    FOREIGN_WRITE_GRACE_SEC = 300.0
 
     def detect_foreign_changes(self, config: Dict[str, Any], fresh: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
         """v1.9.17: notice when the curve offset changed without NibePilot.
@@ -454,6 +512,9 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 continue
             if eid in self._pending_verify:
                 continue  # our own write is still on its way
+            own_at = self._own_write_at.get(eid)
+            if own_at is not None and (now_mono - own_at) < self.FOREIGN_WRITE_GRACE_SEC:
+                continue  # wait ~5 min for pump/NibeGW read-back after our own write
             known = self._known_values.get(eid)
             self._known_values[eid] = str(val)
             if known is None or self._states_match(val, known):

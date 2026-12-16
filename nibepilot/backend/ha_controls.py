@@ -150,14 +150,16 @@ class ControlsMixin:
                 changed = bool(await coro_fn())
                 self._write_fail_backoff.pop(eid, None)
                 self._write_backoff_conn_error.discard(eid)
+                written_num = self._cached_float(eid)
                 if changed:
-                    self._record_daily_write(eid, entity_key, prev_num, self._cached_float(eid))
+                    self._record_daily_write(eid, entity_key, prev_num, written_num)
                     self._queue_verify(eid, entity_key, MYUPLINK_BETA_VERIFY_GIVE_UP_SEC if is_myuplink_beta else None)
                     cached = (self._last_states_cache.get(eid) or {}).get("state")
                     if cached is not None:
                         self._known_values[eid] = str(cached)
                 if changed and record_action:
-                    actions.append({"target": eid, "value": value_desc})
+                    logged_val = str(written_num) if (written_num is not None and new_num is not None) else value_desc
+                    actions.append({"target": eid, "value": logged_val})
                 return changed
             except Exception as exc:
                 any_failed = True
@@ -201,12 +203,15 @@ class ControlsMixin:
                 if t_val is not None and SafetyValidator.entity_target_allowed(
                     e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
                 ):
-                    await _try_write(
+                    if await _try_write(
                         eid,
                         str(t_val),
                         lambda target=eid, val=float(t_val): self._set_number_if_changed(target, val),
                         entity_key=e_key,
-                    )
+                    ):
+                        written_off = self._cached_float(eid)
+                        if written_off is not None:
+                            comb[f"offset_s{sys_idx}"] = written_off
 
         # 3. Degree minutes brake/reset
         dm_eid = ent.get("degree_minutes_write", "")
@@ -489,6 +494,7 @@ class ControlsMixin:
         *,
         require_active: bool = False,
         telemetry: Optional[Dict[str, Any]] = None,
+        prefer_base_offset: bool = False,
     ) -> List[Dict[str, str]]:
         """Failsafe restore: return pump to saved original backup snapshot (or safe defaults)."""
         self.restore_failures = []
@@ -524,14 +530,18 @@ class ControlsMixin:
         has_backup = bool(backup_value_keys(snap))
 
         if not self.is_connected_to_ha:
-            if has_backup and "base_offset_s1" in snap:
-                self._sim_offset_s1 = float(snap["base_offset_s1"])
-            elif not has_backup:
+            if prefer_base_offset:
                 self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
-            if has_backup and "base_offset_s2" in snap:
-                self._sim_offset_s2 = float(snap["base_offset_s2"])
-            elif not has_backup:
                 self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+            else:
+                if has_backup and "base_offset_s1" in snap:
+                    self._sim_offset_s1 = float(snap["base_offset_s1"])
+                elif not has_backup:
+                    self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+                if has_backup and "base_offset_s2" in snap:
+                    self._sim_offset_s2 = float(snap["base_offset_s2"])
+                elif not has_backup:
+                    self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
             if has_backup and "hotwater_demand_mode" in snap:
                 self._sim_hw_mode = str(snap["hotwater_demand_mode"])
             elif not has_backup:
@@ -558,15 +568,20 @@ class ControlsMixin:
             for sys_idx in range(1, systems + 1):
                 e_key = f"curve_offset_s{sys_idx}"
                 snap_key = f"base_offset_s{sys_idx}"
-                if has_backup and snap_key not in snap:
+                if not prefer_base_offset and has_backup and snap_key not in snap:
                     continue
-                base_val = float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
+                base_val = (
+                    float(ps.get(snap_key, 0.0))
+                    if prefer_base_offset
+                    else float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
+                )
                 c_eid = ent.get(e_key, "")
                 if SafetyValidator.entity_target_allowed(
                     e_key, c_eid, config=config, entity_obj=self._last_states_cache.get(c_eid)
                 ):
                     if await _attempt(c_eid, lambda eid=c_eid, val=base_val: self._set_number_if_changed(eid, val), entity_key=e_key):
-                        actions.append({"target": c_eid, "value": str(base_val)})
+                        w_val = self._cached_float(c_eid)
+                        actions.append({"target": c_eid, "value": str(w_val if w_val is not None else base_val)})
 
             hw_p_eid = ent.get("hotwater_period", "")
             if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed(
@@ -574,7 +589,8 @@ class ControlsMixin:
             ):
                 period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
                 if await _attempt(hw_p_eid, lambda val=period_val, target=hw_p_eid: self._set_number_if_changed(target, val), entity_key="hotwater_period"):
-                    actions.append({"target": hw_p_eid, "value": str(period_val)})
+                    w_hp = self._cached_float(hw_p_eid)
+                    actions.append({"target": hw_p_eid, "value": str(w_hp if w_hp is not None else period_val)})
 
             hw_m_eid = ent.get("hotwater_demand_mode", "")
             if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed(
@@ -606,14 +622,16 @@ class ControlsMixin:
                 ("min_supply_s1_c", "min_supply_s1_write"),
                 ("max_supply_s1_c", "max_supply_s1_write"),
             ]
-            for snap_k, ent_k in optional_num_restores:
-                opt_eid = ent.get(ent_k, "")
-                if snap_k in snap and SafetyValidator.entity_target_allowed(
-                    ent_k, opt_eid, config=config, entity_obj=self._last_states_cache.get(opt_eid)
-                ):
-                    v = float(snap[snap_k])
-                    if await _attempt(ent[ent_k], lambda eid=ent[ent_k], val=v: self._set_number_if_changed(eid, val), entity_key=ent_k):
-                        actions.append({"target": ent[ent_k], "value": str(v)})
+            if not prefer_base_offset:
+                for snap_k, ent_k in optional_num_restores:
+                    opt_eid = ent.get(ent_k, "")
+                    if snap_k in snap and SafetyValidator.entity_target_allowed(
+                        ent_k, opt_eid, config=config, entity_obj=self._last_states_cache.get(opt_eid)
+                    ):
+                        v = float(snap[snap_k])
+                        if await _attempt(ent[ent_k], lambda eid=ent[ent_k], val=v: self._set_number_if_changed(eid, val), entity_key=ent_k):
+                            w_opt = self._cached_float(ent[ent_k])
+                            actions.append({"target": ent[ent_k], "value": str(w_opt if w_opt is not None else v)})
         except Exception as exc:
             self.restore_failures.append({"target": "restore", "error": str(exc)})
             logger.warning("Failsafe restore_safe_defaults encountered an error: %s", exc)
@@ -769,9 +787,11 @@ class ControlsMixin:
                 token = _WRITE_CTX.set((ent_key, config))
                 try:
                     if await self._set_number_if_changed(target_eid, target_val):
-                        written.append(f"{ps_key}={target_val}")
+                        written_v = self._cached_float(target_eid)
+                        actual_str = str(written_v) if written_v is not None else str(target_val)
+                        written.append(f"{ps_key}={actual_str}")
                         if is_offset:
-                            self._record_daily_write(target_eid, ent_key, cur_v, self._cached_float(target_eid))
+                            self._record_daily_write(target_eid, ent_key, cur_v, written_v)
                             self._queue_verify(target_eid, ent_key, MYUPLINK_BETA_VERIFY_GIVE_UP_SEC if is_myuplink_beta else None)
                 except Exception as exc:
                     self.last_error = f"Direct write failed ({target_eid}): {exc}"

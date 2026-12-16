@@ -29,7 +29,7 @@ from backend.engine.explain import explain_cycle  # noqa: E402
 from backend.engine.safety_validator import SafetyValidator  # noqa: E402
 from backend.ha_client import HomeAssistantClient  # noqa: E402
 from backend.ha_common import nibe_write_context  # noqa: E402
-from backend.main import NibePilotApp  # noqa: E402
+from backend.main import NibePilotApp, route_request  # noqa: E402
 
 
 class TestStepCapWindV1937(unittest.TestCase):
@@ -162,14 +162,31 @@ class TestStepCapWindV1937(unittest.TestCase):
         )
         self.assertEqual(res_ret["combined"]["offset_s1"], 1.0)
 
-    def test_daily_cap_24k_default_s_modbus_and_decision_log(self) -> None:
+    def test_daily_cap_24k_f_series_hard_12k_s_beta_and_midnight(self) -> None:
         self.assertEqual(DEFAULT_CONFIG["safety"]["max_offset_kelvin_per_day"], 24.0)
 
         ha = HomeAssistantClient()
-        eid = "number.s735_offset_40031"
+        eid = "number.f1245_offset_47011"
         ha._last_states_cache[eid] = {"entity_id": eid, "state": "0", "attributes": {"min": -10, "max": 10, "step": 1}}
 
+        # F-series via NibeGW uses 24 K default and respects higher setting (e.g. 32 K)
+        cfg_f = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_f["pump_profile"] = {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
+        for i in range(20):
+            ha._record_daily_write(eid, "curve_offset_s1", float(i), float(i + 1))
+        self.assertIsNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_f))
+        for i in range(20, 24):
+            ha._record_daily_write(eid, "curve_offset_s1", float(i), float(i + 1))
+        self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_f))
+        cfg_f["safety"]["max_offset_kelvin_per_day"] = 32.0
+        self.assertIsNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_f))
+
+        # S-series Modbus TCP beta stays hard-capped at 12 K / 36 writes even if setting is 32 K
+        ha_s = HomeAssistantClient()
+        eid_s = "number.s735_offset_40031"
+        ha_s._last_states_cache[eid_s] = {"entity_id": eid_s, "state": "0", "attributes": {"min": -10, "max": 10, "step": 1}}
         cfg_s = copy.deepcopy(DEFAULT_CONFIG)
+        cfg_s["safety"]["max_offset_kelvin_per_day"] = 32.0
         cfg_s["pump_profile"] = {
             "model_id": "s735",
             "pump_series": "s_series",
@@ -177,19 +194,11 @@ class TestStepCapWindV1937(unittest.TestCase):
             "climate_systems": 1,
             "s_control_beta": True,
         }
-        # Previously clamped to 12 K for s_modbus; now full 24 K default applies
-        for i in range(20):
-            ha._record_daily_write(eid, "curve_offset_s1", float(i), float(i + 1))
-        self.assertIsNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_s))
-        for i in range(20, 24):
-            ha._record_daily_write(eid, "curve_offset_s1", float(i), float(i + 1))
-        self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_s))
+        for i in range(12):
+            ha_s._record_daily_write(eid_s, "curve_offset_s1", float(i), float(i + 1))
+        self.assertIsNotNone(ha_s.daily_cap_block_reason(eid_s, "curve_offset_s1", 1.0, cfg_s))
 
-        # Raising setting to 32 K works for local S-series
-        cfg_s["safety"]["max_offset_kelvin_per_day"] = 32.0
-        self.assertIsNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_s))
-
-        # Cloud myUplink beta remains clamped to 6 K
+        # Cloud myUplink beta remains clamped to 6 K / 12 writes
         cfg_mu = copy.deepcopy(DEFAULT_CONFIG)
         cfg_mu["pump_profile"] = {
             "model_id": "f730",
@@ -198,7 +207,7 @@ class TestStepCapWindV1937(unittest.TestCase):
             "climate_systems": 1,
             "myuplink_control_beta": True,
         }
-        self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_mu))
+        self.assertIsNotNone(ha_s.daily_cap_block_reason(eid_s, "curve_offset_s1", 1.0, cfg_mu))
 
         # Midnight reset follows local_dt (configured timezone)
         day1 = datetime(2026, 12, 16, 23, 55, tzinfo=timezone.utc)
@@ -578,6 +587,204 @@ class TestStepCapWindV1937(unittest.TestCase):
         # clear_write_backoff() clears recorded curve writes too
         ha.clear_write_backoff()
         self.assertEqual(ha._last_curve_write, {})
+
+    def test_save_settings_never_directly_writes_base_offset_or_forces_write(self) -> None:
+        async def _run() -> None:
+            now = datetime.now(timezone.utc)
+            fresh_iso = (now - timedelta(minutes=1)).isoformat()
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "config.json").write_text(
+                    json.dumps({
+                        "operation_mode": "active",
+                        "pump_profile": {
+                            "model_id": "f1245",
+                            "pump_series": "f_series",
+                            "connection_type": "nibegw",
+                            "climate_systems": 1,
+                        },
+                        "pump_settings": {"base_offset_s1": 2.0},
+                        "indoor": {"enabled": True, "target_s1": 21.0, "gain_s1": 2.0},
+                        "safety": {"min_write_interval_min": 10},
+                        "entities": {
+                            "outdoor_temp": "sensor.bt1",
+                            "indoor_temp_s1": "sensor.bt50",
+                            "curve_offset_s1": "number.offset_47011",
+                            "alarm_number": "sensor.alarm",
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://fake-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                # House slightly warm so base+indoor evaluates to +3.0 == pump current +3.0,
+                # while pump_settings.base_offset_s1 is 2.0.
+                db = {
+                    "sensor.bt1": {"entity_id": "sensor.bt1", "state": "2.0", "last_updated": fresh_iso, "last_reported": fresh_iso, "attributes": {"unit_of_measurement": "°C"}},
+                    "sensor.bt50": {"entity_id": "sensor.bt50", "state": "20.5", "last_updated": fresh_iso, "last_reported": fresh_iso, "attributes": {"unit_of_measurement": "°C"}},
+                    "number.offset_47011": {"entity_id": "number.offset_47011", "state": "3", "last_updated": fresh_iso, "last_reported": fresh_iso, "attributes": {"min": -10, "max": 10, "step": 1}},
+                    "sensor.alarm": {"entity_id": "sensor.alarm", "state": "0", "last_updated": fresh_iso, "last_reported": fresh_iso, "attributes": {}},
+                }
+                writes = []
+
+                async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+                    if method == "GET" and path.startswith("/states/"):
+                        return db[path[len("/states/"):]]
+                    if method == "POST" and "/services/number/" in path:
+                        writes.append(payload)
+                        db["number.offset_47011"]["state"] = str(payload["value"])
+                    return {}
+
+                app.ha._http = fake_http  # type: ignore[method-assign]
+                await app.run_cycle()
+                writes.clear()
+
+                # Saving settings with full pump_settings payload (unchanged base_offset_s1=2.0) must NOT write 2->3 race!
+                raw_resp = await route_request(
+                    app,
+                    "POST",
+                    "/api/config",
+                    {},
+                    json.dumps({"pump_settings": {"base_offset_s1": 2.0}}).encode("utf-8"),
+                )
+                self.assertTrue(raw_resp.startswith(b"HTTP/1.1 200"))
+                self.assertEqual(writes, [], f"Expected zero writes on Save, got {writes}")
+
+                # Changing base_offset_s1 to 1.0 within min_write_interval_min respects rate limit (force_write=False)
+                import time as _t
+                app._last_write_ts = _t.time()
+                raw_resp2 = await route_request(
+                    app,
+                    "POST",
+                    "/api/config",
+                    {},
+                    json.dumps({"pump_settings": {"base_offset_s1": 1.0}}).encode("utf-8"),
+                )
+                self.assertTrue(raw_resp2.startswith(b"HTTP/1.1 200"))
+                self.assertEqual(writes, [])
+
+        asyncio.run(_run())
+
+    def test_foreign_change_grace_period_ignores_lagged_readback_within_5_min(self) -> None:
+        import time as _t
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+        eid = "number.offset_47011"
+        cfg = {
+            "operation_mode": "active",
+            "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1},
+            "entities": {"curve_offset_s1": eid},
+            "safety": {"foreign_change_pause_hours": 6.0},
+        }
+        ha._last_states_cache[eid] = {"entity_id": eid, "state": "2", "attributes": {"min": -10, "max": 10, "step": 1}}
+        ha.detect_foreign_changes(cfg, {eid: {"entity_id": eid, "state": "2"}})
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        with nibe_write_context("curve_offset_s1", cfg):
+            self.assertTrue(asyncio.run(ha._set_number_if_changed(eid, 3.0)))
+        self.assertEqual(ha._known_values[eid], "3.0")
+
+        # 10 seconds later HA/NibeGW still reads stale "2" -> within 5 min grace, must NOT pause 6h!
+        found_soon = ha.detect_foreign_changes(cfg, {eid: {"entity_id": eid, "state": "2"}})
+        self.assertEqual(found_soon, [])
+        self.assertNotIn(eid, ha._write_fail_backoff)
+        self.assertEqual(ha._known_values[eid], "3.0")
+
+        # After > 5 min (301s), an outside change DOES trigger foreign_change & 6h pause
+        ha._own_write_at[eid] = _t.monotonic() - 301.0
+        found_later = ha.detect_foreign_changes(cfg, {eid: {"entity_id": eid, "state": "2"}})
+        self.assertEqual(len(found_later), 1)
+        self.assertIn(eid, ha._write_fail_backoff)
+
+    def test_apply_controls_quantizes_half_up_and_logs_actual_written_value(self) -> None:
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+        eid = "number.s735_offset_40031"
+        ha._last_states_cache[eid] = {"entity_id": eid, "state": "2", "attributes": {"min": -10, "max": 10, "step": 1}}
+        posted = []
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST":
+                posted.append(payload)
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["operation_mode"] = "active"
+        cfg["pump_profile"] = {
+            "model_id": "s735",
+            "pump_series": "s_series",
+            "connection_type": "modbus_tcp",
+            "climate_systems": 1,
+            "s_control_beta": True,
+        }
+        cfg["entities"]["curve_offset_s1"] = eid
+        ev = {
+            "combined": {"auto_heating_enabled": True, "offset_s1": 2.5},
+            "hotwater": {},
+            "fan": {},
+            "rmu40": {},
+        }
+        actions = asyncio.run(ha.apply_controls(cfg, ev))
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(posted[0]["value"], 3.0)
+        self.assertEqual(actions, [{"target": eid, "value": "3.0"}])
+        self.assertEqual(ev["combined"]["offset_s1"], 3.0)
+        sv, en = explain_cycle("active", {"current_offset_s1": 2.0}, ev, actions)
+        self.assertIn("+3,0 K", sv)
+        self.assertIn("+3.0 K", en)
+
+    def test_daily_caps_persist_across_restart_and_failsafe_uses_base_offset(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            cfg_obj = {
+                "operation_mode": "active",
+                "location": {"time_zone": "Europe/Stockholm"},
+                "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1},
+                "pump_settings": {"base_offset_s1": 2.0},
+                "pump_backup_snapshot": {"base_offset_s1": 0.0, "heat_curve_s1": 6.0},
+                "entities": {"curve_offset_s1": "number.offset_47011"},
+            }
+            Path(d, "config.json").write_text(json.dumps(cfg_obj), encoding="utf-8")
+
+            app1 = NibePilotApp(data_dir=d)
+            app1.ha._record_daily_write("number.offset_47011", "curve_offset_s1", 1.0, 2.0)
+            self.assertTrue((Path(d) / "daily_caps.json").is_file())
+
+            # Restart into new NibePilotApp instance -> today's write/kelvin counter restored
+            app2 = NibePilotApp(data_dir=d)
+            summary = app2.ha.daily_caps_summary()
+            self.assertEqual(summary["writes"].get("number.offset_47011"), 1)
+            self.assertEqual(summary["kelvin"], 1.0)
+
+            # Restart failsafe (prefer_base_offset=True) restores base_offset_s1=2.0, NOT snapshot 0.0
+            app2.ha.base_url = "http://fake-ha/api"
+            app2.ha.token = "tok"
+            app2.ha.mode = "supervisor"
+            app2.ha._last_states_cache["number.offset_47011"] = {
+                "entity_id": "number.offset_47011",
+                "state": "4",
+                "attributes": {"min": -10, "max": 10, "step": 1},
+            }
+
+            async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+                return {}
+
+            app2.ha._http = fake_http  # type: ignore[method-assign]
+            cfg_loaded = app2.config_store.get()
+            acts_restart = asyncio.run(app2.ha.restore_safe_defaults(cfg_loaded, prefer_base_offset=True))
+            self.assertEqual(acts_restart, [{"target": "number.offset_47011", "value": "2.0"}])
+
+            # Mode exit / backup restore (prefer_base_offset=False) still uses backup snapshot 0.0
+            acts_backup = asyncio.run(app2.ha.restore_safe_defaults(cfg_loaded, prefer_base_offset=False))
+            self.assertEqual(acts_backup, [{"target": "number.offset_47011", "value": "0.0"}])
 
 
 if __name__ == "__main__":

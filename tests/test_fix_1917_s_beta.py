@@ -46,16 +46,17 @@ class TestSBeta(unittest.TestCase):
         self.assertFalse(prof_f["s_control_beta"])
         self.assertIn("hotwater_demand_mode", prof_f["auto_write_keys"])
 
-    def test_beta_respects_configured_daily_cap_and_write_step(self):
+    def test_beta_has_tighter_daily_caps(self):
         ha = HomeAssistantClient()
         cfg = _cfg("modbus_tcp", "s_series", "s1255", True)
         cfg["safety"] = {"max_writes_per_entity_per_day": 48, "max_offset_kelvin_per_day": 24.0}
         ha._last_states_cache[OFFSET_40031] = {"entity_id": OFFSET_40031, "state": "0", "attributes": {}}
-        for i in range(12):
+        for i in range(6):
             ha._record_daily_write(OFFSET_40031, "curve_offset_s1", float(i), float(i + 1))
         self.assertIsNone(ha.daily_cap_block_reason(OFFSET_40031, "curve_offset_s1", 1.0, cfg))
-        for i in range(12, 24):
+        for i in range(6, 12):
             ha._record_daily_write(OFFSET_40031, "curve_offset_s1", float(i), float(i + 1))
+        # S-beta hard cap stays at 12 K / 36 writes regardless of higher setting
         self.assertIsNotNone(ha.daily_cap_block_reason(OFFSET_40031, "curve_offset_s1", 1.0, cfg))
 
 

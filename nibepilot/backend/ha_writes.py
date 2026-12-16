@@ -109,6 +109,8 @@ class WritePrimitivesMixin:
         # Every write of ours (cycle, base-offset dial, failsafe restore)
         # is the new baseline, so it is never mistaken for an outside change.
         self._known_values[entity_id] = str(value)
+        if hasattr(self, "_own_write_at"):
+            self._own_write_at[entity_id] = time.monotonic()
         logger.info("Wrote %s = %s (was %s)", entity_id, value, cur)
         return True
 
