@@ -1,0 +1,167 @@
+"""Regression tests for v1.9.38:
+1. #60: a rewrite of the same curve offset target while NibeGW has not read the
+   first write back is held (up to REWRITE_HOLD_SEC) and never costs daily K.
+2. #61: F730/F750 map GP1 to 43181 (Chargepump speed); other F models keep 43437.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import sys
+import time
+import unittest
+from pathlib import Path
+from typing import Any, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
+
+from backend.config_store import DEFAULT_CONFIG  # noqa: E402
+from backend.entity_specs import resolve_mapping_profile, validate_entity_for_profile  # noqa: E402
+from backend.ha_client import HomeAssistantClient  # noqa: E402
+from backend.pump_models import export_catalog_for_client  # noqa: E402
+
+EID = "number.heat_offset_s1_47011"
+
+
+def _f750_active_cfg() -> dict:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["operation_mode"] = "active"
+    cfg["pump_profile"] = {"model_id": "f750", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
+    cfg["entities"]["curve_offset_s1"] = EID
+    return cfg
+
+
+def _ev(target: float) -> dict:
+    return {"combined": {"auto_heating_enabled": True, "offset_s1": target}, "hotwater": {}, "fan": {}, "rmu40": {}}
+
+
+class TestRewriteHoldV1938(unittest.TestCase):
+    def _ha(self, posted: List[Any]) -> HomeAssistantClient:
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST":
+                posted.append(payload)
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        ha._last_states_cache[EID] = {"entity_id": EID, "state": "1", "attributes": {"min": -10, "max": 10, "step": 1}}
+        return ha
+
+    def _stale_readback(self, ha: HomeAssistantClient, value: str = "1") -> None:
+        # NibeGW lag: HA reads the old value back after our write.
+        ha._last_states_cache[EID]["state"] = value
+
+    def test_same_target_rewrite_is_held_while_awaiting_readback(self) -> None:
+        posted: List[Any] = []
+        ha = self._ha(posted)
+        cfg = _f750_active_cfg()
+        asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
+        self.assertEqual(len(posted), 1)
+        self.assertAlmostEqual(ha.daily_caps_summary()["kelvin"], 1.0)
+
+        # One minute later HA still shows 1: the same target is not sent again.
+        self._stale_readback(ha)
+        actions = asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(actions, [])
+        self.assertFalse(ha.last_apply_any_failed)
+        self.assertAlmostEqual(ha.daily_caps_summary()["kelvin"], 1.0)
+        self.assertEqual(ha.daily_caps_summary()["writes"].get(EID), 1)
+
+    def test_rewrite_after_hold_costs_no_kelvin(self) -> None:
+        posted: List[Any] = []
+        ha = self._ha(posted)
+        cfg = _f750_active_cfg()
+        asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
+        self._stale_readback(ha)
+        ha._pending_verify[EID]["at"] = time.monotonic() - (ha.REWRITE_HOLD_SEC + 1)
+        asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
+        self.assertEqual(len(posted), 2)
+        caps = ha.daily_caps_summary()
+        self.assertAlmostEqual(caps["kelvin"], 1.0)  # 1 -> 0 once, the rewrite is free
+        self.assertEqual(caps["writes"].get(EID), 2)  # but still counts as a write
+
+    def test_new_target_while_pending_is_counted_from_value_sent(self) -> None:
+        posted: List[Any] = []
+        ha = self._ha(posted)
+        cfg = _f750_active_cfg()
+        asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
+        self._stale_readback(ha)
+        # Engine now wants -1; HA still shows 1 but the pump is getting 0.
+        self.assertIsNone(ha.daily_cap_block_reason(EID, "curve_offset_s1", -1.0, cfg))
+        asyncio.run(ha.apply_controls(cfg, _ev(-1.0)))
+        self.assertEqual(len(posted), 2)
+        self.assertAlmostEqual(ha.daily_caps_summary()["kelvin"], 2.0)  # 1 -> 0 -> -1, not 1 + 2
+
+    def test_issue_60_night_reaches_24_real_changes(self) -> None:
+        """24 alternating 1 K changes, each re-sent once during lag, fit in 24 K."""
+        posted: List[Any] = []
+        ha = self._ha(posted)
+        cfg = _f750_active_cfg()
+        cur = 1.0
+        for i in range(24):
+            target = 0.0 if cur == 1.0 else 1.0
+            asyncio.run(ha.apply_controls(cfg, _ev(target)))
+            self._stale_readback(ha, str(int(cur)))
+            ha._pending_verify[EID]["at"] = time.monotonic() - (ha.REWRITE_HOLD_SEC + 1)
+            asyncio.run(ha.apply_controls(cfg, _ev(target)))  # lagged rewrite
+            ha.verify_pending_writes({EID: {"entity_id": EID, "state": str(target)}})
+            ha._last_states_cache[EID]["state"] = str(target)
+            cur = target
+        self.assertAlmostEqual(ha.daily_caps_summary()["kelvin"], 24.0)
+        self.assertEqual(ha.daily_caps_summary()["writes"].get(EID), 48)
+
+
+class TestGp1RegisterV1938(unittest.TestCase):
+    CHARGE = {
+        "entity_id": "sensor.chargepump_speed_43181",
+        "friendly_name": "Chargepump speed",
+        "unit": "%",
+        "attributes": {"unit_of_measurement": "%"},
+    }
+    EP14 = {
+        "entity_id": "sensor.supply_pump_speed_ep14_43437",
+        "friendly_name": "Supply Pump Speed EP14",
+        "unit": "%",
+        "attributes": {"unit_of_measurement": "%"},
+    }
+
+    def _discover(self, model_id: str) -> dict:
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def entities():
+            return [self.EP14, self.CHARGE]
+
+        ha.list_entities = entities  # type: ignore[method-assign]
+        return asyncio.run(ha.auto_discover(connection_type="nibegw", pump_series="f_series", model_id=model_id))
+
+    def test_f730_f750_prefer_43181_others_keep_43437(self) -> None:
+        for mid in ("f750", "f730"):
+            res = self._discover(mid)
+            self.assertEqual(res["matched_entities"].get("supply_pump_speed"), "sensor.chargepump_speed_43181", mid)
+        res = self._discover("f1245")
+        self.assertEqual(res["matched_entities"].get("supply_pump_speed"), "sensor.supply_pump_speed_ep14_43437")
+
+    def test_43181_validates_for_f_series(self) -> None:
+        prof = resolve_mapping_profile({
+            "pump_profile": {"model_id": "f750", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
+        })
+        self.assertTrue(validate_entity_for_profile("supply_pump_speed", self.CHARGE, prof)[0])
+
+    def test_catalog_exposes_model_register_hint(self) -> None:
+        cat = export_catalog_for_client()
+        self.assertEqual(cat["model_registers"]["f750"]["supply_pump_speed"], "43181")
+        self.assertEqual(cat["model_registers"]["f730"]["supply_pump_speed"], "43181")
+        self.assertEqual(cat["registers"]["nibegw"]["supply_pump_speed"], "43437")
+
+
+if __name__ == "__main__":
+    unittest.main()

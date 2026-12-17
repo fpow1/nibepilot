@@ -233,11 +233,43 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         if int(caps["writes"].get(eid, 0)) >= max_writes:
             return f"{eid}: dagens tak på {max_writes} skrivningar är nått"
         if entity_key.startswith("curve_offset_s") and new_value is not None:
-            prev = self._cached_float(eid)
+            prev = self._cap_baseline(eid)
             delta = abs(float(new_value) - prev) if prev is not None else 0.0
             if caps["kelvin"] + delta > max_kelvin + 1e-9:
                 return f"{eid}: dagens tak på {max_kelvin:g} K kurvändring är nått"
         return None
+
+    def _cap_baseline(self, eid: str) -> Optional[float]:
+        """v1.9.38 (#60): the value the curve change is measured from.
+
+        While one of our writes waits for read-back, HA can still show the
+        old value (NibeGW lags 1-2 min). The baseline is then the value we
+        already sent, so writing the same target again costs 0 K and a
+        new target is counted from what the pump is about to hold."""
+        pend = self._pending_verify.get(eid)
+        if pend:
+            expected = _parse_float(pend.get("expected"))
+            if expected is not None:
+                return expected
+        return self._cached_float(eid)
+
+    # v1.9.38 (#60): NibeGW can take 1-2 min to read a new value back.
+    # A write of the same target to an entity whose last write is still
+    # unconfirmed is held this long instead of being sent again.
+    REWRITE_HOLD_SEC = 180.0
+
+    def awaiting_readback(self, eid: str, value: Any) -> bool:
+        """True when `value` is already on its way to `eid` (sent less than
+        REWRITE_HOLD_SEC ago and not yet confirmed by read-back)."""
+        pend = self._pending_verify.get(eid)
+        if not pend:
+            return False
+        if time.monotonic() - float(pend.get("at", 0.0)) >= self.REWRITE_HOLD_SEC:
+            return False
+        num = _parse_float(value)
+        if num is not None and hasattr(self, "_value_as_written"):
+            value = self._value_as_written(eid, num)
+        return self._states_match(value, pend.get("expected"))
 
     def _record_daily_write(self, eid: str, entity_key: Optional[str], prev: Optional[float], new: Optional[float]) -> None:
         if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):

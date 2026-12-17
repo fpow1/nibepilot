@@ -263,7 +263,7 @@
     };
     function withHint(key, baseLabel, extraNote = "") {
       if (NP.state.lang === "en" && ENT_LABEL_EN[key]) baseLabel = ENT_LABEL_EN[key];
-      const hint = NP.getRegisterHint(key, effSeries, connType);
+      const hint = NP.getRegisterHint(key, effSeries, connType, prof.model_id);
       const parts = [hint, extraNote].filter(Boolean);
       return parts.length ? `${baseLabel} (${parts.join(" · ")})` : baseLabel;
     }
@@ -1099,7 +1099,8 @@
       modelSpec.recommended_heater_drop_block &&
       modelSpec.recommended_balance_temp_c !== null &&
       modelSpec.recommended_balance_temp_c !== undefined &&
-      !(c.price && c.price.block_price_drop_when_cold)
+      // v1.9.38 (#59): hide once the guard and its price-cut pause are both on.
+      !(c.safety && c.safety.heater_guard_enabled && c.safety.heater_guard_block_price_drop !== false)
         ? `<div class="helper-note" style="margin-top: 8px;">💡 ${escapeHtml(t("model_balance_tip").replace("{temp}", String(modelSpec.recommended_balance_temp_c)))}</div>`
         : "";
 
@@ -1325,7 +1326,7 @@
       connection_type: connType,
     });
     const hint = (k, lbl) => {
-      const h = NP.getRegisterHint(k, effSeries, connType);
+      const h = NP.getRegisterHint(k, effSeries, connType, modelId);
       return h ? `${lbl} (${h})` : lbl;
     };
     const quickKeys = [

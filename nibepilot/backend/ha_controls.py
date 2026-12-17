@@ -117,6 +117,11 @@ class ControlsMixin:
                         self.last_apply_curve_block_en = f"Paused after verification failure ({reason})."
                 return False
             new_num = _parse_float(value_desc)
+            if self.awaiting_readback(eid, value_desc):
+                # v1.9.38 (#60): the same value was sent moments ago and the
+                # pump has not reported it back yet (NibeGW lag). Do not send
+                # it again; the read-back check confirms or flags it.
+                return False
             is_myuplink_beta = resolve_mapping_profile(config).get("control_beta") == "myuplink"
             if is_myuplink_beta:
                 sp = self.smart_price_adaption_on()
@@ -144,7 +149,7 @@ class ControlsMixin:
                     self.last_apply_curve_block_en = f"Daily write cap reached: {cap_reason}"
                 any_policy_block = True
                 return False
-            prev_num = self._cached_float(eid)
+            prev_num = self._cap_baseline(eid)
             token = _WRITE_CTX.set((entity_key, config)) if entity_key else None
             try:
                 changed = bool(await coro_fn())

@@ -242,7 +242,7 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "ppm", "bar"),
         forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
         value_range=(0.0, 100.0),
-        verified_registers={"f_series": ("43437",), "s_series": ("31103",)},
+        verified_registers={"f_series": ("43437", "43181"), "s_series": ("31103",)},  # 43181 = GP1 on F730/F750 (#61)
     ),
     "brine_pump_speed": _spec(
         access="read",
@@ -1360,7 +1360,7 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "dm_start_heating": ("47206",),
     "compressor_freq": ("43136", "41778"),
     "compressor_state": ("43427",),
-    "supply_pump_speed": ("43437",),
+    "supply_pump_speed": ("43437", "43181"),  # 43181 = charge pump GP1 on F730/F750 (#61)
     "brine_pump_speed": ("43439",),
     "heater_power": ("43084",),
     "priority_mode": ("43086",),

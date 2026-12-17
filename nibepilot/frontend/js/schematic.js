@@ -21,7 +21,7 @@
       </g>`;
   }
 
-  function buildSourceGraphicSvg(ptype, tel, diag, isRunning, boreholes) {
+  function buildSourceGraphicSvg(ptype, tel, diag, isRunning, boreholes, cprText, cprColor) {
     const { t, fmt, escapeHtml } = NP;
     if (ptype === "exhaust") {
       const dt = diag.air_delta_t !== null && diag.air_delta_t !== undefined ? `ΔT ${fmt(diag.air_delta_t, 1, " K")}` : "";
@@ -60,10 +60,14 @@
           </g>
           <line x1="126" y1="54" x2="126" y2="122" stroke="#64748b" stroke-width="1.5" />
           <text x="150" y="74" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="800">NIBE</text>
-          <text x="18" y="160" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("kpi_outdoor"))}</text>
-          <text x="18" y="185" fill="var(--sch-text)" font-size="20" font-weight="800">${escapeHtml(fmt(tel.outdoor_temp, 1, " °C"))}</text>
-          <text x="18" y="218" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_evaporator"))}</text>
-          <text x="18" y="242" fill="var(--sch-accent)" font-size="20" font-weight="800">${escapeHtml(fmt(tel.evaporator_temp, 1, " °C"))}</text>
+          <text x="18" y="154" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("kpi_outdoor"))}</text>
+          <text x="18" y="176" fill="var(--sch-text)" font-size="19" font-weight="800">${escapeHtml(fmt(tel.outdoor_temp, 1, " °C"))}</text>
+          <text x="18" y="200" fill="var(--sch-text-dim)" font-size="12">${escapeHtml(t("sch_evaporator"))}</text>
+          <text x="18" y="222" fill="var(--sch-accent)" font-size="19" font-weight="800">${escapeHtml(fmt(tel.evaporator_temp, 1, " °C"))}</text>
+          <!-- v1.9.38 (#21): on air/water the compressor sits in the outdoor unit -->
+          <rect x="14" y="234" width="172" height="34" rx="9" fill="#0b1220" stroke="${cprColor}" stroke-width="1.8" />
+          <text x="26" y="256" fill="#cbd5e1" font-size="12" font-weight="600">${escapeHtml(t("sch_compressor"))}</text>
+          <text x="176" y="257" text-anchor="end" fill="${cprColor}" font-size="17" font-weight="800">${escapeHtml(cprText)}</text>
         </g>`;
     }
 
@@ -352,7 +356,7 @@
         </g>
 
         <!-- LEFT: Energy Source -->
-        ${buildSourceGraphicSvg(ptype, tel, diag, isRunning, boreholes)}
+        ${buildSourceGraphicSvg(ptype, tel, diag, isRunning, boreholes, cprText, cprColor)}
 
         <!-- CENTER: Wider, High-Contrast Realistic Nibe Heat Pump Cabinet -->
         <g transform="translate(306, 18)" filter="url(#softShadow)">
@@ -385,8 +389,11 @@
           <!-- Cutaway Window (Compressor & Immersion Heater) -->
           <rect x="14" y="146" width="148" height="146" rx="10" fill="url(#nibeXrayGrad)" stroke="#334155" stroke-width="1.5" />
           <text x="88" y="164" text-anchor="middle" fill="#cbd5e1" font-size="12" font-weight="600">${escapeHtml(t("sch_compressor"))}</text>
-          <rect x="42" y="171" width="92" height="48" rx="14" fill="#0b1220" stroke="${cprColor}" stroke-width="2.5" />
-          <text x="88" y="203" text-anchor="middle" fill="${cprColor}" font-size="20" font-weight="800">${escapeHtml(cprText)}</text>
+          ${ptype === "air_water"
+            ? `<rect x="22" y="171" width="132" height="48" rx="14" fill="#0b1220" stroke="#283750" stroke-width="1.3" stroke-dasharray="4 3" />
+          <text x="88" y="200" text-anchor="middle" fill="#94a3b8" font-size="12.5" font-weight="700">${escapeHtml(t("sch_cpr_in_odu"))}</text>`
+            : `<rect x="42" y="171" width="92" height="48" rx="14" fill="#0b1220" stroke="${cprColor}" stroke-width="2.5" />
+          <text x="88" y="203" text-anchor="middle" fill="${cprColor}" font-size="20" font-weight="800">${escapeHtml(cprText)}</text>`}
 
           <rect x="22" y="229" width="132" height="52" rx="9" fill="#0b1220" stroke="${heaterKw > 0.1 ? "#ef4444" : "#283750"}" stroke-width="1.3" />
           <text x="88" y="247" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-weight="600">${escapeHtml(t("sch_aux_heater"))}</text>
