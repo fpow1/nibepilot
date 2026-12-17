@@ -414,7 +414,7 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
             ha._last_states_cache["number.offset_s2"]["state"] = "1.0"
             # v1.9.38 (#60): a same-value rewrite is held while read-back is
             # pending; age that hold out so this step tests the backoff only.
-            ha._pending_verify["number.offset_s2"]["at"] -= ha.REWRITE_HOLD_SEC + 1
+            ha._pending_verify["number.offset_s2"]["sent_at"] -= ha.REWRITE_HOLD_SEC + 1
             actions2 = await ha.apply_controls(cfg, ev)
             self.assertEqual(actions2, [{"target": "number.offset_s2", "value": "3.0"}])
             self.assertFalse(any((c[2] or {}).get("entity_id") == "number.offset_s1" for c in calls))

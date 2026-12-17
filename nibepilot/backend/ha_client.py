@@ -264,7 +264,9 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         pend = self._pending_verify.get(eid)
         if not pend:
             return False
-        if time.monotonic() - float(pend.get("at", 0.0)) >= self.REWRITE_HOLD_SEC:
+        # Measured from the latest send, so a held-then-resent value is not
+        # sent again every cycle while the first read-back is still due.
+        if time.monotonic() - float(pend.get("sent_at", pend.get("at", 0.0))) >= self.REWRITE_HOLD_SEC:
             return False
         num = _parse_float(value)
         if num is not None and hasattr(self, "_value_as_written"):
@@ -402,6 +404,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 "at": float(existing.get("at", time.monotonic())),
                 "checks": int(existing.get("checks", 0)),
                 "give_up": min(float(existing.get("give_up", self.VERIFY_GIVE_UP_SEC)), requested_give_up),
+                "sent_at": time.monotonic(),
             }
             return
         self._pending_verify[eid] = {
@@ -410,6 +413,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             "at": time.monotonic(),
             "checks": 0,
             "give_up": requested_give_up,
+            "sent_at": time.monotonic(),
         }
 
     @staticmethod

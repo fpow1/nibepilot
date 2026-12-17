@@ -79,12 +79,16 @@ class TestRewriteHoldV1938(unittest.TestCase):
         cfg = _f750_active_cfg()
         asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
         self._stale_readback(ha)
-        ha._pending_verify[EID]["at"] = time.monotonic() - (ha.REWRITE_HOLD_SEC + 1)
+        ha._pending_verify[EID]["sent_at"] = time.monotonic() - (ha.REWRITE_HOLD_SEC + 1)
         asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
         self.assertEqual(len(posted), 2)
         caps = ha.daily_caps_summary()
         self.assertAlmostEqual(caps["kelvin"], 1.0)  # 1 -> 0 once, the rewrite is free
         self.assertEqual(caps["writes"].get(EID), 2)  # but still counts as a write
+        # The resend starts a new hold: no third send on the next cycle.
+        self._stale_readback(ha)
+        asyncio.run(ha.apply_controls(cfg, _ev(0.0)))
+        self.assertEqual(len(posted), 2)
 
     def test_new_target_while_pending_is_counted_from_value_sent(self) -> None:
         posted: List[Any] = []
@@ -108,7 +112,7 @@ class TestRewriteHoldV1938(unittest.TestCase):
             target = 0.0 if cur == 1.0 else 1.0
             asyncio.run(ha.apply_controls(cfg, _ev(target)))
             self._stale_readback(ha, str(int(cur)))
-            ha._pending_verify[EID]["at"] = time.monotonic() - (ha.REWRITE_HOLD_SEC + 1)
+            ha._pending_verify[EID]["sent_at"] = time.monotonic() - (ha.REWRITE_HOLD_SEC + 1)
             asyncio.run(ha.apply_controls(cfg, _ev(target)))  # lagged rewrite
             ha.verify_pending_writes({EID: {"entity_id": EID, "state": str(target)}})
             ha._last_states_cache[EID]["state"] = str(target)
