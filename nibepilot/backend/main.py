@@ -107,6 +107,10 @@ class NibePilotApp:
         self._write_retry_pending: bool = False
         self._last_stale_block_sig: str = ""
         self._last_curve_block_sig: str = ""
+        # v1.9.38: after an add-on or HA start the Nibe alarm entity is often
+        # unavailable for a minute or two. Writes stay blocked, but the
+        # "alarm status unknown" block is only logged if it outlasts this grace.
+        self._alarm_grace_from: float = time.monotonic()
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -330,6 +334,18 @@ class NibePilotApp:
             return None
         return await self.send_weekly_report(now)
 
+    ALARM_STARTUP_GRACE_SEC = 180.0
+
+    def _mark_alarm_startup_grace(self, telemetry: Dict[str, Any]) -> None:
+        """v1.9.38: flag an unknown alarm status within ALARM_STARTUP_GRACE_SEC
+        of the add-on start or of HA answering again after a connection loss."""
+        now_m = time.monotonic()
+        if getattr(self.ha, "_last_read_had_conn_errors", False):
+            self._alarm_grace_from = now_m
+        telemetry["alarm_startup_grace"] = bool(telemetry.get("alarm_unknown")) and (
+            now_m - self._alarm_grace_from
+        ) < self.ALARM_STARTUP_GRACE_SEC
+
     async def run_cycle(self, force_write: bool = False) -> Dict[str, Any]:
         async with self._get_eval_lock():
             cfg = self.config_store.get()
@@ -337,6 +353,7 @@ class NibePilotApp:
 
             telemetry, extras = await self.ha.read_telemetry(cfg)
             extras = extras or {}
+            self._mark_alarm_startup_grace(telemetry)
             cfg = self._handle_new_verify_failures(cfg)
             if (
                 cfg.get("safety", {}).get("acknowledged_alarm_codes")
