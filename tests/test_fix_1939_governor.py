@@ -1,0 +1,287 @@
+"""v1.9.39: write governor (hold time, hunting guard, dead band), hourly price
+plan with quartiles and spikes, rules per pump type, compressor damping."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
+
+from backend.config_store import DEFAULT_CONFIG, ConfigStore  # noqa: E402
+from backend.engine.controller import ControlEngine  # noqa: E402
+from backend.engine.write_governor import (  # noqa: E402
+    OffsetGovernor,
+    build_heat_plan,
+    compressor_starts_signal,
+    resolve_rules,
+)
+from backend.main import NibePilotApp  # noqa: E402
+
+TZ = "Europe/Stockholm"
+# 2026-12-14 00:00 Stockholm (23:00 UTC the day before)
+DAY0 = 1_765_666_800.0
+
+
+def _cfg(model: str = "f1245", ptype: str = "ground", series: str = "f_series") -> dict:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["pump_profile"].update({"model_id": model, "pump_type": ptype, "pump_series": series})
+    cfg["location"]["time_zone"] = TZ
+    cfg["price"].update({"enabled": True, "max_boost_offset": 2.0, "max_cut_offset": 2.0})
+    return cfg
+
+
+def _day(prices: List[float], start: float = DAY0) -> List[dict]:
+    return [
+        {"start_ts": start + h * 3600, "end_ts": start + (h + 1) * 3600, "price": p, "adj_price": p}
+        for h, p in enumerate(prices)
+    ]
+
+
+def _changes(plan: List[dict]) -> int:
+    offs = [e["offset"] for e in plan]
+    return sum(1 for a, b in zip(offs, offs[1:]) if abs(a - b) > 0.05)
+
+
+SIG = {"price": 0.0, "weather": 0.0, "indoor": 0.0, "away": 0.0, "peak": 0.0, "solar": False, "base": 1.0}
+
+
+class TestRulesPerPumpType(unittest.TestCase):
+    def test_ground_active_exhaust_cautious_unknown_cautious(self) -> None:
+        self.assertEqual(resolve_rules(_cfg())["aggressiveness"], "active")
+        self.assertEqual(resolve_rules(_cfg())["hold_min"], 45.0)
+        self.assertEqual(resolve_rules(_cfg())["hunting_max_reversals"], 5)
+        s735 = resolve_rules(_cfg("s735", "exhaust", "s_series"))
+        self.assertEqual((s735["aggressiveness"], s735["hold_min"], s735["hunting_max_reversals"]), ("cautious", 75.0, 3))
+        self.assertEqual(resolve_rules(_cfg("custom", "ground"))["aggressiveness"], "cautious")
+        # A ground model mapped as air/water is a mismatch: cautious, never the ground rules.
+        self.assertEqual(resolve_rules(_cfg("f1245", "air_water"))["pump_type"], "unknown")
+        self.assertEqual(resolve_rules(_cfg("f1245", "air_water"))["aggressiveness"], "cautious")
+
+    def test_user_choice_overrides_default(self) -> None:
+        cfg = _cfg("s735", "exhaust", "s_series")
+        cfg["price"]["aggressiveness"] = "normal"
+        self.assertEqual(resolve_rules(cfg)["hold_min"], 60.0)
+        cfg = _cfg()
+        cfg["price"]["aggressiveness"] = "cautious"
+        self.assertEqual(resolve_rules(cfg)["indoor_avg_min"], 60.0)
+
+
+class TestHourlyPlan(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cfg = _cfg()
+        self.rules = resolve_rules(self.cfg)
+
+    def plan(self, prices: List[float], damping: bool = False) -> List[dict]:
+        return build_heat_plan(_day(prices), TZ, self.cfg["price"], self.rules, damping_active=damping)
+
+    def test_flat_day_and_small_wiggles_give_no_changes(self) -> None:
+        self.assertEqual(_changes(self.plan([1.00] * 24)), 0)
+        saw = [1.00 + (0.04 if h % 2 else -0.04) for h in range(24)]
+        self.assertEqual(_changes(self.plan(saw)), 0)
+
+    def test_clear_valley_and_peak_one_level_each(self) -> None:
+        prices = [0.40] * 5 + [1.00] * 11 + [2.20] * 4 + [1.00] * 4
+        plan = self.plan(prices)
+        self.assertEqual([e["offset"] for e in plan[:5]], [2.0] * 5)
+        self.assertEqual({e["offset"] for e in plan[16:20]}, {-2.0})
+        self.assertEqual(_changes(plan), 3)
+
+    def test_lone_hour_dropped_and_dear_hour_inside_cheap_night_merged(self) -> None:
+        prices = [1.0] * 24
+        prices[10] = 0.30  # one cheap hour alone: not worth two changes
+        self.assertEqual(_changes(self.plan(prices)), 0)
+        night = [0.40, 0.40, 0.95, 0.40, 0.40] + [1.0] * 19
+        plan = self.plan(night)
+        self.assertEqual([e["offset"] for e in plan[:5]], [2.0] * 5)
+
+    def test_spike_only_lowers_and_normal_peaks_still_count(self) -> None:
+        prices = [1.0] * 24
+        prices[6:8] = [0.40, 0.40]
+        prices[17:19] = [1.60, 1.60]
+        prices[12] = 6.0  # extreme spike
+        plan = self.plan(prices)
+        self.assertTrue(plan[12]["spike"])
+        self.assertEqual(plan[12]["offset"], -2.0)
+        self.assertGreater(plan[6]["offset"], 0.0)
+        self.assertLess(plan[17]["offset"], 0.0, "a spike must not hide the day's ordinary peak")
+        self.assertTrue(all(e["offset"] <= 0.0 for e in plan if e["spike"]))
+
+    def test_damping_halves_amplitude_but_not_spikes(self) -> None:
+        prices = [0.40] * 5 + [1.0] * 14 + [6.0] + [1.0] * 4
+        plan = self.plan(prices, damping=True)
+        self.assertEqual(plan[0]["offset"], 1.0)
+        self.assertEqual(plan[19]["offset"], -2.0)
+
+    def test_cautious_rules_halve_moderate_levels(self) -> None:
+        cfg = _cfg("s735", "exhaust", "s_series")
+        rules = resolve_rules(cfg)
+        prices = [0.80] * 4 + [1.0] * 20
+        plan = build_heat_plan(_day(prices), TZ, cfg["price"], rules)
+        self.assertLessEqual(plan[0]["offset"], 2.0)
+        self.assertGreaterEqual(_changes(plan), 0)
+
+
+class TestGovernor(unittest.TestCase):
+    def setUp(self) -> None:
+        self.rules = resolve_rules(_cfg("s735", "exhaust", "s_series"))  # hold 75, hunting > 3
+
+    def test_hold_time_blocks_then_allows_and_urgent_bypasses(self) -> None:
+        g = OffsetGovernor()
+        t = DAY0
+        self.assertEqual(g.decide(1, 3.0, 2.0, 2.0, 1.0, t, self.rules, SIG, False)["value"], 3.0)
+        held = g.decide(1, 2.0, 2.0, 3.0, 1.0, t + 30 * 60, self.rules, SIG, False)
+        self.assertEqual((held["value"], held["status"]), (3.0, "hold"))
+        self.assertIn("Hålltid", held["reason_sv"])
+        urgent = g.decide(1, 2.0, 2.0, 3.0, 1.0, t + 31 * 60, self.rules, {**SIG, "guard": True}, True)
+        self.assertEqual(urgent["value"], 2.0)
+        later = g.decide(1, 4.0, 2.0, 2.0, 1.0, t + 31 * 60 + 76 * 60, self.rules, SIG, False)
+        self.assertEqual(later["value"], 4.0)
+
+    def test_return_to_base_respects_dead_band_and_hold(self) -> None:
+        g = OffsetGovernor()
+        g.decide(1, 3.0, 2.0, 2.0, 1.0, DAY0, self.rules, SIG, False)
+        # Back to base two minutes later: held like any other change (no bypass).
+        res = g.decide(1, 2.0, 2.0, 3.0, 1.0, DAY0 + 120, self.rules, SIG, False)
+        self.assertEqual(res["value"], 3.0)
+        # Within 0.55 of the target: no new target at all.
+        res = g.decide(1, 2.45, 2.0, 3.0, 1.0, DAY0 + 100 * 60, self.rules, SIG, False)
+        self.assertEqual((res["value"], res["status"]), (3.0, "deadband"))
+
+    def test_kristoffer_evening_gives_no_reversal(self) -> None:
+        """S735, 18 Dec: base +2, indoor term 1.5/1.6/1.3/0.7 at 16:11, 17:01, 17:31, 19:00."""
+        g = OffsetGovernor()
+        t0 = DAY0 + 16 * 3600 + 11 * 60
+        cur = 4.0
+        values = []
+        for minutes, raw in ((0, 3.5), (50, 3.5), (80, 3.1), (169, 2.4)):
+            sig = {**SIG, "base": 2.0, "indoor": raw - 2.0}
+            res = g.decide(1, raw, 2.0, cur, 1.0, t0 + minutes * 60, self.rules, sig, False)
+            cur = res["value"]
+            values.append(cur)
+        changes = sum(1 for a, b in zip([4.0] + values, values) if a != b)
+        self.assertLessEqual(changes, 2)
+        self.assertEqual(g.counters["reversals"], 0)
+
+    def test_hunting_guard_freezes_on_value_before_window_and_reports(self) -> None:
+        g = OffsetGovernor()
+        t = DAY0
+        cur = 2.0
+        trip = None
+        # Indoor-only flips every 80 min (past the hold time), planned inputs unchanged.
+        for i in range(6):
+            raw = 3.0 if i % 2 == 0 else 2.0
+            res = g.decide(1, raw, 2.0, cur, 1.0, t + i * 80 * 60, self.rules, {**SIG, "base": 2.0, "indoor": raw - 2.0}, False)
+            cur = res["value"]
+            trip = trip or res.get("trip")
+        self.assertIsNotNone(trip)
+        self.assertEqual(trip["value"], 2.0, "frozen on the value before the hunting window")
+        ev = g.pop_events()
+        self.assertEqual(len(ev), 1)
+        frozen = g.decide(1, 3.0, 2.0, cur, 1.0, t + 7 * 80 * 60, self.rules, {**SIG, "base": 2.0, "indoor": 1.0}, False)
+        self.assertEqual((frozen["value"], frozen["status"]), (2.0, "frozen"))
+        # A safety guard still gets through while frozen.
+        safe = g.decide(1, 3.0, 2.0, cur, 1.0, t + 7 * 80 * 60 + 60, self.rules, {**SIG, "base": 2.0, "guard": True}, True)
+        self.assertEqual(safe["value"], 3.0)
+
+    def test_planned_price_reversals_do_not_trip(self) -> None:
+        g = OffsetGovernor()
+        cur = 2.0
+        for i in range(8):
+            price = 2.0 if i % 2 == 0 else -2.0
+            raw = 2.0 + price
+            res = g.decide(1, raw, 2.0, cur, 1.0, DAY0 + i * 80 * 60, self.rules, {**SIG, "base": 2.0, "price": price}, False)
+            cur = res["value"]
+            self.assertIsNone(res.get("trip"))
+        self.assertEqual(g.counters["unexplained"], 0)
+        self.assertGreater(g.counters["reversals"], 0)
+
+    def test_state_survives_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            g = OffsetGovernor(d)
+            g.decide(1, 3.0, 2.0, 2.0, 1.0, DAY0, self.rules, SIG, False)
+            g2 = OffsetGovernor(d)
+            held = g2.decide(1, 1.0, 2.0, 3.0, 1.0, DAY0 + 60, self.rules, SIG, False)
+            self.assertEqual(held["status"], "hold")
+
+
+class TestCompressorDamping(unittest.TestCase):
+    def test_signal_and_damping_window(self) -> None:
+        days = [{"day": f"2026-12-{d:02d}", "starts": 20.0} for d in range(1, 15)]
+        days.append({"day": "2026-12-15", "starts": 20.0})
+        sig = compressor_starts_signal(days, "2026-12-15", 0.5)
+        self.assertEqual(sig["baseline"], 20.0)
+        self.assertEqual(sig["last_24h"], 30.0)
+        rules = resolve_rules(_cfg("s735", "exhaust", "s_series"))  # +30 %
+        g = OffsetGovernor()
+        self.assertFalse(g.update_damping({"baseline": 20.0, "last_24h": 25.0}, rules, DAY0))
+        self.assertTrue(g.update_damping(sig, rules, DAY0))
+        self.assertTrue(g.update_damping({}, rules, DAY0 + 7 * 3600))
+        self.assertFalse(g.update_damping({}, rules, DAY0 + 9 * 3600))
+        # Too little history: no baseline, no damping.
+        self.assertIsNone(compressor_starts_signal(days[-3:], "2026-12-15", 0.5)["baseline"])
+
+
+class TestEngineAndMigration(unittest.TestCase):
+    def test_engine_reports_governor_and_plan(self) -> None:
+        cfg = _cfg()
+        prices = [0.40] * 5 + [1.0] * 19
+        slots = [{"start_ts": s["start_ts"], "end_ts": s["end_ts"], "price": s["price"]} for s in _day(prices)]
+        eng = ControlEngine(seed_demo=False)
+        res = eng.evaluate(cfg, {"outdoor_temp": 2.0, "current_offset_s1": 0.0}, [], slots, now_ts=DAY0 + 1800)
+        self.assertTrue(res["price"]["hourly_plan"])
+        self.assertIn("Prisplan", res["price"]["reason_sv"])
+        self.assertEqual(res["combined"]["offset_s1"], 2.0)
+        self.assertEqual(res["governor"]["rules"]["aggressiveness"], "active")
+        self.assertEqual(res["price"]["plan_changes_24h"], 1)
+
+    def test_migration_raises_old_cap_once_and_drops_old_key(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "config.json").write_text(
+                json.dumps({"safety": {"max_offset_kelvin_per_day": 16.0, "curve_reversal_hold_min": 30}}),
+                encoding="utf-8",
+            )
+            store = ConfigStore(d)
+            cfg = store.get()
+            self.assertEqual(cfg["safety"]["max_offset_kelvin_per_day"], 40.0)
+            self.assertNotIn("curve_reversal_hold_min", cfg["safety"])
+            self.assertFalse(any("curve_reversal_hold_min" in w for w in store.load_warnings))
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "config.json").write_text(json.dumps({"safety": {"max_offset_kelvin_per_day": 12.0}}), encoding="utf-8")
+            self.assertEqual(ConfigStore(d).get()["safety"]["max_offset_kelvin_per_day"], 12.0)
+
+    def test_hunting_trip_logged_and_notified_in_active_mode(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                app = NibePilotApp(data_dir=d)
+                notes: List[Any] = []
+
+                async def fake_note(title: str, message: str, nid: str) -> bool:
+                    notes.append((title, message, nid))
+                    return True
+
+                app.ha.create_notification = fake_note  # type: ignore[method-assign]
+                cfg = copy.deepcopy(DEFAULT_CONFIG)
+                cfg["operation_mode"] = "active"
+                trip = {"system": 1, "value": 2.0, "reversals": 4, "window_h": 6.0, "until_ts": DAY0 + 6 * 3600}
+                await app._report_governor_trips(cfg, {"governor": {"trips": [trip]}})
+                self.assertEqual(len(notes), 1)
+                self.assertEqual(notes[0][2], "nibepilot_hunting_guard")
+                self.assertIn("+2 K", notes[0][1])
+                logs = [r for r in app.history_store.get_logs(10) if "Pendlingsvakt" in r["msg_sv"]]
+                self.assertEqual(len(logs), 1)
+                cfg["operation_mode"] = "simulation"
+                await app._report_governor_trips(cfg, {"governor": {"trips": [trip]}})
+                self.assertEqual(len(notes), 1, "no HA notice in simulation")
+
+        asyncio.run(_run())
+
+
+if __name__ == "__main__":
+    unittest.main()

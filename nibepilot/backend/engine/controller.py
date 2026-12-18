@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.engine.vv_ai import VvAiEngine
+from backend.engine.write_governor import OffsetGovernor, resolve_rules
 from backend.tz_util import local_dt
 from backend.engine.ctl_common import (  # noqa: F401
     HW_MODE_TO_CODE,
@@ -69,6 +70,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 self._owned_temp_data_dir = tempfile.mkdtemp(prefix="nibepilot_engine_")
                 data_dir = self._owned_temp_data_dir
         self.vv_ai = VvAiEngine(data_dir=data_dir, seed_demo=seed_demo)
+        # v1.9.39: one decision point for automatic curve offset changes.
+        self.governor = OffsetGovernor(data_dir=data_dir)
+        self._damping_active = False
+        self._indoor_window_sec = 900.0
+        self._last_heat_plan: List[Dict[str, Any]] = []
 
     def evaluate(
         self,
@@ -81,6 +87,10 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         """Compute all control decisions, VV-AI plan, diagnostics, and 36h schedule."""
         now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
 
+        rules = resolve_rules(config)
+        starts_sig = telemetry.get("_compressor_starts") if isinstance(telemetry.get("_compressor_starts"), dict) else {}
+        self._damping_active = self.governor.update_damping(starts_sig, rules, now)
+        self._indoor_window_sec = float(rules.get("indoor_avg_min", 15.0)) * 60.0
         prepared_slots = self._prepare_price_slots(config, price_slots)
         away_state = self._eval_away_state(config, telemetry, now)
         indoor_res = self._eval_indoor(config, telemetry, now, away_state=away_state)
@@ -126,6 +136,12 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
 
         return {
             "timestamp": now,
+            "governor": {
+                **self.governor.snapshot(now),
+                "rules": {k: rules[k] for k in ("pump_type", "aggressiveness", "aggressiveness_setting", "hold_min", "hunting_max_reversals", "peak_threshold")},
+                "compressor_starts": starts_sig or None,
+                "trips": self.governor.pop_events(),
+            },
             "mode": config.get("operation_mode", "simulation"),
             "away": away_state,
             "indoor": indoor_res,
@@ -235,8 +251,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
     # ------------------------------------------------------------------
     # 1. Indoor temperature & Degree Minutes brake/reset
     # ------------------------------------------------------------------
-    def _smooth_indoor(self, sys_idx: int, raw_val: Optional[float], now_ts: float, window_sec: float = 900.0) -> Optional[float]:
-        """15-minute rolling average to prevent door-open drafts from causing On/Off short-cycling."""
+    def _smooth_indoor(self, sys_idx: int, raw_val: Optional[float], now_ts: float, window_sec: Optional[float] = None) -> Optional[float]:
+        """Rolling average of the indoor sensor (v1.9.39: 30/45/60 min by aggressiveness, was 15 min)
+        so drafts and small swings do not move the indoor term back and forth."""
+        if window_sec is None:
+            window_sec = float(getattr(self, "_indoor_window_sec", 900.0))
         if raw_val is None:
             return None
         hist = self._indoor_history.setdefault(sys_idx, [])
@@ -899,46 +918,67 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             solar["reason_sv"] = ""
             solar["reason_en"] = ""
 
-        hold_sec = max(0.0, float(saf.get("curve_reversal_hold_min", 30.0) or 0.0)) * 60.0
-        urgent_override = guard_active or peak_shaving_active
+        # v1.9.39: every automatic offset target goes through the governor
+        # (dead band, hold time, hunting guard). Safety guards may skip the
+        # hold time; a price spike or a plain return to base may not.
         eval_now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
-        last_cw_map = tel.get("_last_curve_write") if isinstance(tel.get("_last_curve_write"), dict) else {}
+        rules = resolve_rules(config)
+        tz_gov = config.get("location", {}).get("time_zone")
+        indoor_cfg = config.get("indoor", {}) or {}
+        gov_status: Dict[str, Any] = {}
+        gov_notes_sv: List[str] = []
+        gov_notes_en: List[str] = []
 
-        def _hysteresis(sys_idx: int, raw: float, base: float) -> float:
+        def _indoor_deficit(sys_idx: int) -> float:
+            if not indoor_cfg.get("enabled"):
+                return 0.0
+            t_in = tel.get(f"indoor_temp_s{sys_idx}")
+            if t_in is None:
+                return 0.0
+            return float(indoor_cfg.get(f"target_s{sys_idx}", indoor_cfg.get("target_s1", 21.0))) - float(t_in)
+
+        def _hysteresis(sys_idx: int, raw: float, base: float, indoor_off: float) -> float:
             z_step = _eff_step(sys_idx)
+            if not has_auto_mod:
+                return _round_step(raw, z_step)
             cur = tel.get(f"current_offset_s{sys_idx}")
-            returning_to_base = abs(raw - base) < 0.05
-            if (
-                has_auto_mod
-                and not returning_to_base
-                and cur is not None
-                and abs(raw - float(cur)) <= 0.55 * z_step + 1e-9
-            ):
-                return _round_step(float(cur), z_step)
+            cur_f = float(cur) if cur is not None else None
             cand = _round_step(raw, z_step)
-            if has_auto_mod and not returning_to_base and not urgent_override and hold_sec > 0 and cur is not None:
-                last_cw = last_cw_map.get(sys_idx)
-                want_dir = 1 if cand > float(cur) + 1e-9 else (-1 if cand < float(cur) - 1e-9 else 0)
-                if last_cw and want_dir != 0 and want_dir == -int(last_cw[1]):
-                    age_s = eval_now - float(last_cw[0])
-                    if 0.0 <= age_s < hold_sec and abs(raw - float(cur)) < 1.5 * z_step:
-                        return _round_step(float(cur), z_step)
-            return cand
+            safety_guard = bool(guard_active or peak_shaving_active or price_res.get("indoor_floor_blocked"))
+            cold_house = _indoor_deficit(sys_idx) >= 1.0 and cur_f is not None and cand > cur_f
+            sig = {
+                "price": round(p_off, 2),
+                "weather": round(w_off, 2),
+                "indoor": round(indoor_off, 2),
+                "away": round(away_curve_adj, 2),
+                "peak": round(peak_curve_adj, 2),
+                "solar": bool(solar_active),
+                "base": round(base, 2),
+                "guard": safety_guard or cold_house,
+            }
+            res = self.governor.decide(
+                sys_idx, raw, base, cur_f, z_step, eval_now, rules, sig, safety_guard or cold_house, tz_gov
+            )
+            gov_status[f"s{sys_idx}"] = res["status"]
+            if res.get("reason_sv"):
+                gov_notes_sv.append(res["reason_sv"])
+                gov_notes_en.append(res["reason_en"])
+            return float(res["value"])
 
         raw_s1 = _clamp(base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
-        final_s1 = _hysteresis(1, raw_s1, base_s1)
+        final_s1 = _hysteresis(1, raw_s1, base_s1, in_s1_off)
 
         min_rel = float(saf.get("min_total_offset", -4.0))
         max_rel = float(saf.get("max_total_offset", 4.0))
 
         raw_s2 = _clamp(base_s2 + in_s2_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel))
-        final_s2 = _hysteresis(2, raw_s2, base_s2) if systems >= 2 else None
+        final_s2 = _hysteresis(2, raw_s2, base_s2, in_s2_off) if systems >= 2 else None
         base_s3 = float(ps.get("base_offset_s3", 0.0))
         raw_s3 = _clamp(base_s3 + in_s3_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s3 + min_rel), min(10.0, base_s3 + max_rel))
-        final_s3 = _hysteresis(3, raw_s3, base_s3) if systems >= 3 else None
+        final_s3 = _hysteresis(3, raw_s3, base_s3, in_s3_off) if systems >= 3 else None
         base_s4 = float(ps.get("base_offset_s4", 0.0))
         raw_s4 = _clamp(base_s4 + in_s4_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s4 + min_rel), min(10.0, base_s4 + max_rel))
-        final_s4 = _hysteresis(4, raw_s4, base_s4) if systems >= 4 else None
+        final_s4 = _hysteresis(4, raw_s4, base_s4, in_s4_off) if systems >= 4 else None
 
         dm_override_final = (
             indoor_res.get("dm_override")
@@ -1008,6 +1048,9 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "pump_power_kw": pump_kw,
             "other_house_kw": round(max(0.0, float(house_kw) - float(pump_kw)), 2) if (house_kw is not None and pump_kw is not None) else None,
             "dm_override": dm_override_final,
-            "reason_sv": guard_sv,
-            "reason_en": guard_en,
+            "governor_status": gov_status,
+            "governor_note_sv": " • ".join(gov_notes_sv),
+            "governor_note_en": " • ".join(gov_notes_en),
+            "reason_sv": " • ".join(x for x in (guard_sv, " • ".join(gov_notes_sv)) if x),
+            "reason_en": " • ".join(x for x in (guard_en, " • ".join(gov_notes_en)) if x),
         }

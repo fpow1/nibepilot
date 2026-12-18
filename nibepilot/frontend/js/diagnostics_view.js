@@ -52,6 +52,27 @@
             : `${warmupDone ? "Aktiv" : "Samlar data"} · ${learnedSlots} tapptimmar${paritySub}`,
         },
       ];
+      // v1.9.39: write governor summary for today (changes, reversals, held back).
+      const gov = (state.evaluation && state.evaluation.governor) || null;
+      if (gov && gov.today) {
+        const isEn = state.lang === "en";
+        const changes = Object.values(gov.today.changes || {}).reduce((a, b) => a + Number(b || 0), 0);
+        const skipped = Object.values(gov.today.skipped || {}).reduce((a, b) => a + Number(b || 0), 0);
+        const rules = gov.rules || {};
+        const aggr = { active: isEn ? "Active" : "Aktiv", normal: "Normal", cautious: isEn ? "Cautious" : "Försiktig" }[rules.aggressiveness] || "";
+        const frozen = Object.values(gov.systems || {}).some((sy) => sy && sy.frozen_until);
+        healthTiles.push({
+          label: isEn ? "Write governor today" : "Skrivvakt i dag",
+          val: isEn ? `${changes} changes` : `${changes} ändringar`,
+          sub: [
+            aggr,
+            isEn ? `${Number(gov.today.reversals || 0)} reversals` : `${Number(gov.today.reversals || 0)} vändningar`,
+            isEn ? `${skipped} held back` : `${skipped} spärrade`,
+            gov.damping_active ? (isEn ? "start damping on" : "startdämpning på") : "",
+            frozen ? (isEn ? "hunting guard active" : "pendlingsvakt aktiv") : "",
+          ].filter(Boolean).join(" · "),
+        });
+      }
       const telNow = state.telemetry || {};
       const hasPumpPwr = telNow.pump_power_kw !== null && telNow.pump_power_kw !== undefined;
       const hasHousePwr = telNow.house_power_kw !== null && telNow.house_power_kw !== undefined;
@@ -91,6 +112,7 @@
         });
       }
       healthEl.classList.toggle("health-grid-5", healthTiles.length === 5);
+      healthEl.classList.toggle("health-grid-6", healthTiles.length === 6);
       healthEl.innerHTML = healthTiles
         .map(
           (h) => `

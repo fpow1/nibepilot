@@ -164,30 +164,30 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertEqual(res_ret["combined"]["offset_s1"], 1.0)
 
     def test_daily_cap_24k_f_series_hard_12k_s_beta_and_midnight(self) -> None:
-        self.assertEqual(DEFAULT_CONFIG["safety"]["max_offset_kelvin_per_day"], 24.0)
+        # v1.9.39: 40 K bug backstop for F and the S beta alike.
+        self.assertEqual(DEFAULT_CONFIG["safety"]["max_offset_kelvin_per_day"], 40.0)
 
         ha = HomeAssistantClient()
         eid = "number.f1245_offset_47011"
         ha._last_states_cache[eid] = {"entity_id": eid, "state": "0", "attributes": {"min": -10, "max": 10, "step": 1}}
 
-        # F-series via NibeGW uses 24 K default and respects higher setting (e.g. 32 K)
         cfg_f = copy.deepcopy(DEFAULT_CONFIG)
         cfg_f["pump_profile"] = {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
-        for i in range(20):
-            ha._record_daily_write(eid, "curve_offset_s1", float(i), float(i + 1))
+        for i in range(36):
+            ha._record_daily_write(eid, "curve_offset_s1", 0.0, 1.0)
         self.assertIsNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_f))
-        for i in range(20, 24):
-            ha._record_daily_write(eid, "curve_offset_s1", float(i), float(i + 1))
+        for i in range(4):
+            ha._record_daily_write(eid, "curve_offset_s1", 0.0, 1.0)
         self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_f))
-        cfg_f["safety"]["max_offset_kelvin_per_day"] = 32.0
+        cfg_f["safety"]["max_offset_kelvin_per_day"] = 48.0
         self.assertIsNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 1.0, cfg_f))
 
-        # S-series Modbus TCP beta stays hard-capped at 12 K / 36 writes even if setting is 32 K
+        # S-series Modbus TCP beta stays capped at 40 K / 48 writes even if the setting is higher
         ha_s = HomeAssistantClient()
         eid_s = "number.s735_offset_40031"
         ha_s._last_states_cache[eid_s] = {"entity_id": eid_s, "state": "0", "attributes": {"min": -10, "max": 10, "step": 1}}
         cfg_s = copy.deepcopy(DEFAULT_CONFIG)
-        cfg_s["safety"]["max_offset_kelvin_per_day"] = 32.0
+        cfg_s["safety"]["max_offset_kelvin_per_day"] = 64.0
         cfg_s["pump_profile"] = {
             "model_id": "s735",
             "pump_series": "s_series",
@@ -195,8 +195,8 @@ class TestStepCapWindV1937(unittest.TestCase):
             "climate_systems": 1,
             "s_control_beta": True,
         }
-        for i in range(12):
-            ha_s._record_daily_write(eid_s, "curve_offset_s1", float(i), float(i + 1))
+        for i in range(40):
+            ha_s._record_daily_write(eid_s, "curve_offset_s1", 0.0, 1.0)
         self.assertIsNotNone(ha_s.daily_cap_block_reason(eid_s, "curve_offset_s1", 1.0, cfg_s))
 
         # Cloud myUplink beta remains clamped to 6 K / 12 writes
@@ -218,7 +218,7 @@ class TestStepCapWindV1937(unittest.TestCase):
         with patch("backend.ha_client.local_dt", return_value=day1):
             caps_before = ha._caps_today("Europe/Stockholm")
             self.assertEqual(caps_before["day"], "2026-12-16")
-            self.assertEqual(caps_before["kelvin"], 24.0)
+            self.assertEqual(caps_before["kelvin"], 40.0)
         with patch("backend.ha_client.local_dt", return_value=day2):
             caps_after = ha._caps_today("Europe/Stockholm")
             self.assertEqual(caps_after["day"], "2026-12-17")
@@ -487,120 +487,6 @@ class TestStepCapWindV1937(unittest.TestCase):
         eng2 = ControlEngine()
         res2 = eng2.evaluate(cfg, {"indoor_temp_s1": 22.12, "current_offset_s1": 2.5, "curve_offset_step_s1": 0.5}, [], [], now_ts=ts0)
         self.assertEqual(res2["combined"]["offset_s1"], 2.5)
-
-    def test_reversal_hold_30_min_and_overrides(self) -> None:
-        self.assertEqual(DEFAULT_CONFIG["safety"]["curve_reversal_hold_min"], 30)
-
-        ha = HomeAssistantClient()
-        eid = "number.s735_offset_40031"
-        ts_write = 1_765_840_000.0
-        with patch("backend.ha_client.time.time", return_value=ts_write):
-            ha._record_daily_write(eid, "curve_offset_s1", 3.0, 2.0)  # dir = -1, written to +2.0
-        self.assertIn(1, ha._last_curve_write)
-        self.assertEqual(ha._last_curve_write[1][1], -1)
-
-        cfg = copy.deepcopy(DEFAULT_CONFIG)
-        cfg["pump_settings"]["base_offset_s1"] = 0.0
-        cfg["indoor"]["enabled"] = True
-        cfg["indoor"]["target_s1"] = 23.0
-        cfg["indoor"]["gain_s1"] = 2.0
-
-        # 20 min after a -1 write (+3 -> +2), raw = +2.7 -> would reverse to +3 (+0.7 > 0.60, < 1.5),
-        # so 30-min anti-reversal hold keeps +2.0!
-        eng = ControlEngine()
-        res_hold = eng.evaluate(
-            cfg,
-            {
-                "indoor_temp_s1": 21.65,  # raw = +2.70
-                "current_offset_s1": 2.0,
-                "curve_offset_step_s1": 1.0,
-                "_last_curve_write": dict(ha._last_curve_write),
-            },
-            [],
-            [],
-            now_ts=ts_write + 20 * 60,
-        )
-        self.assertEqual(res_hold["combined"]["offset_s1"], 2.0)
-
-        # Same direction continues freely within 20 min: raw = +1.2 -> moves down to +1.0
-        eng_same = ControlEngine()
-        res_same = eng_same.evaluate(
-            cfg,
-            {
-                "indoor_temp_s1": 22.40,  # raw = +1.20, delta 0.80 > 0.60, dir = -1 (same as last write)
-                "current_offset_s1": 2.0,
-                "curve_offset_step_s1": 1.0,
-                "_last_curve_write": dict(ha._last_curve_write),
-            },
-            [],
-            [],
-            now_ts=ts_write + 20 * 60,
-        )
-        self.assertEqual(res_same["combined"]["offset_s1"], 1.0)
-
-        # Urgent override (peak shaving or heater guard) releases hold immediately
-        cfg_peak = copy.deepcopy(cfg)
-        cfg_peak["price"]["peak_shaving_enabled"] = True
-        cfg_peak["price"]["peak_limit_kw"] = 5.0
-        cfg_peak["price"]["peak_start_hour"] = 0
-        cfg_peak["price"]["peak_end_hour"] = 24
-        cfg_peak["pump_settings"]["base_offset_s1"] = 2.0
-        ha_up = HomeAssistantClient()
-        with patch("backend.ha_client.time.time", return_value=ts_write):
-            ha_up._record_daily_write(eid, "curve_offset_s1", 1.0, 2.0)  # dir = +1
-        eng_urg = ControlEngine()
-        res_urg = eng_urg.evaluate(
-            cfg_peak,
-            {
-                "indoor_temp_s1": 23.0,
-                "current_offset_s1": 2.0,
-                "house_power_kw": 7.0,
-                "curve_offset_step_s1": 1.0,
-                "_last_curve_write": dict(ha_up._last_curve_write),
-            },
-            [],
-            [],
-            now_ts=ts_write + 5 * 60,
-        )
-        self.assertLess(res_urg["combined"]["offset_s1"], 2.0)
-
-        # Large >= 1.5*step reversal (raw = +3.6 -> +4.0, delta 1.6 >= 1.5) bypasses hold
-        cfg_big = copy.deepcopy(cfg)
-        cfg_big["indoor"]["max_indoor_offset"] = 4.0
-        eng_big = ControlEngine()
-        res_big = eng_big.evaluate(
-            cfg_big,
-            {
-                "indoor_temp_s1": 21.20,  # raw = +3.60 -> +4.0
-                "current_offset_s1": 2.0,
-                "curve_offset_step_s1": 1.0,
-                "_last_curve_write": dict(ha._last_curve_write),
-            },
-            [],
-            [],
-            now_ts=ts_write + 20 * 60,
-        )
-        self.assertEqual(res_big["combined"]["offset_s1"], 4.0)
-
-        # After 31 min (> 30 min hold), normal reversal to +3.0 is allowed
-        eng_rel = ControlEngine()
-        res_rel = eng_rel.evaluate(
-            cfg,
-            {
-                "indoor_temp_s1": 21.65,
-                "current_offset_s1": 2.0,
-                "curve_offset_step_s1": 1.0,
-                "_last_curve_write": dict(ha._last_curve_write),
-            },
-            [],
-            [],
-            now_ts=ts_write + 31 * 60,
-        )
-        self.assertEqual(res_rel["combined"]["offset_s1"], 3.0)
-
-        # clear_write_backoff() clears recorded curve writes too
-        ha.clear_write_backoff()
-        self.assertEqual(ha._last_curve_write, {})
 
     def test_save_settings_never_directly_writes_base_offset_or_forces_write(self) -> None:
         async def _run() -> None:

@@ -49,6 +49,7 @@ from backend.providers.weather_provider import WeatherProvider
 from backend.tz_util import configure_logging, local_dt, set_default_timezone
 from backend import weekly_report
 from backend.engine import compressor_health
+from backend.engine.write_governor import compressor_starts_signal
 
 logger = configure_logging()
 
@@ -397,7 +398,9 @@ class NibePilotApp:
                 ha_price_state=extras.get("price_state"),
             )
 
+            telemetry["_compressor_starts"] = self._compressor_starts_signal(cfg)
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
+            await self._report_governor_trips(cfg, evaluation)
             # v1.9.15: always tell the UI and HA where the price came from.
             price_ev = evaluation.setdefault("price", {})
             if isinstance(price_ev, dict):
@@ -703,6 +706,51 @@ class NibePilotApp:
         except Exception as exc:  # advisory only
             logger.info("Compressor health skipped: %s", exc)
         return adv
+
+    def _compressor_starts_signal(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> Dict[str, Any]:
+        """v1.9.39: starts over the last 24 h against the pump's 7-14 day baseline."""
+        try:
+            tz = (cfg.get("location") or {}).get("time_zone")
+            now = time.time() if now_ts is None else float(now_ts)
+            dt_now = local_dt(now, tz)
+            frac = (dt_now.hour * 3600 + dt_now.minute * 60 + dt_now.second) / 86400.0
+            return compressor_starts_signal(self.history_store.compressor_days(15), dt_now.strftime("%Y-%m-%d"), frac)
+        except Exception as exc:  # damping is optional; never block a cycle
+            logger.info("Compressor start signal skipped: %s", exc)
+            return {}
+
+    GOVERNOR_NOTIFICATION_ID = "nibepilot_hunting_guard"
+
+    async def _report_governor_trips(self, cfg: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
+        """v1.9.39: the hunting guard froze an offset. Log it and, in active
+        mode, raise an HA notice that says what happened and until when."""
+        trips = ((evaluation.get("governor") or {}).get("trips")) or []
+        if not trips:
+            return
+        tz = (cfg.get("location") or {}).get("time_zone")
+        mode = cfg.get("operation_mode", "simulation")
+        for trip in trips:
+            until = local_dt(float(trip["until_ts"]), tz).strftime("%H:%M")
+            sv = (
+                f"Pendlingsvakt: kurvjusteringen S{trip['system']} vände {trip['reversals']} gånger på "
+                f"{trip['window_h']:.0f} h utan att något planerat skäl ändrades. NibePilot fryser den på "
+                f"{float(trip['value']):+g} K, värdet före pendlingen, till kl. {until}. Säkerhetsvakter "
+                "(elpatron, effektvakt, kallt hus) gäller fortfarande. Se beslutsloggen för vilka ändringar som pendlade."
+            )
+            en = (
+                f"Hunting guard: curve offset S{trip['system']} reversed {trip['reversals']} times in "
+                f"{trip['window_h']:.0f} h without a change in any planned reason. NibePilot holds it at "
+                f"{float(trip['value']):+g} K, the value before the hunting, until {until}. Safety guards "
+                "(aux heater, peak power, cold house) still apply. See the decision log for the changes that hunted."
+            )
+            self.history_store.log_decision(mode, "safety", f"[Skrivvakt] {sv}", f"[Write governor] {en}")
+            if mode == "active":
+                try:
+                    await self.ha.create_notification(
+                        "NibePilot: pendlingsvakt / hunting guard", f"{sv}\n\n{en}", self.GOVERNOR_NOTIFICATION_ID
+                    )
+                except Exception as exc:  # a failed notice never blocks control
+                    logger.warning("Pendlingsvakt: kunde inte skapa HA-notis: %s", exc)
 
     def compressor_health(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
         cfg = self.config_store.get()

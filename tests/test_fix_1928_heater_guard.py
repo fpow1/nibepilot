@@ -21,8 +21,9 @@ from backend.main import APP_VERSION, NibePilotApp, route_request  # noqa: E402
 
 
 def _cheap_slots(now: float) -> list:
+    # v1.9.39: three cheap hours, since the hourly plan ignores a lone cheap hour.
     return [
-        {"start_ts": now + h * 3600, "end_ts": now + (h + 1) * 3600, "price": 0.40 if h == 0 else 1.80}
+        {"start_ts": now + h * 3600, "end_ts": now + (h + 1) * 3600, "price": 0.40 if h < 3 else 1.80}
         for h in range(12)
     ]
 
