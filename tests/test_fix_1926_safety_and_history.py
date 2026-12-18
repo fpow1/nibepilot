@@ -242,7 +242,9 @@ class TestWriteSafetyFixes(unittest.TestCase):
                 {"combined": {"auto_heating_enabled": True, "offset_s1": 1.0}, "hotwater": {}, "fan": {}, "rmu40": {}},
             )
         )
-        self.assertEqual(writes, [])
+        # v1.9.38: already at base 0, so no pump write; only the HA notice.
+        self.assertEqual([w for w in writes if "persistent_notification" not in w[0]], [])
+        self.assertEqual(len([w for w in writes if "persistent_notification" in w[0]]), 1)
         self.assertIn("Dygnstak", ha.last_write_error or "")
 
     def test_beta_profiles_clamp_max_offset_step_to_1k(self):

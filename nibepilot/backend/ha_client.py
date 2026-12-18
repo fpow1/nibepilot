@@ -142,7 +142,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self.write_verify_failures: List[Dict[str, Any]] = []
         self.write_verify_ok_count: int = 0
         # v1.9.17: daily write caps (per local day, in memory).
-        self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set()}
+        self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
         self._daily_caps_path: Optional[Path] = None
         # v1.9.17: foreign-change detection. Last curve offset value that
         # NibePilot wrote or accepted, per entity id. A different value on
@@ -151,6 +151,8 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._known_values: Dict[str, str] = {}
         self._own_write_at: Dict[str, float] = {}
         self.foreign_changes: List[Dict[str, Any]] = []
+        # v1.9.38: set when the daily-cap fallback to base ran; main.py logs it once and clears it.
+        self.last_cap_fallback: Optional[Dict[str, Any]] = None
         # v1.9.37: per-zone last physical curve offset write (ts, dir (+1/-1), new_val)
         # used by controller anti-reversal hold guard.
         self._last_curve_write: Dict[int, Tuple[float, int, float]] = {}
@@ -185,7 +187,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             kelvin = max(0.0, float(raw.get("kelvin") or 0.0))
         except (TypeError, ValueError):
             kelvin = 0.0
-        self._daily_caps = {"day": today, "writes": writes, "kelvin": kelvin, "logged": set()}
+        fallback_raw = raw.get("fallback") if isinstance(raw.get("fallback"), dict) else {}
+        fallback: Dict[str, Optional[float]] = {}
+        for k, v in fallback_raw.items():
+            fallback[str(k)] = _parse_float(v)
+        self._daily_caps = {"day": today, "writes": writes, "kelvin": kelvin, "logged": set(), "fallback": fallback}
 
     def _save_daily_caps(self) -> None:
         if not self._daily_caps_path:
@@ -194,6 +200,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             "day": str(self._daily_caps.get("day") or ""),
             "writes": dict(self._daily_caps.get("writes") or {}),
             "kelvin": round(float(self._daily_caps.get("kelvin") or 0.0), 3),
+            "fallback": dict(self._daily_caps.get("fallback") or {}),
         }
         try:
             self._daily_caps_path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,7 +214,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         day = local_dt(time.time(), tz_name).strftime("%Y-%m-%d")
         old_day = self._daily_caps.get("day")
         if old_day != day:
-            self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set()}
+            self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
             if old_day:
                 self._save_daily_caps()
         return self._daily_caps
@@ -287,6 +294,92 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     float(new),
                 )
         self._save_daily_caps()
+
+    # v1.9.38: when the daily cap stops a curve offset, NibePilot makes ONE
+    # last write back to the base offset (past the cap) and then holds
+    # still until midnight, instead of freezing on whatever value happened
+    # to apply. The cycle's safety checks (alarm, stale outdoor sensor,
+    # foreign-change pause) have already passed when this runs; if they
+    # block, nothing is written and the pump stays where it is.
+    CAP_NOTIFICATION_ID = "nibepilot_write_guard"
+
+    async def cap_fallback_to_base(self, eid: str, entity_key: str, config: Dict[str, Any], cap_reason: str) -> Optional[Dict[str, Any]]:
+        """Run the one-per-day fallback for `eid`. Returns the physical write
+        (for the action list) when one was made, else None."""
+        caps = self._caps_today((config.get("location") or {}).get("time_zone"))
+        fallback = caps.setdefault("fallback", {})
+        if eid in fallback:
+            return None
+        ps = config.get("pump_settings", {}) or {}
+        try:
+            base = float(ps.get(f"base_offset_s{entity_key[-1]}", 0.0))
+        except (TypeError, ValueError):
+            base = 0.0
+        before = self._cached_float(eid)
+        written: Optional[Dict[str, Any]] = None
+        token = _WRITE_CTX.set((entity_key, config))
+        try:
+            changed = bool(await self._set_number_if_changed(eid, base))
+            now_val = self._cached_float(eid)
+            if changed:
+                self._record_daily_write(eid, entity_key, before, now_val)
+                self._queue_verify(eid, entity_key)
+                written = {"target": eid, "value": str(now_val)}
+            stands = now_val
+        except Exception as exc:
+            logger.error("Dygnstak: kunde inte ställa tillbaka %s till grundförskjutning %s: %s", eid, base, exc)
+            stands = before
+        finally:
+            _WRITE_CTX.reset(token)
+        fallback[eid] = stands
+        self._save_daily_caps()
+        zone = f"S{entity_key[-1]}"
+        at_base = stands is not None and abs(float(stands) - base) < 0.05
+        stands_txt = f"{float(stands):+g} K" if stands is not None else "okänt värde"
+        stands_txt_en = f"{float(stands):+g} K" if stands is not None else "an unknown value"
+        sv = (
+            f"Dagens tak för kurvändring nåddes ({cap_reason}). "
+            + (
+                f"NibePilot har ställt tillbaka kurvjusteringen {zone} till grundförskjutningen {base:+g} K"
+                if at_base
+                else f"NibePilot kunde inte ställa tillbaka kurvjusteringen {zone} till grundförskjutningen {base:+g} K; pumpen står kvar på {stands_txt}"
+            )
+            + " och ändrar den inte mer i dag. Styrningen återupptas kl. 00:00. "
+            "Når taket ofta tyder det på att styrningen pendlar: se beslutsloggen i NibePilot."
+        )
+        en = (
+            f"Today's curve change cap was reached ({eid}). "
+            + (
+                f"NibePilot has set curve offset {zone} back to the base offset {base:+g} K"
+                if at_base
+                else f"NibePilot could not set curve offset {zone} back to the base offset {base:+g} K; the pump stays at {stands_txt_en}"
+            )
+            + " and will not change it again today. Control resumes at 00:00. "
+            "If the cap is reached often, the control is oscillating: see the decision log in NibePilot."
+        )
+        self.last_cap_fallback = {"eid": eid, "base": base, "stands": stands, "at_base": at_base, "sv": sv, "en": en}
+        logger.warning(sv)
+        try:
+            await self.create_notification(
+                "NibePilot: dygnstak nått / daily cap reached",
+                f"{sv}\n\n{en}",
+                self.CAP_NOTIFICATION_ID,
+            )
+        except Exception as exc:  # a failed notice never blocks control
+            logger.warning("Dygnstak: kunde inte skapa HA-notis: %s", exc)
+        return written
+
+    def cap_fallback_text(self, eid: str, config: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """Short block line (sv, en) once today's fallback has run for `eid`."""
+        fallback = self._caps_today().get("fallback") or {}
+        if eid not in fallback:
+            return None
+        stands = fallback.get(eid)
+        val = f"{float(stands):+g} K" if stands is not None else "?"
+        return (
+            f"Dygnstak nått: kurvjusteringen står på {val} till kl. 00:00.",
+            f"Daily cap reached: curve offset stays at {val} until 00:00.",
+        )
 
     def daily_caps_summary(self) -> Dict[str, Any]:
         caps = self._caps_today()

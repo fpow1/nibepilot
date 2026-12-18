@@ -450,6 +450,13 @@ class NibePilotApp:
                     self._last_stale_block_sig = ""
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     actions = await self.ha.apply_controls(cfg, evaluation)
+                    cap_fb = getattr(self.ha, "last_cap_fallback", None)
+                    if cap_fb:
+                        # v1.9.38: the daily cap was reached and the offset went back to base.
+                        self.ha.last_cap_fallback = None
+                        self.history_store.log_decision(
+                            "active", "safety", f"[Säkerhetsmotor] {cap_fb['sv']}", f"[Safety Validator] {cap_fb['en']}"
+                        )
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
                     if curve_blk_sv:

@@ -286,9 +286,12 @@ class TestStepCapWindV1937(unittest.TestCase):
                     },
                 }
 
+                posts = []
+
                 async def fake_http(method: str, path: str, payload: Any = None) -> Any:
                     if method == "GET" and path.startswith("/states/"):
                         return db[path[len("/states/"):]]
+                    posts.append((path, dict(payload or {})))
                     return {}
 
                 app.ha._http = fake_http  # type: ignore[method-assign]
@@ -297,10 +300,18 @@ class TestStepCapWindV1937(unittest.TestCase):
                     app.ha._record_daily_write("number.s735_heating_offset_40031", "curve_offset_s1", float(i), float(i + 1))
 
                 await app.run_cycle()
+                self.assertTrue(app.latest_evaluation["write_blocked"])
+                self.assertIn("Dygnstak nått", app.latest_evaluation["write_block_reason_sv"])
+                # v1.9.38: one write back to the base offset (0) past the cap.
+                sets = [p for p in posts if p[0] == "/services/number/set_value"]
+                self.assertEqual(sets, [("/services/number/set_value", {"entity_id": "number.s735_heating_offset_40031", "value": 0.0})])
+                db["number.s735_heating_offset_40031"]["state"] = "0.0"
+                app._last_write_ts = 0.0  # past the write interval
                 await app.run_cycle()
 
                 self.assertTrue(app.latest_evaluation["write_blocked"])
                 self.assertIn("Dygnstak nått", app.latest_evaluation["write_block_reason_sv"])
+                self.assertEqual(len([p for p in posts if p[0] == "/services/number/set_value"]), 1)
                 cap_logs = [r for r in app.history_store.get_logs(20) if "Dygnstak nått" in r["msg_sv"]]
                 self.assertEqual(len(cap_logs), 1, cap_logs)
 

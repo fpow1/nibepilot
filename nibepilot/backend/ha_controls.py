@@ -144,9 +144,14 @@ class ControlsMixin:
                     caps["logged"].add(eid)
                     logger.warning("Skrivning stoppad av dygnstak: %s", cap_reason)
                 self.last_write_error = f"Dygnstak: {cap_reason}"
+                if entity_key and entity_key.startswith("curve_offset_s"):
+                    fb_write = await self.cap_fallback_to_base(eid, entity_key, config, cap_reason)
+                    if fb_write:
+                        actions.append(fb_write)
+                fb_txt = self.cap_fallback_text(eid, config) if entity_key and entity_key.startswith("curve_offset_s") else None
                 if entity_key == "curve_offset_s1":
-                    self.last_apply_curve_block_sv = f"Dygnstak nått: {cap_reason}"
-                    self.last_apply_curve_block_en = f"Daily write cap reached: {cap_reason}"
+                    self.last_apply_curve_block_sv = fb_txt[0] if fb_txt else f"Dygnstak nått: {cap_reason}"
+                    self.last_apply_curve_block_en = fb_txt[1] if fb_txt else f"Daily write cap reached: {cap_reason}"
                 any_policy_block = True
                 return False
             prev_num = self._cap_baseline(eid)

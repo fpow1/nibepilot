@@ -2,6 +2,8 @@
 1. #60: a rewrite of the same curve offset target while NibeGW has not read the
    first write back is held (up to REWRITE_HOLD_SEC) and never costs daily K.
 2. #61: F730/F750 map GP1 to 43181 (Chargepump speed); other F models keep 43437.
+4. Daily cap fallback: when the cap stops a curve offset, ONE write back to the
+   base offset past the cap, an HA notice, then nothing more that day.
 3. Startup grace: an unavailable alarm entity right after start blocks writes
    silently; the block is logged only if it outlasts ALARM_STARTUP_GRACE_SEC.
 """
@@ -240,6 +242,118 @@ class TestAlarmStartupGraceV1938(unittest.TestCase):
         app.ha._last_read_had_conn_errors = True
         app._mark_alarm_startup_grace(tel)
         self.assertTrue(tel["alarm_startup_grace"])
+
+
+class TestCapFallbackToBaseV1938(unittest.TestCase):
+    def _setup(self, base: float = 1.0):
+        posted: List[Any] = []
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST":
+                posted.append((path, dict(payload or {})))
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        ha._last_states_cache[EID] = {"entity_id": EID, "state": "0", "attributes": {"min": -10, "max": 10, "step": 1}}
+        cfg = _f750_active_cfg()
+        cfg["pump_settings"]["base_offset_s1"] = base
+        for i in range(24):  # 24 K used up today
+            ha._record_daily_write(EID, "curve_offset_s1", float(i % 2), float((i + 1) % 2))
+        return ha, cfg, posted
+
+    @staticmethod
+    def _sets(posted):
+        return [p for p in posted if p[0] == "/services/number/set_value"]
+
+    @staticmethod
+    def _notes(posted):
+        return [p for p in posted if p[0] == "/services/persistent_notification/create"]
+
+    def test_cap_below_base_writes_base_once_and_notifies(self) -> None:
+        ha, cfg, posted = self._setup(base=1.0)
+        actions = asyncio.run(ha.apply_controls(cfg, _ev(-1.0)))
+        self.assertEqual(self._sets(posted), [("/services/number/set_value", {"entity_id": EID, "value": 1.0})])
+        self.assertEqual(actions, [{"target": EID, "value": "1.0"}])
+        notes = self._notes(posted)
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0][1]["notification_id"], "nibepilot_write_guard")
+        self.assertIn("grundförskjutningen +1 K", notes[0][1]["message"])
+        self.assertIn("base offset +1 K", notes[0][1]["message"])
+        self.assertIn("00:00", notes[0][1]["message"])
+        self.assertIn("+1 K", ha.last_apply_curve_block_sv)
+        self.assertIsNotNone(ha.last_cap_fallback)
+
+        # Later the same day: nothing more is written and no second notice.
+        ha._pending_verify.clear()
+        for target in (-1.0, 2.0, 0.0):
+            self.assertEqual(asyncio.run(ha.apply_controls(cfg, _ev(target))), [])
+        self.assertEqual(len(self._sets(posted)), 1)
+        self.assertEqual(len(self._notes(posted)), 1)
+
+    def test_fallback_survives_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            ha, cfg, posted = self._setup(base=1.0)
+            ha.set_state_dir(d)
+            ha._save_daily_caps()
+            asyncio.run(ha.apply_controls(cfg, _ev(-1.0)))
+            ha2 = HomeAssistantClient()
+            ha2.set_state_dir(d)
+            self.assertIn(EID, ha2._caps_today()["fallback"])
+
+    def test_cap_fallback_logged_in_decision_log(self) -> None:
+        async def _run() -> None:
+            fresh = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "config.json").write_text(json.dumps({
+                    "operation_mode": "active",
+                    "location": {"time_zone": "Europe/Stockholm"},
+                    "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1},
+                    "pump_settings": {"base_offset_s1": 1.0},
+                    "indoor": {"enabled": True, "target_s1": 25.0, "gain_s1": 2.0},
+                    "entities": {
+                        "outdoor_temp": "sensor.bt1_40004",
+                        "indoor_temp_s1": "sensor.indoor",
+                        "curve_offset_s1": "number.offset_47011",
+                        "alarm_number": "sensor.alarm_45001",
+                    },
+                }), encoding="utf-8")
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://fake-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+
+                def st(eid: str, state: str, attrs: dict) -> dict:
+                    return {"entity_id": eid, "state": state, "last_updated": fresh, "last_reported": fresh, "attributes": attrs}
+
+                db = {
+                    "sensor.bt1_40004": st("sensor.bt1_40004", "2.0", {"unit_of_measurement": "°C"}),
+                    "sensor.indoor": st("sensor.indoor", "21.0", {"unit_of_measurement": "°C"}),
+                    "number.offset_47011": st("number.offset_47011", "0", {"min": -10, "max": 10, "step": 1}),
+                    "sensor.alarm_45001": st("sensor.alarm_45001", "0", {}),
+                }
+                posts: List[Any] = []
+
+                async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+                    if method == "GET" and path.startswith("/states/"):
+                        return db.get(path[len("/states/"):])
+                    posts.append((path, dict(payload or {})))
+                    return {}
+
+                app.ha._http = fake_http  # type: ignore[method-assign]
+                for i in range(24):
+                    app.ha._record_daily_write("number.offset_47011", "curve_offset_s1", float(i % 2), float((i + 1) % 2))
+                await app.run_cycle()
+                sets = [p for p in posts if p[0] == "/services/number/set_value"]
+                self.assertEqual(sets, [("/services/number/set_value", {"entity_id": "number.offset_47011", "value": 1.0})])
+                logs = [r for r in app.history_store.get_logs(30) if "Dagens tak för kurvändring" in r["msg_sv"]]
+                self.assertEqual(len(logs), 1, logs)
+                self.assertIn("Today's curve change cap", logs[0]["msg_en"])
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":
