@@ -75,6 +75,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._damping_active = False
         self._indoor_window_sec = 900.0
         self._last_guard_delta: Dict[int, float] = {}
+        self._gov_mode: Optional[str] = None
         self._last_heat_plan: List[Dict[str, Any]] = []
 
     def evaluate(
@@ -89,6 +90,13 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
 
         rules = resolve_rules(config)
+        # v1.9.39: only Skarp drift persists the governor; any mode change
+        # starts again from the pump's real offset.
+        op_mode = str(config.get("operation_mode", "simulation"))
+        self.governor.persist = op_mode == "active"
+        if op_mode != self._gov_mode:
+            self.governor.resync()
+            self._gov_mode = op_mode
         starts_sig = telemetry.get("_compressor_starts") if isinstance(telemetry.get("_compressor_starts"), dict) else {}
         self._damping_active = self.governor.update_damping(starts_sig, rules, now)
         self._indoor_window_sec = float(rules.get("indoor_avg_min", 15.0)) * 60.0
@@ -943,7 +951,15 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         def _indoor_deficit(sys_idx: int) -> float:
             if not indoor_cfg.get("enabled"):
                 return 0.0
-            t_in = tel.get(f"indoor_temp_s{sys_idx}")
+            # Same indoor value the indoor control uses (averaged, and held by
+            # the airing guard), so an open window never counts as a cold house.
+            if indoor_res.get("draft_guard_active") and (
+                sys_idx != 1 or indoor_res.get("draft_guard_frozen_s1") is not None
+            ):
+                return 0.0
+            t_in = indoor_res.get(f"effective_indoor_temp_s{sys_idx}")
+            if t_in is None:
+                t_in = tel.get(f"indoor_temp_s{sys_idx}")
             if t_in is None:
                 return 0.0
             return float(indoor_cfg.get(f"target_s{sys_idx}", indoor_cfg.get("target_s1", 21.0))) - float(t_in)

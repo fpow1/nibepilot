@@ -207,9 +207,12 @@ def build_heat_plan(
         p75, p90 = _percentile(ref_sorted, 0.75), _percentile(ref_sorted, 0.90)
         min_dev = max(thr * abs(med), 0.05)
         level = "NORMAL"
-        if price >= spike_sek:
+        spread_ok = (ref_sorted[-1] - ref_sorted[0]) > min_spread
+        # A spike must stand out from its own day: a flat expensive day
+        # (every hour >= spike_sek, no spread) is not a spike.
+        if price >= spike_sek and spread_ok and price - med >= min_dev:
             level = "SPIKE"
-        elif (ref_sorted[-1] - ref_sorted[0]) > min_spread:
+        elif spread_ok:
             if price <= p25 and med - price >= min_dev:
                 level = "VERY_CHEAP" if price <= p10 else "CHEAP"
             elif price >= p75 and price - med >= min_dev:
@@ -320,6 +323,13 @@ class OffsetGovernor:
         self.counters: Dict[str, Any] = {"day": "", "changes": {}, "kelvin": {}, "skipped": {}, "gate": {}, "reversals": 0, "unexplained": 0}
         self._last_gate: Optional[Tuple[str, Optional[float]]] = None
         self.events: List[Dict[str, Any]] = []
+        # Only Skarp drift persists state; simulation and pause evaluate
+        # without writing, so their targets must not survive into control.
+        self.persist = True
+        # Systems re-synced to the pump's real offset in this process
+        # (restart failsafe, mode change, foreign change, cap fallback).
+        self._synced: set = set()
+        self._last_skip: Dict[str, Tuple[str, float]] = {}
         self._load()
 
     # -- persistence ---------------------------------------------------
@@ -341,7 +351,7 @@ class OffsetGovernor:
             self.counters.update(raw["counters"])
 
     def _save(self) -> None:
-        if not self._path:
+        if not self._path or not self.persist:
             return
         data = {"systems": self.systems, "damping_until": self.damping_until, "counters": self.counters}
         try:
@@ -376,6 +386,29 @@ class OffsetGovernor:
             return
         self._last_gate = key
         self._count("gate", str(reason))
+        self._save()
+
+    def _skip(self, sys_key: str, reason: str, cand: float) -> None:
+        """Count a held-back target once per (reason, target) episode."""
+        key = (reason, round(float(cand), 2))
+        if self._last_skip.get(sys_key) == key:
+            return
+        self._last_skip[sys_key] = key
+        self._count("skipped", reason)
+        self._save()
+
+    def resync(self) -> None:
+        """Next decision per system starts from the pump's real offset."""
+        self._synced = set()
+
+    def sync(self, sys_idx: int, value: Optional[float], now_ts: float) -> None:
+        """The pump was set outside the governor (cap fallback, foreign
+        change): take its value as the target and restart the hold time."""
+        st = self.systems.get(f"s{sys_idx}")
+        if st is None or value is None:
+            return
+        st.update(target=float(value), since=float(now_ts))
+        self._synced.add(f"s{sys_idx}")
         self._save()
 
     def clear_gate(self) -> None:
@@ -420,6 +453,11 @@ class OffsetGovernor:
             start = _round_step(float(current), step) if current is not None else cand
             st = {"target": start, "since": 0.0, "sig": signature, "history": [], "frozen_until": 0.0, "frozen_value": None}
             self.systems[key] = st
+        elif key not in self._synced and current is not None:
+            # First decision in this process (restart, mode change): the
+            # restart failsafe or simulation may have left the pump elsewhere.
+            st["target"] = _round_step(float(current), step)
+        self._synced.add(key)
         target = float(st["target"])
         out: Dict[str, Any] = {"value": target, "status": "steady", "reason_sv": "", "reason_en": "", "trip": None}
 
@@ -450,12 +488,12 @@ class OffsetGovernor:
             out["reason_sv"] = f"Pendlingsvakt: S{sys_idx} hålls på {out['value']:+g} K i {left:.0f} min till"
             out["reason_en"] = f"Hunting guard: S{sys_idx} held at {out['value']:+g} K for {left:.0f} more min"
             if cand != out["value"]:
-                self._count("skipped", "frozen")
+                self._skip(key, "frozen", cand)
             return out
 
         if abs(raw - target) <= float(rules.get("deadband_factor", 0.55)) * step + 1e-9 or cand == target:
             if cand != target:
-                self._count("skipped", "deadband")
+                self._skip(key, "deadband", cand)
                 out["status"] = "deadband"
             return out
 
@@ -466,7 +504,7 @@ class OffsetGovernor:
             out["status"] = "hold"
             out["reason_sv"] = f"Hålltid: nästa ändring av S{sys_idx} tidigast om {left:.0f} min ({cand:+g} K väntar)"
             out["reason_en"] = f"Hold time: next change of S{sys_idx} in {left:.0f} min at the earliest ({cand:+g} K waiting)"
-            self._count("skipped", "hold")
+            self._skip(key, "hold", cand)
             return out
 
         direction = 1 if cand > target else -1

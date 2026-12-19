@@ -468,7 +468,6 @@ class NibePilotApp:
             wrote_physically = False
             if op_mode == "active" and not approved:
                 self._note_write_gate(cfg, telemetry, evaluation, False, saf_sv, now)
-            wrote_physically = False
             if op_mode == "active":
                 if approved:
                     self._last_stale_block_sig = ""
@@ -483,6 +482,10 @@ class NibePilotApp:
                     if cap_fb:
                         # v1.9.38: the daily cap was reached and the offset went back to base.
                         self.ha.last_cap_fallback = None
+                        # v1.9.39: the governor follows the value the pump now has.
+                        for zk, zeid in (cfg.get("entities") or {}).items():
+                            if str(zk).startswith("curve_offset_s") and zeid == cap_fb.get("eid") and cap_fb.get("stands") is not None:
+                                self.engine.governor.sync(int(str(zk)[-1]), float(cap_fb["stands"]), now)
                         self.history_store.log_decision(
                             "active", "safety", f"[Säkerhetsmotor] {cap_fb['sv']}", f"[Safety Validator] {cap_fb['en']}"
                         )
@@ -777,9 +780,14 @@ class NibePilotApp:
                 return
             if approved:
                 err = str(getattr(self.ha, "last_write_error", "") or "")
-                if not err.startswith("Dygnstak"):
+                blk = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
+                if err.startswith("Dygnstak") or blk.lower().startswith("dygnstak"):
+                    reason = "cap"
+                elif blk:
+                    # Blocked inside apply_controls (step limit, beta rules, pause).
+                    reason = "paused" if "paus" in blk.lower() else "blocked"
+                else:
                     return
-                reason = "cap"
             else:
                 low = (saf_sv or "").lower()
                 if "skrivintervall" in low:
@@ -926,6 +934,13 @@ class NibePilotApp:
         mode = cfg.get("operation_mode", "simulation")
         for c in new:
             self.history_store.log_decision(mode, "safety", c.get("message_sv", ""), c.get("message_en", ""))
+            # v1.9.39: the governor takes the pump's new value as its target.
+            key = str(c.get("key") or "")
+            if key.startswith("curve_offset_s") and key[-1:].isdigit():
+                try:
+                    self.engine.governor.sync(int(key[-1]), float(c.get("to")), float(c.get("ts") or time.time()))
+                except (TypeError, ValueError):
+                    pass
 
     def _handle_new_verify_failures(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
         """v1.9.17: log new read-back failures; a failure on the S-series

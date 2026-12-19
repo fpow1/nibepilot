@@ -113,6 +113,11 @@ class TestHourlyPlan(unittest.TestCase):
         self.assertLess(plan[17]["offset"], 0.0, "a spike must not hide the day's ordinary peak")
         self.assertTrue(all(e["offset"] <= 0.0 for e in plan if e["spike"]))
 
+    def test_flat_expensive_day_is_not_a_spike(self) -> None:
+        plan = self.plan([4.5] * 24)
+        self.assertFalse(any(e["spike"] for e in plan))
+        self.assertTrue(all(e["offset"] == 0.0 for e in plan))
+
     def test_damping_halves_amplitude_but_not_spikes(self) -> None:
         prices = [0.40] * 5 + [1.0] * 14 + [6.0] + [1.0] * 4
         plan = self.plan(prices, damping=True)
@@ -237,6 +242,34 @@ class TestGovernor(unittest.TestCase):
             g = OffsetGovernor(d)
             self.assertEqual(g.systems, {})
 
+    def test_held_back_target_counted_once_per_episode(self) -> None:
+        g = OffsetGovernor()
+        g.decide(1, 3.0, 2.0, 2.0, 1.0, DAY0, self.rules, SIG, False)
+        for i in range(10):
+            g.decide(1, 2.0, 2.0, 3.0, 1.0, DAY0 + (i + 1) * 60, self.rules, SIG, False)
+        self.assertEqual(g.counters["skipped"].get("hold"), 1)
+
+    def test_simulation_does_not_persist_and_restart_resyncs_to_pump(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            g = OffsetGovernor(d)
+            g.persist = False
+            g.decide(1, 3.0, 1.0, 1.0, 1.0, DAY0, self.rules, SIG, False)
+            self.assertFalse(Path(d, OffsetGovernor.STATE_FILE).exists())
+            g.persist = True
+            g.decide(1, 3.0, 1.0, 1.0, 1.0, DAY0 + 60, self.rules, SIG, False)
+            # Restart: the failsafe wrote base +1, the saved target was +3.
+            g2 = OffsetGovernor(d)
+            res = g2.decide(1, 1.0, 1.0, 1.0, 1.0, DAY0 + 120, self.rules, SIG, False)
+            self.assertEqual(res["value"], 1.0)
+
+    def test_sync_takes_the_pumps_value_after_an_outside_change(self) -> None:
+        g = OffsetGovernor()
+        g.decide(1, 3.0, 1.0, 1.0, 1.0, DAY0, self.rules, SIG, False)
+        g.sync(1, 0.0, DAY0 + 60)
+        self.assertEqual(g.systems["s1"]["target"], 0.0)
+        res = g.decide(1, 3.0, 1.0, 0.0, 1.0, DAY0 + 120, self.rules, SIG, False)
+        self.assertEqual((res["value"], res["status"]), (0.0, "hold"))
+
     def test_planned_price_reversals_do_not_trip(self) -> None:
         g = OffsetGovernor()
         cur = 2.0
@@ -308,6 +341,18 @@ class TestEngineAndMigration(unittest.TestCase):
         for i in range(4):  # several cycles so the indoor average follows the new value
             res = eng.evaluate(cfg, {**tel, "indoor_temp_s1": 22.5, "current_offset_s1": 3.0}, [], [], now_ts=t + i * 60)
         return res["combined"]["offset_s1"], eng
+
+    def test_cold_house_bypass_uses_the_averaged_indoor_value(self) -> None:
+        cfg = self._heater_cfg()
+        cfg["safety"]["heater_guard_enabled"] = False
+        eng = ControlEngine(seed_demo=False)
+        tel = {"outdoor_temp": 2.0, "degree_minutes": -50.0}
+        first = eng.evaluate(cfg, {**tel, "indoor_temp_s1": 20.6, "current_offset_s1": 0.0}, [], [], now_ts=DAY0)
+        self.assertEqual(first["combined"]["offset_s1"], 1.0)
+        # One raw sample 1.1 K below target 5 min later: the averaged value is
+        # not a cold house, so the hold time applies.
+        res = eng.evaluate(cfg, {**tel, "indoor_temp_s1": 19.9, "current_offset_s1": 1.0}, [], [], now_ts=DAY0 + 300)
+        self.assertEqual(res["combined"]["offset_s1"], 1.0)
 
     def test_running_aux_heater_alone_does_not_bypass_hold(self) -> None:
         for kw, guard in ((0.0, False), (0.0, True), (3.0, True)):
