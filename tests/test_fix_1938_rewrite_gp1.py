@@ -115,6 +115,7 @@ class TestRewriteHoldV1938(unittest.TestCase):
         posted: List[Any] = []
         ha = self._ha(posted)
         cfg = _f750_active_cfg()
+        cfg["safety"]["max_writes_per_entity_per_day"] = 64  # test the kelvin budget only
         cur = 1.0
         for i in range(24):
             target = 0.0 if cur == 1.0 else 1.0
@@ -294,6 +295,80 @@ class TestCapFallbackToBaseV1938(unittest.TestCase):
             self.assertEqual(asyncio.run(ha.apply_controls(cfg, _ev(target))), [])
         self.assertEqual(len(self._sets(posted)), 1)
         self.assertEqual(len(self._notes(posted)), 1)
+
+    def test_myuplink_beta_fallback_fits_inside_12_writes(self) -> None:
+        posted: List[Any] = []
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST":
+                posted.append((path, dict(payload or {})))
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        eid = "number.f2120_offset_47011"
+        ha._last_states_cache[eid] = {"entity_id": eid, "state": "0", "attributes": {"min": -10, "max": 10, "step": 1}}
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["operation_mode"] = "active"
+        cfg["pump_profile"] = {"model_id": "f2120", "pump_series": "f_series", "connection_type": "myuplink",
+                               "climate_systems": 1, "myuplink_control_beta": True}
+        cfg["entities"]["curve_offset_s1"] = eid
+        cfg["pump_settings"]["base_offset_s1"] = 1.0
+        for _ in range(11):
+            ha._record_daily_write(eid, "curve_offset_s1", 0.0, 0.0)
+        # The 12th write is kept for the fallback: a normal write is refused.
+        self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 0.0, cfg))
+        asyncio.run(ha.apply_controls(cfg, {"combined": {"auto_heating_enabled": True, "offset_s1": -1.0},
+                                            "hotwater": {}, "fan": {}, "rmu40": {}}))
+        self.assertEqual(self._sets(posted), [("/services/number/set_value", {"entity_id": eid, "value": 1.0})])
+        self.assertEqual(ha.daily_caps_summary()["writes"][eid], 12)
+
+    def test_failed_fallback_is_retried_then_notified_once(self) -> None:
+        ha, cfg, posted = self._setup(base=1.0)
+        fail = {"n": 1}
+
+        async def flaky_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST" and path == "/services/number/set_value" and fail["n"] > 0:
+                fail["n"] -= 1
+                raise RuntimeError("HA 500")
+            if method == "POST":
+                posted.append((path, dict(payload or {})))
+            return {}
+
+        ha._http = flaky_http  # type: ignore[method-assign]
+        asyncio.run(ha.apply_controls(cfg, _ev(-1.0)))
+        self.assertEqual(self._sets(posted), [])
+        self.assertEqual(self._notes(posted), [])
+        self.assertNotIn(EID, ha._caps_today()["fallback"])
+        self.assertIn(EID, ha._write_fail_backoff)  # retried after a pause, not every cycle
+        # Pause over: the retry reaches the base offset and notifies once.
+        ha._write_fail_backoff.pop(EID)
+        asyncio.run(ha.apply_controls(cfg, _ev(-1.0)))
+        self.assertEqual(self._sets(posted), [("/services/number/set_value", {"entity_id": EID, "value": 1.0})])
+        self.assertEqual(len(self._notes(posted)), 1)
+        self.assertIn("grundförskjutningen +1 K", self._notes(posted)[0][1]["message"])
+
+    def test_fallback_gives_up_after_three_failures(self) -> None:
+        ha, cfg, posted = self._setup(base=1.0)
+
+        async def broken_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST" and path == "/services/number/set_value":
+                raise RuntimeError("HA 500")
+            if method == "POST":
+                posted.append((path, dict(payload or {})))
+            return {}
+
+        ha._http = broken_http  # type: ignore[method-assign]
+        for _ in range(3):
+            ha._write_fail_backoff.pop(EID, None)
+            asyncio.run(ha.apply_controls(cfg, _ev(-1.0)))
+        notes = self._notes(posted)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("kunde inte ställa tillbaka", notes[0][1]["message"])
+        self.assertIn(EID, ha._caps_today()["fallback"])
 
     def test_fallback_survives_restart(self) -> None:
         with tempfile.TemporaryDirectory() as d:
