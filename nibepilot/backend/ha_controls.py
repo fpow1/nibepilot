@@ -92,9 +92,18 @@ class ControlsMixin:
         any_failed = False
         any_skipped = False
         any_policy_block = False
+        # v1.9.38: entities that failed or were backoff-skipped this cycle.
+        # main.py retries ONLY these past the write interval (retry_only_eids),
+        # so one failing hot-water entity no longer lets the curve offset be
+        # rewritten every minute.
+        retry_eids: set = set()
+        retry_only = getattr(self, "retry_only_eids", None)
+        curve_written = False
 
         async def _try_write(eid: str, value_desc: str, coro_fn, record_action: bool = True, *, entity_key: Optional[str] = None) -> bool:
-            nonlocal any_failed, any_skipped, any_policy_block
+            nonlocal any_failed, any_skipped, any_policy_block, curve_written
+            if retry_only is not None and eid not in retry_only:
+                return False  # retry cycle past the write interval: only entities that failed
             backoff = self._write_fail_backoff.get(eid)
             if backoff and now_mono < backoff[0]:
                 # P1-2 (v1.9.13): a transient backoff-skipped write is
@@ -103,6 +112,7 @@ class ControlsMixin:
                 # or spam failure logs every minute.
                 if not self._is_intentional_write_pause(backoff):
                     any_skipped = True
+                    retry_eids.add(eid)
                 elif entity_key == "curve_offset_s1":
                     reason = str(backoff[2] or "")
                     if reason == "foreign_change":
@@ -148,6 +158,9 @@ class ControlsMixin:
                     fb_write = await self.cap_fallback_to_base(eid, entity_key, config, cap_reason)
                     if fb_write:
                         actions.append(fb_write)
+                        curve_written = True
+                    elif eid in self._write_fail_backoff and eid not in (self._caps_today().get("fallback") or {}):
+                        retry_eids.add(eid)  # fallback to base failed: retry after its backoff
                 fb_txt = self.cap_fallback_text(eid, config) if entity_key and entity_key.startswith("curve_offset_s") else None
                 if entity_key == "curve_offset_s1":
                     self.last_apply_curve_block_sv = fb_txt[0] if fb_txt else f"Dygnstak nått: {cap_reason}"
@@ -162,6 +175,8 @@ class ControlsMixin:
                 self._write_backoff_conn_error.discard(eid)
                 written_num = self._cached_float(eid)
                 if changed:
+                    if entity_key and entity_key.startswith("curve_offset_s"):
+                        curve_written = True
                     self._record_daily_write(eid, entity_key, prev_num, written_num)
                     self._queue_verify(eid, entity_key, MYUPLINK_BETA_VERIFY_GIVE_UP_SEC if is_myuplink_beta else None)
                     cached = (self._last_states_cache.get(eid) or {}).get("state")
@@ -173,6 +188,7 @@ class ControlsMixin:
                 return changed
             except Exception as exc:
                 any_failed = True
+                retry_eids.add(eid)
                 prev_cnt = backoff[1] if backoff else 0
                 fail_count = prev_cnt + 1
                 delay = min(900.0, 120.0 * (2 ** (fail_count - 1)))
@@ -442,6 +458,8 @@ class ControlsMixin:
         # write interval. Reset at the start of the next call via the
         # assignment below (this line runs on every HA-connected path).
         self.last_apply_any_failed = bool(any_failed or any_skipped)
+        self.last_apply_retry_eids = retry_eids
+        self.last_apply_curve_written = curve_written
 
         return actions
 

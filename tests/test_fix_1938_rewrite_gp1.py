@@ -20,6 +20,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, List
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
 
@@ -427,6 +428,79 @@ class TestCapFallbackToBaseV1938(unittest.TestCase):
                 logs = [r for r in app.history_store.get_logs(30) if "Dagens tak för kurvändring" in r["msg_sv"]]
                 self.assertEqual(len(logs), 1, logs)
                 self.assertIn("Today's curve change cap", logs[0]["msg_en"])
+
+        asyncio.run(_run())
+
+
+class TestRetryKeepsWriteIntervalV1938(unittest.TestCase):
+    """A hot-water entity that fails every cycle must not let the curve
+    offset be rewritten every minute (droidgren F750 log, PR 66)."""
+
+    def test_failing_hotwater_does_not_bypass_curve_interval(self) -> None:
+        async def _run() -> None:
+            fresh = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "config.json").write_text(json.dumps({
+                    "operation_mode": "active",
+                    "location": {"time_zone": "Europe/Stockholm"},
+                    "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1},
+                    "safety": {"min_write_interval_min": 10, "max_offset_kelvin_per_day": 64, "max_writes_per_entity_per_day": 288},
+                    "entities": {
+                        "outdoor_temp": "sensor.bt1_40004",
+                        "curve_offset_s1": "number.offset_47011",
+                        "alarm_number": "sensor.alarm_45001",
+                        "hotwater_period": "number.hw_period_47134",
+                    },
+                }), encoding="utf-8")
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://fake-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+
+                def st(eid: str, state: str, attrs: dict) -> dict:
+                    return {"entity_id": eid, "state": state, "last_updated": fresh, "last_reported": fresh, "attributes": attrs}
+
+                db = {
+                    "sensor.bt1_40004": st("sensor.bt1_40004", "2.0", {"unit_of_measurement": "°C"}),
+                    "number.offset_47011": st("number.offset_47011", "0", {"min": -10, "max": 10, "step": 1}),
+                    "sensor.alarm_45001": st("sensor.alarm_45001", "0", {}),
+                    "number.hw_period_47134": st("number.hw_period_47134", "20", {"min": 0, "max": 180, "step": 1}),
+                }
+                curve_writes: List[float] = []
+
+                async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+                    if method == "GET" and path.startswith("/states/"):
+                        return db.get(path[len("/states/"):])
+                    if method == "POST" and path == "/services/number/set_value":
+                        eid = payload["entity_id"]
+                        if eid == "number.hw_period_47134":
+                            raise RuntimeError("HTTP 500 Internal Server Error")
+                        db[eid]["state"] = str(payload["value"])
+                        if eid == "number.offset_47011":
+                            curve_writes.append(clock["t"])
+                    return {}
+
+                app.ha._http = fake_http  # type: ignore[method-assign]
+                orig_eval = app.engine.evaluate
+                clock = {"t": 1_800_000_000.0, "n": 0}
+
+                def forced_eval(*a: Any, **kw: Any) -> dict:
+                    ev = orig_eval(*a, **kw)
+                    clock["n"] += 1
+                    ev["combined"]["auto_heating_enabled"] = True
+                    ev["combined"]["offset_s1"] = 1.0 if clock["n"] % 2 else 0.0  # wants to flip every cycle
+                    ev["hotwater"] = {"enabled": True, "block_hw": True}
+                    return ev
+
+                app.engine.evaluate = forced_eval  # type: ignore[method-assign]
+                with patch("backend.main.time.time", side_effect=lambda: clock["t"]):
+                    for _ in range(25):  # 25 one-minute cycles
+                        app.ha._write_fail_backoff.pop("number.hw_period_47134", None)  # it fails every cycle
+                        await app.run_cycle()
+                        clock["t"] += 60.0
+                gaps = [b - a for a, b in zip(curve_writes, curve_writes[1:])]
+                self.assertGreaterEqual(len(curve_writes), 2, curve_writes)
+                self.assertTrue(all(g >= 600.0 for g in gaps), gaps)
 
         asyncio.run(_run())
 
