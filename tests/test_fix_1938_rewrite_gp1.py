@@ -528,6 +528,7 @@ class TestRoundedStepLimitV1938(unittest.TestCase):
         ha._last_states_cache[EID] = {"entity_id": EID, "state": str(cur), "attributes": {"min": -10, "max": 10, "step": step}}
         cfg = _f750_active_cfg()
         cfg["safety"]["max_offset_change_per_write"] = limit
+        cfg["safety"]["max_offset_kelvin_per_day"] = 24.0  # 1.9.38 budget; 1.9.39 default is 40
         cfg["pump_settings"]["base_offset_s1"] = cur
         if kelvin_used:
             ha._caps_today()["kelvin"] = kelvin_used
