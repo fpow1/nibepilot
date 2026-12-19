@@ -108,7 +108,7 @@ Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/
 ### Säkerhet i korthet
 
 - **Simulering som standard.** Inget skrivs förrän du slår på Skarp drift.
-- **Backup.** Första gången du slår på Skarp drift sparas pumpens värden. Paus, simulering och *Återställ pumpens ursprung* lägger tillbaka dem.
+- **Backup.** Första gången du slår på Skarp drift sparas pumpens värden. Paus, simulering och *Återställ pumpens ursprung* lägger tillbaka dem. Vid omstart eller uppdatering av tillägget skrivs grundförskjutningen tillbaka.
 - **Larm pausar.** Ett aktivt larm, eller en larmgivare som inte svarar, stoppar all styrning.
 - **Inga påhittade värden.** Saknas elpris eller väder i Skarp drift blir justeringen 0. Saknad mätning visas som lucka, aldrig som 0.
 - **Ett system i taget.** Kör du NibePi, stäng av dess reglering innan Skarp drift. Etiketten högst upp visar vem som styr, och ändras kurvjusteringen utanför NibePilot pausar den där i 6 timmar.

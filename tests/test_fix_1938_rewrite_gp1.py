@@ -507,5 +507,107 @@ class TestRetryKeepsWriteIntervalV1938(unittest.TestCase):
         asyncio.run(_run())
 
 
+class TestRoundedStepLimitV1938(unittest.TestCase):
+    """Copilot review: rounding to the entity step must never take a write
+    past the per-write limit or the daily budget (whole and half steps,
+    both directions)."""
+
+    def _go(self, step: float, limit: float, cur: float, target: float, kelvin_used: float = 0.0):
+        posted: List[Any] = []
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST":
+                posted.append((path, dict(payload or {})))
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        ha._last_states_cache[EID] = {"entity_id": EID, "state": str(cur), "attributes": {"min": -10, "max": 10, "step": step}}
+        cfg = _f750_active_cfg()
+        cfg["safety"]["max_offset_change_per_write"] = limit
+        cfg["pump_settings"]["base_offset_s1"] = cur
+        if kelvin_used:
+            ha._caps_today()["kelvin"] = kelvin_used
+        asyncio.run(ha.apply_controls(cfg, _ev(target)))
+        sets = [p[1]["value"] for p in posted if p[0] == "/services/number/set_value"]
+        return ha, sets
+
+    def test_whole_step_rounding_pulled_back_to_limit_both_directions(self) -> None:
+        # 1 K entity, limit 1.5 K: 0 -> 1.5 would round to 2; written 1.
+        self.assertEqual(self._go(1.0, 1.5, 0.0, 1.5)[1], [1.0])
+        self.assertEqual(self._go(1.0, 1.5, 0.0, -1.5)[1], [-1.0])
+        # Within the limit after rounding: unchanged behaviour.
+        self.assertEqual(self._go(1.0, 1.0, 0.0, 0.5)[1], [1.0])
+        self.assertEqual(self._go(1.0, 1.0, 0.0, -0.5)[1], [-1.0])
+
+    def test_limit_below_hardware_step_is_refused_with_reason(self) -> None:
+        for target in (0.5, -0.5):
+            ha, sets = self._go(1.0, 0.5, 0.0, target)
+            self.assertEqual(sets, [], target)
+            self.assertIn("Max kurvförändring per skrivning", ha.last_apply_curve_block_sv)
+            self.assertIn("Max curve change per write", ha.last_apply_curve_block_en)
+
+    def test_half_step_entity_both_directions(self) -> None:
+        self.assertEqual(self._go(0.5, 0.5, 0.0, 0.25)[1], [0.5])
+        self.assertEqual(self._go(0.5, 0.5, 0.0, 0.75)[1], [0.5])   # 1.0 pulled back to 0.5
+        self.assertEqual(self._go(0.5, 0.5, 0.0, -0.75)[1], [-0.5])
+        self.assertEqual(self._go(0.5, 1.0, 1.0, 0.25)[1], [0.5])   # 0.25 rounds half up to 0.5 (-0.5 K), within 1 K
+
+    def test_daily_budget_checked_on_rounded_value(self) -> None:
+        # 23.5 of 24 K used; 0 -> 0.5 rounds to 1 K on a 1 K entity: over budget.
+        ha, sets = self._go(1.0, 1.0, 0.0, 0.5, kelvin_used=23.5)
+        self.assertEqual(sets, [])
+        self.assertIn("Dygnstak", ha.last_write_error or "")
+        # On a 0.5 K entity the same request is 0.5 K and fits.
+        ha, sets = self._go(0.5, 1.0, 0.0, 0.5, kelvin_used=23.5)
+        self.assertEqual(sets, [0.5])
+
+
+class TestOutdoorStaleExemptionV1938(unittest.TestCase):
+    """Review of 1.9.37: only the pump's own outdoor sensor (BT1) may skip
+    the stale check while the pump is alive, not any mapped outdoor sensor."""
+
+    def _tel(self, outdoor_eid: str) -> dict:
+        now = datetime.now(timezone.utc)
+        old = (now - timedelta(minutes=300)).isoformat()
+        fresh = (now - timedelta(minutes=1)).isoformat()
+
+        def st(eid: str, state: str, ts: str) -> dict:
+            return {"entity_id": eid, "state": state, "last_changed": ts, "last_updated": ts, "last_reported": ts,
+                    "attributes": {"unit_of_measurement": "°C"}}
+
+        db = {
+            outdoor_eid: st(outdoor_eid, "-3.0", old),
+            "sensor.nibe_f1245_bt2_40008": st("sensor.nibe_f1245_bt2_40008", "38.0", fresh),
+        }
+        ha = HomeAssistantClient()
+        ha.base_url = "http://fake-ha/api"
+        ha.token = "tok"
+        ha.mode = "supervisor"
+
+        async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+            if path.startswith("/states/"):
+                return db.get(path[len("/states/"):])
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["pump_profile"] = {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
+        cfg["entities"].update({"outdoor_temp": outdoor_eid, "supply_temp_s1": "sensor.nibe_f1245_bt2_40008"})
+        tel, _ = asyncio.run(ha.read_telemetry(cfg))
+        return tel
+
+    def test_frozen_battery_outdoor_sensor_still_flags_stale(self) -> None:
+        tel = self._tel("sensor.balcony_outdoor_temperature")
+        self.assertTrue(any("balcony" in e for e in (tel.get("_stale_entities") or [])), tel.get("_stale_entities"))
+
+    def test_pump_bt1_still_exempt(self) -> None:
+        for eid in ("sensor.nibe_f1245_bt1_40004", "sensor.bt1", "sensor.nibe_f1245_outdoor"):
+            self.assertFalse(self._tel(eid).get("_stale_entities"), eid)
+
+
 if __name__ == "__main__":
     unittest.main()

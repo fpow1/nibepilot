@@ -229,6 +229,18 @@ class ControlsMixin:
                 if t_val is not None and SafetyValidator.entity_target_allowed(
                     e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
                 ):
+                    # v1.9.38: final check on the value as the pump will store it
+                    # (rounded to the entity's step), so rounding can never take
+                    # a write past the per-write limit or the daily budget.
+                    t_val, step_block = self.final_curve_target(eid, float(t_val), config)
+                    if step_block:
+                        if self.last_write_error != step_block[0]:
+                            logger.warning(step_block[0])
+                        self.last_write_error = step_block[0]
+                        if sys_idx == 1:
+                            self.last_apply_curve_block_sv, self.last_apply_curve_block_en = step_block
+                        any_policy_block = True
+                        continue
                     if await _try_write(
                         eid,
                         str(t_val),
