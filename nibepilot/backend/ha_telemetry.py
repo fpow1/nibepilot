@@ -47,15 +47,17 @@ def _entity_freshest_dt(state_item: Optional[Dict[str, Any]]) -> Optional[dateti
     return max(parsed_dts) if parsed_dts else None
 
 
-_PUMP_OUTDOOR_RE = re.compile(
-    r"(?:^|[._-])(nibe|bt1|40004|30002|44362|f\d{3,4}|s\d{3,4}|vvm|smo)(?=$|[._-])", re.IGNORECASE
-)
+# The pump's own BT1 by register: 40004 (F via NibeGW), 30002 (S via Modbus TCP).
+_PUMP_OUTDOOR_RE = re.compile(r"(?<![0-9])(40004|30002)(?![0-9])")
 
 
 def _is_pump_outdoor_entity(eid: str, pump_eids: List[str]) -> bool:
     """v1.9.38: True when the outdoor entity is the heat pump's own BT1:
-    a Nibe register/name/model token in its id, or the same device-name
-    prefix as a live pump entity (e.g. myUplink "sensor.s735_7_cu_..._outdoor")."""
+    its register (40004 / 30002) is in the id, or it has the same
+    device-name prefix (at least 8 characters, e.g. myUplink
+    "sensor.s735_7_cu_em_3x400v_...") as a live pump entity. Names alone
+    ("nibe", "bt1", a model) are not enough, and a cloud outdoor sensor
+    does not ride on a fresh local Modbus/NibeGW heartbeat."""
     low = eid.lower()
     if _PUMP_OUTDOOR_RE.search(low):
         return True
@@ -67,7 +69,7 @@ def _is_pump_outdoor_entity(eid: str, pump_eids: List[str]) -> bool:
             n += 1
         prefix = obj[:n]
         cut = prefix.rfind("_")
-        if cut >= 4:  # a shared device-name prefix of at least 4 characters
+        if cut >= 8:  # a shared device-name prefix of at least 8 characters
             return True
     return False
 

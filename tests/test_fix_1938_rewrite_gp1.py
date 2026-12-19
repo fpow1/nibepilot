@@ -235,6 +235,51 @@ class TestAlarmStartupGraceV1938(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_grace_restarts_after_long_ha_outage_through_real_read_path(self) -> None:
+        """Grok review: after an HA outage longer than the grace, the first
+        cycles with HA back must still be silent while the alarm entity loads."""
+        async def _run() -> None:
+            fresh = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "config.json").write_text(json.dumps({
+                    "operation_mode": "active",
+                    "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1},
+                    "entities": {"outdoor_temp": "sensor.bt1_40004", "curve_offset_s1": "number.offset_47011",
+                                 "alarm_number": "sensor.alarm_45001"},
+                }), encoding="utf-8")
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://fake-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                ha_up = {"v": False}
+
+                def st(eid: str, state: str) -> dict:
+                    return {"entity_id": eid, "state": state, "last_updated": fresh, "last_reported": fresh,
+                            "attributes": {"unit_of_measurement": "°C"} if "bt1" in eid else {"min": -10, "max": 10, "step": 1}}
+
+                db = {"sensor.bt1_40004": st("sensor.bt1_40004", "2.0"),
+                      "number.offset_47011": st("number.offset_47011", "0"),
+                      "sensor.alarm_45001": st("sensor.alarm_45001", "unavailable")}
+
+                async def fake_http(method: str, path: str, payload: Any = None) -> Any:
+                    if not ha_up["v"]:
+                        raise ConnectionRefusedError("HA is restarting")
+                    if method == "GET" and path.startswith("/states/"):
+                        return db.get(path[len("/states/"):])
+                    return {}
+
+                app.ha._http = fake_http  # type: ignore[method-assign]
+                # The add-on has been up for long; HA then goes away for a while.
+                app._alarm_grace_from -= app.ALARM_STARTUP_GRACE_SEC * 10
+                await app.run_cycle()  # HA down: real read path, connection errors
+                ha_up["v"] = True
+                ev = await app.run_cycle()  # HA back, Nibe alarm entity still loading
+                self.assertIn("Väntar på larmstatus", ev["write_block_reason_sv"])
+                logs = [r for r in app.history_store.get_logs(50) if "larmstatus är okänd" in r["msg_sv"]]
+                self.assertEqual(logs, [])
+
+        asyncio.run(_run())
+
     def test_grace_restarts_after_ha_connection_loss(self) -> None:
         app = NibePilotApp(data_dir=tempfile.mkdtemp())
         app._alarm_grace_from -= app.ALARM_STARTUP_GRACE_SEC + 1
@@ -603,8 +648,14 @@ class TestOutdoorStaleExemptionV1938(unittest.TestCase):
         self.assertTrue(any("balcony" in e for e in (tel.get("_stale_entities") or [])), tel.get("_stale_entities"))
 
     def test_pump_bt1_still_exempt(self) -> None:
-        for eid in ("sensor.nibe_f1245_bt1_40004", "sensor.bt1", "sensor.nibe_f1245_outdoor"):
+        for eid in ("sensor.nibe_f1245_bt1_40004", "sensor.outdoor_temperature_40004", "sensor.nibe_f1245_outdoor"):
             self.assertFalse(self._tel(eid).get("_stale_entities"), eid)
+
+    def test_name_only_or_short_prefix_is_not_enough(self) -> None:
+        # Grok/Antigravity: a stuck "nibe" weather sensor, a bare "bt1" name, or a
+        # myUplink cloud sensor next to a local pump entity must still go stale.
+        for eid in ("sensor.nibe_weather_outdoor", "sensor.bt1", "sensor.nibe_s735_outdoor_temperature"):
+            self.assertTrue(self._tel(eid).get("_stale_entities"), eid)
 
 
 if __name__ == "__main__":
