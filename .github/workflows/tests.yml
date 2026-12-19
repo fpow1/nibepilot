@@ -3,8 +3,9 @@ name: Tests
 on:
   push:
     branches: [main]
+  # Every PR, also stacked ones (e.g. 1.9.39 on top of the 1.9.38 branch),
+  # so a draft never sits without checks.
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

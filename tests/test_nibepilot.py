@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 PROJECT_APP_DIR = Path(__file__).resolve().parent.parent / "nibepilot"
@@ -101,8 +102,10 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertLess(res_hot["indoor"]["offset_s1"], -1.5)
 
         # Verify 0.55-step hysteresis holds current_offset_s1 when change <= 0.55
+        # v1.9.39: the dead band is measured from the governor's target, which a
+        # fresh engine takes from the pump's current value.
         tel_hyst = {"indoor_temp_s1": 20.75, "current_offset_s1": 0.0}  # diff=+0.25 * 2.0 = +0.50 <= 0.55
-        res_hyst = self.engine.evaluate(cfg, tel_hyst, [], [], now_ts=self.now)
+        res_hyst = ControlEngine(seed_demo=False).evaluate(cfg, tel_hyst, [], [], now_ts=self.now)
         self.assertEqual(res_hyst["combined"]["offset_s1"], 0.0)
 
     def test_weather_cold_front_and_solar_reduction(self) -> None:
@@ -179,7 +182,7 @@ class NibePilotEngineTests(unittest.TestCase):
 
         # 1. Cheap hour + low GM (-350) -> blocks boost
         slots_cheap = [
-            {"start_ts": self.now + h * 3600, "end_ts": self.now + (h + 1) * 3600, "price": 0.15 if h == 0 else 1.60}
+            {"start_ts": self.now + h * 3600, "end_ts": self.now + (h + 1) * 3600, "price": 0.15 if h < 3 else 1.60}
             for h in range(12)
         ]
         tel = {"outdoor_temp": -2.0, "indoor_temp_s1": 21.0, "degree_minutes": -350.0, "heater_power": 0.0}
@@ -189,7 +192,7 @@ class NibePilotEngineTests(unittest.TestCase):
 
         # 2. Expensive hour + cold outdoor (-7 C <= -5 C) -> blocks price drop to prevent F730 recovery heater spike
         slots_exp = [
-            {"start_ts": self.now + h * 3600, "end_ts": self.now + (h + 1) * 3600, "price": 2.80 if h == 0 else 0.40}
+            {"start_ts": self.now + h * 3600, "end_ts": self.now + (h + 1) * 3600, "price": 2.80 if h < 3 else 0.40}
             for h in range(12)
         ]
         tel_cold = {"outdoor_temp": -7.0, "indoor_temp_s1": 21.0, "degree_minutes": -120.0, "heater_power": 0.0}
@@ -210,6 +213,12 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertLess(res_ok["combined"]["offset_s1"], 0.0)
 
     def test_solar_surplus_uses_meter_export_with_hold_and_guards(self) -> None:
+        # This test is about the solar latch; the governor's hold time is off here.
+        from backend.engine import write_governor as wg
+        no_hold = {k: {**v, "hold_min": 0.0} for k, v in wg._RULES.items()}
+        p_rules = patch.object(wg, "_RULES", no_hold)
+        p_rules.start()
+        self.addCleanup(p_rules.stop)
         cfg = copy.deepcopy(self.cfg)
         cfg["solar"]["enabled"] = True
         cfg["solar"]["boost_k"] = 1.0

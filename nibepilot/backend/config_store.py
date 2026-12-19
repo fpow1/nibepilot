@@ -279,6 +279,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "min_indoor_guard_enabled": False,
         "min_indoor_offset_c": -0.5,
         "fast_start_dm_enabled": False,
+        # v1.9.39: heating follows an hourly price plan (clear peaks and
+        # valleys only). aggressiveness: auto (active for ground source,
+        # cautious for exhaust air, air/water and unknown models),
+        # cautious, normal or active.
+        "hourly_plan_enabled": True,
+        "aggressiveness": "auto",
+        # Hour price (SEK/kWh, after fees) from which an hour counts as an
+        # extreme spike: it may only lower the offset.
+        "spike_sek": 4.0,
     },
     "solar": {
         "enabled": False,
@@ -315,8 +324,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "stale_sensor_max_min": 150.0,
         # v1.9.17: daily write caps (per entity and total curve change).
         "max_writes_per_entity_per_day": 48,
-        "max_offset_kelvin_per_day": 24.0,
-        "curve_reversal_hold_min": 30,
+        # v1.9.39: 48 writes / 40 K is a bug backstop only (normal days stay
+        # far below it). Hold time and hunting guard live in the governor.
+        "max_offset_kelvin_per_day": 40.0,
+        # v1.9.39: no new offset target while the wanted value is within
+        # this share of a step from the current target (0.5-0.9).
+        "deadband_factor": 0.55,
         # v1.9.17: house watchdog (never lower the curve on a cold house).
         "watchdog_enabled": True,
         "watchdog_cold_margin_c": 1.5,
@@ -518,6 +531,7 @@ _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
     ("weather", "source"): frozenset({"auto", "ha_entity", "coordinates"}),
     ("price", "source"): frozenset({"auto", "ha_sensor", "tibber_api", "spot_api"}),
     ("price", "pricing_mode"): frozenset({"trading", "fixed", "hybrid"}),
+    ("price", "aggressiveness"): frozenset({"auto", "cautious", "normal", "active"}),
     ("hotwater", "strategy"): frozenset({"vv_ai", "price_levels"}),
     ("hotwater", "hw_mode_very_cheap"): frozenset({"blocked", "economy", "normal", "luxury"}),
     ("hotwater", "hw_mode_cheap"): frozenset({"blocked", "economy", "normal", "luxury"}),
@@ -595,7 +609,8 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("safety", "stale_sensor_max_min"): (1, 1440),
     ("safety", "max_writes_per_entity_per_day"): (1, 288),
     ("safety", "max_offset_kelvin_per_day"): (1.0, 64.0),
-    ("safety", "curve_reversal_hold_min"): (0, 120),
+    ("safety", "deadband_factor"): (0.5, 0.9),
+    ("price", "spike_sek"): (1.0, 20.0),
     ("safety", "watchdog_cold_margin_c"): (0.5, 5.0),
     ("safety", "foreign_change_pause_hours"): (0.0, 48.0),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
@@ -1009,6 +1024,26 @@ def _migrate_report_frequency(raw: Dict[str, Any]) -> None:
             raw["report_frequency"] = "off" if was is False else "weekly"
 
 
+def _migrate_write_governor(raw: Dict[str, Any]) -> None:
+    """v1.9.39: the 30 min reversal hold is replaced by the governor's hold
+    time and hunting guard, and the kelvin cap is a 40 K bug backstop."""
+    saf = raw.get("safety")
+    if not isinstance(saf, dict):
+        return
+    # The old key is only present in configs saved by 1.9.37/1.9.38, so the
+    # cap is raised once; a lower cap set later on purpose stays.
+    if "curve_reversal_hold_min" not in saf:
+        return
+    saf.pop("curve_reversal_hold_min", None)
+    try:
+        cap = float(saf.get("max_offset_kelvin_per_day", 40.0))
+    except (TypeError, ValueError):
+        cap = 40.0
+    if cap < 40.0:
+        logger.info("v1.9.39: dygnstaket för kurvändring höjs från %g K till 40 K (nödbroms mot buggar)", cap)
+        saf["max_offset_kelvin_per_day"] = 40.0
+
+
 def _migrate_removed_summer_mode(raw: Dict[str, Any]) -> None:
     """v1.9.22: drop quick_modes.summer_mode_enabled without a load warning.
     If it was ON, ask for a one-time restore of Allow heating."""
@@ -1254,6 +1289,7 @@ class ConfigStore:
                     raise ValueError("config.json root must be a JSON object")
                 _migrate_removed_summer_mode(raw)
                 _migrate_report_frequency(raw)
+                _migrate_write_governor(raw)
             except Exception as exc:
                 logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
                 self._backup_corrupt_file()

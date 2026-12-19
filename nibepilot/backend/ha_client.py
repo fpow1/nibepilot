@@ -229,12 +229,13 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         safety = config.get("safety", {}) if isinstance(config, dict) else {}
         tz_name = (config.get("location") or {}).get("time_zone") if isinstance(config, dict) else None
         max_writes = int(safety.get("max_writes_per_entity_per_day") or 48)
-        max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 24.0)
+        max_kelvin = float(safety.get("max_offset_kelvin_per_day") or 40.0)
         beta = resolve_mapping_profile(config).get("control_beta")
         if beta == "s_modbus":
-            # S-series local Modbus TCP beta stays hard-capped until beta verified.
-            max_writes = min(max_writes, 36)
-            max_kelvin = min(max_kelvin, 12.0)
+            # v1.9.39: the S beta gets the same bug backstop as F (48 writes /
+            # 40 K). Hold time and hunting guard protect it in normal use.
+            max_writes = min(max_writes, 48)
+            max_kelvin = min(max_kelvin, 40.0)
         elif beta == "myuplink":
             # v1.9.21 myUplink beta: cloud writes stay tightly capped for cloud API limits.
             max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)

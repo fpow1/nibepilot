@@ -395,13 +395,13 @@ window.NIBEPILOT_I18N = {
     lbl_write_int: "Minsta skrivintervall (minuter)",
     lbl_max_step_write: "Max kurvförändring per skrivning",
     lbl_max_kelvin_day: "Dygnstak kurvjustering (säkerhetssäkring)",
-    desc_max_kelvin_day: "Säkerhetssäkring mot skenande styrning (nollställs kl. 00:00). Standard 24 K gäller för F-serien via NibeGW; lokal S-beta ligger fast på max 12 K och myUplink-beta på 6 K.",
+    desc_max_kelvin_day: "Nödbroms mot buggar (nollställs kl. 00:00). Ska aldrig nås i normal drift. Standard 40 K och 48 skrivningar för F och S-betan, myUplink-betan högst 6 K. Når den ställs kurvjusteringen en gång tillbaka till grunden och du får en notis.",
     report_bug_text: "Hittat ett fel? Rapportera det på GitHub med pumpmodell och anslutning, och bifoga diagnostikfilen. Den innehåller inga lösenord eller din exakta position.",
     report_bug_link: "Rapportera ett fel",
     btn_download_diag: "Ladda ner diagnostik (bifoga i ärendet)",
     cap_title: "Det här kan NibePilot göra med din anslutning",
     cap_nibegw: "Övervakning, historik och styrning. NibePilot ändrar bara kurvjustering och varmvattenläge, max 1 K per skrivning. Kurvlutning, stopptemperaturer, min/max framledning och gradminuter ändras aldrig.",
-    cap_modbus_tcp_beta: "S-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1 (register 40031), högst 1 K per skrivning, högst 12 K och 36 skrivningar per dygn. Varje skrivning kontrolleras efteråt. Tar pumpen inte värdet stängs betan av automatiskt.",
+    cap_modbus_tcp_beta: "S-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1 (register 40031), högst 1 K per skrivning, högst 40 K och 48 skrivningar per dygn (nödbroms), med hålltid och pendlingsvakt. Varje skrivning kontrolleras efteråt. Tar pumpen inte värdet stängs betan av automatiskt.",
     lbl_s_beta: "Testa styrning via Modbus TCP (S-beta)",
     dial_min_supply: "Min framledning S1",
     dial_min_supply_hint: "Lägsta temperatur pumpen skickar ut till värmesystemet.",
@@ -492,6 +492,12 @@ window.NIBEPILOT_I18N = {
     opt_pmode_trading: "Smart Trading-algoritm (Relativt dygnspris)",
     opt_pmode_fixed: "Egna fasta prisgränser (kr/kWh)",
     opt_pmode_hybrid: "Kombinerad (Trading + Egna fasta gränser)",
+    lbl_aggressiveness: "Styrningens tempo",
+    desc_aggressiveness: "Hur ofta NibePilot får ändra kurvjusteringen. Auto väljer Aktiv för bergvärme och Försiktig för frånluft, luft/vatten och okända modeller. Styr hålltid mellan ändringar (45/60/75 min), hur tydlig en pristopp eller prisdal måste vara, innegivarens medelvärde (30/45/60 min) och pendlingsvakten.",
+    opt_aggr_auto: "Auto (efter pumptyp)",
+    opt_aggr_cautious: "Försiktig (färre och mindre ändringar)",
+    opt_aggr_normal: "Normal",
+    opt_aggr_active: "Aktiv (följer elpriset mer, som NibePi)",
     lbl_fix_vcheap: "Mycket billigt (≤ kr/kWh)",
     lbl_fix_cheap: "Billigt (≤ kr/kWh)",
     lbl_fix_exp: "Dyrt (≥ kr/kWh)",
@@ -1179,13 +1185,13 @@ window.NIBEPILOT_I18N = {
     lbl_write_int: "Minimum write interval (minutes)",
     lbl_max_step_write: "Max curve change per write",
     lbl_max_kelvin_day: "Daily curve offset cap (safety fuse)",
-    desc_max_kelvin_day: "Safety fuse against runaway control (resets at 00:00 local time). Default 24 K applies to F-series via NibeGW; local S-beta remains hard-capped at 12 K and myUplink beta at 6 K.",
+    desc_max_kelvin_day: "Emergency brake against bugs (resets at 00:00). Never reached in normal use. Default 40 K and 48 writes for F and the S beta, myUplink beta at most 6 K. When reached, the curve offset goes back to base once and you get a notice.",
     report_bug_text: "Found a bug? Report it on GitHub with pump model and connection, and attach the diagnostics file. It contains no passwords or your exact location.",
     report_bug_link: "Report a bug",
     btn_download_diag: "Download diagnostics (attach to the issue)",
     cap_title: "What NibePilot can do with your connection",
     cap_nibegw: "Monitoring, history and control. NibePilot only changes the curve offset and hot water mode, at most 1 K per write. Curve slope, stop temperatures, min/max supply and degree minutes are never changed.",
-    cap_modbus_tcp_beta: "S-series control (beta) is on: NibePilot may only change curve offset S1 (register 40031), at most 1 K per write, at most 12 K and 36 writes per day. Every write is checked afterwards; if the pump does not take the value, the beta switches itself off.",
+    cap_modbus_tcp_beta: "S-series control (beta) is on: NibePilot may only change curve offset S1 (register 40031), at most 1 K per write, at most 40 K and 48 writes per day (emergency brake), with hold time and hunting guard. Every write is checked afterwards; if the pump does not take the value, the beta switches itself off.",
     lbl_s_beta: "Test control via Modbus TCP (S beta)",
     dial_min_supply: "Min supply S1",
     dial_min_supply_hint: "Lowest temperature the pump sends to the heating system.",
@@ -1276,6 +1282,12 @@ window.NIBEPILOT_I18N = {
     opt_pmode_trading: "Smart Trading Algorithm (Relative daily curve)",
     opt_pmode_fixed: "Custom Fixed Price Thresholds (SEK/kWh)",
     opt_pmode_hybrid: "Hybrid (Trading + Fixed overrides)",
+    lbl_aggressiveness: "Control pace",
+    desc_aggressiveness: "How often NibePilot may change the curve offset. Auto picks Active for ground source and Cautious for exhaust air, air/water and unknown models. Sets the hold time between changes (45/60/75 min), how clear a price peak or valley must be, the indoor sensor average (30/45/60 min) and the hunting guard.",
+    opt_aggr_auto: "Auto (by pump type)",
+    opt_aggr_cautious: "Cautious (fewer, smaller changes)",
+    opt_aggr_normal: "Normal",
+    opt_aggr_active: "Active (follows the price more, like NibePi)",
     lbl_fix_vcheap: "Very cheap (≤ SEK/kWh)",
     lbl_fix_cheap: "Cheap (≤ SEK/kWh)",
     lbl_fix_exp: "Expensive (≥ SEK/kWh)",
@@ -1574,6 +1586,12 @@ window.NIBEPILOT_I18N = {
 /* Beginner-friendly feature & mode explanations (triggered on ON/OFF toggle or ? click) */
 window.NIBEPILOT_HELP = {
   sv: {
+    "price.aggressiveness": {
+      title: "Styrningens tempo",
+      what: "Bestämmer hur ofta och hur mycket NibePilot får flytta kurvjusteringen. Elpriset läggs i en timplan där bara tydliga toppar och dalar räknas (dygnets dyraste och billigaste kvartil, minst 10–20 % från medianen).",
+      on: "Aktiv: 45 min hålltid, innegivaren snittas 30 min, som NibePi på bergvärme. Normal: 60 min och 45 min. Försiktig: 75 min och 60 min, halva utslaget vid måttliga pristoppar och minst 3 timmar långa block. Auto väljer Aktiv för bergvärme och Försiktig för övriga och okända modeller.",
+      tip: "Vänder kurvjusteringen fram och tillbaka utan att något planerat skäl ändrats ställer pendlingsvakten den på grundförskjutningen och skickar en notis i Home Assistant."
+    },
     "mode.simulation": {
       title: "Simuleringsläge (Torrkörning)",
       what: "NibePilot läser alla givare, elpriser och väderprognoser på riktigt och räknar ut hur den vill styra – men skickar ännu INGA ändringar till värmepumpen.",
@@ -1781,7 +1799,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.s_control_beta": {
       title: "Testa S-styrning (beta)",
       what: "Låter NibePilot styra en S-pump via Modbus TCP, men bara kurvjusteringen S1 (register 40031).",
-      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning och 12 K (36 skrivningar) per dygn. Varje skrivning kontrolleras efteråt, och betan stängs av automatiskt om pumpen inte tar värdet.",
+      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning och 40 K (48 skrivningar) per dygn som nödbroms. Varje skrivning kontrolleras efteråt, och betan stängs av automatiskt om pumpen inte tar värdet.",
       off: "Bara övervakning. NibePilot skriver ingenting till pumpen.",
       tip: "Kör några dygn i Simulering först och jämför loggen med pumpens display. Rapportera resultatet med formuläret för S-serien på GitHub."
     },
@@ -1836,6 +1854,12 @@ window.NIBEPILOT_HELP = {
     }
   },
   en: {
+    "price.aggressiveness": {
+      title: "Control pace",
+      what: "Sets how often and how much NibePilot may move the curve offset. The price goes into an hourly plan where only clear peaks and valleys count (the day's dearest and cheapest quarter, at least 10-20 % from the median).",
+      on: "Active: 45 min hold time, indoor sensor averaged over 30 min, like NibePi on ground source. Normal: 60 min and 45 min. Cautious: 75 min and 60 min, half the move at moderate peaks and blocks of at least 3 hours. Auto picks Active for ground source and Cautious for other and unknown models.",
+      tip: "If the curve offset reverses back and forth without any planned reason changing, the hunting guard sets it to the base offset and sends a notice in Home Assistant."
+    },
     "mode.simulation": {
       title: "Simulation Mode (Dry Run)",
       what: "NibePilot reads all sensors, electricity prices, and weather forecasts for real and calculates optimal actions — without sending any commands to your heat pump yet.",
@@ -2043,7 +2067,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.s_control_beta": {
       title: "Test S-series control (beta)",
       what: "Lets NibePilot control an S pump over Modbus TCP, but only curve offset S1 (register 40031).",
-      on: "NibePilot may change curve offset S1, at most 1 K per write and 12 K (36 writes) per day. Every write is checked afterwards, and the beta switches itself off if the pump does not take the value.",
+      on: "NibePilot may change curve offset S1, at most 1 K per write and 40 K (48 writes) per day as an emergency brake. Every write is checked afterwards, and the beta switches itself off if the pump does not take the value.",
       off: "Monitoring only. NibePilot writes nothing to the pump.",
       tip: "Run a few days in Simulation first and compare the log with the pump display. Report the result with the S-series form on GitHub."
     },

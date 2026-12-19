@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from backend.engine.price_trading import classify_price_levels
+from backend.engine.write_governor import build_heat_plan, count_planned_changes, resolve_rules
 from backend.tz_util import local_dt
 from backend.engine.ctl_common import (  # noqa: F401
     _measured_degree_minutes,
@@ -88,6 +89,27 @@ class PriceSolarMixin:
                     hl, wl = fl, fl
             item["heat_level"] = hl
             item["hw_level"] = wl
+
+        # v1.9.39: heating follows an hourly plan with clear peaks and
+        # valleys only (median and quartiles of each day). Hot water keeps
+        # its own levels. Fixed and hybrid modes keep the user's thresholds.
+        self._last_heat_plan = []
+        # The plan compares hours within a day, so it needs at least 12 hours of
+        # prices; with fewer (a provider hiccup) the old relative levels apply.
+        hour_count = len({int(float(x.get("start_ts", 0)) // 3600) for x in enriched})
+        if pricing_mode == "trading" and cfg.get("hourly_plan_enabled", True) and hour_count >= 12:
+            rules = resolve_rules(config)
+            damping = bool(getattr(self, "_damping_active", False))
+            plan = build_heat_plan(enriched, tz_name, cfg, rules, damping_active=damping)
+            by_hour = {int(e["start_ts"] // 3600): e for e in plan}
+            for item in enriched:
+                entry = by_hour.get(int(float(item.get("start_ts", 0)) // 3600))
+                if entry is not None:
+                    item["heat_level"] = entry["heat_level"]
+                    item["plan_offset"] = entry["offset"]
+                    item["plan_spike"] = entry["spike"]
+                    item["plan_median"] = entry["median"]
+            self._last_heat_plan = plan
         return enriched
 
     # ------------------------------------------------------------------
@@ -178,7 +200,9 @@ class PriceSolarMixin:
 
         heat_level = str(active.get("heat_level", "NORMAL"))
         hw_level = str(active.get("hw_level", "NORMAL"))
-        offset = self._heat_offset_for_level(cfg, heat_level)
+        planned = active.get("plan_offset") is not None
+        offset = float(active["plan_offset"]) if planned else self._heat_offset_for_level(cfg, heat_level)
+        spike = bool(active.get("plan_spike"))
 
         ui_level_map = {
             "VERY_CHEAP": "cheap",
@@ -209,7 +233,7 @@ class PriceSolarMixin:
         cold_damp_factor = 1.0
 
         pricing_mode = str(cfg.get("pricing_mode", "trading")).lower()
-        if pricing_mode == "trading" and spread <= min_spread:
+        if pricing_mode == "trading" and spread <= min_spread and not planned:
             offset = 0.0
             reason_sv = f"Elpris {cur_p:.2f} kr/kWh (låg spridning {spread:.2f} kr → neutral)"
             reason_en = f"Price {cur_p:.2f} SEK/kWh (low spread {spread:.2f} → neutral)"
@@ -278,8 +302,20 @@ class PriceSolarMixin:
             ui_level = ui_level_map.get(heat_level, "normal")
             act_sv = f" → kurva {offset:+.1f}" if offset != 0 else ""
             act_en = f" → curve {offset:+.1f}" if offset != 0 else ""
-            reason_sv = f"{level_sv_map[heat_level]} {cur_p:.2f} kr/kWh (snitt {avg_p:.2f}{act_sv})"
-            reason_en = f"{level_en_map[heat_level]} {cur_p:.2f} (avg {avg_p:.2f}{act_en})"
+            if planned:
+                hour_p = next(
+                    (e["price"] for e in self._last_heat_plan if e["start_ts"] <= now_ts < e["end_ts"]), cur_p
+                )
+                med = active.get("plan_median")
+                med_sv = f", dygnsmedian {float(med):.2f}" if med is not None else ""
+                med_en = f", day median {float(med):.2f}" if med is not None else ""
+                name_sv = "Extrem pristopp" if spike else level_sv_map[heat_level]
+                name_en = "Extreme price spike" if spike else level_en_map[heat_level]
+                reason_sv = f"Prisplan: {name_sv}, timsnitt {hour_p:.2f} kr/kWh{med_sv}{act_sv}"
+                reason_en = f"Price plan: {name_en}, hour average {hour_p:.2f}{med_en}{act_en}"
+            else:
+                reason_sv = f"{level_sv_map[heat_level]} {cur_p:.2f} kr/kWh (snitt {avg_p:.2f}{act_sv})"
+                reason_en = f"{level_en_map[heat_level]} {cur_p:.2f} (avg {avg_p:.2f}{act_en})"
             if extra_notes_sv:
                 reason_sv += " • " + ", ".join(extra_notes_sv)
                 reason_en += " • " + ", ".join(extra_notes_en)
@@ -300,6 +336,14 @@ class PriceSolarMixin:
             "indoor_floor_blocked": indoor_floor_blocked,
             "cold_damp_factor": round(cold_damp_factor, 2),
             "dm_override": dm_override,
+            "hourly_plan": planned,
+            "spike": spike,
+            "plan_changes_24h": count_planned_changes(self._last_heat_plan, now_ts) if planned else None,
+            "plan": [
+                {k: e[k] for k in ("start_ts", "price", "level", "offset")}
+                for e in self._last_heat_plan
+                if now_ts - 3600 < e["start_ts"] < now_ts + 36 * 3600
+            ] if planned else [],
             "reason_sv": reason_sv,
             "reason_en": reason_en,
         }

@@ -19,7 +19,7 @@
 },
 {
 "min": 120,
-"offset_s1": -1.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -28,7 +28,7 @@
 },
 {
 "min": 180,
-"offset_s1": -1.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -37,7 +37,7 @@
 },
 {
 "min": 240,
-"offset_s1": -1.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -73,12 +73,12 @@
 },
 {
 "min": 480,
-"offset_s1": 1.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 540,
@@ -91,102 +91,102 @@
 },
 {
 "min": 600,
-"offset_s1": 2.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 660,
-"offset_s1": 2.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 720,
-"offset_s1": 2.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 780,
-"offset_s1": 2.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 840,
-"offset_s1": 3.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 900,
-"offset_s1": 3.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 960,
-"offset_s1": 3.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 1020,
-"offset_s1": 2.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 1080,
-"offset_s1": 2.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 1140,
-"offset_s1": 1.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 1200,
-"offset_s1": 1.0,
+"offset_s1": 0.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 1260,
@@ -262,12 +262,12 @@
 },
 {
 "min": 1740,
-"offset_s1": 0.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 1800,
@@ -379,7 +379,7 @@
 },
 {
 "min": 2520,
-"offset_s1": 0.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -388,7 +388,7 @@
 },
 {
 "min": 2580,
-"offset_s1": 0.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -397,7 +397,7 @@
 },
 {
 "min": 2641,
-"offset_s1": 0.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -438,7 +438,7 @@
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "expensive"
+"price_level": "normal"
 },
 {
 "min": 2941,
@@ -469,30 +469,30 @@
 },
 {
 "min": 3121,
-"offset_s1": 1.0,
+"offset_s1": 3.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 3182,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 3242,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 3302,
@@ -640,7 +640,7 @@
 },
 {
 "min": 4262,
-"offset_s1": -1.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -649,7 +649,7 @@
 },
 {
 "min": 4322,
-"offset_s1": -1.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -658,7 +658,7 @@
 },
 {
 "min": 4382,
-"offset_s1": -1.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -672,11 +672,11 @@
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 4502,
-"offset_s1": 0.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -685,12 +685,12 @@
 },
 {
 "min": 4562,
-"offset_s1": 0.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 4622,
@@ -757,12 +757,12 @@
 },
 {
 "min": 5042,
-"offset_s1": 0.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "cheap"
+"price_level": "normal"
 },
 {
 "min": 5102,
@@ -847,39 +847,39 @@
 },
 {
 "min": 5643,
-"offset_s1": -1.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "expensive"
+"price_level": "normal"
 },
 {
 "min": 5703,
-"offset_s1": -1.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "expensive"
+"price_level": "normal"
 },
 {
 "min": 5763,
-"offset_s1": -1.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "expensive"
+"price_level": "normal"
 },
 {
 "min": 5823,
-"offset_s1": 0.0,
+"offset_s1": 1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "expensive"
+"price_level": "normal"
 },
 {
 "min": 5883,
@@ -901,16 +901,16 @@
 },
 {
 "min": 6003,
-"offset_s1": 1.0,
+"offset_s1": 3.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 6063,
-"offset_s1": 1.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -919,7 +919,7 @@
 },
 {
 "min": 6123,
-"offset_s1": 1.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -928,7 +928,7 @@
 },
 {
 "min": 6183,
-"offset_s1": 1.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -937,7 +937,7 @@
 },
 {
 "min": 6243,
-"offset_s1": 1.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -946,7 +946,7 @@
 },
 {
 "min": 6304,
-"offset_s1": 1.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -955,7 +955,7 @@
 },
 {
 "min": 6364,
-"offset_s1": 1.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -982,7 +982,7 @@
 },
 {
 "min": 6544,
-"offset_s1": 1.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
@@ -1153,57 +1153,57 @@
 },
 {
 "min": 7685,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 7745,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 7805,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 7865,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 7925,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 7985,
-"offset_s1": 0.0,
+"offset_s1": 2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "cheap"
 },
 {
 "min": 8045,
@@ -1225,30 +1225,30 @@
 },
 {
 "min": 8165,
-"offset_s1": 0.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 8225,
-"offset_s1": 0.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 8285,
-"offset_s1": 0.0,
+"offset_s1": -2.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 8345,
@@ -1306,30 +1306,30 @@
 },
 {
 "min": 8705,
-"offset_s1": 1.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 8765,
-"offset_s1": 1.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 8825,
-"offset_s1": 1.0,
+"offset_s1": -1.0,
 "heating_stopped": false,
 "dm_override": null,
 "hw_mode": "normal",
 "hw_block": false,
-"price_level": "normal"
+"price_level": "expensive"
 },
 {
 "min": 8885,

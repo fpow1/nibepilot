@@ -261,7 +261,12 @@ class DiagnosticsScheduleMixin:
             heat_lvl = str(slot.get("heat_level", "NORMAL"))
             hw_lvl = str(slot.get("hw_level", "NORMAL"))
 
-            p_off = self._heat_offset_for_level(p_cfg, heat_lvl) if p_cfg.get("enabled", True) else 0.0
+            if not p_cfg.get("enabled", True):
+                p_off = 0.0
+            elif slot.get("plan_offset") is not None:
+                p_off = float(slot["plan_offset"])
+            else:
+                p_off = self._heat_offset_for_level(p_cfg, heat_lvl)
             w_now = min(forecast, key=lambda f: abs(float(f.get("ts", ts)) - ts)) if forecast else {}
             tel_at = tel
             if w_now.get("temp") is not None:

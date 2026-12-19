@@ -308,6 +308,7 @@ class TestCapFallbackToBaseV1938(unittest.TestCase):
         ha._last_states_cache[EID] = {"entity_id": EID, "state": "0", "attributes": {"min": -10, "max": 10, "step": 1}}
         cfg = _f750_active_cfg()
         cfg["pump_settings"]["base_offset_s1"] = base
+        cfg.setdefault("safety", {})["max_offset_kelvin_per_day"] = 24.0
         for i in range(24):  # 24 K used up today
             ha._record_daily_write(EID, "curve_offset_s1", float(i % 2), float((i + 1) % 2))
         return ha, cfg, posted
@@ -434,6 +435,7 @@ class TestCapFallbackToBaseV1938(unittest.TestCase):
                     "location": {"time_zone": "Europe/Stockholm"},
                     "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1},
                     "pump_settings": {"base_offset_s1": 1.0},
+                    "safety": {"max_offset_kelvin_per_day": 24.0},
                     "indoor": {"enabled": True, "target_s1": 25.0, "gain_s1": 2.0},
                     "entities": {
                         "outdoor_temp": "sensor.bt1_40004",
@@ -571,6 +573,7 @@ class TestRoundedStepLimitV1938(unittest.TestCase):
         ha._last_states_cache[EID] = {"entity_id": EID, "state": str(cur), "attributes": {"min": -10, "max": 10, "step": step}}
         cfg = _f750_active_cfg()
         cfg["safety"]["max_offset_change_per_write"] = limit
+        cfg["safety"]["max_offset_kelvin_per_day"] = 24.0  # 1.9.38 budget; 1.9.39 default is 40
         cfg["pump_settings"]["base_offset_s1"] = cur
         if kelvin_used:
             ha._caps_today()["kelvin"] = kelvin_used
