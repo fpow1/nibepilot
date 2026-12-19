@@ -344,11 +344,27 @@ class OffsetGovernor:
         if not isinstance(raw, dict):
             logger.warning("Ogiltigt innehåll i %s (inte ett objekt), börjar om", self._path)
             return
-        if isinstance(raw.get("systems"), dict):
-            self.systems = {str(k): v for k, v in raw["systems"].items() if isinstance(v, dict)}
-        self.damping_until = float(raw.get("damping_until") or 0.0)
-        if isinstance(raw.get("counters"), dict):
-            self.counters.update(raw["counters"])
+        # Every field is checked: a bad value is dropped (back to its default)
+        # instead of crashing the add-on at start.
+        systems = raw.get("systems")
+        if isinstance(systems, dict):
+            for k, v in systems.items():
+                clean = _clean_system(v)
+                if clean is not None:
+                    self.systems[str(k)] = clean
+        self.damping_until = _num(raw.get("damping_until"), 0.0)
+        counters = raw.get("counters")
+        if isinstance(counters, dict):
+            if isinstance(counters.get("day"), str):
+                self.counters["day"] = counters["day"]
+            for grp in ("changes", "kelvin", "skipped", "gate"):
+                bucket = counters.get(grp)
+                if isinstance(bucket, dict):
+                    self.counters[grp] = {
+                        str(k): _num(v, 0.0) for k, v in bucket.items() if _num(v, None) is not None
+                    }
+            for fld in ("reversals", "unexplained"):
+                self.counters[fld] = int(_num(counters.get(fld), 0.0))
 
     def _save(self) -> None:
         if not self._path or not self.persist:
@@ -596,6 +612,52 @@ class OffsetGovernor:
     def pop_events(self) -> List[Dict[str, Any]]:
         ev, self.events = self.events, []
         return ev
+
+
+def _num(v: Any, default: Optional[float]) -> Optional[float]:
+    """A finite float from a JSON value, else default (bools are not numbers)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return default
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
+
+
+def _clean_system(v: Any) -> Optional[Dict[str, Any]]:
+    """Validate one saved climate-system state; None drops it (fresh start)."""
+    if not isinstance(v, dict):
+        return None
+    target = _num(v.get("target"), None)
+    if target is None:
+        return None
+    out: Dict[str, Any] = {
+        "target": target,
+        "since": _num(v.get("since"), 0.0),
+        "sig": v.get("sig") if isinstance(v.get("sig"), dict) else {},
+        "frozen_until": _num(v.get("frozen_until"), 0.0),
+        "frozen_value": _num(v.get("frozen_value"), None),
+        "history": [],
+    }
+    base = _num(v.get("base"), None)
+    if base is not None:
+        out["base"] = base
+    hist = v.get("history")
+    if isinstance(hist, list):
+        for h in hist:
+            if not isinstance(h, dict):
+                continue
+            ts, frm, to, d = _num(h.get("ts"), None), _num(h.get("from"), None), _num(h.get("to"), None), _num(h.get("dir"), None)
+            if None in (ts, frm, to, d):
+                continue
+            out["history"].append({
+                "ts": ts, "from": frm, "to": to, "dir": 1 if d > 0 else -1,
+                "reversal": bool(h.get("reversal")), "explained": bool(h.get("explained", True)),
+                "urgent": bool(h.get("urgent")), "reason": str(h.get("reason") or "other"),
+                "sig": h.get("sig") if isinstance(h.get("sig"), dict) else {},
+            })
+    return out
 
 
 def _change_reason(prev: Dict[str, Any], sig: Dict[str, Any], urgent: bool) -> str:

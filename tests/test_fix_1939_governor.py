@@ -270,6 +270,31 @@ class TestGovernor(unittest.TestCase):
         res = g.decide(1, 3.0, 1.0, 0.0, 1.0, DAY0 + 120, self.rules, SIG, False)
         self.assertEqual((res["value"], res["status"]), (0.0, "hold"))
 
+    def test_bad_values_inside_a_valid_state_object_do_not_crash(self) -> None:
+        bad = {
+            "damping_until": "bad",
+            "systems": {
+                "s1": {"target": "x"},
+                "s2": {"target": 2.0, "since": "soon", "frozen_until": [1], "frozen_value": "nope",
+                       "history": [1, {"ts": "a"}, {"ts": DAY0, "from": 1, "to": 2, "dir": 1}], "sig": 5},
+                "s3": "junk",
+            },
+            "counters": {"day": 7, "changes": {"price": "x", "indoor": 2}, "skipped": [], "reversals": "many"},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, OffsetGovernor.STATE_FILE).write_text(json.dumps(bad), encoding="utf-8")
+            g = OffsetGovernor(d)
+            self.assertEqual(g.damping_until, 0.0)
+            self.assertEqual(set(g.systems), {"s2"})
+            s2 = g.systems["s2"]
+            self.assertEqual((s2["since"], s2["frozen_until"], s2["frozen_value"], s2["sig"]), (0.0, 0.0, None, {}))
+            self.assertEqual(len(s2["history"]), 1)
+            self.assertEqual(g.counters["changes"], {"indoor": 2.0})
+            self.assertEqual(g.counters["reversals"], 0)
+            # And it still decides and saves without error.
+            g.decide(2, 3.0, 2.0, 2.0, 1.0, DAY0 + 3 * 3600, self.rules, SIG, False)
+            g.snapshot(DAY0 + 3 * 3600)
+
     def test_planned_price_reversals_do_not_trip(self) -> None:
         g = OffsetGovernor()
         cur = 2.0
