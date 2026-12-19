@@ -317,7 +317,8 @@ class OffsetGovernor:
         self._path: Optional[Path] = Path(data_dir) / self.STATE_FILE if data_dir else None
         self.systems: Dict[str, Dict[str, Any]] = {}
         self.damping_until: float = 0.0
-        self.counters: Dict[str, Any] = {"day": "", "changes": {}, "skipped": {}, "reversals": 0, "unexplained": 0}
+        self.counters: Dict[str, Any] = {"day": "", "changes": {}, "kelvin": {}, "skipped": {}, "gate": {}, "reversals": 0, "unexplained": 0}
+        self._last_gate: Optional[Tuple[str, Optional[float]]] = None
         self.events: List[Dict[str, Any]] = []
         self._load()
 
@@ -352,11 +353,31 @@ class OffsetGovernor:
     def _day(self, now_ts: float, tz_name: Optional[str]) -> None:
         day = local_dt(now_ts, tz_name).strftime("%Y-%m-%d")
         if self.counters.get("day") != day:
-            self.counters = {"day": day, "changes": {}, "skipped": {}, "reversals": 0, "unexplained": 0}
+            self.counters = {"day": day, "changes": {}, "kelvin": {}, "skipped": {}, "gate": {}, "reversals": 0, "unexplained": 0}
+            self._last_gate = None
 
     def _count(self, group: str, key: str) -> None:
         bucket = self.counters.setdefault(group, {})
         bucket[key] = int(bucket.get(key, 0)) + 1
+
+    def note_gate(self, reason: str, target: Optional[float], now_ts: float, tz: Optional[str] = None) -> None:
+        """Count a planned change that the physical write gate held back.
+
+        reason: interval, alarm, stale_sensor, cap, paused or blocked. Counted
+        once per (reason, target) episode, not once per cycle, so a target
+        that waits ten one-minute cycles for the write interval counts once.
+        """
+        self._day(now_ts, tz)
+        key = (str(reason), round(float(target), 2) if target is not None else None)
+        if self._last_gate == key:
+            return
+        self._last_gate = key
+        self._count("gate", str(reason))
+        self._save()
+
+    def clear_gate(self) -> None:
+        """The pump reached the target: the next hold-back is a new episode."""
+        self._last_gate = None
 
     # -- compressor damping ---------------------------------------------
     def update_damping(self, signal: Dict[str, Any], rules: Dict[str, Any], now_ts: float) -> bool:
@@ -455,6 +476,8 @@ class OffsetGovernor:
         st["history"] = history[-self.MAX_HISTORY :]
         st["sig"] = signature
         self._count("changes", entry["reason"])
+        kel = self.counters.setdefault("kelvin", {})
+        kel[entry["reason"]] = round(float(kel.get(entry["reason"], 0.0)) + abs(float(cand) - float(target)), 2)
 
         window_s = float(rules.get("hunting_window_h", HUNTING_WINDOW_H)) * 3600.0
         in_window = [h for h in st["history"] if now_ts - float(h["ts"]) < window_s]

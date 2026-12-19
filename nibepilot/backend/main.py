@@ -466,6 +466,9 @@ class NibePilotApp:
             evaluation["write_block_reason_en"] = saf_en if write_blocked_hard else ""
 
             wrote_physically = False
+            if op_mode == "active" and not approved:
+                self._note_write_gate(cfg, telemetry, evaluation, False, saf_sv, now)
+            wrote_physically = False
             if op_mode == "active":
                 if approved:
                     self._last_stale_block_sig = ""
@@ -475,6 +478,7 @@ class NibePilotApp:
                         actions = await self.ha.apply_controls(cfg, evaluation)
                     finally:
                         self.ha.retry_only_eids = None
+                    self._note_write_gate(cfg, telemetry, evaluation, True, saf_sv, now)
                     cap_fb = getattr(self.ha, "last_cap_fallback", None)
                     if cap_fb:
                         # v1.9.38: the daily cap was reached and the offset went back to base.
@@ -752,6 +756,45 @@ class NibePilotApp:
             return {}
 
     GOVERNOR_NOTIFICATION_ID = "nibepilot_hunting_guard"
+
+    def _note_write_gate(
+        self, cfg: Dict[str, Any], telemetry: Dict[str, Any], evaluation: Dict[str, Any],
+        approved: bool, saf_sv: str, now: float,
+    ) -> None:
+        """v1.9.39: count a planned S1 change that the physical gate held back.
+
+        Keyed by reason (interval, alarm, stale_sensor, paused, cap, blocked)
+        so the Diagnostics tile and /api/state show why the pump did not get
+        the governor's target. Never affects what is written.
+        """
+        try:
+            gov = self.engine.governor
+            target = (evaluation.get("combined") or {}).get("offset_s1")
+            cur = telemetry.get("current_offset_s1")
+            tz = (cfg.get("location") or {}).get("time_zone")
+            if target is None or cur is None or abs(float(target) - float(cur)) < 0.5:
+                gov.clear_gate()
+                return
+            if approved:
+                err = str(getattr(self.ha, "last_write_error", "") or "")
+                if not err.startswith("Dygnstak"):
+                    return
+                reason = "cap"
+            else:
+                low = (saf_sv or "").lower()
+                if "skrivintervall" in low:
+                    reason = "interval"
+                elif "larm" in low:
+                    reason = "alarm"
+                elif "utegivare" in low or "föråldrad" in low or "givare" in low:
+                    reason = "stale_sensor"
+                elif "paus" in low or "utanför nibepilot" in low:
+                    reason = "paused"
+                else:
+                    reason = "blocked"
+            gov.note_gate(reason, float(target), now, tz)
+        except Exception as exc:  # counters never break a cycle
+            logger.debug("Skrivvakt: kunde inte räkna spärr: %s", exc)
 
     async def _report_governor_trips(self, cfg: Dict[str, Any], evaluation: Dict[str, Any]) -> None:
         """v1.9.39: the hunting guard froze an offset. Log it and, in active

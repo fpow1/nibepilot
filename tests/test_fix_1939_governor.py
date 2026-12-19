@@ -144,6 +144,22 @@ class TestGovernor(unittest.TestCase):
         later = g.decide(1, 4.0, 2.0, 2.0, 1.0, t + 31 * 60 + 76 * 60, self.rules, SIG, False)
         self.assertEqual(later["value"], 4.0)
 
+    def test_counters_kelvin_per_reason_and_gate_once_per_episode(self) -> None:
+        g = OffsetGovernor()
+        t = DAY0
+        g.decide(1, 2.0, 2.0, 2.0, 1.0, t, self.rules, {**SIG, "base": 2.0}, False)
+        g.decide(1, 4.0, 2.0, 2.0, 1.0, t + 60, self.rules, {**SIG, "base": 2.0, "price": 2.0}, False)
+        self.assertEqual(g.counters["kelvin"], {"price": 2.0})
+        # The write interval holds the same target for ten cycles: one count.
+        for i in range(10):
+            g.note_gate("interval", 4.0, t + i * 60)
+        g.note_gate("alarm", 4.0, t + 11 * 60)
+        self.assertEqual(g.counters["gate"], {"interval": 1, "alarm": 1})
+        g.clear_gate()
+        g.note_gate("interval", 4.0, t + 20 * 60)
+        self.assertEqual(g.counters["gate"]["interval"], 2)
+        self.assertIn("gate", g.snapshot(t)["today"])
+
     def test_return_to_base_respects_dead_band_and_hold(self) -> None:
         g = OffsetGovernor()
         g.decide(1, 3.0, 2.0, 2.0, 1.0, DAY0, self.rules, SIG, False)
@@ -281,6 +297,24 @@ class TestEngineAndMigration(unittest.TestCase):
                 self.assertEqual(len(notes), 1, "no HA notice in simulation")
 
         asyncio.run(_run())
+
+    def test_physical_gate_reasons_counted_from_validator_text(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            app = NibePilotApp(data_dir=d)
+            cfg = copy.deepcopy(DEFAULT_CONFIG)
+            ev = {"combined": {"offset_s1": 3.0}}
+            tel = {"current_offset_s1": 1.0}
+            app._note_write_gate(cfg, tel, ev, False, "Skrivintervallskydd: väntar 4 min till nästa skrivning.", DAY0)
+            app._note_write_gate(cfg, tel, ev, False, "Blockerad p.g.a. aktivt Nibe-larm (Larmkod 163).", DAY0 + 60)
+            app._note_write_gate(cfg, tel, ev, False, "Blockerad: kritisk utegivare är föråldrad (x).", DAY0 + 120)
+            app.ha.last_write_error = "Dygnstak: 40 K"
+            app._note_write_gate(cfg, tel, ev, True, "Godkänd", DAY0 + 180)
+            # At target: nothing counted, episode cleared.
+            app._note_write_gate(cfg, {"current_offset_s1": 3.0}, ev, False, "Skrivintervallskydd", DAY0 + 240)
+            self.assertEqual(
+                app.engine.governor.counters["gate"],
+                {"interval": 1, "alarm": 1, "stale_sensor": 1, "cap": 1},
+            )
 
 
 if __name__ == "__main__":

@@ -58,6 +58,15 @@
         const isEn = state.lang === "en";
         const changes = Object.values(gov.today.changes || {}).reduce((a, b) => a + Number(b || 0), 0);
         const skipped = Object.values(gov.today.skipped || {}).reduce((a, b) => a + Number(b || 0), 0);
+        const gate = gov.today.gate || {};
+        const gateTotal = Object.values(gate).reduce((a, b) => a + Number(b || 0), 0);
+        const gateNames = isEn
+          ? { interval: "interval", alarm: "alarm", stale_sensor: "stale sensor", paused: "paused", cap: "cap", blocked: "blocked" }
+          : { interval: "intervall", alarm: "larm", stale_sensor: "gammal givare", paused: "paus", cap: "tak", blocked: "spärr" };
+        const gateTxt = Object.entries(gate)
+          .filter(([, n]) => Number(n) > 0)
+          .map(([k, n]) => `${gateNames[k] || k} ${n}`)
+          .join(", ");
         const rules = gov.rules || {};
         const aggr = { active: isEn ? "Active" : "Aktiv", normal: "Normal", cautious: isEn ? "Cautious" : "Försiktig" }[rules.aggressiveness] || "";
         const frozen = Object.values(gov.systems || {}).some((sy) => sy && sy.frozen_until);
@@ -68,6 +77,7 @@
             aggr,
             isEn ? `${Number(gov.today.reversals || 0)} reversals` : `${Number(gov.today.reversals || 0)} vändningar`,
             isEn ? `${skipped} held back` : `${skipped} spärrade`,
+            gateTotal ? (isEn ? `pump waited: ${gateTxt}` : `pumpen väntade: ${gateTxt}`) : "",
             gov.damping_active ? (isEn ? "start damping on" : "startdämpning på") : "",
             frozen ? (isEn ? "hunting guard active" : "pendlingsvakt aktiv") : "",
           ].filter(Boolean).join(" · "),
