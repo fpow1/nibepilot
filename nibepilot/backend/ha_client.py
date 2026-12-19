@@ -153,6 +153,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self.foreign_changes: List[Dict[str, Any]] = []
         # v1.9.38: set when the daily-cap fallback to base ran; main.py logs it once and clears it.
         self.last_cap_fallback: Optional[Dict[str, Any]] = None
+        self._cap_fallback_attempts: Dict[str, int] = {}
         # v1.9.37: per-zone last physical curve offset write (ts, dir (+1/-1), new_val)
         # used by controller anti-reversal hold guard.
         self._last_curve_write: Dict[int, Tuple[float, int, float]] = {}
@@ -215,6 +216,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         old_day = self._daily_caps.get("day")
         if old_day != day:
             self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
+            self._cap_fallback_attempts = {}
             if old_day:
                 self._save_daily_caps()
         return self._daily_caps
@@ -237,7 +239,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)
             max_kelvin = min(max_kelvin, MYUPLINK_BETA_MAX_KELVIN_PER_DAY)
         caps = self._caps_today(tz_name)
-        if int(caps["writes"].get(eid, 0)) >= max_writes:
+        # v1.9.38: keep one write of today's budget for the fallback to the
+        # base offset, so that write also stays inside the cap (incl. the
+        # myUplink beta's 12 writes per day).
+        reserve = 1 if entity_key.startswith("curve_offset_s") and eid not in (caps.get("fallback") or {}) else 0
+        if int(caps["writes"].get(eid, 0)) >= max_writes - reserve:
             return f"{eid}: dagens tak på {max_writes} skrivningar är nått"
         if entity_key.startswith("curve_offset_s") and new_value is not None:
             prev = self._cap_baseline(eid)
@@ -302,6 +308,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     # foreign-change pause) have already passed when this runs; if they
     # block, nothing is written and the pump stays where it is.
     CAP_NOTIFICATION_ID = "nibepilot_write_guard"
+    CAP_FALLBACK_MAX_ATTEMPTS = 3
 
     async def cap_fallback_to_base(self, eid: str, entity_key: str, config: Dict[str, Any], cap_reason: str) -> Optional[Dict[str, Any]]:
         """Run the one-per-day fallback for `eid`. Returns the physical write
@@ -317,6 +324,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             base = 0.0
         before = self._cached_float(eid)
         written: Optional[Dict[str, Any]] = None
+        error = ""
         token = _WRITE_CTX.set((entity_key, config))
         try:
             changed = bool(await self._set_number_if_changed(eid, base))
@@ -327,14 +335,29 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 written = {"target": eid, "value": str(now_val)}
             stands = now_val
         except Exception as exc:
-            logger.error("Dygnstak: kunde inte ställa tillbaka %s till grundförskjutning %s: %s", eid, base, exc)
+            error = str(exc)
             stands = before
         finally:
             _WRITE_CTX.reset(token)
+        at_base = stands is not None and abs(float(stands) - base) < 0.05
+        if not at_base:
+            # Retry a failed fallback (HA error, entity unavailable) later the
+            # same day, spaced by the normal write backoff, before giving up.
+            attempts = self._cap_fallback_attempts.get(eid, 0) + 1
+            self._cap_fallback_attempts[eid] = attempts
+            logger.error(
+                "Dygnstak: kunde inte ställa tillbaka %s till grundförskjutning %s (försök %d av %d)%s",
+                eid, base, attempts, self.CAP_FALLBACK_MAX_ATTEMPTS, f": {error}" if error else "",
+            )
+            if attempts < self.CAP_FALLBACK_MAX_ATTEMPTS:
+                delay = min(900.0, 120.0 * (2 ** (attempts - 1)))
+                self._write_fail_backoff[eid] = (time.monotonic() + delay, attempts, error or "cap fallback not applied")
+                return None
+        if self._cap_fallback_attempts.pop(eid, None) and at_base:
+            self._write_fail_backoff.pop(eid, None)
         fallback[eid] = stands
         self._save_daily_caps()
         zone = f"S{entity_key[-1]}"
-        at_base = stands is not None and abs(float(stands) - base) < 0.05
         stands_txt = f"{float(stands):+g} K" if stands is not None else "okänt värde"
         stands_txt_en = f"{float(stands):+g} K" if stands is not None else "an unknown value"
         sv = (
