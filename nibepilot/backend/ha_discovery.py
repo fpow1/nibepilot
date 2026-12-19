@@ -121,7 +121,7 @@ class DiscoveryMixin:
             r"(?<![0-9])(30001|30002|30005|30006|30007|30008|30009|30010|30011|30012|30020|30021|31029|31047|31976|31977|40027|40030|40031|40056|40057|40697|40698|40019|40940)(?![0-9])"
         )
         _f_nibegw_sig_re = re.compile(
-            r"(?<![0-9])(40004|40008|40013|40014|40015|40016|43005|43009|43084|43086|43136|43427|43437|43439|45001|47007|47011|47041|47134|47206|47371|48132|10060)(?![0-9])"
+            r"(?<![0-9])(40004|40008|40013|40014|40015|40016|43005|43009|43084|43086|43136|43181|43427|43437|43439|45001|47007|47011|47041|47134|47206|47371|48132|10060)(?![0-9])"
         )
 
         def is_nibe_entity(ent: Dict[str, Any]) -> bool:
@@ -243,6 +243,7 @@ class DiscoveryMixin:
         model_spec = get_model_spec(model_id)
         concrete_spec = model_spec if (model_spec and model_spec.get("id") != "custom") else None
         is_f750 = str((concrete_spec or {}).get("id") or model_id or "").strip().lower() == "f750"
+        is_f7x0 = str((concrete_spec or {}).get("id") or model_id or "").strip().lower() in ("f730", "f750")
 
         active_rules = _DISCOVERY_RULES_BY_PROFILE.get(active_rule_profile_id, _COMMON_HOUSE_DISCOVERY_RULES)
 
@@ -293,6 +294,9 @@ class DiscoveryMixin:
                 key_patterns = [r"(?<![0-9])40047(?![0-9])", r"(?<![a-z0-9])bt61(?![a-z0-9])"] + key_patterns
             elif is_f750 and key == "return_temp":
                 key_patterns = [r"(?<![0-9])40048(?![0-9])", r"(?<![a-z0-9])bt62(?![a-z0-9])"] + key_patterns
+            elif is_f7x0 and key == "supply_pump_speed":
+                # v1.9.38 (#61): GP1 on F730/F750 is the charge pump, 43181.
+                key_patterns = [r"(?<![0-9])43181(?![0-9])", r"charge.?pump.*speed", r"laddpump"] + key_patterns
             for pat in key_patterns:
                 regex = re.compile(pat, re.IGNORECASE)
                 found = None

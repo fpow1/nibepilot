@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import time
@@ -142,7 +143,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self.write_verify_failures: List[Dict[str, Any]] = []
         self.write_verify_ok_count: int = 0
         # v1.9.17: daily write caps (per local day, in memory).
-        self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set()}
+        self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
         self._daily_caps_path: Optional[Path] = None
         # v1.9.17: foreign-change detection. Last curve offset value that
         # NibePilot wrote or accepted, per entity id. A different value on
@@ -151,6 +152,9 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._known_values: Dict[str, str] = {}
         self._own_write_at: Dict[str, float] = {}
         self.foreign_changes: List[Dict[str, Any]] = []
+        # v1.9.38: set when the daily-cap fallback to base ran; main.py logs it once and clears it.
+        self.last_cap_fallback: Optional[Dict[str, Any]] = None
+        self._cap_fallback_attempts: Dict[str, int] = {}
         # v1.9.37: per-zone last physical curve offset write (ts, dir (+1/-1), new_val)
         # used by controller anti-reversal hold guard.
         self._last_curve_write: Dict[int, Tuple[float, int, float]] = {}
@@ -185,7 +189,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             kelvin = max(0.0, float(raw.get("kelvin") or 0.0))
         except (TypeError, ValueError):
             kelvin = 0.0
-        self._daily_caps = {"day": today, "writes": writes, "kelvin": kelvin, "logged": set()}
+        fallback_raw = raw.get("fallback") if isinstance(raw.get("fallback"), dict) else {}
+        fallback: Dict[str, Optional[float]] = {}
+        for k, v in fallback_raw.items():
+            fallback[str(k)] = _parse_float(v)
+        self._daily_caps = {"day": today, "writes": writes, "kelvin": kelvin, "logged": set(), "fallback": fallback}
 
     def _save_daily_caps(self) -> None:
         if not self._daily_caps_path:
@@ -194,6 +202,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             "day": str(self._daily_caps.get("day") or ""),
             "writes": dict(self._daily_caps.get("writes") or {}),
             "kelvin": round(float(self._daily_caps.get("kelvin") or 0.0), 3),
+            "fallback": dict(self._daily_caps.get("fallback") or {}),
         }
         try:
             self._daily_caps_path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,7 +216,8 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         day = local_dt(time.time(), tz_name).strftime("%Y-%m-%d")
         old_day = self._daily_caps.get("day")
         if old_day != day:
-            self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set()}
+            self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
+            self._cap_fallback_attempts = {}
             if old_day:
                 self._save_daily_caps()
         return self._daily_caps
@@ -230,14 +240,97 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)
             max_kelvin = min(max_kelvin, MYUPLINK_BETA_MAX_KELVIN_PER_DAY)
         caps = self._caps_today(tz_name)
-        if int(caps["writes"].get(eid, 0)) >= max_writes:
+        # v1.9.38: keep one write of today's budget for the fallback to the
+        # base offset, so that write also stays inside the cap (incl. the
+        # myUplink beta's 12 writes per day).
+        reserve = 1 if entity_key.startswith("curve_offset_s") and eid not in (caps.get("fallback") or {}) else 0
+        if int(caps["writes"].get(eid, 0)) >= max_writes - reserve:
             return f"{eid}: dagens tak på {max_writes} skrivningar är nått"
         if entity_key.startswith("curve_offset_s") and new_value is not None:
-            prev = self._cached_float(eid)
+            prev = self._cap_baseline(eid)
             delta = abs(float(new_value) - prev) if prev is not None else 0.0
             if caps["kelvin"] + delta > max_kelvin + 1e-9:
                 return f"{eid}: dagens tak på {max_kelvin:g} K kurvändring är nått"
         return None
+
+    def _cap_baseline(self, eid: str) -> Optional[float]:
+        """v1.9.38 (#60): the value the curve change is measured from.
+
+        While one of our writes waits for read-back, HA can still show the
+        old value (NibeGW lags 1-2 min). The baseline is then the value we
+        already sent, so writing the same target again costs 0 K and a
+        new target is counted from what the pump is about to hold."""
+        pend = self._pending_verify.get(eid)
+        if pend:
+            expected = _parse_float(pend.get("expected"))
+            if expected is not None:
+                return expected
+        return self._cached_float(eid)
+
+    def final_curve_target(self, eid: str, target: float, config: Dict[str, Any]) -> Tuple[float, Optional[Tuple[str, str]]]:
+        """v1.9.38: the curve offset value that will actually be written.
+
+        The safety validator limits the step on the unrounded target, and
+        the write layer then rounds half up to the entity's own step. That
+        rounding could go past the per-write limit (limit 1.5 K on a 1 K
+        entity: 0 -> 1.5 -> 2). Here the rounded value is pulled back
+        toward the current value until it fits the limit. When the limit is
+        smaller than one hardware step, no allowed write exists: the write
+        is refused with a clear reason instead of silently doing more.
+        The returned value is what the daily cap is checked against.
+        """
+        value = self._value_as_written(eid, target) if hasattr(self, "_value_as_written") else target
+        cur = self._cap_baseline(eid)
+        if cur is None:
+            return value, None
+        safety = (config or {}).get("safety", {}) or {}
+        try:
+            limit = float(safety.get("max_offset_change_per_write", 1.0) or 0.0)
+        except (TypeError, ValueError):
+            limit = 1.0
+        if limit <= 0.0:
+            limit = 1.0
+        if resolve_mapping_profile(config).get("control_beta") in ("s_modbus", "myuplink"):
+            limit = min(limit, 1.0)
+        delta = value - cur
+        if abs(delta) <= limit + 1e-6:
+            return value, None
+        attrs = (self._last_states_cache.get(eid) or {}).get("attributes") or {}
+        step = _parse_float(attrs.get("step"))
+        sign = 1.0 if delta > 0 else -1.0
+        if step is not None and step > 0:
+            n = math.floor(limit / step + 1e-9)
+            if n < 1:
+                return cur, (
+                    f"Skrivning stoppad: {eid} kan bara ändras i steg om {step:g} K, men högsta ändring per skrivning är "
+                    f"{limit:g} K. Höj ”Max kurvförändring per skrivning” till minst {step:g} K under Värmekurva & Läge.",
+                    f"Write stopped: {eid} only changes in steps of {step:g} K, but the largest change per write is "
+                    f"{limit:g} K. Raise \"Max curve change per write\" to at least {step:g} K under Heat Curve & Mode.",
+                )
+            value = round(cur + sign * n * step, 4)
+        else:
+            value = round(cur + sign * limit, 4)
+        return value, None
+
+    # v1.9.38 (#60): NibeGW can take 1-2 min to read a new value back.
+    # A write of the same target to an entity whose last write is still
+    # unconfirmed is held this long instead of being sent again.
+    REWRITE_HOLD_SEC = 180.0
+
+    def awaiting_readback(self, eid: str, value: Any) -> bool:
+        """True when `value` is already on its way to `eid` (sent less than
+        REWRITE_HOLD_SEC ago and not yet confirmed by read-back)."""
+        pend = self._pending_verify.get(eid)
+        if not pend:
+            return False
+        # Measured from the latest send, so a held-then-resent value is not
+        # sent again every cycle while the first read-back is still due.
+        if time.monotonic() - float(pend.get("sent_at", pend.get("at", 0.0))) >= self.REWRITE_HOLD_SEC:
+            return False
+        num = _parse_float(value)
+        if num is not None and hasattr(self, "_value_as_written"):
+            value = self._value_as_written(eid, num)
+        return self._states_match(value, pend.get("expected"))
 
     def _record_daily_write(self, eid: str, entity_key: Optional[str], prev: Optional[float], new: Optional[float]) -> None:
         if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
@@ -253,6 +346,109 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     float(new),
                 )
         self._save_daily_caps()
+
+    # v1.9.38: when the daily cap stops a curve offset, NibePilot makes ONE
+    # last write back to the base offset (past the cap) and then holds
+    # still until midnight, instead of freezing on whatever value happened
+    # to apply. The cycle's safety checks (alarm, stale outdoor sensor,
+    # foreign-change pause) have already passed when this runs; if they
+    # block, nothing is written and the pump stays where it is.
+    CAP_NOTIFICATION_ID = "nibepilot_write_guard"
+    CAP_FALLBACK_MAX_ATTEMPTS = 3
+
+    async def cap_fallback_to_base(self, eid: str, entity_key: str, config: Dict[str, Any], cap_reason: str) -> Optional[Dict[str, Any]]:
+        """Run the one-per-day fallback for `eid`. Returns the physical write
+        (for the action list) when one was made, else None."""
+        caps = self._caps_today((config.get("location") or {}).get("time_zone"))
+        fallback = caps.setdefault("fallback", {})
+        if eid in fallback:
+            return None
+        ps = config.get("pump_settings", {}) or {}
+        try:
+            base = float(ps.get(f"base_offset_s{entity_key[-1]}", 0.0))
+        except (TypeError, ValueError):
+            base = 0.0
+        before = self._cached_float(eid)
+        written: Optional[Dict[str, Any]] = None
+        error = ""
+        token = _WRITE_CTX.set((entity_key, config))
+        try:
+            changed = bool(await self._set_number_if_changed(eid, base))
+            now_val = self._cached_float(eid)
+            if changed:
+                self._record_daily_write(eid, entity_key, before, now_val)
+                self._queue_verify(eid, entity_key)
+                written = {"target": eid, "value": str(now_val)}
+            stands = now_val
+        except Exception as exc:
+            error = str(exc)
+            stands = before
+        finally:
+            _WRITE_CTX.reset(token)
+        at_base = stands is not None and abs(float(stands) - base) < 0.05
+        if not at_base:
+            # Retry a failed fallback (HA error, entity unavailable) later the
+            # same day, spaced by the normal write backoff, before giving up.
+            attempts = self._cap_fallback_attempts.get(eid, 0) + 1
+            self._cap_fallback_attempts[eid] = attempts
+            logger.error(
+                "Dygnstak: kunde inte ställa tillbaka %s till grundförskjutning %s (försök %d av %d)%s",
+                eid, base, attempts, self.CAP_FALLBACK_MAX_ATTEMPTS, f": {error}" if error else "",
+            )
+            if attempts < self.CAP_FALLBACK_MAX_ATTEMPTS:
+                delay = min(900.0, 120.0 * (2 ** (attempts - 1)))
+                self._write_fail_backoff[eid] = (time.monotonic() + delay, attempts, error or "cap fallback not applied")
+                return None
+        if self._cap_fallback_attempts.pop(eid, None) and at_base:
+            self._write_fail_backoff.pop(eid, None)
+        fallback[eid] = stands
+        self._save_daily_caps()
+        zone = f"S{entity_key[-1]}"
+        stands_txt = f"{float(stands):+g} K" if stands is not None else "okänt värde"
+        stands_txt_en = f"{float(stands):+g} K" if stands is not None else "an unknown value"
+        sv = (
+            f"Dagens tak för kurvändring nåddes ({cap_reason}). "
+            + (
+                f"NibePilot har ställt tillbaka kurvjusteringen {zone} till grundförskjutningen {base:+g} K"
+                if at_base
+                else f"NibePilot kunde inte ställa tillbaka kurvjusteringen {zone} till grundförskjutningen {base:+g} K; pumpen står kvar på {stands_txt}"
+            )
+            + " och ändrar den inte mer i dag. Styrningen återupptas kl. 00:00. "
+            "Når taket ofta tyder det på att styrningen pendlar: se beslutsloggen i NibePilot."
+        )
+        en = (
+            f"Today's curve change cap was reached ({eid}). "
+            + (
+                f"NibePilot has set curve offset {zone} back to the base offset {base:+g} K"
+                if at_base
+                else f"NibePilot could not set curve offset {zone} back to the base offset {base:+g} K; the pump stays at {stands_txt_en}"
+            )
+            + " and will not change it again today. Control resumes at 00:00. "
+            "If the cap is reached often, the control is oscillating: see the decision log in NibePilot."
+        )
+        self.last_cap_fallback = {"eid": eid, "base": base, "stands": stands, "at_base": at_base, "sv": sv, "en": en}
+        logger.warning(sv)
+        try:
+            await self.create_notification(
+                "NibePilot: dygnstak nått / daily cap reached",
+                f"{sv}\n\n{en}",
+                self.CAP_NOTIFICATION_ID,
+            )
+        except Exception as exc:  # a failed notice never blocks control
+            logger.warning("Dygnstak: kunde inte skapa HA-notis: %s", exc)
+        return written
+
+    def cap_fallback_text(self, eid: str, config: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """Short block line (sv, en) once today's fallback has run for `eid`."""
+        fallback = self._caps_today().get("fallback") or {}
+        if eid not in fallback:
+            return None
+        stands = fallback.get(eid)
+        val = f"{float(stands):+g} K" if stands is not None else "?"
+        return (
+            f"Dygnstak nått: kurvjusteringen står på {val} till kl. 00:00.",
+            f"Daily cap reached: curve offset stays at {val} until 00:00.",
+        )
 
     def daily_caps_summary(self) -> Dict[str, Any]:
         caps = self._caps_today()
@@ -370,6 +566,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 "at": float(existing.get("at", time.monotonic())),
                 "checks": int(existing.get("checks", 0)),
                 "give_up": min(float(existing.get("give_up", self.VERIFY_GIVE_UP_SEC)), requested_give_up),
+                "sent_at": time.monotonic(),
             }
             return
         self._pending_verify[eid] = {
@@ -378,6 +575,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             "at": time.monotonic(),
             "checks": 0,
             "give_up": requested_give_up,
+            "sent_at": time.monotonic(),
         }
 
     @staticmethod

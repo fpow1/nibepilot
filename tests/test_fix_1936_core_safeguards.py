@@ -68,16 +68,16 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
                 "last_reported": old_iso,
                 "attributes": {"unit_of_measurement": "°C"},
             },
-            "sensor.s735_bt2_supply": {
-                "entity_id": "sensor.s735_bt2_supply",
+            "sensor.s735_7_cu_em_3x400v_supply_line": {
+                "entity_id": "sensor.s735_7_cu_em_3x400v_supply_line",
                 "state": "44.5",
                 "last_changed": fresh_iso,
                 "last_updated": fresh_iso,
                 "last_reported": fresh_iso,
                 "attributes": {"unit_of_measurement": "°C"},
             },
-            "sensor.s735_dm": {
-                "entity_id": "sensor.s735_dm",
+            "sensor.s735_7_cu_em_3x400v_degree_minutes": {
+                "entity_id": "sensor.s735_7_cu_em_3x400v_degree_minutes",
                 "state": "-189",
                 "last_changed": fresh_iso,
                 "last_updated": fresh_iso,
@@ -92,12 +92,21 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
             {
                 "outdoor_temp": "sensor.s735_7_cu_em_3x400v_outdoor_temperature",
                 "indoor_temp_s1": "sensor.f370_bt50",
-                "supply_temp_s1": "sensor.s735_bt2_supply",
-                "degree_minutes": "sensor.s735_dm",
+                "supply_temp_s1": "sensor.s735_7_cu_em_3x400v_supply_line",
+                "degree_minutes": "sensor.s735_7_cu_em_3x400v_degree_minutes",
             }
         )
 
-        tel, _ = asyncio.run(self._ha_with_states(db).read_telemetry(cfg))
+        ha = self._ha_with_states(db)
+        # v1.9.38: the outdoor sensor is exempt only via a verifiable link; here
+        # HA's entity registry puts it on the same device as the pump sensors.
+        ha._entity_device_ids = {
+            "sensor.s735_7_cu_em_3x400v_outdoor_temperature": "dev_s735",
+            "sensor.s735_7_cu_em_3x400v_supply_line": "dev_s735",
+            "sensor.s735_7_cu_em_3x400v_degree_minutes": "dev_s735",
+        }
+        ha._entity_device_next_at = float("inf")
+        tel, _ = asyncio.run(ha.read_telemetry(cfg))
         self.assertEqual(tel["outdoor_temp"], -1.4)
         self.assertEqual(tel["indoor_temp_s1"], 21.0)
         self.assertFalse(tel.get("_stale_entities"))

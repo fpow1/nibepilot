@@ -254,6 +254,14 @@ class SafetyValidator:
                 {},
             )
         if bool(telemetry.get("alarm_unknown")):
+            if bool(telemetry.get("alarm_startup_grace")):
+                # v1.9.38: just after start; same block, calm wording, not logged.
+                return (
+                    False,
+                    "Väntar på larmstatus från pumpen efter start. Inget skrivs under tiden.",
+                    "Waiting for the pump's alarm status after start. Nothing is written meanwhile.",
+                    {},
+                )
             return (
                 False,
                 "Blockerad: larmstatus är okänd (givaren saknas, unknown eller unavailable).",

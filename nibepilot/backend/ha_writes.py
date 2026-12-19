@@ -15,7 +15,39 @@ from backend.ha_common import (  # noqa: F401
 )
 
 
+def _quantize_to_step(value: float, step_v: Optional[float], min_v: Optional[float], max_v: Optional[float]) -> float:
+    """Round half up (away from zero) to the entity's own step, as the pump stores it."""
+    if step_v is None or step_v <= 0:
+        return value
+    base = min_v if min_v is not None else 0.0
+    # v1.9.38: when the entity's grid includes 0 (min is a whole number of
+    # steps, e.g. -10 with step 1), round on that grid around 0 so halves go
+    # away from zero in both directions (-2.5 -> -3), as documented. Rounding
+    # from min turned -0.5 into 0 and -2.5 into -2.
+    if abs(base / step_v - round(base / step_v)) < 1e-9:
+        base = 0.0
+    q_step = (value - base) / step_v
+    n_steps = math.floor(q_step + 0.5 + 1e-12) if q_step >= 0 else -math.floor(-q_step + 0.5 + 1e-12)
+    value = base + n_steps * step_v
+    step_str = f"{step_v:.6f}".rstrip("0").rstrip(".")
+    decimals = len(step_str.split(".", 1)[1]) if "." in step_str else 0
+    value = round(value, min(4, decimals))
+    if min_v is not None:
+        value = max(min_v, value)
+    if max_v is not None:
+        value = min(max_v, value)
+    return value
+
+
 class WritePrimitivesMixin:
+    def _value_as_written(self, entity_id: str, value: float) -> float:
+        """The value _set_number_if_changed would send for this entity (step-rounded).
+        Used to recognise a rewrite of a target that is already on its way."""
+        attrs = (self._last_states_cache.get(entity_id) or {}).get("attributes") or {}
+        step_v = _parse_float(attrs.get("step"))
+        return _quantize_to_step(value, step_v, _parse_float(attrs.get("min")), _parse_float(attrs.get("max")))
+
+
     async def _ensure_entity_cached(self, entity_id: str, max_age_sec: float = 300.0) -> Optional[Dict[str, Any]]:
         if entity_id in self._last_states_cache:
             fetched_at = self._cache_fetched_at.get(entity_id)
@@ -86,18 +118,7 @@ class WritePrimitivesMixin:
             )
             self.last_error = f"Skrivning avvisad: {entity_id} = {value} ligger utanför {min_v}..{max_v}"
             return False
-        if step_v is not None and step_v > 0:
-            base = min_v if min_v is not None else 0.0
-            q_step = (value - base) / step_v
-            n_steps = math.floor(q_step + 0.5 + 1e-12) if q_step >= 0 else -math.floor(-q_step + 0.5 + 1e-12)
-            value = base + n_steps * step_v
-            step_str = f"{step_v:.6f}".rstrip("0").rstrip(".")
-            decimals = len(step_str.split(".", 1)[1]) if "." in step_str else 0
-            value = round(value, min(4, decimals))
-            if min_v is not None:
-                value = max(min_v, value)
-            if max_v is not None:
-                value = min(max_v, value)
+        value = _quantize_to_step(value, step_v, min_v, max_v)
         cur = self._cached_float(entity_id)
         if cur is not None and abs(cur - value) < tol:
             return False

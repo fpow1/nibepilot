@@ -87,10 +87,15 @@ class TestMyuplinkBetaLimits(unittest.TestCase):
         ha = HomeAssistantClient()
         cfg = _cfg(True)
         ha._last_states_cache[OFFSET] = _offset_obj()
-        for _ in range(11):
+        for _ in range(10):
             ha._record_daily_write(OFFSET, "curve_offset_s1", 0.0, 0.0)
         self.assertIsNone(ha.daily_cap_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
         ha._record_daily_write(OFFSET, "curve_offset_s1", 0.0, 0.0)
+        # v1.9.38: the 12th write is kept for the fallback to the base offset.
+        self.assertIsNotNone(ha.daily_cap_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
+        ha._caps_today()["fallback"][OFFSET] = 0.0  # fallback done
+        ha._record_daily_write(OFFSET, "curve_offset_s1", 0.0, 0.0)
+        self.assertEqual(ha.daily_caps_summary()["writes"][OFFSET], 12)
         self.assertIsNotNone(ha.daily_cap_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
 
     def test_ten_minute_read_back_window(self):

@@ -55,7 +55,13 @@ class DiagnosticsScheduleMixin:
                 "en": f"The room sensor controls {zones}. The curve offset is not written there, because the pump cancels it.",
             })
 
-        if tel.get("alarm_unknown"):
+        if tel.get("alarm_unknown") and tel.get("alarm_startup_grace"):
+            alerts.append({
+                "level": "info",
+                "sv": "Väntar på larmstatus från pumpen efter start. Skrivningar väntar tills den svarar.",
+                "en": "Waiting for the pump's alarm status after start. Writes wait until it responds.",
+            })
+        elif tel.get("alarm_unknown"):
             alerts.append({
                 "level": "warning",
                 "sv": "Larmstatus är okänd. Skrivningar är pausade tills larmgivaren svarar.",

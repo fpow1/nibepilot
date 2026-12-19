@@ -806,9 +806,19 @@ def cop_available(config: Optional[Dict[str, Any]]) -> bool:
     return elec_ok
 
 
+# v1.9.38 (#61): NibeGW registers that differ per model. F730/F750 run GP1
+# (charge pump) on 43181 "Chargepump speed"; 43437 "Supply Pump Speed EP14"
+# reads ~1 % there. Confirmed on a live F750; F730 shares the register file.
+MODEL_REGISTER_OVERRIDES: Dict[str, Dict[str, str]] = {
+    "f730": {"supply_pump_speed": "43181"},
+    "f750": {"supply_pump_speed": "43181"},
+}
+
+
 def export_catalog_for_client() -> Dict[str, Any]:
     return copy.deepcopy({
         "models": PUMP_MODELS,
         "registers": REGISTER_HINTS,
+        "model_registers": MODEL_REGISTER_OVERRIDES,
         "unverified_register_keys": UNVERIFIED_REGISTER_HINTS,
     })

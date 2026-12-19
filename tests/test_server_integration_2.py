@@ -390,6 +390,9 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
             cfg["pump_profile"]["climate_systems"] = 2
             cfg["entities"]["curve_offset_s1"] = "number.offset_s1"
             cfg["entities"]["curve_offset_s2"] = "number.offset_s2"
+            # v1.9.38: the write layer also enforces the per-write limit; this
+            # test is about error isolation, so allow the 3 K jump.
+            cfg["safety"]["max_offset_change_per_write"] = 4.0
             ev = {
                 "combined": {
                     "auto_heating_enabled": True,
@@ -412,6 +415,9 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
             # 2) Second call immediately skips failing entity due to backoff
             calls.clear()
             ha._last_states_cache["number.offset_s2"]["state"] = "1.0"
+            # v1.9.38 (#60): a same-value rewrite is held while read-back is
+            # pending; age that hold out so this step tests the backoff only.
+            ha._pending_verify["number.offset_s2"]["sent_at"] -= ha.REWRITE_HOLD_SEC + 1
             actions2 = await ha.apply_controls(cfg, ev)
             self.assertEqual(actions2, [{"target": "number.offset_s2", "value": "3.0"}])
             self.assertFalse(any((c[2] or {}).get("entity_id") == "number.offset_s1" for c in calls))

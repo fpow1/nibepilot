@@ -47,6 +47,30 @@ def _entity_freshest_dt(state_item: Optional[Dict[str, Any]]) -> Optional[dateti
     return max(parsed_dts) if parsed_dts else None
 
 
+# The pump's own BT1 by register: 40004 (F via NibeGW), 30002 (S via Modbus TCP).
+_PUMP_OUTDOOR_RE = re.compile(r"(?<![0-9])(40004|30002)(?![0-9])")
+
+
+def _is_pump_outdoor_entity(eid: str, pump_eids: List[str], device_of: Optional[Dict[str, str]] = None) -> bool:
+    """v1.9.38: True only when the outdoor entity is verifiably the heat
+    pump's own BT1: its register (40004 / 30002) is in the id, or HA's
+    entity registry puts it on the same device (device_id) as a fresh pump
+    heartbeat entity. Names, prefixes and models are never enough: without
+    a verifiable link there is no exemption and the stale check blocks
+    (fail-safe)."""
+    if _PUMP_OUTDOOR_RE.search(eid.lower()):
+        return True
+    devs = device_of or {}
+    dev = devs.get(eid)
+    if not dev:
+        return False
+    return any(devs.get(other) == dev for other in pump_eids if other != eid)
+
+
+ENTITY_DEVICE_REFRESH_SEC = 1800.0
+ENTITY_DEVICE_RETRY_SEC = 300.0
+
+
 _PUMP_HEARTBEAT_KEYS = (
     "supply_temp_s1",
     "return_temp",
@@ -81,6 +105,37 @@ class TelemetryMixin:
             return eid, None, f"HTTP {hexc.code}"
         except Exception as exc:
             return eid, None, str(exc)
+
+    async def _entity_device_map(self) -> Dict[str, str]:
+        """v1.9.38: entity_id -> device_id from HA's entity registry (read-only
+        WebSocket), cached 30 min. On failure the last map is kept (empty at
+        first), so an unverifiable outdoor sensor is simply not exempted."""
+        now = time.monotonic()
+        cached = getattr(self, "_entity_device_ids", None)
+        next_at = getattr(self, "_entity_device_next_at", 0.0)
+        if cached is not None and now < next_at:
+            return cached
+        if cached is None:
+            cached = {}
+        if not getattr(self, "is_connected_to_ha", False):
+            self._entity_device_ids = cached
+            self._entity_device_next_at = now + ENTITY_DEVICE_RETRY_SEC
+            return cached
+        try:
+            from backend import ha_ws
+            entries = await asyncio.to_thread(ha_ws.fetch_entity_registry, self.base_url, self.token, 6.0)
+            fresh: Dict[str, str] = {}
+            for e in entries or []:
+                if isinstance(e, dict) and e.get("entity_id") and e.get("device_id"):
+                    fresh[str(e["entity_id"])] = str(e["device_id"])
+            self._entity_device_ids = fresh
+            self._entity_device_next_at = now + ENTITY_DEVICE_REFRESH_SEC
+            return fresh
+        except Exception as exc:
+            logger.info("Could not read HA entity registry for device links: %s", exc)
+            self._entity_device_ids = cached
+            self._entity_device_next_at = now + ENTITY_DEVICE_RETRY_SEC
+            return cached
 
     async def read_telemetry(self, config: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
         """Read ONLY mapped entities from Home Assistant (avoids downloading thousands of unrelated states)."""
@@ -337,6 +392,7 @@ class TelemetryMixin:
         stale_max_sec = max(15.0, stale_max_min) * 60.0
         now_utc = datetime.now(timezone.utc)
         pump_heartbeat_fresh = False
+        fresh_hb_eids: List[str] = []
         for hb_key in _PUMP_HEARTBEAT_KEYS:
             hb_eid = ent_map.get(hb_key, "")
             if not hb_eid or hb_eid not in by_id:
@@ -348,7 +404,7 @@ class TelemetryMixin:
             hb_dt = _entity_freshest_dt(hb_item)
             if hb_dt is not None and (now_utc - hb_dt).total_seconds() <= stale_max_sec:
                 pump_heartbeat_fresh = True
-                break
+                fresh_hb_eids.append(hb_eid)
 
         stale_entities: List[str] = []
         for skey in ("indoor_temp_s1", "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4", "outdoor_temp"):
@@ -373,7 +429,16 @@ class TelemetryMixin:
                         is_wired_nibe_room = skey.startswith("indoor_temp_") and bool(
                             re.search(r"(?:^|[._-])(bt50|40033|30027|rmu)(?:$|[._-])", eid.lower())
                         )
-                        if pump_heartbeat_fresh and (skey == "outdoor_temp" or is_wired_nibe_room):
+                        # v1.9.38: only the pump's own outdoor sensor (BT1) gets the
+                        # heartbeat exemption, not any mapped outdoor sensor; a frozen
+                        # battery sensor outside must still block.
+                        is_pump_outdoor = False
+                        if skey == "outdoor_temp" and pump_heartbeat_fresh:
+                            is_pump_outdoor = _is_pump_outdoor_entity(eid, fresh_hb_eids)
+                            if not is_pump_outdoor:
+                                device_of = await self._entity_device_map()
+                                is_pump_outdoor = _is_pump_outdoor_entity(eid, fresh_hb_eids, device_of)
+                        if pump_heartbeat_fresh and (is_pump_outdoor or is_wired_nibe_room):
                             logger.debug(
                                 "Skipping stale flag for hardwired pump sensor %s (%s): unchanged for %d min while pump heartbeat is fresh",
                                 skey,
