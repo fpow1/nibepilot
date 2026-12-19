@@ -165,6 +165,62 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     def set_state_dir(self, data_dir: str) -> None:
         self._daily_caps_path = Path(data_dir) / "daily_caps.json"
         self._load_daily_caps()
+        self._own_writes_path = Path(data_dir) / "own_writes.json"
+        self._load_own_writes()
+
+    # --- v1.9.40: own writes survive a restart ---------------------------
+    # The shutdown failsafe writes the base offset from the old process
+    # just before an update or restart. NibeGW reports the old value for
+    # another minute or so, and the new process would read that lag as a
+    # change made outside NibePilot and pause for 6 h (#60). Recent own
+    # writes are therefore saved with their wall-clock time, and the new
+    # process gives them the same read-back grace as its own writes.
+    _own_writes_path: Optional[Path] = None
+
+    def _load_own_writes(self) -> None:
+        path = self._own_writes_path
+        if not path or not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(raw, dict):
+            return
+        now_wall, now_mono = time.time(), time.monotonic()
+        for eid, entry in raw.items():
+            if not isinstance(entry, dict):
+                continue
+            ts = _parse_float(entry.get("ts"))
+            if ts is None or not math.isfinite(ts):
+                continue
+            age = now_wall - ts
+            if 0.0 <= age < self.FOREIGN_WRITE_GRACE_SEC:
+                self._own_write_at[str(eid)] = now_mono - age
+
+    def _persist_own_write(self, entity_id: str, value: Any) -> None:
+        path = self._own_writes_path
+        if not path:
+            return
+        now_wall = time.time()
+        data: Dict[str, Any] = {}
+        try:
+            if path.is_file():
+                old = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(old, dict):
+                    for eid, entry in old.items():
+                        ts = _parse_float(entry.get("ts")) if isinstance(entry, dict) else None
+                        if ts is not None and 0.0 <= now_wall - ts < self.FOREIGN_WRITE_GRACE_SEC:
+                            data[str(eid)] = entry
+        except Exception:
+            data = {}
+        data[entity_id] = {"ts": now_wall, "value": str(value)}
+        try:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception as exc:  # never let bookkeeping break a write
+            logger.debug("Could not save own write for %s: %s", entity_id, exc)
 
     def _load_daily_caps(self, tz_name: Optional[str] = None) -> None:
         if not self._daily_caps_path or not self._daily_caps_path.is_file():

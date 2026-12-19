@@ -132,6 +132,8 @@ class WritePrimitivesMixin:
         self._known_values[entity_id] = str(value)
         if hasattr(self, "_own_write_at"):
             self._own_write_at[entity_id] = time.monotonic()
+        if hasattr(self, "_persist_own_write"):
+            self._persist_own_write(entity_id, value)
         logger.info("Wrote %s = %s (was %s)", entity_id, value, cur)
         return True
 

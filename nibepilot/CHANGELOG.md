@@ -1,6 +1,10 @@
 # Changelog – NibePilot
 
-## 1.9.39 (draft, ej släppt) — Skrivvakt: timplan för elpris, hålltid, pendlingsvakt och regler per pumptyp
+## 1.9.40 (2026-12-19) — Ingen falsk "ändrad utanför NibePilot" efter uppdatering eller omstart
+
+- **Återläsningsfrist över omstarter (#60, `ha_client.py`, `ha_writes.py`):** Vid avstängning skriver den gamla processen tillbaka grundförskjutningen. NibeGW visar det gamla värdet ungefär en minut till, och den nya processen tolkade det som en ändring utanför NibePilot och pausade styrningen i 6 h efter varje uppdatering eller omstart. Nu sparas varje egen skrivning (tid och värde) i `own_writes.json`, och den nya processen ger skrivningar yngre än 5 min samma frist för återläsning som sina egna. En verklig ändring efter fristen upptäcks som förut. Tester i `tests/test_fix_1940_restart_grace.py`.
+
+## 1.9.39 (2026-12-19) — Skrivvakt: timplan för elpris, hålltid, pendlingsvakt och regler per pumptyp
 
 Mål: 6–12 planerade ändringar per dygn på bergvärme, 4–8 på frånluft och luft/vatten, inga kvarts- eller timvisa fram-och-tillbaka-ändringar, dygnstaket bara som nödbroms. Spec: "Spec 1.9.39: skrivskydd, tak och lugnare prisstyrning".
 
