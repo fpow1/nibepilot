@@ -169,7 +169,7 @@ class TestGovernor(unittest.TestCase):
         self.assertLessEqual(changes, 2)
         self.assertEqual(g.counters["reversals"], 0)
 
-    def test_hunting_guard_freezes_on_value_before_window_and_reports(self) -> None:
+    def test_hunting_guard_freezes_on_base_and_reports(self) -> None:
         g = OffsetGovernor()
         t = DAY0
         cur = 2.0
@@ -177,17 +177,17 @@ class TestGovernor(unittest.TestCase):
         # Indoor-only flips every 80 min (past the hold time), planned inputs unchanged.
         for i in range(6):
             raw = 3.0 if i % 2 == 0 else 2.0
-            res = g.decide(1, raw, 2.0, cur, 1.0, t + i * 80 * 60, self.rules, {**SIG, "base": 2.0, "indoor": raw - 2.0}, False)
+            res = g.decide(1, raw, 1.0, cur, 1.0, t + i * 80 * 60, self.rules, {**SIG, "base": 1.0, "indoor": raw - 2.0}, False)
             cur = res["value"]
             trip = trip or res.get("trip")
         self.assertIsNotNone(trip)
-        self.assertEqual(trip["value"], 2.0, "frozen on the value before the hunting window")
+        self.assertEqual(trip["value"], 1.0, "frozen on the base offset")
         ev = g.pop_events()
         self.assertEqual(len(ev), 1)
-        frozen = g.decide(1, 3.0, 2.0, cur, 1.0, t + 7 * 80 * 60, self.rules, {**SIG, "base": 2.0, "indoor": 1.0}, False)
-        self.assertEqual((frozen["value"], frozen["status"]), (2.0, "frozen"))
+        frozen = g.decide(1, 3.0, 1.0, cur, 1.0, t + 7 * 80 * 60, self.rules, {**SIG, "base": 1.0, "indoor": 1.0}, False)
+        self.assertEqual((frozen["value"], frozen["status"]), (1.0, "frozen"))
         # A safety guard still gets through while frozen.
-        safe = g.decide(1, 3.0, 2.0, cur, 1.0, t + 7 * 80 * 60 + 60, self.rules, {**SIG, "base": 2.0, "guard": True}, True)
+        safe = g.decide(1, 3.0, 1.0, cur, 1.0, t + 7 * 80 * 60 + 60, self.rules, {**SIG, "base": 1.0, "guard": True}, True)
         self.assertEqual(safe["value"], 3.0)
 
     def test_planned_price_reversals_do_not_trip(self) -> None:

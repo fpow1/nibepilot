@@ -1590,7 +1590,7 @@ window.NIBEPILOT_HELP = {
       title: "Styrningens tempo",
       what: "Bestämmer hur ofta och hur mycket NibePilot får flytta kurvjusteringen. Elpriset läggs i en timplan där bara tydliga toppar och dalar räknas (dygnets dyraste och billigaste kvartil, minst 10–20 % från medianen).",
       on: "Aktiv: 45 min hålltid, innegivaren snittas 30 min, som NibePi på bergvärme. Normal: 60 min och 45 min. Försiktig: 75 min och 60 min, halva utslaget vid måttliga pristoppar och minst 3 timmar långa block. Auto väljer Aktiv för bergvärme och Försiktig för övriga och okända modeller.",
-      tip: "Vänder kurvjusteringen fram och tillbaka utan att något planerat skäl ändrats fryser pendlingsvakten den på värdet före pendlingen och skickar en notis i Home Assistant."
+      tip: "Vänder kurvjusteringen fram och tillbaka utan att något planerat skäl ändrats ställer pendlingsvakten den på grundförskjutningen och skickar en notis i Home Assistant."
     },
     "mode.simulation": {
       title: "Simuleringsläge (Torrkörning)",
@@ -1858,7 +1858,7 @@ window.NIBEPILOT_HELP = {
       title: "Control pace",
       what: "Sets how often and how much NibePilot may move the curve offset. The price goes into an hourly plan where only clear peaks and valleys count (the day's dearest and cheapest quarter, at least 10-20 % from the median).",
       on: "Active: 45 min hold time, indoor sensor averaged over 30 min, like NibePi on ground source. Normal: 60 min and 45 min. Cautious: 75 min and 60 min, half the move at moderate peaks and blocks of at least 3 hours. Auto picks Active for ground source and Cautious for other and unknown models.",
-      tip: "If the curve offset reverses back and forth without any planned reason changing, the hunting guard holds it at the value from before and sends a notice in Home Assistant."
+      tip: "If the curve offset reverses back and forth without any planned reason changing, the hunting guard sets it to the base offset and sends a notice in Home Assistant."
     },
     "mode.simulation": {
       title: "Simulation Mode (Dry Run)",

@@ -21,7 +21,8 @@ This module holds three parts:
   the history of planned changes. A new target is accepted only after the
   hold time (safety guards excepted); reversals without a changed planned
   reason are counted, and too many in the window freeze the offset on the
-  value it had before the window and raise a notice. State is persisted so
+  user's base offset (the same outcome as the daily backstop) and raise a
+  notice. State is persisted so
   a restart does not reset the timers.
 
 The physical write gate (alarm, stale sensors, max 1 K per write, 10 min
@@ -459,7 +460,7 @@ class OffsetGovernor:
         in_window = [h for h in st["history"] if now_ts - float(h["ts"]) < window_s]
         unexplained = sum(1 for h in in_window if h["reversal"] and not h["explained"])
         if not urgent and unexplained > int(rules.get("hunting_max_reversals", 4)):
-            stable = float(in_window[0]["from"])
+            stable = float(base)
             st.update(target=stable, since=now_ts, frozen_until=now_ts + window_s, frozen_value=stable)
             trip = {
                 "system": sys_idx,

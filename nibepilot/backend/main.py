@@ -734,13 +734,13 @@ class NibePilotApp:
             sv = (
                 f"Pendlingsvakt: kurvjusteringen S{trip['system']} vände {trip['reversals']} gånger på "
                 f"{trip['window_h']:.0f} h utan att något planerat skäl ändrades. NibePilot fryser den på "
-                f"{float(trip['value']):+g} K, värdet före pendlingen, till kl. {until}. Säkerhetsvakter "
+                f"{float(trip['value']):+g} K, din grundförskjutning, till kl. {until}. Säkerhetsvakter "
                 "(elpatron, effektvakt, kallt hus) gäller fortfarande. Se beslutsloggen för vilka ändringar som pendlade."
             )
             en = (
                 f"Hunting guard: curve offset S{trip['system']} reversed {trip['reversals']} times in "
                 f"{trip['window_h']:.0f} h without a change in any planned reason. NibePilot holds it at "
-                f"{float(trip['value']):+g} K, the value before the hunting, until {until}. Safety guards "
+                f"{float(trip['value']):+g} K, your base offset, until {until}. Safety guards "
                 "(aux heater, peak power, cold house) still apply. See the decision log for the changes that hunted."
             )
             self.history_store.log_decision(mode, "safety", f"[Skrivvakt] {sv}", f"[Write governor] {en}")
