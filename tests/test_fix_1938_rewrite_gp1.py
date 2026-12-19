@@ -613,7 +613,8 @@ class TestOutdoorStaleExemptionV1938(unittest.TestCase):
     """Review of 1.9.37: only the pump's own outdoor sensor (BT1) may skip
     the stale check while the pump is alive, not any mapped outdoor sensor."""
 
-    def _tel(self, outdoor_eid: str) -> dict:
+    def _tel(self, outdoor_eid: str, registry: Any = None) -> dict:
+        """registry: list of HA entity-registry entries, or None = WS fails."""
         now = datetime.now(timezone.utc)
         old = (now - timedelta(minutes=300)).isoformat()
         fresh = (now - timedelta(minutes=1)).isoformat()
@@ -640,18 +641,47 @@ class TestOutdoorStaleExemptionV1938(unittest.TestCase):
         cfg = copy.deepcopy(DEFAULT_CONFIG)
         cfg["pump_profile"] = {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1}
         cfg["entities"].update({"outdoor_temp": outdoor_eid, "supply_temp_s1": "sensor.nibe_f1245_bt2_40008"})
-        tel, _ = asyncio.run(ha.read_telemetry(cfg))
+        from backend import ha_ws
+
+        def fake_registry(*_a: Any, **_k: Any) -> list:
+            self.registry_calls += 1
+            if registry is None:
+                raise ConnectionError("no websocket in test")
+            return registry
+
+        self.registry_calls = 0
+        with patch.object(ha_ws, "fetch_entity_registry", fake_registry):
+            tel, _ = asyncio.run(ha.read_telemetry(cfg))
         return tel
 
     def test_frozen_battery_outdoor_sensor_still_flags_stale(self) -> None:
         tel = self._tel("sensor.balcony_outdoor_temperature")
         self.assertTrue(any("balcony" in e for e in (tel.get("_stale_entities") or [])), tel.get("_stale_entities"))
 
-    def test_pump_bt1_still_exempt(self) -> None:
-        for eid in ("sensor.nibe_f1245_bt1_40004", "sensor.outdoor_temperature_40004", "sensor.nibe_f1245_outdoor"):
+    def test_pump_bt1_register_still_exempt(self) -> None:
+        for eid in ("sensor.nibe_f1245_bt1_40004", "sensor.outdoor_temperature_40004"):
             self.assertFalse(self._tel(eid).get("_stale_entities"), eid)
+            self.assertEqual(self.registry_calls, 0, "register match needs no registry lookup")
 
-    def test_name_only_or_short_prefix_is_not_enough(self) -> None:
+    def test_same_ha_device_as_pump_is_exempt(self) -> None:
+        reg = [
+            {"entity_id": "sensor.nibe_f1245_outdoor", "device_id": "dev_pump"},
+            {"entity_id": "sensor.nibe_f1245_bt2_40008", "device_id": "dev_pump"},
+        ]
+        self.assertFalse(self._tel("sensor.nibe_f1245_outdoor", reg).get("_stale_entities"))
+
+    def test_prefix_without_device_link_is_not_enough(self) -> None:
+        # ChatGPT review: a shared name prefix is identity by guess. Without a
+        # registry link (other device, no device, or registry unreadable) it blocks.
+        other_dev = [
+            {"entity_id": "sensor.nibe_f1245_outdoor", "device_id": "dev_weather"},
+            {"entity_id": "sensor.nibe_f1245_bt2_40008", "device_id": "dev_pump"},
+        ]
+        no_dev = [{"entity_id": "sensor.nibe_f1245_bt2_40008", "device_id": "dev_pump"}]
+        for reg in (other_dev, no_dev, None):
+            self.assertTrue(self._tel("sensor.nibe_f1245_outdoor", reg).get("_stale_entities"), reg)
+
+    def test_name_only_is_not_enough(self) -> None:
         # Grok/Antigravity: a stuck "nibe" weather sensor, a bare "bt1" name, or a
         # myUplink cloud sensor next to a local pump entity must still go stale.
         for eid in ("sensor.nibe_weather_outdoor", "sensor.bt1", "sensor.nibe_s735_outdoor_temperature"):

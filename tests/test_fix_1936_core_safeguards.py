@@ -97,7 +97,16 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
             }
         )
 
-        tel, _ = asyncio.run(self._ha_with_states(db).read_telemetry(cfg))
+        ha = self._ha_with_states(db)
+        # v1.9.38: the outdoor sensor is exempt only via a verifiable link; here
+        # HA's entity registry puts it on the same device as the pump sensors.
+        ha._entity_device_ids = {
+            "sensor.s735_7_cu_em_3x400v_outdoor_temperature": "dev_s735",
+            "sensor.s735_7_cu_em_3x400v_supply_line": "dev_s735",
+            "sensor.s735_7_cu_em_3x400v_degree_minutes": "dev_s735",
+        }
+        ha._entity_device_next_at = float("inf")
+        tel, _ = asyncio.run(ha.read_telemetry(cfg))
         self.assertEqual(tel["outdoor_temp"], -1.4)
         self.assertEqual(tel["indoor_temp_s1"], 21.0)
         self.assertFalse(tel.get("_stale_entities"))
