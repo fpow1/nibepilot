@@ -106,6 +106,7 @@ class NibePilotApp:
         # the next cycle despite the write interval (passed as force_write
         # to the validator until one full cycle succeeds).
         self._write_retry_pending: bool = False
+        self._retry_eids: set = set()
         self._last_stale_block_sig: str = ""
         self._last_curve_block_sig: str = ""
         # v1.9.38: after an add-on or HA start the Nibe alarm entity is often
@@ -435,8 +436,25 @@ class NibePilotApp:
             self._apply_house_watchdog(cfg, telemetry, evaluation)
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
-                cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=(force_write or self._write_retry_pending)
+                cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=force_write
             )
+            # v1.9.38: a retry after a failed or backoff-skipped write may go
+            # past the write interval, but only for those entities. Before, it
+            # forced the whole cycle, so the curve offset could change every
+            # minute while e.g. a hot-water entity kept failing (PR 66 log).
+            retry_only: Optional[set] = None
+            if (
+                not approved
+                and self._write_retry_pending
+                and self._retry_eids
+                and (("skrivintervallskydd" in saf_sv.lower()) or ("write rate limit" in saf_en.lower()))
+            ):
+                r_ok, r_sv, r_en, r_over = SafetyValidator.validate_cycle_writes(
+                    cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=True
+                )
+                if r_ok:
+                    approved, saf_sv, saf_en, overrides = r_ok, r_sv, r_en, r_over
+                    retry_only = set(self._retry_eids)
             if overrides:
                 for ok_k, ok_v in overrides.items():
                     comb[ok_k] = ok_v
@@ -452,7 +470,11 @@ class NibePilotApp:
                 if approved:
                     self._last_stale_block_sig = ""
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
-                    actions = await self.ha.apply_controls(cfg, evaluation)
+                    self.ha.retry_only_eids = retry_only
+                    try:
+                        actions = await self.ha.apply_controls(cfg, evaluation)
+                    finally:
+                        self.ha.retry_only_eids = None
                     cap_fb = getattr(self.ha, "last_cap_fallback", None)
                     if cap_fb:
                         # v1.9.38: the daily cap was reached and the offset went back to base.
@@ -489,11 +511,21 @@ class NibePilotApp:
                             "Sommarläget är borttaget. Tillåt värme (47371) är På igen i pumpen.",
                             "Summer mode was removed. Allow heating (47371) is On again in the pump.",
                         )
-                    self._write_retry_pending = any_failed
+                    self._retry_eids = set(getattr(self.ha, "last_apply_retry_eids", set()) or set())
+                    if retry_only is not None:
+                        # Entities that were not retried this cycle keep waiting.
+                        self._retry_eids |= {e for e in retry_only if e in getattr(self.ha, "_write_fail_backoff", {})}
+                    # A failure without entity detail still marks the cycle as
+                    # incomplete, but then nothing may pass the write interval.
+                    self._write_retry_pending = bool(self._retry_eids) or any_failed
+                    if actions and (not any_failed or getattr(self.ha, "last_apply_curve_written", False)):
+                        # The interval runs from the last curve write even when
+                        # another entity failed in the same cycle.
+                        if retry_only is None or getattr(self.ha, "last_apply_curve_written", False):
+                            self._last_write_ts = now
                     if actions:
                         wrote_physically = True
                         if not any_failed:
-                            self._last_write_ts = now
                             exp_sv, exp_en = explain_cycle("active", telemetry, evaluation, actions)
                             self.history_store.log_decision("active", "control", exp_sv, exp_en)
                         else:
