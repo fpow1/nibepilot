@@ -51,10 +51,6 @@
     "max_supply_s1_write",
     "degree_minutes_write",
     "hotwater_period",
-    "rmu40_sensor_s1",
-    "rmu40_sensor_s2",
-    "rmu40_sensor_s3",
-    "rmu40_sensor_s4",
   ]);
   const DM_UNITS = new Set(["dm", "gm", "°min", "gradmin", "gm/min"]);
   const NON_DM_UNITS = new Set([
@@ -115,10 +111,6 @@
     hotwater_period: /period.*hw|hw.*period|period.*varmvatten|periodic.*interval/i,
     fan_speed_mode: /fan|fl.kt|ventilation|(?:^|[^a-z0-9])gq2(?:[^a-z0-9]|$)/i,
     allow_heating_switch: /allow.*heat|till.t.*v.rme/i,
-    rmu40_sensor_s1: /rmu/i,
-    rmu40_sensor_s2: /rmu/i,
-    rmu40_sensor_s3: /rmu/i,
-    rmu40_sensor_s4: /rmu/i,
   };
 
   const FIELD_CLIMATE_SYS_RE = /_s([1-4])(?:_write)?$/;

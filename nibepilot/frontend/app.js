@@ -552,7 +552,6 @@
         "hotwater.auto_luxury_enabled",
       ],
       "fan.enabled": ["fan.co2_enabled", "fan.humidity_enabled", "fan.low_cpr_enabled"],
-      "rmu40.enabled": ["rmu40.s1_enabled", "rmu40.s2_enabled", "rmu40.s3_enabled", "rmu40.s4_enabled"],
     };
 
     document.addEventListener("input", (ev) => {
@@ -629,7 +628,6 @@
               "price.source",
               "price.pricing_mode",
               "weather.source",
-              "rmu40.mode",
             ].includes(el.dataset.cfgStr)
           ) {
             NP.renderFormsFromConfig();
@@ -990,9 +988,6 @@
       };
       if (spec && spec.id !== "custom" && spec.typical_compressor_kw) {
         patch.house_profile = { compressor_kw: spec.typical_compressor_kw };
-      }
-      if (spec && !spec.supports_rmu40) {
-        patch.rmu40 = { enabled: false };
       }
       // P2-2 (review): same save-time picker validation as the main
       // Save — the wizard's quick entities are free-text inputs too.
@@ -1388,9 +1383,6 @@
     const fan = ev.fan || {};
     setBadge("badgeFanLive", c.fan && c.fan.enabled, `${t("badge_active")} • ${fan.target_speed || "normal"}`);
 
-    const rmu = ev.rmu40 || {};
-    setBadge("badgeRmuLive", rmu.enabled, `${t("badge_active")} • ${rmu.mode === "nibegw_udp" ? "UDP" : "HA"}`);
-
     const renderStrip = (id, tiles) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -1580,29 +1572,6 @@
       { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
       { label: state.lang === "en" ? "Fan Mode" : "Fläktläge", val: fan.target_speed || "normal", cls: "accent" },
     ]);
-
-    if (rmu.enabled) {
-      const systemsCount = Math.max(1, Math.min(4, Number((c.pump_profile && c.pump_profile.climate_systems) || 1)));
-      const rmuTiles = [];
-      for (let z = 1; z <= systemsCount; z++) {
-        const sEn = Boolean(rmu[`s${z}_enabled`]);
-        const sVal = rmu[`s${z}_temp`];
-        const sStat = rmu[`s${z}_status`];
-        rmuTiles.push({
-          label: `RMU-40 S${z}`,
-          val: sEn ? fmt(sVal, 1, " °C") : t("badge_off"),
-          cls: sStat === "ok" ? "green" : "",
-        });
-      }
-      rmuTiles.push({
-        label: state.lang === "en" ? "Transport" : "Metod",
-        val: rmu.mode === "nibegw_udp" ? "NibeGW UDP" : "HA Register",
-      });
-      renderStrip("rmuLiveStrip", rmuTiles);
-    } else {
-      const rmuEl = document.getElementById("rmuLiveStrip");
-      if (rmuEl) rmuEl.innerHTML = "";
-    }
 
     // 1. Tank Live Status Card (Top-Right on Hot Water tab)
     const hwPanel = document.getElementById("hwLiveSummaryPanel");

@@ -105,7 +105,6 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             prepared_slots=prepared_slots,
         )
         fan_res = self._eval_fan(config, telemetry, now)
-        rmu40_res = self._eval_rmu40(config, telemetry)
         diagnostics = self._eval_diagnostics(config, telemetry)
         schedule = self._build_schedule(
             config, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now
@@ -136,7 +135,6 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "hotwater": hotwater_res,
             "vv_ai": vv_ai_res,
             "fan": fan_res,
-            "rmu40": rmu40_res,
             "diagnostics": diagnostics,
             "schedule": schedule,
             "summary_sv": " • ".join(reasons_sv) if reasons_sv else "Normal drift utan kurvjustering.",

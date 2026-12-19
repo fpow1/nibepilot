@@ -523,34 +523,6 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         semantic_kind="allow_heating",
         verified_registers={"f_series": ("47371",)},
     ),
-    "rmu40_sensor_s1": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10060",)},
-    ),
-    "rmu40_sensor_s2": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10160",)},
-    ),
-    "rmu40_sensor_s3": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10260",)},
-    ),
-    "rmu40_sensor_s4": _temp_spec(
-        access="write",
-        domains=("number",),
-        write_domains=("number.",),
-        value_range=(-20.0, 50.0),
-        verified_registers={"f_series": ("10360",)},
-    ),
 
     # House sensors & external entities
     "price_sensor": _spec(
@@ -779,10 +751,6 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
     "compressor_state": "kräver on/off-kompressor",
     "compressor_freq": "kräver inverterkompressor",
     "dm_start_heating": "kräver on/off-kompressor eller snabbstart",
-    "rmu40_sensor_s1": "kräver RMU-40 aktiverad",
-    "rmu40_sensor_s2": "kräver RMU-40 aktiverad + klimatsystem 2",
-    "rmu40_sensor_s3": "kräver RMU-40 aktiverad + klimatsystem 3",
-    "rmu40_sensor_s4": "kräver RMU-40 aktiverad + klimatsystem 4",
     "hotwater_period": "kräver VV-AI + NibeGW",
     "hw_stop_eco": "kräver VV-AI",
     "hw_stop_normal": "kräver VV-AI",
@@ -831,8 +799,7 @@ def gate_context_from_config(
     Same inputs as the UI field conditions in frontend/js/forms.js
     (getActiveEntityDefs): pump type / compressor type from the stored
     profile with the pump-model catalog as fallback, climate systems,
-    boreholes, FLM flag, hot-water strategy, fast-start flag and the
-    RMU-40 toggle. Explicit overrides win (used by /api/discover, where
+    boreholes, FLM flag, hot-water strategy and fast-start flag. Explicit overrides win (used by /api/discover, where
     the request may ask for another model/connection than stored).
     """
     cfg = config if isinstance(config, dict) else {}
@@ -853,7 +820,6 @@ def gate_context_from_config(
 
     hw = cfg.get("hotwater") if isinstance(cfg.get("hotwater"), dict) else {}
     price = cfg.get("price") if isinstance(cfg.get("price"), dict) else {}
-    rmu = cfg.get("rmu40") if isinstance(cfg.get("rmu40"), dict) else {}
     return {
         "pump_type": str(
             prof.get("pump_type") or spec.get("pump_type") or "ground"
@@ -869,14 +835,12 @@ def gate_context_from_config(
         "has_flm": bool(prof.get("has_flm", False)),
         "hw_strategy": str(hw.get("strategy") or "vv_ai").strip().lower(),
         "fast_start_dm_enabled": bool(price.get("fast_start_dm_enabled", False)),
-        "rmu_enabled": bool(rmu.get("enabled", False)),
         "connection_type": str(
             connection_type or prof.get("connection_type") or "auto"
         ).strip().lower(),
         "pump_series": str(
             pump_series or prof.get("pump_series") or "auto"
         ).strip().lower(),
-        "supports_rmu40": True if not spec else bool(spec.get("supports_rmu40", True)),
     }
 
 
@@ -901,25 +865,9 @@ def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None
         boreholes = 1
     # Same as UI hasVent: exhaust-air pump, or ground source with FLM.
     has_vent = ptype == "exhaust" or (ptype == "ground" and bool(ctx.get("has_flm")))
-    # Same as UI rmuEnabled: RMU-40 toggled on, local NibeGW, F-series,
-    # and a model that supports RMU-40.
-    rmu_ok = (
-        bool(ctx.get("rmu_enabled"))
-        and str(ctx.get("connection_type") or "").strip().lower() == "nibegw"
-        and str(ctx.get("pump_series") or "").strip().lower() != "s_series"
-        and ctx.get("supports_rmu40", True) is not False
-    )
     hw_vv_ai = str(ctx.get("hw_strategy") or "vv_ai").strip().lower() == "vv_ai"
     conn = str(ctx.get("connection_type") or "").strip().lower()
 
-    if key == "rmu40_sensor_s1":
-        return rmu_ok
-    if key == "rmu40_sensor_s2":
-        return rmu_ok and systems >= 2
-    if key == "rmu40_sensor_s3":
-        return rmu_ok and systems >= 3
-    if key == "rmu40_sensor_s4":
-        return rmu_ok and systems >= 4
     if key in {
         "supply_temp_s2", "calc_supply_s2", "curve_offset_s2",
         "heat_curve_write_s2", "room_sensor_use_s2",
@@ -1314,10 +1262,6 @@ _NIBEGW_AUTO_WRITE_KEYS: Tuple[str, ...] = (
     # summer-mode removal, and the backup restore when leaving Active
     # control). The automation never turns it OFF.
     "allow_heating_switch",
-    "rmu40_sensor_s1",
-    "rmu40_sensor_s2",
-    "rmu40_sensor_s3",
-    "rmu40_sensor_s4",
 )
 
 NEVER_WRITTEN_KEYS: FrozenSet[str] = frozenset({
@@ -1390,10 +1334,6 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "hot_gas_temp": ("40018", "44059"),
     "suction_gas_temp": ("40022", "44061"),
     "condenser_out_temp": ("40017", "44058"),
-    "rmu40_sensor_s1": ("10060",),
-    "rmu40_sensor_s2": ("10160",),
-    "rmu40_sensor_s3": ("10260",),
-    "rmu40_sensor_s4": ("10360",),
     "room_sensor_use_s1": ("47394",),
     "room_sensor_use_s2": ("47393",),
     "room_sensor_use_s3": ("47392",),
@@ -1471,15 +1411,10 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "label_sv": "NibeGW / MODBUS40 (F-serie, lokal)",
         "label_en": "NibeGW / MODBUS40 (F-series, local)",
         "supported_series": ("f_series",),
-        "supports_rmu40": True,
         "supports_hw_period": True,
         "min_write_interval_min": 1.0,
         "writable_keys": _COMMON_WRITABLE_KEYS + (
             "hotwater_period",
-            "rmu40_sensor_s1",
-            "rmu40_sensor_s2",
-            "rmu40_sensor_s3",
-            "rmu40_sensor_s4",
         ),
         "auto_write_keys": _NIBEGW_AUTO_WRITE_KEYS,
         "alarm_domains": ("sensor",),
@@ -1490,7 +1425,6 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "label_sv": "Modbus TCP (S-serie, lokal)",
         "label_en": "Modbus TCP (S-series, local)",
         "supported_series": ("s_series",),
-        "supports_rmu40": False,
         "supports_hw_period": False,
         "min_write_interval_min": 1.0,
         "writable_keys": _COMMON_WRITABLE_KEYS,
@@ -1503,7 +1437,6 @@ CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
         "label_sv": "myUplink (Moln / Distans via HA)",
         "label_en": "myUplink (Cloud / Remote via HA)",
         "supported_series": ("f_series", "s_series"),
-        "supports_rmu40": False,
         "supports_hw_period": False,
         "min_write_interval_min": 15.0,
         "writable_keys": _COMMON_WRITABLE_KEYS,
@@ -1545,7 +1478,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "climate_systems": None,
             "verified": False,
             "reason": "missing_pump_profile",
-            "supports_rmu40": False,
             "supports_hw_period": False,
             "min_write_interval_min": 15.0,
             "writable_keys": (),
@@ -1571,7 +1503,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "climate_systems": climate_systems,
             "verified": False,
             "reason": "unknown_connection_type",
-            "supports_rmu40": False,
             "supports_hw_period": False,
             "min_write_interval_min": 15.0,
             "writable_keys": (),
@@ -1595,7 +1526,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                 "climate_systems": climate_systems,
                 "verified": False,
                 "reason": mismatch_reason,
-                "supports_rmu40": False,
                 "supports_hw_period": False,
                 "min_write_interval_min": 15.0,
                 "writable_keys": (),
@@ -1610,7 +1540,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "climate_systems": climate_systems,
             "verified": False,
             "reason": "series_connection_mismatch",
-            "supports_rmu40": False,
             "supports_hw_period": False,
             "min_write_interval_min": 15.0,
             "writable_keys": (),
@@ -1625,7 +1554,6 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "climate_systems": climate_systems,
         "verified": True,
         "reason": "",
-        "supports_rmu40": bool(prof_def["supports_rmu40"]),
         "supports_hw_period": bool(prof_def["supports_hw_period"]),
         "min_write_interval_min": float(prof_def["min_write_interval_min"]),
         "writable_keys": prof_def["writable_keys"],
@@ -1753,10 +1681,6 @@ _WRITE_SEMANTIC_PATTERNS: Dict[str, re.Pattern[str]] = {
     "hotwater_period": re.compile(r"period.*hw|hw.*period|period.*varmvatten|periodic.*interval", re.IGNORECASE),
     "fan_speed_mode": re.compile(r"fan|fl.kt|ventilation|(?<![a-z0-9])gq2(?![a-z0-9])", re.IGNORECASE),
     "allow_heating_switch": re.compile(r"allow.*heat|till.t.*v.rme", re.IGNORECASE),
-    "rmu40_sensor_s1": re.compile(r"rmu", re.IGNORECASE),
-    "rmu40_sensor_s2": re.compile(r"rmu", re.IGNORECASE),
-    "rmu40_sensor_s3": re.compile(r"rmu", re.IGNORECASE),
-    "rmu40_sensor_s4": re.compile(r"rmu", re.IGNORECASE),
 }
 
 
@@ -2091,7 +2015,6 @@ def export_connection_profiles_for_client() -> Dict[str, Any]:
             "label_sv": p["label_sv"],
             "label_en": p["label_en"],
             "supported_series": list(p["supported_series"]),
-            "supports_rmu40": bool(p["supports_rmu40"]),
             "supports_hw_period": bool(p["supports_hw_period"]),
             "min_write_interval_min": float(p["min_write_interval_min"]),
             "writable_keys": list(p["writable_keys"]),

@@ -716,14 +716,12 @@ class NibePilotServerIntegrationTests1(unittest.TestCase):
 
         ha.list_entities = _fake_list  # type: ignore[method-assign]
 
-        # v1.9.11: RMU-40 discovery needs the RMU-40 function enabled.
-        disc_gw = asyncio.run(
-            ha.auto_discover(connection_type="nibegw", gate_ctx={"rmu_enabled": True})
-        )
+        disc_gw = asyncio.run(ha.auto_discover(connection_type="nibegw"))
         self.assertEqual(disc_gw["detected_connection"], "nibegw")
         self.assertEqual(disc_gw["matched_entities"].get("outdoor_temp"), "sensor.nibe_bt1_outdoor_40004")
         self.assertEqual(disc_gw["matched_entities"].get("curve_offset_s1"), "number.nibe_offset_s1_47011")
-        self.assertEqual(disc_gw["matched_entities"].get("rmu40_sensor_s1"), "number.nibe_rmu_s1_10060")
+        # The virtual RMU-40 mirror was removed: 10060 is never mapped.
+        self.assertNotIn("rmu40_sensor_s1", disc_gw["matched_entities"])
 
         disc_up = asyncio.run(ha.auto_discover(connection_type="myuplink"))
         self.assertEqual(disc_up["detected_connection"], "myuplink")
@@ -1252,11 +1250,10 @@ class NibePilotServerIntegrationTests1(unittest.TestCase):
 
             ha.list_entities = _fake_list  # type: ignore[method-assign]
 
-            # v1.9.11: extract-air needs ventilation (FLM) and RMU-40
-            # discovery needs the RMU-40 function enabled.
+            # v1.9.11: extract-air needs ventilation (FLM).
             disc_f = await ha.auto_discover(
                 connection_type="nibegw", pump_series="f_series", model_id="f1245",
-                gate_ctx={"has_flm": True, "rmu_enabled": True},
+                gate_ctx={"has_flm": True},
             )
             mf = disc_f["matched_entities"]
             self.assertEqual(disc_f["detected_series"], "f_series")
@@ -1265,7 +1262,7 @@ class NibePilotServerIntegrationTests1(unittest.TestCase):
             self.assertEqual(mf.get("degree_minutes"), "sensor.nibe_43005")
             self.assertEqual(mf.get("alarm_number"), "sensor.nibe_45001")
             self.assertEqual(mf.get("extract_temp"), "sensor.nibe_40026")
-            self.assertEqual(mf.get("rmu40_sensor_s1"), "number.nibe_rmu_10060")
+            self.assertNotIn("rmu40_sensor_s1", mf)
 
             disc_s = await ha.auto_discover(connection_type="modbus_tcp", pump_series="s_series", model_id="s1256")
             ms = disc_s["matched_entities"]

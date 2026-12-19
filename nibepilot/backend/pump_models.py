@@ -18,7 +18,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "on_off",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 1.8,
         "recommended_heater_drop_block": False,
@@ -34,7 +33,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "on_off",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 2.0,
         "recommended_heater_drop_block": False,
@@ -50,7 +48,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 2.2,
         "recommended_heater_drop_block": False,
@@ -66,7 +63,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 2.2,
         "recommended_heater_drop_block": False,
@@ -82,7 +78,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "on_off",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 5.0,
         "recommended_heater_drop_block": False,
@@ -98,7 +93,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 5.0,
         "recommended_heater_drop_block": False,
@@ -115,7 +109,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 2.2,
         "recommended_heater_drop_block": False,
@@ -131,7 +124,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 2.2,
         "recommended_heater_drop_block": False,
@@ -147,7 +139,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 2.2,
         "recommended_heater_drop_block": False,
@@ -163,7 +154,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 2.2,
         "recommended_heater_drop_block": False,
@@ -180,7 +170,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "on_off",
         "integrated_hw": True,
         "has_ventilation": True,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 0.6,
         "recommended_heater_drop_block": True,
@@ -196,7 +185,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "on_off",
         "integrated_hw": True,
         "has_ventilation": True,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 0.7,
         "recommended_heater_drop_block": True,
@@ -212,7 +200,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": True,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 1.5,
         "recommended_heater_drop_block": True,
@@ -228,7 +215,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": True,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 1.5,
         "recommended_heater_drop_block": True,
@@ -244,7 +230,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": True,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 1.5,
         "recommended_heater_drop_block": True,
@@ -261,7 +246,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 2.5,
         "recommended_heater_drop_block": True,
@@ -277,7 +261,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 2.4,
         "recommended_heater_drop_block": True,
@@ -293,7 +276,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 2.8,
         "recommended_heater_drop_block": True,
@@ -309,7 +291,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "nibegw",
         "typical_compressor_kw": 2.8,
         "recommended_heater_drop_block": True,
@@ -325,7 +306,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 2.4,
         "recommended_heater_drop_block": True,
@@ -341,7 +321,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 2.8,
         "recommended_heater_drop_block": True,
@@ -357,7 +336,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": False,
         "has_ventilation": False,
-        "supports_rmu40": False,
         "default_connection": "modbus_tcp",
         "typical_compressor_kw": 2.8,
         "recommended_heater_drop_block": True,
@@ -374,7 +352,6 @@ PUMP_MODELS: List[Dict[str, Any]] = [
         "compressor_type": "inverter",
         "integrated_hw": True,
         "has_ventilation": False,
-        "supports_rmu40": True,
         "default_connection": "auto",
         "typical_compressor_kw": 2.0,
         "recommended_heater_drop_block": False,
@@ -441,10 +418,6 @@ _NIBEGW_HINTS: Dict[str, str] = {
     "hw_stop_normal": "47048",
     "hw_stop_lux": "47047",
     "fan_speed_mode": "47260",
-    "rmu40_sensor_s1": "10060",
-    "rmu40_sensor_s2": "10160",
-    "rmu40_sensor_s3": "10260",
-    "rmu40_sensor_s4": "10360",
     "room_sensor_use_s1": "47394",
     "room_sensor_use_s2": "47393",
     "room_sensor_use_s3": "47392",
@@ -565,10 +538,6 @@ UNVERIFIED_REGISTER_HINTS: Dict[str, List[str]] = {
     "modbus_tcp": list(_MODBUS_TCP_UNVERIFIED),
     "myuplink": [
         "hotwater_period",
-        "rmu40_sensor_s1",
-        "rmu40_sensor_s2",
-        "rmu40_sensor_s3",
-        "rmu40_sensor_s4",
     ],
     "s_series": list(_MODBUS_TCP_UNVERIFIED),
     "f_series": [
@@ -661,25 +630,6 @@ def infer_pump_series(model_id: str = "", model_name: str = "") -> str:
     if re.search(r"(?<![a-z0-9])f\s*(?:370|470|730|750|1145|1155|1245|1255|1345|1355|2040|2120)(?![0-9])", low):
         return "f_series"
     return "auto"
-
-
-def model_supports_rmu40(profile: Dict[str, Any]) -> bool:
-    """Return True only when the pump model/series & connection support NibeGW/F-series RMU-40."""
-    prof = profile or {}
-    conn_type = str(prof.get("connection_type") or "").strip().lower()
-    if conn_type != "nibegw":
-        return False
-    mid = str(prof.get("model_id") or "").strip().lower()
-    spec = _MODEL_BY_ID.get(mid)
-    if spec and mid != "custom":
-        if not bool(spec.get("supports_rmu40", False)):
-            return False
-    eff_series = str(prof.get("pump_series") or "auto").strip().lower()
-    if eff_series == "auto" or (spec and mid != "custom"):
-        eff_series = infer_pump_series(model_id=mid, model_name=str(prof.get("model_name") or ""))
-    if eff_series != "f_series":
-        return False
-    return True
 
 
 # ----------------------------------------------------------------------

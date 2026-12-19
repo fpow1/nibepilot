@@ -210,7 +210,9 @@ class TestStepCapWindV1937(unittest.TestCase):
         }
         self.assertIsNotNone(ha_s.daily_cap_block_reason(eid_s, "curve_offset_s1", 1.0, cfg_mu))
 
-        # Midnight reset follows local_dt (configured timezone)
+        # Midnight reset follows local_dt (configured timezone).
+        # v1.9.38: pin the recorded day so the test does not depend on today's date.
+        ha._daily_caps["day"] = "2026-12-16"
         day1 = datetime(2026, 12, 16, 23, 55, tzinfo=timezone.utc)
         day2 = datetime(2026, 12, 17, 0, 5, tzinfo=timezone.utc)
         with patch("backend.ha_client.local_dt", return_value=day1):
@@ -732,7 +734,6 @@ class TestStepCapWindV1937(unittest.TestCase):
             "combined": {"auto_heating_enabled": True, "offset_s1": 2.5},
             "hotwater": {},
             "fan": {},
-            "rmu40": {},
         }
         actions = asyncio.run(ha.apply_controls(cfg, ev))
         self.assertEqual(len(posted), 1)

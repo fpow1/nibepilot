@@ -156,8 +156,6 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._last_curve_write: Dict[int, Tuple[float, int, float]] = {}
 
     # --- v1.9.17: daily caps -------------------------------------------
-    _CAP_EXEMPT_PREFIXES = ("rmu40_sensor_",)
-
     def set_state_dir(self, data_dir: str) -> None:
         self._daily_caps_path = Path(data_dir) / "daily_caps.json"
         self._load_daily_caps()
@@ -214,7 +212,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
 
     def daily_cap_block_reason(self, eid: str, entity_key: Optional[str], new_value: Optional[float], config: Dict[str, Any]) -> Optional[str]:
         """Return why a write is over today's cap, or None when it may go."""
-        if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
+        if not entity_key:
             return None
         safety = config.get("safety", {}) if isinstance(config, dict) else {}
         tz_name = (config.get("location") or {}).get("time_zone") if isinstance(config, dict) else None
@@ -240,7 +238,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         return None
 
     def _record_daily_write(self, eid: str, entity_key: Optional[str], prev: Optional[float], new: Optional[float]) -> None:
-        if not entity_key or entity_key.startswith(self._CAP_EXEMPT_PREFIXES):
+        if not entity_key:
             return
         caps = self._caps_today()
         caps["writes"][eid] = int(caps["writes"].get(eid, 0)) + 1

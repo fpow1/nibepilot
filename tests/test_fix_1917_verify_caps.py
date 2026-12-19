@@ -82,14 +82,6 @@ class TestDailyCaps(unittest.TestCase):
         ha._last_states_cache[eid]["state"] = "3"
         self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 2.0, cfg))
 
-    def test_rmu40_mirror_is_exempt(self):
-        ha = _client()
-        cfg = {"safety": {"max_writes_per_entity_per_day": 1}}
-        eid = "number.rmu40_s1_10060"
-        ha._record_daily_write(eid, "rmu40_sensor_s1", None, None)
-        ha._record_daily_write(eid, "rmu40_sensor_s1", None, None)
-        self.assertIsNone(ha.daily_cap_block_reason(eid, "rmu40_sensor_s1", 21.0, cfg))
-
     def test_caps_reset_on_new_day(self):
         ha = _client()
         ha._record_daily_write("number.x", "hotwater_period", None, None)

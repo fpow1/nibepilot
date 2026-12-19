@@ -399,7 +399,6 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
                 },
                 "hotwater": {"enabled": False},
                 "fan": {"enabled": False},
-                "rmu40": {"enabled": False},
             }
 
             # 1) First entity fails with HTTP 500 -> second entity STILL writes, and last_write_error captures entity + body
@@ -808,7 +807,6 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
 
     def test_v194_config_validation_corrupt_backup_cache_miss_and_hardening(self) -> None:
         import time
-        from unittest import mock
         from backend.ha_client import HomeAssistantClient
         from backend.main import NibePilotApp, route_request
 
@@ -921,13 +919,6 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
             self.assertEqual(r1[0]["price"], 1.1)
             self.assertEqual(r2[0]["price"], 2.2)
 
-            # 5. _send_rmu40_nibegw_udp rejects invalid host / out-of-range port without opening UDP socket
-            with mock.patch("socket.socket") as sock_cls:
-                ha._send_rmu40_nibegw_udp("bad host/path", 9999, 21.0)
-                ha._send_rmu40_nibegw_udp("192.168.1.50", 70000, 21.0)
-                ha._send_rmu40_nibegw_udp("192.168.1.50", 9999, 120.0)
-                sock_cls.assert_not_called()
-
         asyncio.run(_run())
 
     def test_v194_vv_ai_normal_fallback_and_second_peak_valley_detection(self) -> None:
@@ -1009,51 +1000,17 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
         self.assertEqual(len(planned_dual), 4)
         self.assertTrue(all(m == 2 for m in planned_dual))
 
-    def test_v195_p1_rmu40_bad_port_vvai_price_fallback_and_unmeasured_dm_guard(self) -> None:
+    def test_v195_p1_vvai_price_fallback_and_unmeasured_dm_guard(self) -> None:
         import time
-        from unittest import mock
         from backend.ha_client import HomeAssistantClient
         from backend.tz_util import local_dt
 
-        # 1. P1 #1: apply_controls with non-numeric / bool RMU-40 UDP port must NOT crash cycle
+        # 1. P1 #3 provenance in read_telemetry
         async def _run_ha() -> None:
             ha = HomeAssistantClient()
             ha.base_url = "http://mock-ha"
             ha.token = "mock-token"
             ha.mode = "supervisor"
-
-            cfg_rmu = copy.deepcopy(DEFAULT_CONFIG)
-            cfg_rmu["operation_mode"] = "active"
-            cfg_rmu["rmu40"] = {
-                "enabled": True,
-                "mode": "nibegw_udp",
-                "s1_enabled": True,
-                "s2_enabled": True,
-                "s3_enabled": True,
-                "nibegw_host": "192.168.1.50",
-                "udp_port_s1": "not-a-port",
-                "udp_port_s2": True,
-                "udp_port_s3": 9999.5,
-            }
-            ev_rmu = {
-                "combined": {"auto_heating_enabled": False, "allow_heating": True},
-                "hotwater": {"enabled": False},
-                "fan": {"enabled": False},
-                "rmu40": {
-                    "enabled": True,
-                    "mode": "nibegw_udp",
-                    "s1_enabled": True,
-                    "s1_temp": 21.0,
-                    "s2_enabled": True,
-                    "s2_temp": 20.5,
-                    "s3_enabled": True,
-                    "s3_temp": 20.0,
-                },
-            }
-            with mock.patch("socket.socket") as sock_cls:
-                actions = await ha.apply_controls(cfg_rmu, ev_rmu)
-                self.assertEqual(actions, [])
-                sock_cls.assert_not_called()
 
             # P1 #3 provenance in read_telemetry:
             # A) mapped sensor.* that is unavailable must NOT fall back to degree_minutes_write

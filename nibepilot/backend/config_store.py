@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import ipaddress
 import json
 import logging
 import math
@@ -161,10 +160,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "humidity_sensor": "",
         "away_mode_entity": "",
         "allow_heating_switch": "",
-        "rmu40_sensor_s1": "",
-        "rmu40_sensor_s2": "",
-        "rmu40_sensor_s3": "",
-        "rmu40_sensor_s4": "",
         "room_sensor_use_s1": "",
         "room_sensor_use_s2": "",
         "room_sensor_use_s3": "",
@@ -190,20 +185,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "compressor_kw": 1.8,  # Typical electrical power of compressor (e.g. 1.8 kW for F1245-6)
         "extra_room_1_label": "Övervåning",
         "extra_room_2_label": "Källare / Sovrum",
-    },
-    "rmu40": {
-        "enabled": False,
-        "mode": "ha_register",  # "ha_register" or "nibegw_udp"
-        "s1_enabled": False,
-        "s2_enabled": False,
-        "s3_enabled": False,
-        "s4_enabled": False,
-        "nibegw_host": "",
-        "udp_port_s1": 9999,
-        "udp_port_s2": 10000,
-        "udp_port_s3": 10001,
-        "udp_port_s4": 10002,
-        "sensor_timeout_min": 30,
     },
     "indoor": {
         "enabled": False,
@@ -396,7 +377,6 @@ PARENT_CHILD_TOGGLES = {
         ],
     ),
     "fan": ("enabled", ["co2_enabled", "humidity_enabled", "low_cpr_enabled"]),
-    "rmu40": ("enabled", ["s1_enabled", "s2_enabled", "s3_enabled", "s4_enabled"]),
 }
 
 
@@ -502,7 +482,6 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return result
 
 
-_SAFE_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
 
 _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
     ("operation_mode",): frozenset({"simulation", "active", "paused"}),
@@ -514,7 +493,6 @@ _ENUM_RULES: Dict[Tuple[str, ...], frozenset[str]] = {
     ("pump_profile", "compressor_type"): frozenset({"on_off", "inverter"}),
     ("pump_profile", "emitter_type"): frozenset({"radiators", "floor", "combo"}),
     ("quick_modes", "away_hw_mode"): frozenset({"economy", "blocked", "unchanged"}),
-    ("rmu40", "mode"): frozenset({"ha_register", "nibegw_udp"}),
     ("weather", "source"): frozenset({"auto", "ha_entity", "coordinates"}),
     ("price", "source"): frozenset({"auto", "ha_sensor", "tibber_api", "spot_api"}),
     ("price", "pricing_mode"): frozenset({"trading", "fixed", "hybrid"}),
@@ -546,11 +524,6 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("quick_modes", "away_curve_drop_k"): (0.0, 10.0),
     ("house_profile", "heated_area_m2"): (10, 2000),
     ("house_profile", "compressor_kw"): (0.2, 30.0),
-    ("rmu40", "udp_port_s1"): (1, 65535),
-    ("rmu40", "udp_port_s2"): (1, 65535),
-    ("rmu40", "udp_port_s3"): (1, 65535),
-    ("rmu40", "udp_port_s4"): (1, 65535),
-    ("rmu40", "sensor_timeout_min"): (1, 1440),
     ("indoor", "target_s1"): (5.0, 35.0),
     ("indoor", "target_s2"): (5.0, 35.0),
     ("indoor", "target_s3"): (5.0, 35.0),
@@ -651,16 +624,6 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
 }
 
 
-def _is_valid_host(host: str) -> bool:
-    if not host:
-        return True
-    try:
-        ipaddress.ip_address(host)
-        return True
-    except ValueError:
-        return bool(_SAFE_HOSTNAME_RE.match(host))
-
-
 def _validate_against_schema(
     patch: Any,
     schema: Any,
@@ -744,10 +707,6 @@ def validate_config_patch(
     max_off = float(merged_cfg.get("safety", {}).get("max_total_offset", 4.0))
     if min_off > max_off:
         raise ValueError("Invalid safety offsets: min_total_offset must be <= max_total_offset")
-
-    rmu_host = str(merged_cfg.get("rmu40", {}).get("nibegw_host") or "").strip()
-    if rmu_host and not _is_valid_host(rmu_host):
-        raise ValueError("Invalid rmu40.nibegw_host: expected IP address or hostname")
 
     # P3-4 (v1.9.13): an invalid time_zone used to fall back to the system
     # timezone silently, shifting daily history boundaries without warning.
@@ -840,15 +799,14 @@ def _sanitize_section(
 
 
 # P2 (v1.9.7): load-warning paths whose sanitized value can affect pump
-# safety — write targets, connection profile, control gains/setpoints, RMU-40
-# UDP target or the safety section itself. Warnings outside these paths
+# safety — write targets, connection profile, control gains/setpoints or
+# the safety section itself. Warnings outside these paths
 # (location, language, price source, house profile, ...) are sanitized to
 # defaults but must NOT force the whole add-on into simulation mode.
 _SAFETY_RELEVANT_LOAD_PATH_PREFIXES: Tuple[str, ...] = (
     "safety.",
     "pump_profile.",
     "entities.",
-    "rmu40.",
     "pump_settings.",
     "indoor.",
     "operation_mode",
@@ -863,7 +821,7 @@ def _is_safety_relevant_load_warning(warning: str) -> bool:
     so a future warning format cannot silently keep Active Control running.
     """
     text = str(warning or "")
-    if "rmu40" in text or "safety" in text or "Corrupt JSON" in text:
+    if "safety" in text or "Corrupt JSON" in text:
         return True
     # Check EVERY quoted token: the dotted config path is not always the
     # first one (e.g. "Incompatible domain 'sensor' for
@@ -890,8 +848,7 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
     reappear on save. Clearing is logged and reported via a visible
     load warning, never silent. Warning texts deliberately quote only
     the bare entity key, so the safety classifier does not treat a
-    harmless cleanup as safety-relevant (RMU-40 keys stay
-    safety-relevant, matching the existing rmu40 rule).
+    harmless cleanup as safety-relevant.
     """
     warnings: List[str] = []
     entities = config.get("entities")
@@ -1009,6 +966,34 @@ def _migrate_report_frequency(raw: Dict[str, Any]) -> None:
             raw["report_frequency"] = "off" if was is False else "weekly"
 
 
+RMU40_REMOVED_NOTICE = (
+    "RMU-40-spegling är borttagen ur NibePilot och har stängts av. Inomhusregleringen "
+    "använder fortfarande din rumsgivare. / The RMU-40 mirror was removed from NibePilot "
+    "and has been turned off. Indoor control still uses your room sensor."
+)
+
+
+def _migrate_removed_rmu40(raw: Dict[str, Any]) -> Tuple[bool, bool]:
+    """Drop the removed virtual RMU-40 mirror without an unknown-key warning.
+
+    Returns (changed, was_enabled). changed means the file must be saved
+    again so this runs only once; was_enabled means the user had it on and
+    gets a one-time notice.
+    """
+    changed = False
+    was_enabled = False
+    rmu = raw.pop("rmu40", None)
+    if rmu is not None:
+        changed = True
+        was_enabled = isinstance(rmu, dict) and rmu.get("enabled") is True
+    ents = raw.get("entities")
+    if isinstance(ents, dict):
+        for idx in (1, 2, 3, 4):
+            if ents.pop(f"rmu40_sensor_s{idx}", None) is not None:
+                changed = True
+    return changed, was_enabled
+
+
 def _migrate_removed_summer_mode(raw: Dict[str, Any]) -> None:
     """v1.9.22: drop quick_modes.summer_mode_enabled without a load warning.
     If it was ON, ask for a one-time restore of Allow heating."""
@@ -1054,11 +1039,6 @@ def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[s
         sanitized["safety"]["min_total_offset"] = DEFAULT_CONFIG["safety"]["min_total_offset"]
         sanitized["safety"]["max_total_offset"] = DEFAULT_CONFIG["safety"]["max_total_offset"]
         warnings.append("Invalid safety offsets (min_total_offset > max_total_offset) — reverted to defaults")
-
-    rmu_host = str(sanitized.get("rmu40", {}).get("nibegw_host") or "").strip()
-    if rmu_host and not _is_valid_host(rmu_host):
-        sanitized["rmu40"]["nibegw_host"] = ""
-        warnings.append(f"Invalid rmu40.nibegw_host {rmu_host!r} — cleared")
 
     # P3-4 (v1.9.13): invalid time_zone is reset to the default with a
     # warning instead of silently falling back to the system timezone.
@@ -1149,6 +1129,7 @@ class ConfigStore:
         self._token_path = base_dir / "tibber_token.json"
         self.corrupt_backup_path: Optional[str] = None
         self.load_warnings: List[str] = []
+        self.rmu40_removed_notice = False
         self._lock = threading.RLock()
         self._config = self._load()
 
@@ -1247,6 +1228,7 @@ class ConfigStore:
 
     def _load(self) -> Dict[str, Any]:
         self.load_warnings = []
+        self.rmu40_removed_notice = False
         if self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
@@ -1254,6 +1236,7 @@ class ConfigStore:
                     raise ValueError("config.json root must be a JSON object")
                 _migrate_removed_summer_mode(raw)
                 _migrate_report_frequency(raw)
+                rmu_changed, rmu_was_on = _migrate_removed_rmu40(raw)
             except Exception as exc:
                 logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
                 self._backup_corrupt_file()
@@ -1295,7 +1278,10 @@ class ConfigStore:
                 # P2-5 (v1.9.13): also persist when unknown keys were
                 # stripped (P3-3) — otherwise the warning recurs at
                 # every restart until someone saves in the UI.
-                if cleanup_warnings or unknown_keys:
+                if rmu_was_on:
+                    self.load_warnings.append(RMU40_REMOVED_NOTICE)
+                    self.rmu40_removed_notice = True
+                if cleanup_warnings or unknown_keys or rmu_changed:
                     self._persist_cleaned_config(loaded)
                 return loaded
             except Exception as exc:
@@ -1316,7 +1302,10 @@ class ConfigStore:
                 # forcing simulation in memory) stayed invalid on disk,
                 # so the warning + simulation forcing recurred at every
                 # restart until someone saved in the UI.
-                if warnings:
+                if rmu_was_on:
+                    self.load_warnings.append(RMU40_REMOVED_NOTICE)
+                    self.rmu40_removed_notice = True
+                if warnings or rmu_changed:
                     self._persist_cleaned_config(sanitized)
                 return sanitized
         return copy.deepcopy(DEFAULT_CONFIG)

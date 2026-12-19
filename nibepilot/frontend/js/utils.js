@@ -230,7 +230,6 @@
         climate_systems: climateSystems,
         verified: false,
         reason: "unknown_connection_type",
-        supports_rmu40: false,
         supports_hw_period: false,
         writable_keys: [],
       };
@@ -246,7 +245,6 @@
         climate_systems: climateSystems,
         verified: false,
         reason: effSeries === "f_series" || effSeries === "s_series" ? "series_connection_mismatch" : "unknown_pump_series",
-        supports_rmu40: false,
         supports_hw_period: false,
         writable_keys: [],
       };
@@ -259,7 +257,6 @@
         climate_systems: climateSystems,
         verified: false,
         reason: "series_connection_mismatch",
-        supports_rmu40: false,
         supports_hw_period: false,
         writable_keys: [],
       };
@@ -271,7 +268,6 @@
       climate_systems: climateSystems,
       verified: true,
       reason: "",
-      supports_rmu40: def ? Boolean(def.supports_rmu40) : conn === "nibegw",
       supports_hw_period: def ? Boolean(def.supports_hw_period) : conn === "nibegw",
       writable_keys: (def && Array.isArray(def.writable_keys) && def.writable_keys) || [],
     };
