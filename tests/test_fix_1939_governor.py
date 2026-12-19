@@ -412,6 +412,46 @@ class TestEngineAndMigration(unittest.TestCase):
         self.assertEqual(g.counters["unexplained"], 0)
         self.assertNotEqual(res["status"], "hunting")
 
+    def test_kristoffer_s735_evening_full_chain(self) -> None:
+        """S735 decision log 18 Dec (price control off), through ControlEngine.
+
+        The log shows values rounded to 0.1. Inputs are chosen inside that
+        rounding so that 1.9.37 reproduces the logged writes exactly
+        (16:11 4->3, 17:01 3->4, 17:31 4->3, 19:00 3->2). 1.9.39 must hold
+        the 17:01 and 17:31 flips and still make the 19:00 correction.
+        Current offset is read back between points, as the pump reports it.
+        """
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["operation_mode"] = "active"
+        cfg["location"]["time_zone"] = TZ
+        cfg["pump_profile"].update({"model_id": "s735", "pump_series": "s_series", "pump_type": "exhaust",
+                                    "connection_type": "modbus_tcp", "climate_systems": 1})
+        cfg["pump_settings"]["base_offset_s1"] = 2.0
+        cfg["indoor"].update({"enabled": True, "target_s1": 23.0, "gain_s1": 2.5, "deadband_c": 0.2, "max_indoor_offset": 3.0})
+        cfg["price"]["enabled"] = False
+        cfg["weather"].update({"enabled": True, "lookahead_hours": 4, "forecast_adjust": True,
+                               "wind_enabled": False, "sun_enabled": False})
+        cfg["safety"].update({"offset_step": 1.0, "min_total_offset": -3.0, "max_total_offset": 3.0})
+        ratio = (7 * 1.2 / 10) / (7 / 10 + 1)  # heat curve 7 (fallback) slope, as in the weather module
+        day = DAY0 + 4 * 86400  # 2026-12-18 00:00 Stockholm
+        # (local time, indoor °C giving the logged indoor term, logged weather term)
+        points = [((16, 11), 22.44, 0.0), ((17, 1), 22.344, -0.06), ((17, 31), 22.48, -0.2), ((19, 0), 22.72, -0.3)]
+        eng = ControlEngine(seed_demo=False)
+        cur, out = 4.0, []
+        for (h, m), indoor, w in points:
+            ts = day + h * 3600 + m * 60
+            fc = [{"ts": ts, "temp": 2.0}, {"ts": ts + 4 * 3600, "temp": 2.0 - w / ratio}]
+            tel = {"outdoor_temp": 2.0, "indoor_temp_s1": indoor, "degree_minutes": -100.0,
+                   "priority_mode": "heating", "compressor_freq": 50.0, "current_offset_s1": cur}
+            res = eng.evaluate(cfg, tel, fc, [], now_ts=ts)
+            cur = res["combined"]["offset_s1"]
+            out.append(cur)
+        self.assertEqual(out, [3.0, 3.0, 3.0, 2.0], "17:01 and 17:31 held, 19:00 corrected")
+        changes = sum(1 for a, b in zip([4.0] + out, out) if a != b)
+        kelvin = sum(abs(b - a) for a, b in zip([4.0] + out, out))
+        self.assertEqual((changes, kelvin), (2, 2.0))  # 1.9.37: 4 changes, 4 K, 2 reversals
+        self.assertEqual(eng.governor.counters["reversals"], 0)
+
     def test_migration_raises_old_cap_once_and_drops_old_key(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             Path(d, "config.json").write_text(
