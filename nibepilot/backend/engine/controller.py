@@ -74,6 +74,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self.governor = OffsetGovernor(data_dir=data_dir)
         self._damping_active = False
         self._indoor_window_sec = 900.0
+        self._last_guard_delta: Dict[int, float] = {}
         self._last_heat_plan: List[Dict[str, Any]] = []
 
     def evaluate(
@@ -707,7 +708,13 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         in_s3_off = float(indoor_res.get("offset_s3", 0.0))
         in_s4_off = float(indoor_res.get("offset_s4", 0.0))
         guard_active = False
+        # v1.9.39: guard_changed is True only when a heater-guard rule
+        # actually moved an input (rules A-D). Rule E (aux heater running)
+        # only adds visibility and must not count as a safety bypass of the
+        # write governor's hold time.
+        guard_changed = False
         indoor_guard_held = False
+        pre_guard = {"p": p_off, "w": w_off, 1: in_s1_off, 2: in_s2_off, 3: in_s3_off, 4: in_s4_off}
         guard_sv = ""
         guard_en = ""
         solar = solar_res if solar_res is not None else {}
@@ -814,6 +821,10 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 else:
                     guard_notes_sv.append(f"{near_sv} → pausar prissänkning")
                     guard_notes_en.append(f"{near_en} → pausing price cut")
+
+            guard_changed = (p_off, w_off, in_s1_off, in_s2_off, in_s3_off, in_s4_off) != (
+                pre_guard["p"], pre_guard["w"], pre_guard[1], pre_guard[2], pre_guard[3], pre_guard[4]
+            )
 
             # Rule E: keep visibility active whenever the aux heater is running.
             if heater_kw > 0.1 and not guard_active:
@@ -937,14 +948,30 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 return 0.0
             return float(indoor_cfg.get(f"target_s{sys_idx}", indoor_cfg.get("target_s1", 21.0))) - float(t_in)
 
-        def _hysteresis(sys_idx: int, raw: float, base: float, indoor_off: float) -> float:
+        def _guard_moves_target(sys_idx: int, raw: float, base: float, lo: float, hi: float, z_step: float) -> bool:
+            """True only when the heater guard changes this system's rounded
+            target AND that change is new since the last cycle. A guard that
+            merely watches (rule E), or keeps the same adjustment for hours,
+            does not let unrelated changes skip the hold time."""
+            delta = 0.0
+            if guard_changed:
+                unguarded = _clamp(
+                    base + pre_guard[sys_idx] + pre_guard["w"] + pre_guard["p"] + away_curve_adj + peak_curve_adj, lo, hi
+                )
+                delta = _round_step(raw, z_step) - _round_step(unguarded, z_step)
+            prev = self._last_guard_delta.get(sys_idx, 0.0)
+            self._last_guard_delta[sys_idx] = delta
+            return abs(delta) > 1e-6 and abs(delta - prev) > 1e-6
+
+        def _hysteresis(sys_idx: int, raw: float, base: float, indoor_off: float, lo: float, hi: float) -> float:
             z_step = _eff_step(sys_idx)
             if not has_auto_mod:
                 return _round_step(raw, z_step)
             cur = tel.get(f"current_offset_s{sys_idx}")
             cur_f = float(cur) if cur is not None else None
             cand = _round_step(raw, z_step)
-            safety_guard = bool(guard_active or peak_shaving_active or price_res.get("indoor_floor_blocked"))
+            heater_urgent = _guard_moves_target(sys_idx, raw, base, lo, hi, z_step)
+            safety_guard = bool(heater_urgent or peak_shaving_active or price_res.get("indoor_floor_blocked"))
             cold_house = _indoor_deficit(sys_idx) >= 1.0 and cur_f is not None and cand > cur_f
             sig = {
                 "price": round(p_off, 2),
@@ -966,19 +993,19 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             return float(res["value"])
 
         raw_s1 = _clamp(base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
-        final_s1 = _hysteresis(1, raw_s1, base_s1, in_s1_off)
+        final_s1 = _hysteresis(1, raw_s1, base_s1, in_s1_off, min_off, max_off)
 
         min_rel = float(saf.get("min_total_offset", -4.0))
         max_rel = float(saf.get("max_total_offset", 4.0))
 
         raw_s2 = _clamp(base_s2 + in_s2_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel))
-        final_s2 = _hysteresis(2, raw_s2, base_s2, in_s2_off) if systems >= 2 else None
+        final_s2 = _hysteresis(2, raw_s2, base_s2, in_s2_off, max(-10.0, base_s2 + min_rel), min(10.0, base_s2 + max_rel)) if systems >= 2 else None
         base_s3 = float(ps.get("base_offset_s3", 0.0))
         raw_s3 = _clamp(base_s3 + in_s3_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s3 + min_rel), min(10.0, base_s3 + max_rel))
-        final_s3 = _hysteresis(3, raw_s3, base_s3, in_s3_off) if systems >= 3 else None
+        final_s3 = _hysteresis(3, raw_s3, base_s3, in_s3_off, max(-10.0, base_s3 + min_rel), min(10.0, base_s3 + max_rel)) if systems >= 3 else None
         base_s4 = float(ps.get("base_offset_s4", 0.0))
         raw_s4 = _clamp(base_s4 + in_s4_off + w_off + p_off + away_curve_adj + peak_curve_adj, max(-10.0, base_s4 + min_rel), min(10.0, base_s4 + max_rel))
-        final_s4 = _hysteresis(4, raw_s4, base_s4, in_s4_off) if systems >= 4 else None
+        final_s4 = _hysteresis(4, raw_s4, base_s4, in_s4_off, max(-10.0, base_s4 + min_rel), min(10.0, base_s4 + max_rel)) if systems >= 4 else None
 
         dm_override_final = (
             indoor_res.get("dm_override")

@@ -206,6 +206,37 @@ class TestGovernor(unittest.TestCase):
         safe = g.decide(1, 3.0, 1.0, cur, 1.0, t + 7 * 80 * 60 + 60, self.rules, {**SIG, "base": 1.0, "guard": True}, True)
         self.assertEqual(safe["value"], 3.0)
 
+    def _frozen(self):
+        g = OffsetGovernor()
+        t, cur = DAY0, 2.0
+        for i in range(6):
+            raw = 3.0 if i % 2 == 0 else 2.0
+            res = g.decide(1, raw, 1.0, cur, 1.0, t + i * 80 * 60, self.rules, {**SIG, "indoor": raw - 1.0}, False)
+            cur = res["value"]
+        self.assertEqual(g.systems["s1"]["frozen_value"], 1.0)
+        return g, t + 6 * 80 * 60
+
+    def test_base_change_during_freeze_moves_the_freeze_to_the_new_base(self) -> None:
+        g, t = self._frozen()
+        res = g.decide(1, 3.0, 2.0, 1.0, 1.0, t, self.rules, {**SIG, "base": 2.0}, False)
+        self.assertEqual((res["value"], res["status"]), (2.0, "frozen"))
+        nxt = g.decide(1, 3.0, 2.0, 2.0, 1.0, t + 60, self.rules, {**SIG, "base": 2.0}, False)
+        self.assertEqual((nxt["value"], nxt["status"]), (2.0, "frozen"), "must not fall back to the old base")
+
+    def test_safety_guard_ends_the_freeze(self) -> None:
+        g, t = self._frozen()
+        res = g.decide(1, -1.0, 1.0, 1.0, 1.0, t, self.rules, {**SIG, "guard": True}, True)
+        self.assertEqual(res["value"], -1.0)
+        nxt = g.decide(1, -1.0, 1.0, -1.0, 1.0, t + 60, self.rules, {**SIG, "guard": True}, False)
+        self.assertEqual(nxt["value"], -1.0, "the next cycle must not undo the guard")
+        self.assertNotEqual(nxt["status"], "frozen")
+
+    def test_state_file_that_is_not_an_object_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, OffsetGovernor.STATE_FILE).write_text("[1, 2, 3]", encoding="utf-8")
+            g = OffsetGovernor(d)
+            self.assertEqual(g.systems, {})
+
     def test_planned_price_reversals_do_not_trip(self) -> None:
         g = OffsetGovernor()
         cur = 2.0
@@ -256,6 +287,60 @@ class TestEngineAndMigration(unittest.TestCase):
         self.assertEqual(res["combined"]["offset_s1"], 2.0)
         self.assertEqual(res["governor"]["rules"]["aggressiveness"], "active")
         self.assertEqual(res["price"]["plan_changes_24h"], 1)
+
+    def _heater_cfg(self) -> dict:
+        cfg = _cfg()
+        cfg["price"]["enabled"] = False
+        cfg["indoor"].update({"enabled": True, "target_s1": 21.0, "gain_s1": 3.0, "max_indoor_offset": 3.0, "deadband_c": 0.2})
+        cfg["safety"].update({"heater_guard_enabled": True, "min_total_offset": -3.0, "max_total_offset": 3.0})
+        cfg["pump_settings"]["base_offset_s1"] = 0.0
+        return cfg
+
+    def _indoor_flip(self, heater_kw: float, guard: bool) -> float:
+        """Grok review: indoor flips 20 min apart, inside the 45 min hold."""
+        cfg = self._heater_cfg()
+        cfg["safety"]["heater_guard_enabled"] = guard
+        eng = ControlEngine(seed_demo=False)
+        tel = {"outdoor_temp": 2.0, "degree_minutes": -50.0, "heater_power": heater_kw}
+        first = eng.evaluate(cfg, {**tel, "indoor_temp_s1": 20.0, "current_offset_s1": 0.0}, [], [], now_ts=DAY0)
+        self.assertEqual(first["combined"]["offset_s1"], 3.0)
+        t = DAY0 + 20 * 60
+        for i in range(4):  # several cycles so the indoor average follows the new value
+            res = eng.evaluate(cfg, {**tel, "indoor_temp_s1": 22.5, "current_offset_s1": 3.0}, [], [], now_ts=t + i * 60)
+        return res["combined"]["offset_s1"], eng
+
+    def test_running_aux_heater_alone_does_not_bypass_hold(self) -> None:
+        for kw, guard in ((0.0, False), (0.0, True), (3.0, True)):
+            off, eng = self._indoor_flip(kw, guard)
+            self.assertEqual(off, 3.0, f"heater {kw} kW, guard {guard}: hold time must apply")
+            self.assertEqual(eng.governor.counters["unexplained"], 0)
+
+    def test_guard_that_newly_changes_the_target_still_bypasses_hold(self) -> None:
+        cfg = self._heater_cfg()
+        eng = ControlEngine(seed_demo=False)
+        tel = {"outdoor_temp": 2.0, "degree_minutes": -50.0, "indoor_temp_s1": 20.5}
+        first = eng.evaluate(cfg, {**tel, "heater_power": 0.0, "current_offset_s1": 0.0}, [], [], now_ts=DAY0)
+        up = first["combined"]["offset_s1"]
+        self.assertGreater(up, 0.0)
+        # 20 min later the aux heater starts: rule C holds the indoor boost back at once.
+        res = eng.evaluate(cfg, {**tel, "heater_power": 3.0, "current_offset_s1": up}, [], [], now_ts=DAY0 + 20 * 60)
+        self.assertEqual(res["combined"]["offset_s1"], 0.0)
+        # The guard keeps the same adjustment: later unrelated changes wait for the hold again.
+        res2 = eng.evaluate(cfg, {**tel, "heater_power": 3.0, "indoor_temp_s1": 19.6, "current_offset_s1": 0.0}, [], [], now_ts=DAY0 + 25 * 60)
+        self.assertEqual(res2["combined"]["offset_s1"], 0.0)
+
+    def test_urgent_reversal_and_the_move_back_are_not_hunting(self) -> None:
+        g = OffsetGovernor()
+        rules = resolve_rules(_cfg("s735", "exhaust", "s_series"))  # hunting > 3
+        t, cur = DAY0, 2.0
+        for i in range(8):  # guard engages and releases every 80 min (past the hold)
+            urgent = i % 2 == 0
+            raw = 0.0 if urgent else 2.0
+            res = g.decide(1, raw, 2.0, cur, 1.0, t + i * 80 * 60, rules, {**SIG, "base": 2.0, "guard": urgent}, urgent)
+            cur = res["value"]
+        self.assertGreater(g.counters["reversals"], 3)
+        self.assertEqual(g.counters["unexplained"], 0)
+        self.assertNotEqual(res["status"], "hunting")
 
     def test_migration_raises_old_cap_once_and_drops_old_key(self) -> None:
         with tempfile.TemporaryDirectory() as d:

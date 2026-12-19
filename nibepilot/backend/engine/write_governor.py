@@ -331,6 +331,9 @@ class OffsetGovernor:
         except (OSError, ValueError) as exc:
             logger.warning("Kunde inte läsa %s (%s), börjar om", self._path, exc)
             return
+        if not isinstance(raw, dict):
+            logger.warning("Ogiltigt innehåll i %s (inte ett objekt), börjar om", self._path)
+            return
         if isinstance(raw.get("systems"), dict):
             self.systems = {str(k): v for k, v in raw["systems"].items() if isinstance(v, dict)}
         self.damping_until = float(raw.get("damping_until") or 0.0)
@@ -421,9 +424,24 @@ class OffsetGovernor:
         out: Dict[str, Any] = {"value": target, "status": "steady", "reason_sv": "", "reason_en": "", "trip": None}
 
         # A base offset changed by the user is a planned change of its own.
-        if abs(float(st.get("base", base)) - base) > 0.05:
+        base_changed = abs(float(st.get("base", base)) - base) > 0.05
+        if base_changed:
             urgent = True
         st["base"] = base
+        frozen = now_ts < float(st.get("frozen_until") or 0.0)
+        if frozen and base_changed:
+            # The freeze holds the base offset: follow the new base, keep the freeze.
+            st["frozen_value"] = float(_round_step(base, step))
+            st.update(target=st["frozen_value"], since=now_ts)
+            self._save()
+            out = {"value": st["frozen_value"], "status": "frozen", "trip": None,
+                   "reason_sv": f"Pendlingsvakt: S{sys_idx} följer ny grundförskjutning {st['frozen_value']:+g} K",
+                   "reason_en": f"Hunting guard: S{sys_idx} follows the new base offset {st['frozen_value']:+g} K"}
+            return out
+        if frozen and urgent:
+            # A safety guard takes over: end the freeze so the next cycle does
+            # not undo the guard's value. Hold time applies again from here.
+            st.update(frozen_until=0.0, frozen_value=None)
 
         if now_ts < float(st.get("frozen_until") or 0.0) and not urgent:
             fv = st.get("frozen_value")
@@ -457,7 +475,14 @@ class OffsetGovernor:
         reversal = bool(prev) and int(prev["dir"]) == -direction
         explained = True
         if reversal:
-            explained = _planned_inputs(prev.get("sig") or {}) != _planned_inputs(signature)
+            # A safety-driven change, and the move back after it, are never
+            # hunting: the guard (aux heater, peak, indoor floor, cold house)
+            # is a reason in its own right.
+            explained = (
+                bool(urgent)
+                or bool(prev.get("urgent"))
+                or _planned_inputs(prev.get("sig") or {}) != _planned_inputs(signature)
+            )
             self.counters["reversals"] = int(self.counters.get("reversals", 0)) + 1
             if not explained:
                 self.counters["unexplained"] = int(self.counters.get("unexplained", 0)) + 1
