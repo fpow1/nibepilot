@@ -732,7 +732,6 @@ class TestStepCapWindV1937(unittest.TestCase):
             "combined": {"auto_heating_enabled": True, "offset_s1": 2.5},
             "hotwater": {},
             "fan": {},
-            "rmu40": {},
         }
         actions = asyncio.run(ha.apply_controls(cfg, ev))
         self.assertEqual(len(posted), 1)

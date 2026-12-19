@@ -38,17 +38,17 @@ NibePilot skiljer mellan officiellt dokumenterade uppgifter, observationer från
 
 ## 2. Översikt per modellfamilj (alla 22 konkreta modeller + `custom`)
 
-| Familj / Grupp | Modeller i `pump_models.py` | Registerschema (`series`) | Typ | Kompressor | Inbyggd VVB | RMU-40 (virtuell) | Fläkt / Ventilation |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Bergvärme F-serie (On/Off)** | `f1245`, `f1145`, `f1345` *(dubbelkompressor)* | `f_series` | `ground` | `on_off` | `f1245`: Ja<br>`f1145`/`f1345`: Nej | Ja *(endast `nibegw`)* | Endast med `has_flm` |
-| **Bergvärme F-serie (Inverter)** | `f1255`, `f1155`, `f1355` *(dubbelkompressor)* | `f_series` | `ground` | `inverter` | `f1255`: Ja<br>`f1155`/`f1355`: Nej | Ja *(endast `nibegw`)* | Endast med `has_flm` |
-| **Bergvärme S-serie (Inverter)** | `s1255`, `s1155`, `s1256`, `s1156` | `s_series` | `ground` | `inverter` | `s1255`/`s1256`: Ja<br>`s1155`/`s1156`: Nej | **Nej** *(dold + spärrad)* | Endast med `has_flm` |
-| **Frånluft F-serie (On/Off)** | `f370`, `f470` | `f_series` | `exhaust` | `on_off` | Ja | Ja *(endast `nibegw`)* | Ja *(ej `low_cpr_enabled`)* |
-| **Frånluft F-serie (Inverter)** | `f730`, `f750` | `f_series` | `exhaust` | `inverter` | Ja | Ja *(endast `nibegw`)* | Ja *(inkl. `low_cpr_enabled`)* |
-| **Frånluft S-serie (Inverter)** | `s735` | `s_series` | `exhaust` | `inverter` | Ja | **Nej** *(dold + spärrad)* | Ja *(inkl. `low_cpr_enabled`)* |
-| **Luft/Vatten F-serie (Inverter)** | `f2040_vvm`, `f2050_vvm`, `f2120_vvm`, `f_smo` *(SMO 20/40)* | `f_series` | `air_water` | `inverter` | VVM: Ja<br>`f_smo`: Nej | Ja *(endast `nibegw`)* | **Nej** *(dold + spärrad)* |
-| **Luft/Vatten S-serie (Inverter)** | `f2050_vvm_s`, `s2125_vvm_s`, `smo_s40` *(SMO S40)* | `s_series` | `air_water` | `inverter` | VVM S: Ja<br>`smo_s40`: Nej | **Nej** *(dold + spärrad)* | **Nej** *(dold + spärrad)* |
-| **Anpassad** | `custom` | `auto` *(måste väljas explicit för `nibegw`/`modbus_tcp`)* | valbar | valbar | valbar | Endast om explicit `f_series` + `nibegw` | Valbar (`exhaust` / `has_flm`) |
+| Familj / Grupp | Modeller i `pump_models.py` | Registerschema (`series`) | Typ | Kompressor | Inbyggd VVB | Fläkt / Ventilation |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Bergvärme F-serie (On/Off)** | `f1245`, `f1145`, `f1345` *(dubbelkompressor)* | `f_series` | `ground` | `on_off` | `f1245`: Ja<br>`f1145`/`f1345`: Nej | Endast med `has_flm` |
+| **Bergvärme F-serie (Inverter)** | `f1255`, `f1155`, `f1355` *(dubbelkompressor)* | `f_series` | `ground` | `inverter` | `f1255`: Ja<br>`f1155`/`f1355`: Nej | Endast med `has_flm` |
+| **Bergvärme S-serie (Inverter)** | `s1255`, `s1155`, `s1256`, `s1156` | `s_series` | `ground` | `inverter` | `s1255`/`s1256`: Ja<br>`s1155`/`s1156`: Nej | Endast med `has_flm` |
+| **Frånluft F-serie (On/Off)** | `f370`, `f470` | `f_series` | `exhaust` | `on_off` | Ja | Ja *(ej `low_cpr_enabled`)* |
+| **Frånluft F-serie (Inverter)** | `f730`, `f750` | `f_series` | `exhaust` | `inverter` | Ja | Ja *(inkl. `low_cpr_enabled`)* |
+| **Frånluft S-serie (Inverter)** | `s735` | `s_series` | `exhaust` | `inverter` | Ja | Ja *(inkl. `low_cpr_enabled`)* |
+| **Luft/Vatten F-serie (Inverter)** | `f2040_vvm`, `f2050_vvm`, `f2120_vvm`, `f_smo` *(SMO 20/40)* | `f_series` | `air_water` | `inverter` | VVM: Ja<br>`f_smo`: Nej | **Nej** *(dold + spärrad)* |
+| **Luft/Vatten S-serie (Inverter)** | `f2050_vvm_s`, `s2125_vvm_s`, `smo_s40` *(SMO S40)* | `s_series` | `air_water` | `inverter` | VVM S: Ja<br>`smo_s40`: Nej | **Nej** *(dold + spärrad)* |
+| **Anpassad** | `custom` | `auto` *(måste väljas explicit för `nibegw`/`modbus_tcp`)* | valbar | valbar | valbar | Valbar (`exhaust` / `has_flm`) |
 
 ---
 
@@ -59,17 +59,16 @@ NibePilot skiljer på **integrationstyp** (`pump_profile.connection_type`) och *
 - **RCU / MODBUS 40 (F-serie RS-485):** F-seriens `MODBUS 40` / `RCU` via RS-485 delar samma F-serieregisterschema som `NibeGW` (`nibegw`), **inte** S-seriens inbyggda `Modbus TCP/IP`. I NibePilot används därför profilen `nibegw` för `NibeGW / MODBUS 40 / RCU (F-serie, lokal)`.
 - **Modbus TCP/IP (S-serie, lokal):** S-seriens inbyggda nätverks-Modbus (`Menu 7.5.9`, port `502` enligt NIBE `M12676`, exponerad via HA `nibe_heatpump`). Profilen `modbus_tcp` tillåter **endast** `s_series`.
 - **myUplink (moln-API):** Stöder både `f_series` och `s_series` via HA `myuplink`. Entiteter namnges i klartext, men på S-serien (observerat bl.a. på S1256) kan HA-entitetsnamn innehålla ett femsiffrigt parameter-/register-ID som suffix (t.ex. `sensor.degree_minutes_40012`). NibePilot kontrollerar därför semantik, enhet (`DM`, `°C`, `Hz`), `device_class`, skrivbehörighet och pumpserie istället för att blint förkasta alla siffror.
-- **Okänd serie (`custom` + `pump_series = "auto"`) med `nibegw` eller `modbus_tcp`:** Dessa enserieprofiler kräver en känd eller entydigt härledd serie. Om serien är `auto` returnerar `resolve_mapping_profile()` **`verified = False` (`reason = "unknown_pump_series"`)**, RMU-40 spärras, och alla fysiska HA-skrivningar blockeras fail-closed av `SafetyValidator`.
+- **Okänd serie (`custom` + `pump_series = "auto"`) med `nibegw` eller `modbus_tcp`:** Dessa enserieprofiler kräver en känd eller entydigt härledd serie. Om serien är `auto` returnerar `resolve_mapping_profile()` **`verified = False` (`reason = "unknown_pump_series"`)** och alla fysiska HA-skrivningar blockeras fail-closed av `SafetyValidator`.
 
 | Område | `nibegw` — NibeGW / MODBUS 40 / RCU (F-serie, lokal) | `modbus_tcp` — Modbus TCP/IP (S-serie, lokal) | `myuplink` — myUplink (F- & S-serie, moln) | Okänd serie / Seriekonflikt |
 | :--- | :--- | :--- | :--- | :--- |
 | **Giltiga registerscheman** | Endast `f_series` (explicit eller härledd) | Endast `s_series` (explicit eller härledd) | `f_series` och `s_series` *(tillåts även med `auto`)* | **Spärrad** (`verified = False`, `reason = "unknown_pump_series"` / `"series_connection_mismatch"`) |
-| **Tillåtna adresser & namn** | Endast F-seriens MODBUS 40-register (`40004`–`48132`, `10060`–`10360`) | Endast S-seriens Modbus TCP-register (`30002`–`31976`, `40027`/`40031`/`40057`/`40698`, gradminuter `40012`) | Parameternamn i klartext (blotta `nibe_30001`-adresser & NibeGW-namn avvisas; S-serie-ID med verifierad semantik+enhet godkänns) | Alla skrivmål blockeras fail-closed; auto-discovery körs ej |
+| **Tillåtna adresser & namn** | Endast F-seriens MODBUS 40-register (`40004`–`48132`) | Endast S-seriens Modbus TCP-register (`30002`–`31976`, `40027`/`40031`/`40057`/`40698`, gradminuter `40012`) | Parameternamn i klartext (blotta `nibe_30001`-adresser & NibeGW-namn avvisas; S-serie-ID med verifierad semantik+enhet godkänns) | Alla skrivmål blockeras fail-closed; auto-discovery körs ej |
 | **Skrivintervall & krav** | Lokal direkt skrivning av kurvjustering och varmvattenläge (konfigurerbar `min_write_interval_min`, max 1 K per skrivning) | **Inga skrivningar** (bara övervakning tills registren är bekräftade) | **Inga skrivningar** (bara övervakning) | **0 HA-skrivningar** (spärrad i `SafetyValidator`, `apply_controls()` & API) |
 | **Gradminuter (`degree_minutes`)** | `sensor.*_43005` (+ ev. skrivbar `number.*_43005`) | `40012` (enhet `DM`/`GM`). `40019` är "Begränsning GM" och `40940` är GP12, de godtas inte | `Degree minutes` / `current value` (`DM`) eller S-serie `sensor.degree_minutes_40012` (`DM`); skrivbar `number.*` märks som **omätt (`~... GM`)** | Ignoreras / markeras overifierad |
 | **Larm (`alarm_number`)** | Numerisk `sensor.*_45001` (kvitteringsbar) | Numerisk `sensor.*` (`31976` / `1975` m.fl.) | `binary_sensor.*_alarm` eller numerisk `sensor.*` med larmsemantik (utan rena F-serieregister) | Fail-closed (`alarm_unknown = True`) om mappad |
 | **Varmvattenstopp (`hotwater_period`)** | Stöds via skrivbar `47134` | **Stöds ej** (faller säkert tillbaka till **Ekonomi**) | **Stöds ej** (faller säkert tillbaka till **Ekonomi**) | **Stöds ej** |
-| **Virtuell RMU-40** | Stöds via `10060`–`10360` eller NibeGW UDP (S1–S4) | **Inaktiverad** (S-serien använder RMU S40) | **Inaktiverad** | **Inaktiverad** |
 
 ---
 
@@ -78,7 +77,7 @@ NibePilot skiljer på **integrationstyp** (`pump_profile.connection_type`) och *
 ### A. Officiellt dokumenterade register (`NIBE MODBUS 40`, `M12676`, `yozik04/nibe`)
 - **F-serie (`MODBUS 40` / `yozik04/nibe` `f_series`):**
   - *Mätning (MODBUS 40-manual + `yozik04/nibe`):* `40004` (BT1 utetemp), `40008` (BT2 framledning S1; på F750 prioriteras `40047` BT61 / `40048` BT62 efter växelventilen), `40012` (BT3 retur), `40013` (BT7 VV topp), `40014` (BT6 VV laddning), `40015`/`40016` (BT10/BT11 KB in/ut för bergvärme), `43005` (gradminuter `DM`).
-  - *Övriga F-serieregister enligt `yozik04/nibe` modellkartor (kan skilja något mellan F-modeller):* `43009` (beräknad framledning S1), `40020` (BT16 förångare luft/vatten), `40025`/`40026` (BT20/BT21 frånluft/avluft), `43084` (tillsatseffekt), `43086` (prioritet), `43427` (kompressorstatus On/Off), `43136`/`41778` (kompressorfrekvens Hz Inverter), `43437`/`43439` (GP1/GP2), `45001` (larm), `47011`..`47008` (kurvjustering S1–S4), `47007`..`47004` (värmekurva S1–S4), `47015`/`47019` (min/max framledning S1), `47041` (VV-läge `select`), `48132` (Tillfällig Lyx), `47134` (VV periodtid), `47206` (`dm_start_heating` On/Off), `47260` (fläkthastighet), `47371` (Tillåt värme), `47375`/`47376` (värme-/tillsatsstopp), `47394`–`47391` & `47402`–`47399` (rumsgivarfaktor), `47049`/`47048`/`47047` (VV stopptemp), `10060`–`10360` (RMU-40 virtual room sensors).
+  - *Övriga F-serieregister enligt `yozik04/nibe` modellkartor (kan skilja något mellan F-modeller):* `43009` (beräknad framledning S1), `40020` (BT16 förångare luft/vatten), `40025`/`40026` (BT20/BT21 frånluft/avluft), `43084` (tillsatseffekt), `43086` (prioritet), `43427` (kompressorstatus On/Off), `43136`/`41778` (kompressorfrekvens Hz Inverter), `43437`/`43439` (GP1/GP2), `45001` (larm), `47011`..`47008` (kurvjustering S1–S4), `47007`..`47004` (värmekurva S1–S4), `47015`/`47019` (min/max framledning S1), `47041` (VV-läge `select`), `48132` (Tillfällig Lyx), `47134` (VV periodtid), `47206` (`dm_start_heating` On/Off), `47260` (fläkthastighet), `47371` (Tillåt värme), `47375`/`47376` (värme-/tillsatsstopp), `47394`–`47391` & `47402`–`47399` (rumsgivarfaktor), `47049`/`47048`/`47047` (VV stopptemp).
 - **S-serie (`M12676` + `yozik04/nibe` `s_series`):**
   - *Protokollregler (`M12676`, Menu `7.5.9`, FW `>= 2.2.1`):* Input-register (`3xxxx`, läses med FC04) är skrivskyddade mätvärden; styrparametrar ligger som holding/coils (`4xxxx` m.fl., FC03/FC06/FC16).
   - *Dokumenterade/kartlagda S-serieregister i `yozik04/nibe` (varierar med modell/firmware — kontrollera mot USB-export):* `30001` (BT1 utetemp), `30005` (BT2 framledning), `30007` (BT3 retur), `30008` (BT7 VV topp), `30009` (BT6 VV laddning), `30010`/`30011` (BT10/BT11 KB in/ut), `30020`/`30021` (BT20/BT21 S735), `31029` (prioritet), `40026` (värmekurva S1), `40030` (kurvjustering S1), `40056` (VV-läge), `40697` (Extra VV / More hot water).
@@ -128,5 +127,5 @@ NibePilot skiljer på **integrationstyp** (`pump_profile.connection_type`) och *
 
 ## 6. Testtäckning (verifieringsnivå)
 
-- **Automatiserade tester (`tests/`, 138 tester i 1.9.13):** Täcker samtliga **22 konkreta katalogmodeller + `custom`** (alla 23 poster i `PUMP_MODELS`) korsade med alla anslutningsprofiler (`nibegw`, `modbus_tcp`, `myuplink`, `auto`) för `resolve_mapping_profile()` och `model_supports_rmu40()`, samt funktions-/regressionstester med **mockade Home Assistant-entiteter** för representativa modeller i varje pumpfamilj (`f1245`, `f750`, `s1256`, `s735`, `f2120_vvm`, `smo_s40`, `custom`), kollisionsfall (`40012`, `40018`, `40026`, `40030`, `40159`) och fail-closed-skrivspärrar.
+- **Automatiserade tester (`tests/`, 138 tester i 1.9.13):** Täcker samtliga **22 konkreta katalogmodeller + `custom`** (alla 23 poster i `PUMP_MODELS`) korsade med alla anslutningsprofiler (`nibegw`, `modbus_tcp`, `myuplink`, `auto`) för `resolve_mapping_profile()`, samt funktions-/regressionstester med **mockade Home Assistant-entiteter** för representativa modeller i varje pumpfamilj (`f1245`, `f750`, `s1256`, `s735`, `f2120_vvm`, `smo_s40`, `custom`), kollisionsfall (`40012`, `40018`, `40026`, `40030`, `40159`) och fail-closed-skrivspärrar.
 - **Begränsning:** Samtliga 22 fysiska värmepumpsmodeller är **inte** testade mot riktig hårdvara. Verklig verifiering utanför mockade tester begränsas till användarobservationer (bl.a. S1256, F1245/F750 och VVM S325). Kontrollera alltid din pumps egna entiteter/Modbus-export innan skarp styrning aktiveras.

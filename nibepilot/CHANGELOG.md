@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## Ej släppt (planerad till januari, efter 1.9.39) — Virtuell RMU-40 borttagen
+
+- **Tar bort den virtuella RMU-40-speglingen helt (`ha_controls.py`, `ctl_hotwater.py`, `controller.py`, `config_store.py`, `entity_specs.py`, `pump_models.py`, `ha_common.py`, `ha_client.py`, `forms.js`, `app.js`, `index.html`, `i18n.js`, `utils.js`, `entity_picker.js`):** Både HA-registerläget (`10060`–`10360`) och NibeGW UDP-läget försvinner, liksom kortet under *System & Entiteter*. UDP-läget skickade bara 2 råa byte och standardportarna för S2/S3 (`10000`/`10001`) krockade med gatewayens egna läs- och skrivportar, så det fungerade troligen aldrig. Inomhusregleringen styr som tidigare via kurvjusteringen och läser fortfarande en riktig `BT50`/RMU-rumsgivare.
+- **Migrering:** `rmu40` och `entities.rmu40_sensor_s1..s4` tas bort ur `config.json` vid första starten utan varning om okända nycklar. Hade du RMU-40 påslaget visas en engångsnotis under *Diagnostik* och i beslutsloggen. Skarp drift påverkas inte.
+- **Dokumentation & tester:** Uppdaterar `docs/manual.md`, `docs/moduler.md`, `docs/modellmatris.md` och `docs/anslutning.md`, rensar RMU-40-testerna och lägger till `tests/test_fix_rmu40_removed.py`.
+
 ## 1.9.37 (2026-12-16) — Hårdvaru-stegskydd + hysteres, höjt & synligt dygnstak (24 K), mjuk vindramp & tydlig givardiagnos
 
 - **Stoppar halvgrads ping-pong när pumpentiteten bara tar heltal (`ha_telemetry.py`, `controller.py`, `ctl_common.py`, `ha_writes.py`, `ha_controls.py`, `ctl_diagnostics.py`):** Läser av `step`-attributet på `curve_offset_s1..s4` så att effektiv stegstorlek aldrig blir finare än pumpens verkliga register (t.ex. `1,0 K` på S735 även om `0,5 K` valts i UI). Halva steg avrundas alltid uppåt bort från noll (`2,5 → 3`, `-2,5 → -3`) i både styrning och skrivlager, skrivningen loggar det **verkligt skrivna** kvantiserade värdet i historik/beslutslogg, dödbandet ligger på `0,55 × steg` för alla stegstorlekar och `S1–S4`, och efter varje kurvändring gäller ett riktningsskifteskydd på `30 min` (`curve_reversal_hold_min`, släpps direkt vid stort hopp `≥ 1,5 × steg`, återgång till grundvärde eller elpatron-/effektvakt).

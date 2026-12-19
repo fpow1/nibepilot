@@ -121,6 +121,16 @@ class NibePilotApp:
         if not self.ha.is_connected_to_ha:
             self.history_store.seed_demo_if_empty()
 
+        # The virtual RMU-40 mirror was removed. Users who had it on get the
+        # notice once in the decision log; the cleaned config is already saved.
+        if getattr(self.config_store, "rmu40_removed_notice", False):
+            self.history_store.log_decision(
+                self.config_store.get().get("operation_mode", "simulation"),
+                "safety",
+                "RMU-40-spegling är borttagen ur NibePilot och har stängts av. Inomhusregleringen använder fortfarande din rumsgivare.",
+                "The RMU-40 mirror was removed from NibePilot and has been turned off. Indoor control still uses your room sensor.",
+            )
+
     async def initialize(self) -> None:
         self.ha_info = await self.ha.fetch_ha_config()
         cfg = self.config_store.get()
@@ -271,7 +281,6 @@ class NibePilotApp:
                 "hotwater": {"enabled": False},
                 "vv_ai": {},
                 "fan": {"enabled": False, "applicable": False},
-                "rmu40": {"enabled": False},
                 "diagnostics": {},
                 "schedule": [],
                 "evaluation_failed": True,

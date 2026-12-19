@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-import ipaddress
 import math
 import re
-import socket
 import time
 from typing import Any, Dict, List, Optional
 
@@ -20,7 +18,6 @@ from backend.entity_specs import (
     manual_write_scope,
     resolve_mapping_profile,
 )
-from backend.pump_models import model_supports_rmu40
 from backend.ha_common import (  # noqa: F401
     _WRITE_CTX,
     _is_connection_write_error,
@@ -390,39 +387,6 @@ class ControlsMixin:
                 wrote_allow
                 or (not any_failed and not any_skipped and not any_policy_block and already_restored)
             )
-
-        # 7. Virtual RMU-40 room sensor mirror S1..S4 (optional; skipped for cloud-only myUplink & S-series)
-        rmu_res = evaluation.get("rmu40", {})
-        if rmu_res.get("enabled") and model_supports_rmu40(config.get("pump_profile", {})):
-            rmu_cfg = config.get("rmu40", {})
-            if rmu_res.get("mode") == "nibegw_udp":
-                host = str(rmu_cfg.get("nibegw_host") or "").strip()
-                if host:
-                    default_ports = {1: 9999, 2: 10000, 3: 10001, 4: 10002}
-                    for sys_idx in (1, 2, 3, 4):
-                        t_rmu = rmu_res.get(f"s{sys_idx}_temp")
-                        if rmu_res.get(f"s{sys_idx}_enabled") and t_rmu is not None:
-                            raw_port = rmu_cfg.get(f"udp_port_s{sys_idx}", default_ports[sys_idx])
-                            self._send_rmu40_nibegw_udp(host, raw_port, t_rmu)
-            else:
-                for sys_idx in (1, 2, 3, 4):
-                    e_key = f"rmu40_sensor_s{sys_idx}"
-                    eid = ent.get(e_key, "")
-                    t_rmu = rmu_res.get(f"s{sys_idx}_temp")
-                    if (
-                        rmu_res.get(f"s{sys_idx}_enabled")
-                        and t_rmu is not None
-                        and SafetyValidator.entity_target_allowed(
-                            e_key, eid, config=config, entity_obj=self._last_states_cache.get(eid)
-                        )
-                    ):
-                        v_rmu = round(float(t_rmu), 1)
-                        await _try_write(
-                            eid,
-                            str(v_rmu),
-                            lambda target=eid, val=v_rmu: self._set_number_if_changed(target, val, tol=0.1),
-                            entity_key=e_key,
-                        )
 
         if not any_failed and not any_policy_block and not self._write_fail_backoff:
             self.last_write_error = None
@@ -799,40 +763,6 @@ class ControlsMixin:
                 finally:
                     _WRITE_CTX.reset(token)
         return written
-
-    def _send_rmu40_nibegw_udp(self, host: str, port: Any, temp_c: Any) -> None:
-        """Send RMU-40 temperature reading to NibeGW UDP listener (signed 16-bit tenths of °C)."""
-        host_clean = str(host or "").strip()
-        if isinstance(port, bool) or isinstance(temp_c, bool):
-            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
-            return
-        if isinstance(port, float) and (not math.isfinite(port) or not port.is_integer()):
-            logger.warning("Invalid non-integer RMU-40 UDP port (%r) — skipping", port)
-            return
-        try:
-            port_int = int(port)
-            temp_val = float(temp_c)
-        except (TypeError, ValueError):
-            logger.warning("Invalid RMU-40 UDP port or temperature (%r, %r) — skipping", port, temp_c)
-            return
-        if not host_clean:
-            return
-        host_ok = False
-        try:
-            ipaddress.ip_address(host_clean)
-            host_ok = True
-        except ValueError:
-            host_ok = bool(re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", host_clean))
-        if not host_ok or not math.isfinite(temp_val) or not (1 <= port_int <= 65535) or not (-20.0 <= temp_val <= 50.0):
-            logger.warning("Invalid RMU-40 UDP target or temperature (%s:%s, %s) — skipping", host_clean, port_int, temp_val)
-            return
-        try:
-            raw_val = int(round(temp_val * 10.0))
-            payload = raw_val.to_bytes(2, byteorder="big", signed=True)
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.sendto(payload, (host_clean, port_int))
-        except Exception as exc:
-            logger.warning("Failed sending RMU-40 UDP frame to %s:%s: %s", host_clean, port_int, exc)
 
     async def sync_quick_modes_to_ha(
         self,

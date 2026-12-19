@@ -251,7 +251,7 @@ class DiscoveryMixin:
         # (frontend/js/forms.js getActiveEntityDefs). A caller-provided
         # gate context (stored config, see /api/discover) wins for the
         # install-specific flags (FLM, boreholes, hot-water strategy,
-        # fast start, RMU-40); the effective connection/series/climate
+        # fast start); the effective connection/series/climate
         # systems of this discovery run always win over stored values.
         eff_gate = gate_context_from_config(
             None,
@@ -274,7 +274,7 @@ class DiscoveryMixin:
         for key, patterns in active_rules.items():
             # Fields for functions that are not enabled are never mapped:
             # they are only mapped once the user enables the function.
-            # This subsumes the earlier per-key skips (RMU-40, hot-water
+            # This subsumes the earlier per-key skips (hot-water
             # period, brine, evaporator, ventilation, compressor type).
             # v1.9.13: with include_gated the same matching still runs
             # for those keys, but the hit is only recorded as gated

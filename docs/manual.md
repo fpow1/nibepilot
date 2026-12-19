@@ -82,7 +82,7 @@ Pumpen måste ha tillbehöret **Modbus 40** aktiverat. Utan svar på RS485 larma
 5. Vänta ungefär en halv minut tills värdena slutar vara `unavailable`.
 6. I NibePilot väljer du **NibeGW / MODBUS40 (F-serie)** och kör **Sök & fyll i automatiskt**.
 
-RMU-40 över UDP hör till NibeGW. Den används när du vill ha en virtuell rumsgivare den vägen.
+NibePilot skickar ingen rumstemperatur till pumpen (den virtuella RMU-40-speglingen är borttagen). Inomhusregleringen styr via kurvjusteringen. Vill du ändå att pumpen själv ska se en rumsgivare, använd esphome-nibes egen virtuella RMU (`climate: platform: nibegw`).
 
 ### Diagnostik (läsning)
 
@@ -146,7 +146,7 @@ S-serien (`S1155`, `S1156`, `S1255`, `S1256`, `S735`, `S2125` samt `SMO S40`) oc
 3. Aktivera sensorer och reglage under **Diagnostik** och **Konfiguration**. **Obs:** S-serien använder andra Modbus-register än F-serien (inte `40004`!), till exempel `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan S-betan skriver NibePilot inget till S-serien.
 4. Välj din S-modell i NibePilots modellväljare först – då anpassas registertips och auto-upptäckt automatiskt till S-seriens register. Välj **Modbus TCP (S-serie)** och kör **Sök & fyll i automatiskt**.
 
-Kör du S-serien via **myUplink** prioriterar NibePilot `binary_sensor.*_alarm` före `sensor.*_alarm_number`, godkänner S1256 `sensor.degree_minutes_40012` (`DM`) och väljer `calculated_supply_climate_system_1` framför `maximum_allowable_calculated_supply`, medan `40159`-switchar och `Hz`-sensorer blockeras från `dm_start_heating` (dold som standard på inverter). RMU-40 över UDP gäller bara F-serien med NibeGW – S-serien använder RMU S40.
+Kör du S-serien via **myUplink** prioriterar NibePilot `binary_sensor.*_alarm` före `sensor.*_alarm_number`, godkänner S1256 `sensor.degree_minutes_40012` (`DM`) och väljer `calculated_supply_climate_system_1` framför `maximum_allowable_calculated_supply`, medan `40159`-switchar och `Hz`-sensorer blockeras från `dm_start_heating` (dold som standard på inverter).
 
 Samma Modbus-steg gäller varje pump som redan har Modbus TCP, inte bara S-serien. myUplink kan ligga kvar för annat, men styrningen och de extra registren kommer från Modbus-entiteterna.
 

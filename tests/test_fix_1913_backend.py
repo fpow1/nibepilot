@@ -831,7 +831,7 @@ class TestP2Regressions(_HistoryHelpers):
             cfg["entities"]["fan_speed_mode"] = fan_eid
             evaluation = {
                 "combined": {"auto_heating_enabled": True, "offset_s1": 0.0},
-                "hotwater": {}, "rmu40": {},
+                "hotwater": {},
                 "fan": {"applicable": True, "enabled": True, "target_speed": "normal"},
             }
             actions = await ha.apply_controls(cfg, evaluation)
