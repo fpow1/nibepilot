@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import time
@@ -265,6 +266,51 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             if expected is not None:
                 return expected
         return self._cached_float(eid)
+
+    def final_curve_target(self, eid: str, target: float, config: Dict[str, Any]) -> Tuple[float, Optional[Tuple[str, str]]]:
+        """v1.9.38: the curve offset value that will actually be written.
+
+        The safety validator limits the step on the unrounded target, and
+        the write layer then rounds half up to the entity's own step. That
+        rounding could go past the per-write limit (limit 1.5 K on a 1 K
+        entity: 0 -> 1.5 -> 2). Here the rounded value is pulled back
+        toward the current value until it fits the limit. When the limit is
+        smaller than one hardware step, no allowed write exists: the write
+        is refused with a clear reason instead of silently doing more.
+        The returned value is what the daily cap is checked against.
+        """
+        value = self._value_as_written(eid, target) if hasattr(self, "_value_as_written") else target
+        cur = self._cap_baseline(eid)
+        if cur is None:
+            return value, None
+        safety = (config or {}).get("safety", {}) or {}
+        try:
+            limit = float(safety.get("max_offset_change_per_write", 1.0) or 0.0)
+        except (TypeError, ValueError):
+            limit = 1.0
+        if limit <= 0.0:
+            limit = 1.0
+        if resolve_mapping_profile(config).get("control_beta") in ("s_modbus", "myuplink"):
+            limit = min(limit, 1.0)
+        delta = value - cur
+        if abs(delta) <= limit + 1e-6:
+            return value, None
+        attrs = (self._last_states_cache.get(eid) or {}).get("attributes") or {}
+        step = _parse_float(attrs.get("step"))
+        sign = 1.0 if delta > 0 else -1.0
+        if step is not None and step > 0:
+            n = math.floor(limit / step + 1e-9)
+            if n < 1:
+                return cur, (
+                    f"Skrivning stoppad: {eid} kan bara ändras i steg om {step:g} K, men högsta ändring per skrivning är "
+                    f"{limit:g} K. Höj ”Max kurvförändring per skrivning” till minst {step:g} K under Värmekurva & Läge.",
+                    f"Write stopped: {eid} only changes in steps of {step:g} K, but the largest change per write is "
+                    f"{limit:g} K. Raise \"Max curve change per write\" to at least {step:g} K under Heat Curve & Mode.",
+                )
+            value = round(cur + sign * n * step, 4)
+        else:
+            value = round(cur + sign * limit, 4)
+        return value, None
 
     # v1.9.38 (#60): NibeGW can take 1-2 min to read a new value back.
     # A write of the same target to an entity whose last write is still

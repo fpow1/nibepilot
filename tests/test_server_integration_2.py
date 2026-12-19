@@ -390,6 +390,9 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
             cfg["pump_profile"]["climate_systems"] = 2
             cfg["entities"]["curve_offset_s1"] = "number.offset_s1"
             cfg["entities"]["curve_offset_s2"] = "number.offset_s2"
+            # v1.9.38: the write layer also enforces the per-write limit; this
+            # test is about error isolation, so allow the 3 K jump.
+            cfg["safety"]["max_offset_change_per_write"] = 4.0
             ev = {
                 "combined": {
                     "auto_heating_enabled": True,

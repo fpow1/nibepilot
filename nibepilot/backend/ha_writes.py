@@ -20,6 +20,12 @@ def _quantize_to_step(value: float, step_v: Optional[float], min_v: Optional[flo
     if step_v is None or step_v <= 0:
         return value
     base = min_v if min_v is not None else 0.0
+    # v1.9.38: when the entity's grid includes 0 (min is a whole number of
+    # steps, e.g. -10 with step 1), round on that grid around 0 so halves go
+    # away from zero in both directions (-2.5 -> -3), as documented. Rounding
+    # from min turned -0.5 into 0 and -2.5 into -2.
+    if abs(base / step_v - round(base / step_v)) < 1e-9:
+        base = 0.0
     q_step = (value - base) / step_v
     n_steps = math.floor(q_step + 0.5 + 1e-12) if q_step >= 0 else -math.floor(-q_step + 0.5 + 1e-12)
     value = base + n_steps * step_v

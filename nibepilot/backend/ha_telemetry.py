@@ -47,6 +47,31 @@ def _entity_freshest_dt(state_item: Optional[Dict[str, Any]]) -> Optional[dateti
     return max(parsed_dts) if parsed_dts else None
 
 
+_PUMP_OUTDOOR_RE = re.compile(
+    r"(?:^|[._-])(nibe|bt1|40004|30002|44362|f\d{3,4}|s\d{3,4}|vvm|smo)(?=$|[._-])", re.IGNORECASE
+)
+
+
+def _is_pump_outdoor_entity(eid: str, pump_eids: List[str]) -> bool:
+    """v1.9.38: True when the outdoor entity is the heat pump's own BT1:
+    a Nibe register/name/model token in its id, or the same device-name
+    prefix as a live pump entity (e.g. myUplink "sensor.s735_7_cu_..._outdoor")."""
+    low = eid.lower()
+    if _PUMP_OUTDOOR_RE.search(low):
+        return True
+    obj = low.split(".", 1)[-1]
+    for other in pump_eids:
+        o_obj = other.lower().split(".", 1)[-1]
+        n = 0
+        while n < min(len(obj), len(o_obj)) and obj[n] == o_obj[n]:
+            n += 1
+        prefix = obj[:n]
+        cut = prefix.rfind("_")
+        if cut >= 4:  # a shared device-name prefix of at least 4 characters
+            return True
+    return False
+
+
 _PUMP_HEARTBEAT_KEYS = (
     "supply_temp_s1",
     "return_temp",
@@ -337,6 +362,7 @@ class TelemetryMixin:
         stale_max_sec = max(15.0, stale_max_min) * 60.0
         now_utc = datetime.now(timezone.utc)
         pump_heartbeat_fresh = False
+        fresh_hb_eids: List[str] = []
         for hb_key in _PUMP_HEARTBEAT_KEYS:
             hb_eid = ent_map.get(hb_key, "")
             if not hb_eid or hb_eid not in by_id:
@@ -348,7 +374,7 @@ class TelemetryMixin:
             hb_dt = _entity_freshest_dt(hb_item)
             if hb_dt is not None and (now_utc - hb_dt).total_seconds() <= stale_max_sec:
                 pump_heartbeat_fresh = True
-                break
+                fresh_hb_eids.append(hb_eid)
 
         stale_entities: List[str] = []
         for skey in ("indoor_temp_s1", "indoor_temp_s2", "indoor_temp_s3", "indoor_temp_s4", "outdoor_temp"):
@@ -373,7 +399,11 @@ class TelemetryMixin:
                         is_wired_nibe_room = skey.startswith("indoor_temp_") and bool(
                             re.search(r"(?:^|[._-])(bt50|40033|30027|rmu)(?:$|[._-])", eid.lower())
                         )
-                        if pump_heartbeat_fresh and (skey == "outdoor_temp" or is_wired_nibe_room):
+                        # v1.9.38: only the pump's own outdoor sensor (BT1) gets the
+                        # heartbeat exemption, not any mapped outdoor sensor; a frozen
+                        # battery sensor outside must still block.
+                        is_pump_outdoor = skey == "outdoor_temp" and _is_pump_outdoor_entity(eid, fresh_hb_eids)
+                        if pump_heartbeat_fresh and (is_pump_outdoor or is_wired_nibe_room):
                             logger.debug(
                                 "Skipping stale flag for hardwired pump sensor %s (%s): unchanged for %d min while pump heartbeat is fresh",
                                 skey,
