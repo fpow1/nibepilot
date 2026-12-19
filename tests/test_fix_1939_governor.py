@@ -295,6 +295,26 @@ class TestGovernor(unittest.TestCase):
             g.decide(2, 3.0, 2.0, 2.0, 1.0, DAY0 + 3 * 3600, self.rules, SIG, False)
             g.snapshot(DAY0 + 3 * 3600)
 
+    def test_bad_saved_signature_fields_do_not_crash_decide(self) -> None:
+        """Review 19 Dec: a dict 'sig' with bad values inside (state or history)
+        must not crash the reason or reversal calculation in decide()."""
+        bad_sig = {"indoor": "bad", "price": [1], "base": "nan", "weather": True, "solar": "yes", "guard": 1, "reason": 5}
+        state = {"systems": {"s1": {
+            "target": 2.0, "since": DAY0, "sig": bad_sig,
+            "history": [{"ts": DAY0 + 3600, "from": 3.0, "to": 2.0, "dir": -1, "sig": dict(bad_sig)}],
+        }}}
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, OffsetGovernor.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+            g = OffsetGovernor(d)
+            self.assertEqual(g.systems["s1"]["sig"], {})
+            self.assertEqual(g.systems["s1"]["history"][0]["sig"], {})
+            # An upward change after a downward one: runs both the reason and
+            # the reversal check against the saved signatures.
+            res = g.decide(1, 3.0, 2.0, 2.0, 1.0, DAY0 + 4 * 3600, self.rules, SIG, False)
+            self.assertEqual(res["status"], "changed")
+            self.assertEqual(res["value"], 3.0)
+            g.snapshot(DAY0 + 4 * 3600)
+
     def test_planned_price_reversals_do_not_trip(self) -> None:
         g = OffsetGovernor()
         cur = 2.0

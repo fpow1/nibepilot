@@ -3,6 +3,7 @@
 ## 1.9.40 (2026-12-19) — Ingen falsk "ändrad utanför NibePilot" efter uppdatering eller omstart
 
 - **Återläsningsfrist över omstarter (#60, `ha_client.py`, `ha_writes.py`):** Vid avstängning skriver den gamla processen tillbaka grundförskjutningen. NibeGW visar det gamla värdet ungefär en minut till, och den nya processen tolkade det som en ändring utanför NibePilot och pausade styrningen i 6 h efter varje uppdatering eller omstart. Nu sparas varje egen skrivning (tid och värde) i `own_writes.json`, och den nya processen ger skrivningar yngre än 5 min samma frist för återläsning som sina egna. En verklig ändring efter fristen upptäcks som förut. Tester i `tests/test_fix_1940_restart_grace.py`.
+- **Skrivvaktens sparade signaturer valideras (`write_governor.py`):** `sig` i `offset_governor.json` och i historikposterna rensas fält för fält (bara ändliga tal och riktiga sant/falskt). Ett trasigt värde, t.ex. `"indoor": "bad"`, kunde annars krascha `decide()` när orsaken till en ändring räknades ut. Test i `tests/test_fix_1939_governor.py`.
 
 ## 1.9.39 (2026-12-19) — Skrivvakt: timplan för elpris, hålltid, pendlingsvakt och regler per pumptyp
 

@@ -625,6 +625,26 @@ def _num(v: Any, default: Optional[float]) -> Optional[float]:
     return f if math.isfinite(f) else default
 
 
+_SIG_NUM_KEYS = ("price", "weather", "indoor", "away", "peak", "base")
+
+
+def _clean_sig(v: Any) -> Dict[str, Any]:
+    """Validate a saved decision signature: numbers finite, flags real bools."""
+    if not isinstance(v, dict):
+        return {}
+    out: Dict[str, Any] = {}
+    for k in _SIG_NUM_KEYS:
+        f = _num(v.get(k), None)
+        if f is not None:
+            out[k] = f
+    for k in ("solar", "guard"):
+        if isinstance(v.get(k), bool):
+            out[k] = v[k]
+    if isinstance(v.get("reason"), str):
+        out["reason"] = v["reason"]
+    return out
+
+
 def _clean_system(v: Any) -> Optional[Dict[str, Any]]:
     """Validate one saved climate-system state; None drops it (fresh start)."""
     if not isinstance(v, dict):
@@ -635,7 +655,7 @@ def _clean_system(v: Any) -> Optional[Dict[str, Any]]:
     out: Dict[str, Any] = {
         "target": target,
         "since": _num(v.get("since"), 0.0),
-        "sig": v.get("sig") if isinstance(v.get("sig"), dict) else {},
+        "sig": _clean_sig(v.get("sig")),
         "frozen_until": _num(v.get("frozen_until"), 0.0),
         "frozen_value": _num(v.get("frozen_value"), None),
         "history": [],
@@ -655,7 +675,7 @@ def _clean_system(v: Any) -> Optional[Dict[str, Any]]:
                 "ts": ts, "from": frm, "to": to, "dir": 1 if d > 0 else -1,
                 "reversal": bool(h.get("reversal")), "explained": bool(h.get("explained", True)),
                 "urgent": bool(h.get("urgent")), "reason": str(h.get("reason") or "other"),
-                "sig": h.get("sig") if isinstance(h.get("sig"), dict) else {},
+                "sig": _clean_sig(h.get("sig")),
             })
     return out
 
