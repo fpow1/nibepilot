@@ -68,16 +68,16 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
                 "last_reported": old_iso,
                 "attributes": {"unit_of_measurement": "°C"},
             },
-            "sensor.s735_bt2_supply": {
-                "entity_id": "sensor.s735_bt2_supply",
+            "sensor.s735_7_cu_em_3x400v_supply_line": {
+                "entity_id": "sensor.s735_7_cu_em_3x400v_supply_line",
                 "state": "44.5",
                 "last_changed": fresh_iso,
                 "last_updated": fresh_iso,
                 "last_reported": fresh_iso,
                 "attributes": {"unit_of_measurement": "°C"},
             },
-            "sensor.s735_dm": {
-                "entity_id": "sensor.s735_dm",
+            "sensor.s735_7_cu_em_3x400v_degree_minutes": {
+                "entity_id": "sensor.s735_7_cu_em_3x400v_degree_minutes",
                 "state": "-189",
                 "last_changed": fresh_iso,
                 "last_updated": fresh_iso,
@@ -92,8 +92,8 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
             {
                 "outdoor_temp": "sensor.s735_7_cu_em_3x400v_outdoor_temperature",
                 "indoor_temp_s1": "sensor.f370_bt50",
-                "supply_temp_s1": "sensor.s735_bt2_supply",
-                "degree_minutes": "sensor.s735_dm",
+                "supply_temp_s1": "sensor.s735_7_cu_em_3x400v_supply_line",
+                "degree_minutes": "sensor.s735_7_cu_em_3x400v_degree_minutes",
             }
         )
 
