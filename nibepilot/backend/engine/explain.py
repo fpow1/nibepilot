@@ -46,8 +46,15 @@ def _parts(evaluation: Dict[str, Any], sv: bool) -> List[str]:
         cur, avg = _num(price.get("current_price")), _num(price.get("avg_price"))
         lvl = str(price.get("level") or "")
         detail = ""
-        if cur is not None:
-            lvl_txt = _LEVEL_SV.get(lvl, lvl) if sv else lvl.replace("_", " ")
+        lvl_txt = _LEVEL_SV.get(lvl, lvl) if sv else lvl.replace("_", " ")
+        plan_p, plan_med = _num(price.get("plan_hour_price")), _num(price.get("plan_median"))
+        if plan_p is not None and plan_med is not None:
+            # v1.9.41: show what the hourly plan compared, not the 48 h mean
+            detail = (
+                f" ({lvl_txt}: {'timpris' if sv else 'hour price'} {_f(plan_p, 2, sv)} kr/kWh, "
+                f"median ±24 h {_f(plan_med, 2, sv)})"
+            )
+        elif cur is not None:
             avg_txt = f", {'snitt' if sv else 'avg'} {_f(avg, 2, sv)}" if avg is not None else ""
             detail = f" ({lvl_txt}: {_f(cur, 2, sv)} kr/kWh{avg_txt})"
         out.append(f"{'elpris' if sv else 'price'} {_k(p_off, sv)}{detail}")

@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.9.41 (2026-12-20) — Elprisets timplan jämför runt timmen, inte per kalenderdygn
+
+- **Timplanen jämför mot ±24 h (`engine/write_governor.py`):** Sedan 1.9.39 jämfördes varje timme bara med sitt eget kalenderdygn. Natten mot söndag 20 dec blev det fel riktning: lördag 16–22 (1,62–1,74 kr/kWh) räknades som "mycket dyrt" mot lördagens billiga natt och sänkte kurvan 2 K, medan söndag 00–06 (1,73–1,79 kr/kWh) räknades som "mycket billigt" mot söndagens dyra eftermiddag och höjde kurvan 2 K. Värmen sparades alltså i de billigare timmarna och lades i de dyrare. Nu jämförs varje timme med alla kända priser 24 h före och 24 h efter den (minst 12 timmar, annars ingen ändring). I replay av F1245-veckan höjer planen nu vid 1,65 kr i snitt (förut 1,72) och sänker vid 2,63 (förut 2,51), med färre vändningar (2,4 mot 2,7 per dygn). Kvartiler, tröskel, minsta blocklängd och prisspikar är oförändrade. Test med de verkliga priserna 19–20 dec i `tests/test_fix_1941_price_window.py`.
+- **Beslutsloggen visar det som jämfördes (`explain.py`, `ctl_price.py`):** "elpris +2,0 (billigt: 1,75 kr/kWh, snitt 1,65)" visade snittet över alla kända priser (48 h), medan beslutet byggde på dygnets median. Nu står det timpriset och medianen som planen faktiskt använde, t.ex. "elpris −2,0 (mycket dyrt: timpris 2,38 kr/kWh, median ±24 h 1,93)". `/api/state` har `price.plan_hour_price` och `price.plan_median`.
+
 ## 1.9.40 (2026-12-19) — Ingen falsk "ändrad utanför NibePilot" efter uppdatering eller omstart
 
 - **Återläsningsfrist över omstarter (#60, `ha_client.py`, `ha_writes.py`):** Vid avstängning skriver den gamla processen tillbaka grundförskjutningen. NibeGW visar det gamla värdet ungefär en minut till, och den nya processen tolkade det som en ändring utanför NibePilot och pausade styrningen i 6 h efter varje uppdatering eller omstart. Nu sparas varje egen skrivning (tid och värde) i `own_writes.json`, och den nya processen ger skrivningar yngre än 5 min samma frist för återläsning som sina egna. En verklig ändring efter fristen upptäcks som förut. Tester i `tests/test_fix_1940_restart_grace.py`.

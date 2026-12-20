@@ -163,6 +163,10 @@ def _hourly(prepared_slots: List[Dict[str, Any]]) -> List[Tuple[float, float]]:
     return [(float(k * 3600), sum(v) / len(v)) for k, v in sorted(buckets.items())]
 
 
+PLAN_WINDOW_H = 24
+PLAN_MIN_REF_H = 12
+
+
 def build_heat_plan(
     prepared_slots: List[Dict[str, Any]],
     tz_name: Optional[str],
@@ -172,10 +176,10 @@ def build_heat_plan(
 ) -> List[Dict[str, Any]]:
     """One entry per hour: start_ts, price, level, offset, spike, median.
 
-    An hour is a valley when it lies in the cheapest quarter of its day
-    and at least ``peak_threshold`` under the day's median; a peak the
-    same way upwards. The deepest tenth gets the full offset. Days with a
-    small spread give no changes at all. Prices are skewed, so medians and
+    An hour is a valley when it lies in the cheapest quarter of the known
+    prices within 24 h on each side and at least ``peak_threshold`` under
+    their median; a peak the same way upwards. The deepest tenth gets the
+    full offset. A window with a small spread gives no changes at all. Prices are skewed, so medians and
     percentiles are used, not mean and standard deviation.
     """
     hours = _hourly(prepared_slots)
@@ -189,18 +193,20 @@ def build_heat_plan(
     spike_sek = float(rules.get("spike_sek", SPIKE_DEFAULT_SEK))
     min_run = int(rules.get("min_run_h", 1))
 
-    days: Dict[str, List[int]] = {}
-    for idx, (ts, _) in enumerate(hours):
-        days.setdefault(local_dt(ts, tz_name).strftime("%Y-%m-%d"), []).append(idx)
-
     levels: List[str] = []
     meta: List[Dict[str, float]] = []
+    # v1.9.41: every hour is compared with the known prices within
+    # ``PLAN_WINDOW_H`` hours on each side, not with its calendar day. A
+    # calendar day made a Sunday night at 1.75 kr "very cheap" (Sunday
+    # afternoon is dear) right after a Saturday evening at 1.65 kr was
+    # "very expensive" (Saturday night was cheap): heat was cut in the
+    # cheaper hours and added in the dearer ones across midnight.
     for idx, (ts, price) in enumerate(hours):
-        day_idx = days[local_dt(ts, tz_name).strftime("%Y-%m-%d")]
-        if len(day_idx) >= 12:
-            ref = [hours[i][1] for i in day_idx]
-        else:
-            ref = [p for t, p in hours if abs(t - ts) <= 12 * 3600]
+        ref = [p for t, p in hours if abs(t - ts) <= PLAN_WINDOW_H * 3600]
+        if len(ref) < PLAN_MIN_REF_H:
+            levels.append("NORMAL")
+            meta.append({"median": round(_percentile(sorted(ref), 0.5), 3), "p25": 0.0, "p75": 0.0})
+            continue
         ref_sorted = sorted(ref)
         med = _percentile(ref_sorted, 0.5)
         p10, p25 = _percentile(ref_sorted, 0.10), _percentile(ref_sorted, 0.25)

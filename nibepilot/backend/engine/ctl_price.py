@@ -307,8 +307,8 @@ class PriceSolarMixin:
                     (e["price"] for e in self._last_heat_plan if e["start_ts"] <= now_ts < e["end_ts"]), cur_p
                 )
                 med = active.get("plan_median")
-                med_sv = f", dygnsmedian {float(med):.2f}" if med is not None else ""
-                med_en = f", day median {float(med):.2f}" if med is not None else ""
+                med_sv = f", median ±24 h {float(med):.2f}" if med is not None else ""
+                med_en = f", median ±24 h {float(med):.2f}" if med is not None else ""
                 name_sv = "Extrem pristopp" if spike else level_sv_map[heat_level]
                 name_en = "Extreme price spike" if spike else level_en_map[heat_level]
                 reason_sv = f"Prisplan: {name_sv}, timsnitt {hour_p:.2f} kr/kWh{med_sv}{act_sv}"
@@ -337,6 +337,12 @@ class PriceSolarMixin:
             "cold_damp_factor": round(cold_damp_factor, 2),
             "dm_override": dm_override,
             "hourly_plan": planned,
+            # v1.9.41: the numbers the plan decided on, so the log can show them
+            "plan_hour_price": round(float(next(
+                (e["price"] for e in self._last_heat_plan if e["start_ts"] <= now_ts < e["end_ts"]), cur_p
+            )), 3) if planned else None,
+            "plan_median": round(float(active["plan_median"]), 3)
+            if planned and active.get("plan_median") is not None else None,
             "spike": spike,
             "plan_changes_24h": count_planned_changes(self._last_heat_plan, now_ts) if planned else None,
             "plan": [
