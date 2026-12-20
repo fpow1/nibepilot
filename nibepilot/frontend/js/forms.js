@@ -75,6 +75,42 @@
       </div>`;
   }
 
+  // v1.9.42 (#2): min/max total offset are relative to base offset S1.
+  // Show the absolute range the pump actually gets, so -4 with base -2 is
+  // not read as "never below -4".
+  function totalOffsetRangeText(base, minRel, maxRel) {
+    const lo = Math.max(-10, base + minRel);
+    const hi = Math.min(10, base + maxRel);
+    const fmt = (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+    return NP.t("desc_total_off_range")
+      .replace("{base}", fmt(base))
+      .replace("{min}", fmt(lo))
+      .replace("{max}", fmt(hi));
+  }
+
+  function totalOffsetRange(c) {
+    const { escapeHtml } = NP;
+    const base = Number((c.pump_settings || {}).base_offset_s1 || 0);
+    const txt = totalOffsetRangeText(base, Number(c.safety.min_total_offset ?? -4), Number(c.safety.max_total_offset ?? 4));
+    return `<div class="field-desc" id="totalOffsetRange" data-base="${base}">${escapeHtml(txt)}</div>`;
+  }
+
+  // Live update while the min/max sliders are dragged (called from app.js).
+  NP.refreshTotalOffsetRange = function () {
+    const box = document.getElementById("totalOffsetRange");
+    if (!box) return;
+    const num = (path, dflt) => {
+      const el = document.querySelector(`[data-cfg-num="${path}"]`);
+      const v = el ? Number(el.value) : NaN;
+      return Number.isFinite(v) ? v : dflt;
+    };
+    box.textContent = totalOffsetRangeText(
+      Number(box.dataset.base || 0),
+      num("safety.min_total_offset", -4),
+      num("safety.max_total_offset", 4)
+    );
+  };
+
   function selectField(path, labelKey, val, options, descKey = "") {
     const { t, escapeHtml } = NP;
     const optsHtml = options
@@ -873,6 +909,7 @@
       `<div class="slider-stack">` +
       sliderField("safety.min_total_offset", "lbl_min_total_off", c.safety.min_total_offset, -10, 0, 0.5, " K") +
       sliderField("safety.max_total_offset", "lbl_max_total_off", c.safety.max_total_offset, 0, 10, 0.5, " K", true) +
+      totalOffsetRange(c) +
       selectField("safety.offset_step", "lbl_offset_step", c.safety.offset_step, [
         ["1.0", t("opt_step_1k")],
         ["0.5", t("opt_step_05k")],
