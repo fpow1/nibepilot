@@ -140,8 +140,6 @@ window.NIBEPILOT_I18N = {
     desc_max_boost: "Största höjning under dygnets billigaste prisdalar.",
     desc_max_cut: "Största sänkning under dygnets dyraste pristoppar.",
     desc_min_spread: "Minsta prisskillnad mellan dal och topp innan prisstyrning aktiveras.",
-    desc_price_indoor_guard: "Spärrar negativa prissänkningar när innetempen faller under ditt komfortgolv.",
-    desc_price_indoor_ceiling: "Billiga timmar höjer inte kurvan när det redan är så här mycket varmare än målet inne. Kräver inomhusstyrning.",
     desc_price_fast_start: "Drar ned positiva gradminuter till -35 GM så kompressorn startar direkt i billiga timmar.",
     desc_heater_guard: "Hindrar prognos- och prishöjningar från att starta dyr elpatron i onödan.",
     desc_min_comfort: "Säkerhetsgolv: värmer alltid upp vattnet om BT7 sjunker under denna gräns.",
@@ -540,10 +538,12 @@ window.NIBEPILOT_I18N = {
     lbl_max_cut: "Max sänkning under pristopp (-K)",
     lbl_extra_fee: "Fast påslag nät/skatt (kr/kWh)",
     lbl_inc_vat: "Lägg på 25 % moms på spotpris",
-    lbl_price_indoor_guard: "Innetemp-golv vid dyrt elpris (spärrar prissänkning)",
-    lbl_price_indoor_floor: "Tillåten innesänkning under måltemp (°C)",
-    lbl_price_indoor_ceiling_guard: "Innetemp-tak vid billigt elpris (spärrar prishöjning)",
-    lbl_price_indoor_ceiling: "Tillåten innehöjning över måltemp (°C)",
+    lbl_price_indoor_limits: "Innetemp-gränser för elprisstyrning",
+    desc_price_indoor_limits: "Elpriset får bara flytta värmen så länge det är lagom varmt inne. Kräver inomhusstyrning.",
+    lbl_price_indoor_guard: "Golv: ingen prissänkning när det är för kallt",
+    lbl_price_indoor_floor: "Golv, under måltemp (°C)",
+    lbl_price_indoor_ceiling_guard: "Tak: ingen prishöjning när det är för varmt",
+    lbl_price_indoor_ceiling: "Tak, över måltemp (°C)",
     lbl_price_fast_start: "Snabbstart av kompressor i billiga timmar (GM)",
 
     sec_hw_title: "Smart Varmvatten (VV-AI & Elprisnivåer)",
@@ -935,8 +935,6 @@ window.NIBEPILOT_I18N = {
     desc_max_boost: "Maximum curve boost during the cheapest electricity valleys.",
     desc_max_cut: "Maximum curve reduction during expensive electricity peaks.",
     desc_min_spread: "Minimum valley-to-peak price spread before price modulation engages.",
-    desc_price_indoor_guard: "Blocks negative electricity price cuts once room temp drops below comfort floor.",
-    desc_price_indoor_ceiling: "Cheap hours do not raise the curve when the room is already this much above target. Needs indoor control.",
     desc_price_fast_start: "Pulls positive degree minutes to -35 GM so the compressor starts promptly in cheap valleys.",
     desc_heater_guard: "Prevents weather/price pre-heat boosts from triggering the expensive electric backup heater.",
     desc_min_comfort: "Comfort failsafe: always heats hot water if BT7 top drops below this floor.",
@@ -1335,10 +1333,12 @@ window.NIBEPILOT_I18N = {
     lbl_max_cut: "Max reduction on peaks (-K)",
     lbl_extra_fee: "Fixed grid/tax fee (per kWh)",
     lbl_inc_vat: "Add 25% VAT to spot price",
-    lbl_price_indoor_guard: "Indoor comfort floor guard during expensive electricity",
-    lbl_price_indoor_floor: "Allowed indoor deviation below target (°C)",
-    lbl_price_indoor_ceiling_guard: "Indoor ceiling during cheap electricity (blocks price boost)",
-    lbl_price_indoor_ceiling: "Allowed indoor rise above target (°C)",
+    lbl_price_indoor_limits: "Indoor limits for price control",
+    desc_price_indoor_limits: "Electricity price may only shift heat while the room is comfortable. Needs indoor control.",
+    lbl_price_indoor_guard: "Floor: no price cut when too cold",
+    lbl_price_indoor_floor: "Floor, below target (°C)",
+    lbl_price_indoor_ceiling_guard: "Ceiling: no price boost when too warm",
+    lbl_price_indoor_ceiling: "Ceiling, above target (°C)",
     lbl_price_fast_start: "Fast-start compressor during cheap price valleys (DM)",
 
     sec_hw_title: "Smart Hot Water (VV-AI & Price Levels)",
@@ -1722,6 +1722,13 @@ window.NIBEPILOT_HELP = {
       off: "Använder elpriset precis som det kommer från sensorn/API:et.",
       tip: "Tips: Jämför siffran 'Elpris nu' på startsidan med din el-app så ser du direkt om moms redan ingår."
     },
+    "price.max_indoor_guard_enabled": {
+      title: "Innetemp-tak vid billigt elpris",
+      what: "Hindrar att billiga timmar höjer kurvan när det redan är varmt inne. Extra värme då läcker mest ut.",
+      on: "Om innetemperaturen är minst måltemp + taket (standard +0,5 °C) blir prishöjningen 0. Sänkningar och innestyrning påverkas inte.",
+      off: "Billiga timmar får alltid höja kurvan inom maxgränsen oavsett innetemp.",
+      tip: "Tips: Sänk taket till 0,3 °C om du vill spara mer, höj det om du vill lagra mer värme i huset inför dyra timmar."
+    },
     "price.min_indoor_guard_enabled": {
       title: "Innetemp-golv vid dyrt elpris",
       what: "Skyddar inomhuskomforten kalla dagar genom att blockera prissänkningar på värmekurvan om rumstemperaturen redan har börjat sjunka.",
@@ -1989,6 +1996,13 @@ window.NIBEPILOT_HELP = {
       on: "Multiplies raw price by 1.25.",
       off: "Uses raw price directly.",
       tip: "Tip: Compare 'Price Now' on the dashboard with your utility app."
+    },
+    "price.max_indoor_guard_enabled": {
+      title: "Indoor Ceiling During Cheap Hours",
+      what: "Stops cheap hours from raising the curve when the room is already warm; that extra heat mostly leaks out.",
+      on: "If indoor temperature is at or above target + ceiling (default +0.5 °C), the price boost becomes 0. Cuts and indoor control are unaffected.",
+      off: "Cheap hours always raise the curve within the max limit regardless of indoor temperature.",
+      tip: "Tip: Lower the ceiling to 0.3 °C to save more, raise it to store more heat before expensive hours."
     },
     "price.min_indoor_guard_enabled": {
       title: "Indoor Comfort Floor During Price Peaks",

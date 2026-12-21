@@ -30,6 +30,25 @@
       </div>`;
   }
 
+  // v1.9.44: floor (blocks price cuts) and ceiling (blocks price boosts)
+  // shown as one pair right under max boost/cut, each with its own switch.
+  function indoorLimitsBox(c) {
+    const { t, escapeHtml } = NP;
+    const floorOn = Boolean(c.price.min_indoor_guard_enabled);
+    const ceilOn = c.price.max_indoor_guard_enabled ?? true;
+    return `
+      <div class="sub-feature-box indoor-limits-box">
+        <div class="sub-feature-title">${escapeHtml(t("lbl_price_indoor_limits"))}</div>
+        <div class="field-desc">${escapeHtml(t("desc_price_indoor_limits"))}</div>
+        <div class="sub-feature-body">
+          ${toggleField("price.max_indoor_guard_enabled", "lbl_price_indoor_ceiling_guard", ceilOn, false)}
+          ${ceilOn ? `<div class="slider-stack">${sliderField("price.max_indoor_offset_c", "lbl_price_indoor_ceiling", c.price.max_indoor_offset_c ?? 0.5, 0.1, 3.0, 0.1, " °C", true)}</div>` : ""}
+          ${toggleField("price.min_indoor_guard_enabled", "lbl_price_indoor_guard", floorOn, false)}
+          ${floorOn ? `<div class="slider-stack">${sliderField("price.min_indoor_offset_c", "lbl_price_indoor_floor", c.price.min_indoor_offset_c ?? -0.5, -3.0, 1.0, 0.1, " °C", true)}</div>` : ""}
+        </div>
+      </div>`;
+  }
+
   function advSection(advId, innerHtml) {
     const { state, t, escapeHtml } = NP;
     const isOpen = Boolean(state.openAdvSections[advId]);
@@ -845,6 +864,7 @@
         sliderField("price.max_cut_offset", "lbl_max_cut", c.price.max_cut_offset, 0, 5, 0.5, " K", false, "desc_max_cut") +
         sliderField("price.min_spread_sek", "lbl_min_spread", c.price.min_spread_sek, 0.05, 1.5, 0.05, " kr", false, "desc_min_spread") +
         `</div>` +
+        indoorLimitsBox(c) +
         subFeatureBox(
           "price.grid_tariff_enabled",
           "lbl_grid_tariff_en",
@@ -870,20 +890,6 @@
             toggleField("price.peak_pause_hw", "lbl_peak_pause_hw", c.price.peak_pause_hw ?? true, false) +
             `</div>`,
           "desc_peak_shaving"
-        ) +
-        subFeatureBox(
-          "price.min_indoor_guard_enabled",
-          "lbl_price_indoor_guard",
-          c.price.min_indoor_guard_enabled,
-          sliderField("price.min_indoor_offset_c", "lbl_price_indoor_floor", c.price.min_indoor_offset_c ?? -0.5, -3.0, 1.0, 0.1, " °C", true),
-          "desc_price_indoor_guard"
-        ) +
-        subFeatureBox(
-          "price.max_indoor_guard_enabled",
-          "lbl_price_indoor_ceiling_guard",
-          c.price.max_indoor_guard_enabled ?? true,
-          sliderField("price.max_indoor_offset_c", "lbl_price_indoor_ceiling", c.price.max_indoor_offset_c ?? 0.5, 0.1, 3.0, 0.1, " °C", true),
-          "desc_price_indoor_ceiling"
         ) +
         toggleField("price.include_vat", "lbl_inc_vat", c.price.include_vat, false) +
         advSection(

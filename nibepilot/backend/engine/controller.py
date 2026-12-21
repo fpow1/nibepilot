@@ -111,6 +111,9 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         prepared_slots = self._prepare_price_slots(config, price_slots)
         away_state = self._eval_away_state(config, telemetry, now)
         indoor_res = self._eval_indoor(config, telemetry, now, away_state=away_state)
+        # v1.9.44: the price ceiling reads the same indoor value the indoor
+        # control used (averaged, held by the airing guard).
+        self._eff_indoor_s1 = indoor_res.get("effective_indoor_temp_s1")
         weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
         price_res = self._eval_price(config, telemetry, prepared_slots, now)
         solar_res = self._eval_solar(config, telemetry, now)

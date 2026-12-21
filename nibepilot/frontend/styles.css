@@ -1250,6 +1250,26 @@ body {
   padding: 2px 2px;
 }
 
+.sub-feature-title {
+  font-weight: 600;
+  padding: 2px 2px 0;
+}
+
+.indoor-limits-box > .field-desc {
+  padding: 0 2px;
+}
+
+.indoor-limits-box .toggle-row {
+  background: transparent;
+  border: none;
+  padding: 2px 2px;
+  margin-bottom: 4px;
+}
+
+.indoor-limits-box .slider-stack {
+  margin-bottom: 8px;
+}
+
 .sub-feature-body {
   margin-top: 10px;
   padding-top: 10px;

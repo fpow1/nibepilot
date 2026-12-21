@@ -398,10 +398,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 }
 
 
+# price.max_indoor_guard_enabled (v1.9.44) is deliberately not a child of
+# price.enabled: it only ever removes a boost, so it stays at its default (on)
+# while price control is off and is already on the day the user enables it.
 PARENT_CHILD_TOGGLES = {
     "indoor": ("enabled", ["dm_brake_enabled", "dm_reset_enabled"]),
     "weather": ("enabled", ["wind_enabled", "sun_enabled"]),
-    "price": ("enabled", ["include_vat", "min_indoor_guard_enabled", "max_indoor_guard_enabled", "fast_start_dm_enabled"]),
+    "price": ("enabled", ["include_vat", "min_indoor_guard_enabled", "fast_start_dm_enabled"]),
     "hotwater": (
         "enabled",
         [

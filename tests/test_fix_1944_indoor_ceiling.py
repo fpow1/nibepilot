@@ -63,6 +63,37 @@ class TestIndoorCeiling(unittest.TestCase):
         self.assertGreater(self.run_once(_cfg(ceiling=0.0), 21.9)["offset"], 0.0)
         self.assertGreater(self.run_once(_cfg(indoor=False), 21.9)["offset"], 0.0)
 
+    def test_hysteresis_holds_until_below_release(self):
+        eng = ControlEngine()
+        cfg = _cfg()
+
+        def at(hours, indoor):
+            ts = float(BASE_HR + 600 + hours * 3600)
+            return eng.evaluate(cfg, _tel(indoor), [], _slots(), now_ts=ts)["price"]
+
+        self.assertTrue(at(0, 21.6)["indoor_ceiling_blocked"])
+        # 21.4 is under the 21.5 ceiling but inside the 0.3 K release band
+        held = at(2, 21.4)
+        self.assertTrue(held["indoor_ceiling_blocked"])
+        self.assertIn("släpper under 21.2", held["reason_sv"])
+        released = at(4, 21.1)
+        self.assertFalse(released["indoor_ceiling_blocked"])
+        self.assertGreater(released["offset"], 0.0)
+        # an airing guard hold or averaging is respected: the ceiling reads the
+        # indoor control's effective value, not the raw sensor
+        eng2 = ControlEngine()
+        res = eng2.evaluate(cfg, _tel(21.6), [], _slots(), now_ts=float(BASE_HR + 600))
+        self.assertEqual(res["price"]["indoor_ceiling_blocked"], res["indoor"]["effective_indoor_temp_s1"] >= 21.5)
+        # without a prior trip, 21.4 never blocks
+        self.assertFalse(self.run_once(cfg, 21.4)["indoor_ceiling_blocked"])
+
+    def test_ceiling_survives_price_off_save(self):
+        from backend.config_store import enforce_parent_child_toggles
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["price"]["enabled"] = False
+        enforce_parent_child_toggles(cfg)
+        self.assertTrue(cfg["price"]["max_indoor_guard_enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()

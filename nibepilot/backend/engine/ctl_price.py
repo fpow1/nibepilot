@@ -12,6 +12,9 @@ from backend.engine.ctl_common import (  # noqa: F401
 )
 
 
+# v1.9.44: indoor ceiling for price boosts releases this far below the limit.
+CEILING_RELEASE_C = 0.3
+
 class PriceSolarMixin:
     # ------------------------------------------------------------------
     # Price slot preparation with NibePi trading levels (Heat & HW horizons)
@@ -259,14 +262,32 @@ class PriceSolarMixin:
             ceil_c = float(cfg.get("max_indoor_offset_c", 0.5) or 0.0)
             ind_cfg = config.get("indoor", {}) or {}
             ceil_on = bool(cfg.get("max_indoor_guard_enabled", True))
-            if ceil_on and offset > 0 and ceil_c > 0 and bool(ind_cfg.get("enabled", False)):
-                in_s1 = self._smooth_indoor(1, tel.get("indoor_temp_s1"), now_ts)
+            # Hysteresis: the ceiling trips at target + ceiling and only lets
+            # go once the averaged room is CEILING_RELEASE_C below it, so a
+            # room resting on the limit cannot flip the boost +2 <-> 0.
+            if ceil_on and ceil_c > 0 and bool(ind_cfg.get("enabled", False)):
+                in_s1 = getattr(self, "_eff_indoor_s1", None)
+                if in_s1 is None:
+                    in_s1 = self._smooth_indoor(1, tel.get("indoor_temp_s1"), now_ts)
                 limit_c = float(ind_cfg.get("target_s1", 21.0)) + ceil_c
-                if in_s1 is not None and float(in_s1) >= limit_c:
-                    offset = 0.0
-                    indoor_ceiling_blocked = True
-                    extra_notes_sv.append(f"innetemp {float(in_s1):.1f}°C ≥ tak {limit_c:.1f}°C → spärrar prishöjning")
-                    extra_notes_en.append(f"indoor {float(in_s1):.1f}°C ≥ ceiling {limit_c:.1f}°C → boost blocked")
+                if in_s1 is None:
+                    self._price_ceiling_latched = False
+                elif float(in_s1) >= limit_c:
+                    self._price_ceiling_latched = True
+                elif float(in_s1) < limit_c - CEILING_RELEASE_C:
+                    self._price_ceiling_latched = False
+            else:
+                self._price_ceiling_latched = False
+            if offset > 0 and getattr(self, "_price_ceiling_latched", False):
+                offset = 0.0
+                indoor_ceiling_blocked = True
+                rel_c = limit_c - CEILING_RELEASE_C
+                extra_notes_sv.append(
+                    f"innetemp {float(in_s1):.1f}°C, tak {limit_c:.1f}°C (släpper under {rel_c:.1f}°C) → spärrar prishöjning"
+                )
+                extra_notes_en.append(
+                    f"indoor {float(in_s1):.1f}°C, ceiling {limit_c:.1f}°C (releases below {rel_c:.1f}°C) → boost blocked"
+                )
 
             # P1-5 (v1.9.13): COP/outdoor weighting of price cuts. A heat
             # pump's COP falls as outdoor temperature falls, so a -2.5 K
