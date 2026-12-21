@@ -29,6 +29,22 @@ from backend.ha_common import (  # noqa: F401
 )
 
 
+def _compressor_text_running(raw: str) -> bool:
+    """v1.9.43 (#49): read a compressor status text word by word.
+
+    The old substring test missed myUplink's "Operating" (F370) and also
+    took "Inactive" as running (it contains "active"). Words are matched
+    from their start, so "Running", "Start-up" and "Operating" count, but
+    "Stopping", "Inactive" and "Off" do not.
+    """
+    words = [w for w in re.split(r"[^a-z0-9åäö]+", str(raw or "").lower()) if w]
+    for w in words:
+        if w in ("on", "till", "igång"):
+            return True
+        if w.startswith(("run", "start", "operat", "activ", "kör")):
+            return True
+    return False
+
 def _entity_freshest_dt(state_item: Optional[Dict[str, Any]]) -> Optional[datetime]:
     if not isinstance(state_item, dict):
         return None
@@ -662,7 +678,7 @@ class TelemetryMixin:
             num_st = _parse_float(raw_cpr_st)
             is_run = (
                 (num_st is not None and num_st in (1.0, 40.0, 60.0))
-                or any(w in raw_cpr_st for w in ("run", "on", "active", "start", "igång", "till"))
+                or _compressor_text_running(raw_cpr_st)
             )
             tel["compressor_running"] = is_run
             tel["compressor_state_text"] = by_id[cpr_st_eid]["state"]

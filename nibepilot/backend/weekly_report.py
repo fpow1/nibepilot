@@ -177,7 +177,7 @@ def build_report(
         if heater_h:
             lines.append(f"- Elpatron: {n(heater_h)} h" + (f", {n(heater_kwh)} kWh" if heater_kwh is not None else ""))
         if saving is not None:
-            lines.append(f"- Elpris: snitt {n(p_avg, 2)} kr/kWh, när pumpen gick {n(p_run, 2)} kr/kWh ({n(saving, 0)} % lägre)")
+            lines.append(f"- Elpris: snitt {n(p_avg, 2)} kr/kWh, när pumpen gick {n(p_run, 2)} kr/kWh ({n(abs(saving), 0)} % {'lägre' if saving >= 0 else 'högre'})")
         if brine_min is not None:
             lines.append(f"- Köldbärare in, lägst: {n(brine_min)} °C")
         lines.extend(_compressor_lines(compressor, "sv", n, monthly))
@@ -199,7 +199,7 @@ def build_report(
         if heater_h:
             lines.append(f"- Immersion heater: {n(heater_h)} h" + (f", {n(heater_kwh)} kWh" if heater_kwh is not None else ""))
         if saving is not None:
-            lines.append(f"- Price: avg {n(p_avg, 2)} SEK/kWh, while running {n(p_run, 2)} SEK/kWh ({n(saving, 0)} % lower)")
+            lines.append(f"- Price: avg {n(p_avg, 2)} SEK/kWh, while running {n(p_run, 2)} SEK/kWh ({n(abs(saving), 0)} % {'lower' if saving >= 0 else 'higher'})")
         if brine_min is not None:
             lines.append(f"- Brine in, lowest: {n(brine_min)} °C")
         lines.extend(_compressor_lines(compressor, "en", n, monthly))
