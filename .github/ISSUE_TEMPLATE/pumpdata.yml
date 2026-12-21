@@ -1,0 +1,108 @@
+name: "Pumpdata: hjälp oss stödja din pump / Pump data: help us support your pump"
+description: "Skicka modell, entiteter och loggar så vi kan bygga varmvatten- och innestyrning för fler pumpar (svar senast 31 december) / Send model, entities and logs so we can build hot water and indoor control for more pumps (by 31 December)"
+title: "Pumpdata: <modell / model>"
+labels: ["pumpdata"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Tack för hjälpen!** NibePilot testas bara på en F1245, så för alla andra modeller (särskilt S-serien) behöver vi er data. Det tar ca 5 minuter och **ingenting ändras i pumpen**. Allt samlas här på GitHub och byggs in i januari-paketet.
+
+        **Thanks for helping!** NibePilot is only tested on an F1245, so for every other model (the S-series in particular) we need your data. It takes about 5 minutes and **nothing changes in the pump**. Everything is collected here on GitHub and goes into the January release.
+
+        ⚠️ Ärenden här är offentliga. Skicka aldrig lösenord, token eller IP-adresser. NibePilots diagnostikfil innehåller inga sådana. / Issues here are public. Never post passwords, tokens or IP addresses. NibePilot's diagnostics file contains none.
+  - type: input
+    id: model
+    attributes:
+      label: "Pumpmodell / Heat pump model"
+      placeholder: "S735, S1255, S2125 + VVM S325, F750, F1245 …"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: "Anslutning i Home Assistant / Connection in Home Assistant"
+      options:
+        - "NibeGW / MODBUS40 (Nibe Heat Pump)"
+        - "Modbus TCP (Nibe Heat Pump, S-serien)"
+        - "myUplink"
+        - "Både Modbus TCP och myUplink / Both Modbus TCP and myUplink"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "NibePilot-version / NibePilot version"
+      description: "Syns längst ner i menyn / Shown at the bottom of the menu"
+      placeholder: "1.9.41"
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: "Filer från NibePilot / Files from NibePilot"
+      description: |
+        Gå till **Diagnostik & Logg** i NibePilot och ladda ner **"Ladda ner diagnostik"** och **"7d Rådata (CSV)"**. Dra in båda filerna i rutan nedan (de laddas upp automatiskt). Ta diagnostiken på kvällen, den innehåller de senaste 100 loggraderna.
+        Go to **Diagnostics & Log** in NibePilot and download **"Download diagnostics"** and **"7d raw data (CSV)"**. Drag both files into the box below (they upload automatically). Take the diagnostics in the evening; it holds the last 100 log rows.
+      placeholder: "Dra in filerna här / Drop the files here"
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        ### Varmvatten / Hot water
+        I Home Assistant: **Inställningar → Enheter och tjänster → Entiteter**. Sök på registernumret. Många Nibe-entiteter är **avaktiverade** som standard: slå på filtret som visar avaktiverade entiteter om du inte hittar dem.
+        In Home Assistant: **Settings → Devices & services → Entities**. Search for the register number. Many Nibe entities are **disabled** by default: turn on the filter that shows disabled entities if you can't find them.
+  - type: textarea
+    id: hotwater
+    attributes:
+      label: "Varmvattenentiteter / Hot water entities"
+      description: "Skriv entity_id och typ (select, number, switch) och vilka val som finns. Lämna tomt det du inte hittar. / Write entity_id and type (select, number, switch) and the available options. Leave blank what you can't find."
+      value: |
+        | Vad / What | S-serien | F-serien | entity_id | Typ och val / Type and options | Finns? / Exists? |
+        | :--- | :--- | :--- | :--- | :--- | :--- |
+        | Varmvattenläge / Hot water mode | 40057 | 47041 | | | |
+        | Mer varmvatten / More hot water | 40698 | 48132 | | | |
+        | Varmvatten topp BT7 | 30009 | 40013 | | | |
+        | Varmvatten laddning BT6 | 30010 | 40014 | | | |
+        | Periodtid VV / HW period | – | 47134 | | | |
+  - type: dropdown
+    id: hw_display
+    attributes:
+      label: "Om du ändrar varmvattenläget i HA, syns det på pumpens display inom ett par minuter? / If you change the hot water mode in HA, does the pump display show it within a few minutes?"
+      description: "Ändra tillbaka efteråt. Hoppa över om du är osäker. / Change it back afterwards. Skip if unsure."
+      options:
+        - "Har inte testat / Not tested"
+        - "Ja / Yes"
+        - "Nej / No"
+        - "Går inte att ändra i HA / Can't be changed in HA"
+  - type: markdown
+    attributes:
+      value: |
+        ### Innestyrning (S-serien) / Indoor control (S-series)
+        Inställningarna (förstärkning, dödband, max innejustering, väder) finns redan i diagnostikfilen. Svara bara på frågorna nedan.
+        The settings (gain, deadband, max indoor offset, weather) are already in the diagnostics file. Just answer the questions below.
+  - type: dropdown
+    id: indoor_sensor
+    attributes:
+      label: "Vilken innegivare använder NibePilot? / Which indoor sensor does NibePilot use?"
+      options:
+        - "En HA-sensor (t.ex. Zigbee/termostat) / An HA sensor (e.g. Zigbee/thermostat)"
+        - "Pumpens rumsgivare BT50 / The pump's room sensor BT50"
+        - "Rumsenhet RMU / Room unit RMU"
+        - "Ingen innestyrning / No indoor control"
+  - type: dropdown
+    id: offset_entity
+    attributes:
+      label: "Kurvjustering S1 (S: 40031, F: 47011): kan den ändras i HA och tar pumpen hela grader? / Curve offset S1 (S: 40031, F: 47011): can it be changed in HA, and does the pump take whole degrees?"
+      options:
+        - "Ja, hela grader (1 K) / Yes, whole degrees (1 K)"
+        - "Ja, halva grader (0,5 K) / Yes, half degrees (0.5 K)"
+        - "Visas men kan inte ändras / Shown but can't be changed"
+        - "Hittar den inte / Can't find it"
+        - "Vet inte / Don't know"
+  - type: textarea
+    id: notes
+    attributes:
+      label: "Hur fungerar styrningen för dig? / How does the control work for you?"
+      description: "Blir det för varmt, för kallt, pendlar det? Skärmdumpar är välkomna. Logiken är jämförd med NibePi och verifierad på en F1245, så med dina filer kan vi se vad som skiljer på din pump. / Too warm, too cold, swinging? Screenshots welcome. The logic is checked against NibePi and verified on an F1245, so your files show what differs on your pump."
