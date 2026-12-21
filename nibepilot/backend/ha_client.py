@@ -142,6 +142,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._pending_verify: Dict[str, Dict[str, Any]] = {}
         self.write_verify_failures: List[Dict[str, Any]] = []
         self.write_verify_ok_count: int = 0
+        # v1.9.42 (#82): value NibePilot wrote whose read-back timed out.
+        # NibeGW can report a written register 6-7 min late; when exactly
+        # that value shows up later it is our own write, not someone else's.
+        # eid -> (expected value, monotonic deadline)
+        self._late_confirm: Dict[str, Tuple[str, float]] = {}
         # v1.9.17: daily write caps (per local day, in memory).
         self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
         self._daily_caps_path: Optional[Path] = None
@@ -604,7 +609,9 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     # --- v1.9.17: read-back verification -----------------------------------
     VERIFY_MIN_AGE_SEC = 60.0
 
-    VERIFY_GIVE_UP_SEC = 300.0
+    # v1.9.42 (#82): NibeGW reports a written register up to 6-7 min late,
+    # so a 5-min give-up flagged good writes as "not taken".
+    VERIFY_GIVE_UP_SEC = 600.0
 
     VERIFY_PAUSE_SEC = 1800.0
 
@@ -730,12 +737,13 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 }
                 self.write_verify_failures = (self.write_verify_failures + [entry])[-20:]
                 self._write_fail_backoff[eid] = (now + self.VERIFY_PAUSE_SEC, 1, msg)
+                self._late_confirm[eid] = (str(pend["expected"]), now + self.VERIFY_PAUSE_SEC)
                 self.last_write_error = msg
                 failed.append(entry)
         return failed
 
     FOREIGN_WATCH_KEYS = ("curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4")
-    FOREIGN_WRITE_GRACE_SEC = 300.0
+    FOREIGN_WRITE_GRACE_SEC = 600.0
 
     def detect_foreign_changes(self, config: Dict[str, Any], fresh: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
         """v1.9.17: notice when the curve offset changed without NibePilot.
@@ -769,10 +777,12 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 continue  # our own write is still on its way
             own_at = self._own_write_at.get(eid)
             if own_at is not None and (now_mono - own_at) < self.FOREIGN_WRITE_GRACE_SEC:
-                continue  # wait ~5 min for pump/NibeGW read-back after our own write
+                continue  # wait ~10 min for pump/NibeGW read-back after our own write
             known = self._known_values.get(eid)
             self._known_values[eid] = str(val)
             if known is None or self._states_match(val, known):
+                continue
+            if self._confirm_late_write(eid, val):
                 continue
             if pause_h > 0:
                 self._write_fail_backoff[eid] = (now_mono + pause_h * 3600.0, 1, "foreign_change")
@@ -798,9 +808,41 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             found.append(entry)
         return found
 
+    def _confirm_late_write(self, eid: str, val: Any) -> bool:
+        """v1.9.42 (#82): a timed-out write of ours that arrives late.
+
+        True when ``val`` is exactly the value whose read-back timed out
+        within the last VERIFY_PAUSE_SEC: the pump took it, NibeGW was just
+        slow. The verify pause and its warning are withdrawn and the change
+        is not reported as foreign.
+        """
+        late = self._late_confirm.get(eid)
+        if not late:
+            return False
+        expected, deadline = late
+        if time.monotonic() > deadline:
+            self._late_confirm.pop(eid, None)
+            return False
+        if not self._states_match(val, expected):
+            return False
+        self._late_confirm.pop(eid, None)
+        self.write_verify_ok_count += 1
+        backoff = self._write_fail_backoff.get(eid)
+        if backoff and str(backoff[2]).startswith("Pumpen tog inte värdet"):
+            self._write_fail_backoff.pop(eid, None)
+            if self.last_write_error == backoff[2]:
+                self.last_write_error = None
+        self.write_verify_failures = [
+            f for f in self.write_verify_failures
+            if not (f.get("entity_id") == eid and self._states_match(f.get("expected"), expected))
+        ]
+        logger.info("Skrivning bekräftad sent: %s = %s (NibeGW rapporterade värdet med fördröjning)", eid, expected)
+        return True
+
     def clear_write_backoff(self) -> None:
         self._write_fail_backoff.clear()
         self._write_backoff_conn_error.clear()
+        self._late_confirm.clear()
         self.foreign_changes.clear()
         self._last_curve_write.clear()
         self.last_write_error = None

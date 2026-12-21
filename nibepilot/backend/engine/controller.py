@@ -51,6 +51,14 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._draft_history: Dict[int, List[Tuple[float, float]]] = {}
         self._draft_guard_state: Dict[int, Dict[str, Any]] = {}
         self._humidity_boost_until: float = 0.0
+        # v1.9.42 (#68): hot water comfort floor latch, emergency-lux latch and
+        # the hold/flip-flop guard for hot water mode changes.
+        self._hw_floor_latched = False
+        self._hw_emergency_latched = False
+        self._hw_mode_last: Optional[str] = None
+        self._hw_mode_since = 0.0
+        self._hw_mode_reversals: List[float] = []
+        self._hw_mode_last_dir = 0
         self._solar_active = False
         self._solar_above_since: Optional[float] = None
         self._solar_below_since: Optional[float] = None

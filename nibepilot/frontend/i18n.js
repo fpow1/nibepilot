@@ -387,8 +387,9 @@ window.NIBEPILOT_I18N = {
     lbl_max_weather_off: "Max total väderpåverkan (±K)",
 
     sec_safety_title: "Totala gränser & Smart Elpatronvakt",
-    lbl_min_total_off: "Min total kurvjustering (K)",
-    lbl_max_total_off: "Max total kurvjustering (K)",
+    lbl_min_total_off: "Lägsta kurvjustering under grunden (K)",
+    lbl_max_total_off: "Högsta kurvjustering över grunden (K)",
+    desc_total_off_range: "Räknas från grundförskjutningen S1 ({base} K), inte från noll. Pumpen får alltså mellan {min} och {max} K (aldrig utanför −10…+10).",
     lbl_offset_step: "Stegstorlek kurvregister (1.0 eller 0.5)",
     opt_step_1k: "1.0 K (Standard — F- & S-serien)",
     opt_step_05k: "0.5 K (Finsteg — om pumpentiteten stöder 0,5 K)",
@@ -1177,8 +1178,9 @@ window.NIBEPILOT_I18N = {
     lbl_max_weather_off: "Max total weather offset (±K)",
 
     sec_safety_title: "Global Limits & Smart Aux Heater Guard",
-    lbl_min_total_off: "Min total curve offset (K)",
-    lbl_max_total_off: "Max total curve offset (K)",
+    lbl_min_total_off: "Lowest offset below base (K)",
+    lbl_max_total_off: "Highest offset above base (K)",
+    desc_total_off_range: "Counted from base offset S1 ({base} K), not from zero. The pump therefore gets between {min} and {max} K (never outside −10…+10).",
     lbl_offset_step: "Curve register step size (1.0 or 0.5)",
     opt_step_1k: "1.0 K (Standard — F- & S-series)",
     opt_step_05k: "0.5 K (Fine step — if pump entity supports 0.5 K)",

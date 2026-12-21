@@ -575,6 +575,9 @@
           const unit = el.dataset.unit || "";
           badge.textContent = `${sign}${val.toFixed(digits)}${unit}`;
         }
+        if (el.dataset.cfgNum === "safety.min_total_offset" || el.dataset.cfgNum === "safety.max_total_offset") {
+          if (NP.refreshTotalOffsetRange) NP.refreshTotalOffsetRange();
+        }
       }
     });
 

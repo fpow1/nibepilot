@@ -596,8 +596,8 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertNotIn(eid, ha._write_fail_backoff)
         self.assertEqual(ha._known_values[eid], "3.0")
 
-        # After > 5 min (301s), an outside change DOES trigger foreign_change & 6h pause
-        ha._own_write_at[eid] = _t.monotonic() - 301.0
+        # After the grace (10 min since 1.9.42, #82), an outside change DOES trigger foreign_change & 6h pause
+        ha._own_write_at[eid] = _t.monotonic() - (ha.FOREIGN_WRITE_GRACE_SEC + 1.0)
         found_later = ha.detect_foreign_changes(cfg, {eid: {"entity_id": eid, "state": "2"}})
         self.assertEqual(len(found_later), 1)
         self.assertIn(eid, ha._write_fail_backoff)

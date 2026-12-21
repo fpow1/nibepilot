@@ -44,7 +44,7 @@ class TestReadBackVerify(unittest.TestCase):
         ha._queue_verify(eid, "curve_offset_s1")
         ha._pending_verify[eid]["at"] -= 120
         self.assertEqual(ha.verify_pending_writes({eid: {"entity_id": eid, "state": "0"}}), [])
-        ha._pending_verify[eid]["at"] -= 400
+        ha._pending_verify[eid]["at"] -= ha.VERIFY_GIVE_UP_SEC  # past give-up (10 min since 1.9.42, #82)
         failed = ha.verify_pending_writes({eid: {"entity_id": eid, "state": "0"}})
         self.assertEqual(len(failed), 1)
         self.assertEqual(failed[0]["expected"], "-1.0")
