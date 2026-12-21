@@ -878,6 +878,13 @@
           sliderField("price.min_indoor_offset_c", "lbl_price_indoor_floor", c.price.min_indoor_offset_c ?? -0.5, -3.0, 1.0, 0.1, " °C", true),
           "desc_price_indoor_guard"
         ) +
+        subFeatureBox(
+          "price.max_indoor_guard_enabled",
+          "lbl_price_indoor_ceiling_guard",
+          c.price.max_indoor_guard_enabled ?? true,
+          sliderField("price.max_indoor_offset_c", "lbl_price_indoor_ceiling", c.price.max_indoor_offset_c ?? 0.5, 0.1, 3.0, 0.1, " °C", true),
+          "desc_price_indoor_ceiling"
+        ) +
         toggleField("price.include_vat", "lbl_inc_vat", c.price.include_vat, false) +
         advSection(
           "price_adv",

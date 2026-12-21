@@ -545,7 +545,7 @@
     const MASTER_CASCADES = {
       "indoor.enabled": ["indoor.draft_guard_enabled"],
       "weather.enabled": ["weather.wind_enabled", "weather.sun_enabled"],
-      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled"],
+      "price.enabled": ["price.include_vat", "price.min_indoor_guard_enabled", "price.max_indoor_guard_enabled"],
       "hotwater.enabled": [
         "hotwater.vv_ai_learning_enabled",
         "hotwater.vv_ai_use_price",

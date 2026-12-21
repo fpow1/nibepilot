@@ -278,6 +278,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "peak_pause_hw": True,
         "min_indoor_guard_enabled": False,
         "min_indoor_offset_c": -0.5,
+        # v1.9.44: no price boost when the room is already this far above
+        # target (mirror of the floor, own on/off switch)
+        "max_indoor_guard_enabled": True,
+        "max_indoor_offset_c": 0.5,
         "fast_start_dm_enabled": False,
         # v1.9.39: heating follows an hourly price plan (clear peaks and
         # valleys only). aggressiveness: auto (active for ground source,
@@ -397,7 +401,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 PARENT_CHILD_TOGGLES = {
     "indoor": ("enabled", ["dm_brake_enabled", "dm_reset_enabled"]),
     "weather": ("enabled", ["wind_enabled", "sun_enabled"]),
-    "price": ("enabled", ["include_vat", "min_indoor_guard_enabled", "fast_start_dm_enabled"]),
+    "price": ("enabled", ["include_vat", "min_indoor_guard_enabled", "max_indoor_guard_enabled", "fast_start_dm_enabled"]),
     "hotwater": (
         "enabled",
         [
@@ -633,6 +637,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("price", "peak_end_hour"): (0, 24),
     ("price", "peak_curve_drop_k"): (0.0, 10.0),
     ("price", "min_indoor_offset_c"): (-10.0, 5.0),
+    ("price", "max_indoor_offset_c"): (0.0, 3.0),
     ("solar", "start_w"): (0.0, 50000.0),
     ("solar", "release_w"): (0.0, 50000.0),
     ("solar", "hold_on_min"): (0, 240),

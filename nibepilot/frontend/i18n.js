@@ -141,6 +141,7 @@ window.NIBEPILOT_I18N = {
     desc_max_cut: "Största sänkning under dygnets dyraste pristoppar.",
     desc_min_spread: "Minsta prisskillnad mellan dal och topp innan prisstyrning aktiveras.",
     desc_price_indoor_guard: "Spärrar negativa prissänkningar när innetempen faller under ditt komfortgolv.",
+    desc_price_indoor_ceiling: "Billiga timmar höjer inte kurvan när det redan är så här mycket varmare än målet inne. Kräver inomhusstyrning.",
     desc_price_fast_start: "Drar ned positiva gradminuter till -35 GM så kompressorn startar direkt i billiga timmar.",
     desc_heater_guard: "Hindrar prognos- och prishöjningar från att starta dyr elpatron i onödan.",
     desc_min_comfort: "Säkerhetsgolv: värmer alltid upp vattnet om BT7 sjunker under denna gräns.",
@@ -541,6 +542,8 @@ window.NIBEPILOT_I18N = {
     lbl_inc_vat: "Lägg på 25 % moms på spotpris",
     lbl_price_indoor_guard: "Innetemp-golv vid dyrt elpris (spärrar prissänkning)",
     lbl_price_indoor_floor: "Tillåten innesänkning under måltemp (°C)",
+    lbl_price_indoor_ceiling_guard: "Innetemp-tak vid billigt elpris (spärrar prishöjning)",
+    lbl_price_indoor_ceiling: "Tillåten innehöjning över måltemp (°C)",
     lbl_price_fast_start: "Snabbstart av kompressor i billiga timmar (GM)",
 
     sec_hw_title: "Smart Varmvatten (VV-AI & Elprisnivåer)",
@@ -933,6 +936,7 @@ window.NIBEPILOT_I18N = {
     desc_max_cut: "Maximum curve reduction during expensive electricity peaks.",
     desc_min_spread: "Minimum valley-to-peak price spread before price modulation engages.",
     desc_price_indoor_guard: "Blocks negative electricity price cuts once room temp drops below comfort floor.",
+    desc_price_indoor_ceiling: "Cheap hours do not raise the curve when the room is already this much above target. Needs indoor control.",
     desc_price_fast_start: "Pulls positive degree minutes to -35 GM so the compressor starts promptly in cheap valleys.",
     desc_heater_guard: "Prevents weather/price pre-heat boosts from triggering the expensive electric backup heater.",
     desc_min_comfort: "Comfort failsafe: always heats hot water if BT7 top drops below this floor.",
@@ -1333,6 +1337,8 @@ window.NIBEPILOT_I18N = {
     lbl_inc_vat: "Add 25% VAT to spot price",
     lbl_price_indoor_guard: "Indoor comfort floor guard during expensive electricity",
     lbl_price_indoor_floor: "Allowed indoor deviation below target (°C)",
+    lbl_price_indoor_ceiling_guard: "Indoor ceiling during cheap electricity (blocks price boost)",
+    lbl_price_indoor_ceiling: "Allowed indoor rise above target (°C)",
     lbl_price_fast_start: "Fast-start compressor during cheap price valleys (DM)",
 
     sec_hw_title: "Smart Hot Water (VV-AI & Price Levels)",

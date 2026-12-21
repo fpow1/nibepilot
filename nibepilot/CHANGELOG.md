@@ -1,5 +1,9 @@
 # Changelog – NibePilot
 
+## 1.9.44 (2026-12-21) — Innetemp-tak: billiga timmar höjer inte kurvan när det redan är varmt inne
+
+- **Tak för prishöjning (`engine/ctl_price.py`, `config_store.py`):** 21 dec kl 22–23 var det 21,7 °C inne (mål 21,0) i en F1245 med grund +2. Prisplanen gav +2 K för billig natt och innetermen bara −1,4 K, så pumpen gick till +3. Golvet spärrade redan prissänkningar när det är för kallt; nu spärrar ett tak prishöjningar när det är för varmt. Ny inställning *Elpris → Innetemp-tak vid billigt elpris* (`price.max_indoor_guard_enabled`, på som standard) och *Tillåten innehöjning över måltemp* (`price.max_indoor_offset_c`, 0,5 °C). Gäller bara höjningar, kräver inomhusstyrning och använder samma glidande innemedel som golvet. Beslutsloggen säger "innetemp X ≥ tak Y → spärrar prishöjning". Tester i `tests/test_fix_1944_indoor_ceiling.py`.
+
 ## 1.9.43 (2026-12-21) — Innegivare tappas inte i onödan, varmvatten Stopp, F370-status och tydligare varningar
 
 - **Stabil innegivare räknas inte längre som inaktuell (#78, `ha_telemetry.py`):** En givare vars värde inte ändras (t.ex. en min_max-median av rumsgivare) tappades efter 150 min, och styrningen körde utan innetemperatur (Freddies F750-logg 21 dec: värdet 20,7 sedan 07:06, tappad 09:36, i HA rapporterad senast 10:03). Orsak: HA:s REST-svar `/api/states` är en cachad kopia där `last_reported` inte uppdateras när värdet är oförändrat. Innan en givare tappas läser NibePilot nu det levande `last_reported` via HA:s mall-API. Kan HA inte svara gäller den gamla kontrollen. När en givare tappas eller kommer tillbaka skrivs en rad i loggen (förut skedde det tyst). Tester med tidslinjen i `tests/test_fix_1943_stale_live_last_reported.py`.

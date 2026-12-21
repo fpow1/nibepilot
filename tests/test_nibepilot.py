@@ -683,6 +683,9 @@ class NibePilotEngineTests(unittest.TestCase):
         cfg_fast["indoor"]["dm_reset_enabled"] = True
         cfg_fast["indoor"]["target_s1"] = 21.0
         cfg_fast["indoor"]["dm_reset_diff"] = 1.0
+        # v1.9.44: the indoor ceiling would block the cheap-hour boost (and with
+        # it the fast start) in a 22.1 °C room; this part tests dm_reset priority.
+        cfg_fast["price"]["max_indoor_guard_enabled"] = False
         tel_warm = dict(tel_pos_dm, indoor_temp_s1=22.1)
         res_override = self.engine.evaluate(cfg_fast, tel_warm, [], slots_cheap, now_ts=float(base_hr + 600))
         self.assertEqual(res_override["price"]["dm_override"], -35.0)

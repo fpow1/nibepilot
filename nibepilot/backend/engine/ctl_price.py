@@ -227,6 +227,7 @@ class PriceSolarMixin:
         }
 
         indoor_floor_blocked = False
+        indoor_ceiling_blocked = False
         dm_override: Optional[float] = None
         extra_notes_sv: List[str] = []
         extra_notes_en: List[str] = []
@@ -249,6 +250,23 @@ class PriceSolarMixin:
                     indoor_floor_blocked = True
                     extra_notes_sv.append(f"innetemp {float(in_s1):.1f}°C ≤ golv {floor_c:.1f}°C → spärrar prissänkning")
                     extra_notes_en.append(f"indoor {float(in_s1):.1f}°C ≤ floor {floor_c:.1f}°C → cut blocked")
+
+            # v1.9.44: indoor ceiling for price boosts. Pre-heating a room that
+            # is already warmer than target buys nothing (Freddie's F1245,
+            # 21 Dec: 21.7 °C, target 21, a cheap night still gave +2 K and the
+            # indoor term only -1.4 K, so the pump went to +3). Boosts only;
+            # cuts are untouched. Needs indoor control and a live room sensor.
+            ceil_c = float(cfg.get("max_indoor_offset_c", 0.5) or 0.0)
+            ind_cfg = config.get("indoor", {}) or {}
+            ceil_on = bool(cfg.get("max_indoor_guard_enabled", True))
+            if ceil_on and offset > 0 and ceil_c > 0 and bool(ind_cfg.get("enabled", False)):
+                in_s1 = self._smooth_indoor(1, tel.get("indoor_temp_s1"), now_ts)
+                limit_c = float(ind_cfg.get("target_s1", 21.0)) + ceil_c
+                if in_s1 is not None and float(in_s1) >= limit_c:
+                    offset = 0.0
+                    indoor_ceiling_blocked = True
+                    extra_notes_sv.append(f"innetemp {float(in_s1):.1f}°C ≥ tak {limit_c:.1f}°C → spärrar prishöjning")
+                    extra_notes_en.append(f"indoor {float(in_s1):.1f}°C ≥ ceiling {limit_c:.1f}°C → boost blocked")
 
             # P1-5 (v1.9.13): COP/outdoor weighting of price cuts. A heat
             # pump's COP falls as outdoor temperature falls, so a -2.5 K
@@ -334,6 +352,7 @@ class PriceSolarMixin:
             "is_cheapest_hw_slot": hw_level in ("VERY_CHEAP", "CHEAP"),
             "is_peak_slot": hw_level in ("EXPENSIVE", "VERY_EXPENSIVE"),
             "indoor_floor_blocked": indoor_floor_blocked,
+            "indoor_ceiling_blocked": indoor_ceiling_blocked,
             "cold_damp_factor": round(cold_damp_factor, 2),
             "dm_override": dm_override,
             "hourly_plan": planned,
