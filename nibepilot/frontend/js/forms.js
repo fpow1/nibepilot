@@ -384,7 +384,7 @@
       ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
       ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge"), true],
       ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
-      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("kräver VV-AI + NibeGW", "requires VV-AI + NibeGW")), hwStrategy === "vv_ai" && (connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim()))],
+      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("NibeGW; behövs för VV-läge Stopp", "NibeGW; needed for hot water mode Stop")), connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim())],
       ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_eco")],
       ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_normal")],
       ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_lux")],

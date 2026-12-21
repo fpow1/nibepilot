@@ -269,6 +269,18 @@ class ControlsMixin:
             period_ok = SafetyValidator.entity_target_allowed(
                 "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
             )
+            # v1.9.43 (#69): Stop needs the period entity (47134). Without it
+            # only the demand mode is written (Economy), which used to happen
+            # silently. Log it once per stop episode.
+            if hw.get("block_hw") and not period_ok:
+                if not getattr(self, "_hw_stop_unmapped_logged", False):
+                    logger.warning(
+                        "VV Stopp: VV Periodtid/Blockering (47134) är inte mappad eller tillåten, så bara Ekonomi skrivs. "
+                        "Mappa den under System & Entiteter / Hot water Stop: period time (47134) not mapped, only Economy is written"
+                    )
+                    self._hw_stop_unmapped_logged = True
+            elif not hw.get("block_hw"):
+                self._hw_stop_unmapped_logged = False
             if hw.get("block_hw") and period_ok:
                 await _try_write(
                     hw_period_eid,
