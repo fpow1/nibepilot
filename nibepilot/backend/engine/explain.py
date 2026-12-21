@@ -118,6 +118,9 @@ def explain_cycle(
     comb = evaluation.get("combined") or {}
     new = _num(comb.get("offset_s1"))
     cur = _num(telemetry.get("current_offset_s1"))
+    if mode != "active" and cur is None:
+        cur = _num(telemetry.get("curve_offset_read_s1"))
+    curve = _num(telemetry.get("heat_curve_s1"))
     hw = evaluation.get("hotwater") or {}
     texts: Dict[bool, str] = {}
     for sv in (True, False):
@@ -154,15 +157,23 @@ def explain_cycle(
                         f"{'Kurvjusteringen S1 ligger kvar på' if sv else 'Curve offset S1 stays at'} {_k(new, sv)} K."
                     )
             else:
-                if changed:
-                    frm = f" {'från' if sv else 'from'} {_k(cur, sv)}" if cur is not None else ""
+                base = ""
+                if curve is not None:
+                    label = "grundkurva" if sv else "base curve"
+                    base = f" ({label} {_f(curve, 0, sv)})"
+                if cur is None:
                     segs.append(
-                        f"{'Skulle ändra kurvjusteringen S1' if sv else 'Would change curve offset S1'}{frm} "
-                        f"{'till' if sv else 'to'} {_k(new, sv)} K."
+                        f"{'Aktuell kurvförskjutning S1 kunde inte läsas, föreslaget värde är' if sv else 'Current S1 curve offset unavailable, proposed value is'} "
+                        f"{_k(new, sv)} K{base}."
+                    )
+                elif changed:
+                    segs.append(
+                        f"{'Skulle ändra kurvjusteringen S1 från' if sv else 'Would change curve offset S1 from'} "
+                        f"{_k(cur, sv)} K {'till' if sv else 'to'} {_k(new, sv)} K{base}."
                     )
                 else:
                     segs.append(
-                        f"{'Ingen ändring behövs, kurvjusteringen S1 är' if sv else 'No change needed, curve offset S1 is'} {_k(new, sv)} K."
+                        f"{'Ingen ändring behövs, kurvjusteringen S1 är' if sv else 'No change needed, curve offset S1 is'} {_k(cur, sv)} K{base}."
                     )
         parts = _parts(evaluation, sv)
         if parts:

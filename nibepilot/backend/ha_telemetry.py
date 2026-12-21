@@ -276,6 +276,7 @@ class TelemetryMixin:
             "supply_pump_speed",
             "brine_pump_speed",
             "heater_power",
+            "curve_offset_read_s1",
             "curve_offset_s1",
             "curve_offset_s2",
             "curve_offset_s3",

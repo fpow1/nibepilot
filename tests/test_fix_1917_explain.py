@@ -5,10 +5,12 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
 
 from backend.engine.explain import explain_cycle  # noqa: E402
+from backend.ha_client import HomeAssistantClient  # noqa: E402
 
 
 def _ev(offset=-1.0, price_off=-1.0):
@@ -47,10 +49,51 @@ class TestExplain(unittest.TestCase):
         sv, _ = explain_cycle("simulation", TEL, _ev())
         self.assertIn("Skulle ändra kurvjusteringen S1", sv)
 
+    def test_simulation_uses_read_only_offset_and_measured_base_curve(self):
+        tel = dict(TEL, current_offset_s1=None, curve_offset_read_s1=-2.0, heat_curve_s1=7.0)
+        sv, en = explain_cycle("simulation", tel, _ev(offset=0.0))
+        self.assertIn("från -2,0 K till +0,0 K (grundkurva 7).", sv)
+        self.assertIn("from -2.0 K to +0.0 K (base curve 7).", en)
+
+    def test_simulation_marks_missing_readback(self):
+        tel = dict(TEL, current_offset_s1=None, curve_offset_read_s1=None)
+        sv, en = explain_cycle("simulation", tel, _ev(offset=0.0))
+        self.assertIn("kunde inte läsas, föreslaget värde är +0,0 K.", sv)
+        self.assertIn("unavailable, proposed value is +0.0 K.", en)
+
     def test_unmeasured_dm_not_shown(self):
         tel = dict(TEL, degree_minutes_is_measured=False)
         sv, _ = explain_cycle("simulation", tel, _ev())
         self.assertNotIn("gradminuter", sv)
+
+
+class TestReadOnlyCurveTelemetry(unittest.IsolatedAsyncioTestCase):
+    async def test_myuplink_sensors_reach_the_decision_log(self):
+        client = HomeAssistantClient()
+        client.token = "local-test"
+        client.base_url = "http://example.invalid"
+        curve = "sensor.example_heating_curve"
+        offset = "sensor.example_offset"
+        states = {curve: "7.0", offset: "-2.0"}
+
+        async def fetch(entity_id):
+            return entity_id, {"entity_id": entity_id, "state": states[entity_id]}, None
+
+        client._fetch_single_entity = fetch
+        client.refresh_smart_price_state = AsyncMock()
+        telemetry, _ = await client.read_telemetry({
+            "pump_profile": {
+                "model_id": "f1345",
+                "pump_series": "f_series",
+                "connection_type": "myuplink",
+                "climate_systems": 2,
+            },
+            "entities": {"heat_curve_s1": curve, "curve_offset_read_s1": offset},
+        })
+
+        self.assertIsNone(telemetry["current_offset_s1"])
+        sv, _ = explain_cycle("simulation", telemetry, _ev(offset=0.0))
+        self.assertIn("från -2,0 K till +0,0 K (grundkurva 7)", sv)
 
 
 if __name__ == "__main__":

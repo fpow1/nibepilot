@@ -275,6 +275,8 @@
       ["temps", "outdoor_temp", withHint("outdoor_temp", "BT1 Utetemperatur"), true],
       ["temps", "supply_temp_s1", withHint("supply_temp_s1", "BT2 Framledning S1"), true],
       ["temps", "return_temp", withHint("return_temp", "BT3 Returledning"), true],
+      ["temps", "heat_curve_s1", req("Grundkurva S1 (läsning)", "Heating curve S1 (read)"), true],
+      ["temps", "curve_offset_read_s1", req("Aktuell kurvförskjutning S1 (läsning)", "Current curve offset S1 (read)"), true],
       ["temps", "calc_supply_s1", withHint("calc_supply_s1", "Beräknad framledning S1"), true],
       ["temps", "supply_temp_s2", withHint("supply_temp_s2", "BT2 Framledning S2", req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("supply_temp_s2")],
       ["temps", "calc_supply_s2", withHint("calc_supply_s2", "Beräknad framledning S2", req("kräver klimatsystem 2", "requires climate system 2")), systemsCount >= 2 || mapped("calc_supply_s2")],
