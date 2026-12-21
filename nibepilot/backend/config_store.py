@@ -1377,7 +1377,30 @@ class ConfigStore:
             _clear_stale_entity_mappings(candidate)
             self._config = candidate
             self._save_locked()
+            self._refresh_load_warnings_locked()
             return copy.deepcopy(self._config)
+
+    def _refresh_load_warnings_locked(self) -> None:
+        """v1.9.43 (#80): recompute start-up warnings after a save.
+
+        They used to stay until the next restart, so a mapping the user had
+        just fixed was still reported as blocked or cleared. Blocked write
+        mappings are checked again against the saved config; "cleared
+        mapping" notes go once the key is mapped again; unknown keys are
+        gone once the cleaned config is saved. Other notes stay.
+        """
+        ents = self._config.get("entities") or {}
+        kept: List[str] = []
+        for warn in self.load_warnings:
+            if warn.startswith("Blockerad skrivmappning:") or warn.startswith("Okänd konfigurationsnyckel"):
+                continue
+            if warn.startswith("Rensad "):
+                m_key = re.search(r"'([a-z0-9_]+)'", warn)
+                if m_key and str(ents.get(m_key.group(1)) or "").strip():
+                    continue
+            kept.append(warn)
+        kept.extend(_blocked_write_mapping_warnings(self._config))
+        self.load_warnings = kept
 
     def reset(self) -> Dict[str, Any]:
         # P3-6 (review, v1.9.13): a factory reset used to delete the

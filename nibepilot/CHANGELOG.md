@@ -1,5 +1,16 @@
 # Changelog – NibePilot
 
+## 1.9.43 (2026-12-21) — Innegivare tappas inte i onödan, varmvatten Stopp, F370-status och tydligare varningar
+
+- **Stabil innegivare räknas inte längre som inaktuell (#78, `ha_telemetry.py`):** En givare vars värde inte ändras (t.ex. en min_max-median av rumsgivare) tappades efter 150 min, och styrningen körde utan innetemperatur (Freddies F750-logg 21 dec: värdet 20,7 sedan 07:06, tappad 09:36, i HA rapporterad senast 10:03). Orsak: HA:s REST-svar `/api/states` är en cachad kopia där `last_reported` inte uppdateras när värdet är oförändrat. Innan en givare tappas läser NibePilot nu det levande `last_reported` via HA:s mall-API. Kan HA inte svara gäller den gamla kontrollen. När en givare tappas eller kommer tillbaka skrivs en rad i loggen (förut skedde det tyst). Tester med tidslinjen i `tests/test_fix_1943_stale_live_last_reported.py`.
+- **VV Periodtid/Blockering (47134) visas för alla strategier på NibeGW (#69, `forms.js`, `ha_controls.py`):** Fältet visades bara med VV-AI, så med prisnivåer var 47134 ofta omappat och Stopp blev tyst bara Ekonomi. Nu visas fältet på NibeGW oavsett strategi, och en loggrad säger till (en gång per stopp-period) när Stopp bara kan skriva Ekonomi. Tester i `tests/test_fix_1943_hw_stop_unmapped.py`.
+- **Kompressorstatus läses ord för ord (#49, `ha_telemetry.py`):** myUplinks "Operating" (F370) räknades som att kompressorn stod still, så drifttiderna i veckorapporten blev för låga. "Inactive" räknades tvärtom som igång (innehåller "active"). Nu räknas ord som börjar på run/start/operat/activ samt on/till/igång som igång.
+- **Veckorapporten säger "högre" när priset var högre (#49, `weekly_report.py`):** "24 % lägre" visades även när pumpen gick på dyrare timmar än snittet.
+- **Skrivvarningar i egen ruta, konfigurationsvarningar räknas om vid spara (#82, #80):** "Pumpen tog inte värdet" och ändringar utanför NibePilot visas i rutan "Skrivningar till pumpen som behöver koll" (dold när den är tom), inte under "Varningar vid inläsning av konfiguration". Inläsningsvarningar om blockerade eller rensade mappningar räknas om när man sparar, så en fixad mappning inte varnas för tills nästa omstart.
+- **Styrningens tempo syns även när prisstyrningen är av (#74, `forms.js`):** Tempot styr hålltid, innegivarens medelvärde och pendlingsvakten för hela kurvjusteringen.
+- **Tydligare etiketter på översikten (#75):** "Kurva S1" heter "Mål S1" (det NibePilot vill ha) och "Kurva nu" heter "I pumpen nu" (det pumpen står på).
+- Tester i `tests/test_fix_1943_peter_f370.py`.
+
 ## 1.9.42 (2026-12-21) — Varmvattenläget följer inte längre bruset på BT7, tydligare min/max-gränser
 
 - **Komfortgolvet har hysteres (#68, `engine/ctl_hotwater.py`):** Golvet jämförde rå BT7 med gränsen. NibeGW-avläsningen svänger 0,1 K, så en beredare som vilade vid golvet växlade Normal↔Ekonomi flera gånger i timmen (droidgren F750 20 dec: tre skrivningar på 2 min, en laddning startad under en dyr kvart). Nu jämförs ett 10-minuters medel av BT7. Golvet slår till under gränsen och släpper först 1 K över den. Gäller prisnivåerna, VV-AI:s prisfallback och bortaläget.

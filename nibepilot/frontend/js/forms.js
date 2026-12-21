@@ -787,7 +787,16 @@
     // ----------------------------------------------------------------
     // 3. ELECTRICITY PRICE (1-Column Sliders + Floor Guard + Fast-Start DM)
     // ----------------------------------------------------------------
-    let priceBody = collapsedHint();
+    // v1.9.43 (#74): the pace limits how fast the whole curve offset moves
+    // (base, indoor, weather and price), so it is shown even when price
+    // control is off.
+    const aggrField = selectField("price.aggressiveness", "lbl_aggressiveness", c.price.aggressiveness || "auto", [
+      ["auto", t("opt_aggr_auto")],
+      ["cautious", t("opt_aggr_cautious")],
+      ["normal", t("opt_aggr_normal")],
+      ["active", t("opt_aggr_active")],
+    ], "desc_aggressiveness");
+    let priceBody = collapsedHint() + `<div class="slider-stack">${aggrField}</div>`;
     if (c.price.enabled) {
       const showArea = c.price.source !== "ha_sensor" && c.price.source !== "tibber_api";
       const showTibber = c.price.source === "tibber_api" || c.price.source === "auto";
@@ -806,12 +815,7 @@
           ["fixed", t("opt_pmode_fixed")],
           ["hybrid", t("opt_pmode_hybrid")],
         ]) +
-        selectField("price.aggressiveness", "lbl_aggressiveness", c.price.aggressiveness || "auto", [
-          ["auto", t("opt_aggr_auto")],
-          ["cautious", t("opt_aggr_cautious")],
-          ["normal", t("opt_aggr_normal")],
-          ["active", t("opt_aggr_active")],
-        ], "desc_aggressiveness") +
+        aggrField +
         (showFixedThresholds
           ? `<div class="info-box-section" style="margin-top:0;">` +
             sliderField("price.fixed_very_cheap_sek", "lbl_fix_vcheap", c.price.fixed_very_cheap_sek ?? 0.30, 0.0, 2.5, 0.05, " kr") +
