@@ -1,12 +1,13 @@
 # Changelog – NibePilot
 
-## 1.9.42 (ej släppt) — Varmvattenläget följer inte längre bruset på BT7, tydligare min/max-gränser
+## 1.9.42 (2026-12-21) — Varmvattenläget följer inte längre bruset på BT7, tydligare min/max-gränser
 
 - **Komfortgolvet har hysteres (#68, `engine/ctl_hotwater.py`):** Golvet jämförde rå BT7 med gränsen. NibeGW-avläsningen svänger 0,1 K, så en beredare som vilade vid golvet växlade Normal↔Ekonomi flera gånger i timmen (droidgren F750 20 dec: tre skrivningar på 2 min, en laddning startad under en dyr kvart). Nu jämförs ett 10-minuters medel av BT7. Golvet slår till under gränsen och släpper först 1 K över den. Gäller prisnivåerna, VV-AI:s prisfallback och bortaläget.
 - **Pendlingsvakt för varmvattenläget:** Efter 3 vändningar inom 2 h väntar byte till *mindre* värme (Normal → Ekonomi → Stopp) tills läget legat i 60 min. Byte till mer värme, Lyx-utlösare, VV-AI:s inlärda plan (mål nått → stopp) och effektvaktens paus går direkt, och ett vanligt byte av prisnivå fördröjs inte. Skälet syns i beslutsloggen ("VV skrivvakt: läget har växlat fram och tillbaka …"). Varmvattenläget låg tidigare utanför skrivvakten (bara nödtaket på 48 skrivningar per dygn gällde).
 - **Nöd-Lyx släpper först 2 K över gränsen:** Samma brus vid `emergency_lux_below_c` kunde slå tillfällig lyx på och av varannan minut.
 - **Min/max kurvjustering visar verkligt intervall (#2, `frontend`):** Etiketterna heter nu "Lägsta kurvjustering under grunden" och "Högsta kurvjustering över grunden", och en rad under visar vad pumpen faktiskt får, t.ex. "mellan −6,0 och +2,0 K" med grund −2. Räknesättet är oförändrat.
 - Tester i `tests/test_fix_1942_hw_floor.py`.
+- **Sen återläsning via NibeGW räknas inte längre som fel eller extern ändring (#82, `ha_client.py`):** På en F750 via NibeGW kom en skriven kurvjustering (47011) tillbaka först efter 6–7 min. NibePilot gav upp efter 5 min ("Pumpen tog inte värdet", paus 30 min) och tolkade sedan sitt eget sena värde som en ändring utanför NibePilot och pausade styrningen tills inställningarna sparades (fem gånger på två dygn). Nu väntar återläsningen och fristen mot extern ändring 10 min, och dyker exakt det skrivna värdet upp senare (inom 30 min) räknas det som bekräftat: varningen och pausen tas bort. Ett annat värde upptäcks som förut. Tester med tidslinjen från #82 i `tests/test_fix_1942_nibegw_late_readback.py`.
 
 ## 1.9.41 (2026-12-20) — Elprisets timplan jämför runt timmen, inte per kalenderdygn
 
