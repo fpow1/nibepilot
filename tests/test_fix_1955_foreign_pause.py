@@ -582,6 +582,197 @@ class TestForeignChangePauseAndNotifications(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_shutdown_restore_skips_active_foreign_hold_and_preserves_remaining(self) -> None:
+        from backend.engine.safety_validator import SafetyValidator
+
+        EID_S2 = "number.heat_offset_s2_47010"
+        HW_EID = "select.hw_mode_47041"
+
+        def _setup_mock_ha(app: NibePilotApp, states: dict) -> list[tuple[str, dict]]:
+            app.ha._last_states_cache.update(states)
+            writes: list[tuple[str, dict]] = []
+
+            async def fake_http(method: str, path: str, payload=None):
+                if method == "POST":
+                    writes.append((path, dict(payload or {})))
+                return {}
+
+            async def fake_ensure(eid: str):
+                return app.ha._last_states_cache.get(eid)
+
+            app.ha._http = fake_http  # type: ignore[method-assign]
+            app.ha._ensure_entity_cached = fake_ensure  # type: ignore[method-assign]
+            return writes
+
+        def _cfg_1z() -> dict:
+            return {
+                "operation_mode": "active",
+                "language": "sv",
+                "pump_profile": {
+                    "model_id": "f1245",
+                    "pump_series": "f_series",
+                    "connection_type": "nibegw",
+                    "climate_systems": 1,
+                },
+                "pump_settings": {"base_offset_s1": 0.0, "base_offset_s2": 0.0},
+                "entities": {
+                    "curve_offset_s1": EID,
+                    "hotwater_demand_mode": HW_EID,
+                },
+                "safety": {"foreign_change_pause_hours": 0.75},
+            }
+
+        async def _run() -> None:
+            orig_allow = SafetyValidator.entity_target_allowed
+            SafetyValidator.entity_target_allowed = staticmethod(lambda k, e, **kw: bool(e))
+            try:
+                # 1) base=0, ours=-1, to=-2: shutdown restore skips S1, restores HW,
+                #    and after restart + grace there is no false foreign change or new alert.
+                with tempfile.TemporaryDirectory() as d:
+                    cfg = _cfg_1z()
+                    app1 = self._make_app(d, cfg)
+                    states = {
+                        EID: {"entity_id": EID, "state": "-2.0", "attributes": {"min": -10, "max": 10, "step": 1}},
+                        HW_EID: {"entity_id": HW_EID, "state": "economy", "attributes": {"options": ["economy", "normal", "luxury"]}},
+                    }
+                    writes = _setup_mock_ha(app1, states)
+                    t0_wall = time.time()
+                    t0_mono = time.monotonic()
+                    with (
+                        patch("backend.ha_client.time.time", return_value=t0_wall),
+                        patch("backend.ha_client.time.monotonic", return_value=t0_mono),
+                    ):
+                        app1.ha.detect_foreign_changes(cfg, _st("-1"))
+                        app1.ha.detect_foreign_changes(cfg, _st("-2"))
+
+                    with patch("backend.ha_client.time.monotonic", return_value=t0_mono + 60.0):
+                        with self.assertLogs("nibepilot.ha", level="INFO") as logs:
+                            await app1.ha.restore_safe_defaults(
+                                app1.config_store.get(),
+                                telemetry={"alarm_active": False, "alarm_unknown": False},
+                                prefer_base_offset=True,
+                            )
+                    self.assertFalse(any(p[1].get("entity_id") == EID for p in writes))
+                    self.assertTrue(any(p[1].get("entity_id") == HW_EID for p in writes))
+                    self.assertEqual(len(app1.ha.restore_skipped_foreign), 1)
+                    self.assertIn("S1", app1.ha.restore_skipped_foreign[0]["msg_sv"])
+                    self.assertIn("S1", app1.ha.restore_skipped_foreign[0]["msg_en"])
+                    self.assertTrue(any("Shutdown failsafe: leaving curve offset S1" in m for m in logs.output))
+
+                    # Verify pause_h persisted in foreign_holds.json.
+                    saved = json.loads((Path(d) / "foreign_holds.json").read_text(encoding="utf-8"))
+                    self.assertAlmostEqual(saved[EID]["pause_h"], 0.75, places=4)
+
+                    # Restart 10 min later: remaining ~35 min continues, and after
+                    # FOREIGN_WRITE_GRACE_SEC there is NO new foreign change and NO new alert.
+                    t1_wall = t0_wall + 600.0
+                    t1_mono = t0_mono + 600.0
+                    with (
+                        patch("backend.ha_client.time.time", return_value=t1_wall),
+                        patch("backend.ha_client.time.monotonic", return_value=t1_mono),
+                    ):
+                        app2 = self._make_app(d, cfg)
+                    created2: list[str] = []
+
+                    async def fake_create2(title: str, message: str, nid: str) -> bool:
+                        created2.append(nid)
+                        return True
+
+                    app2.ha.create_notification = fake_create2  # type: ignore[method-assign]
+                    until_mono, _cnt, reason = app2.ha._write_fail_backoff[EID]
+                    self.assertEqual(reason, "foreign_change")
+                    self.assertAlmostEqual(until_mono - t1_mono, 2100.0, delta=2.0)
+
+                    with patch("backend.ha_client.time.monotonic", return_value=t1_mono + app2.ha.FOREIGN_WRITE_GRACE_SEC + 60.0):
+                        found = app2.ha.detect_foreign_changes(cfg, _st("-2"))
+                    self.assertEqual(found, [])
+                    app2._handle_new_foreign_changes(cfg)
+                    await app2._process_foreign_change_notifications(cfg, now_ts=t1_wall + 700.0)
+                    self.assertEqual(created2, [])
+
+                # 2) Without active foreign_hold: shutdown restore writes base offset as before.
+                with tempfile.TemporaryDirectory() as d:
+                    cfg = _cfg_1z()
+                    app = self._make_app(d, cfg)
+                    writes = _setup_mock_ha(app, {
+                        EID: {"entity_id": EID, "state": "-2.0", "attributes": {"min": -10, "max": 10, "step": 1}},
+                    })
+                    await app.ha.restore_safe_defaults(
+                        app.config_store.get(),
+                        telemetry={"alarm_active": False, "alarm_unknown": False},
+                        prefer_base_offset=True,
+                    )
+                    self.assertTrue(any(p[1].get("entity_id") == EID and p[1].get("value") == 0.0 for p in writes))
+
+                # 3) Non-shutdown restore (prefer_base_offset=False) still writes S1 even with active hold.
+                with tempfile.TemporaryDirectory() as d:
+                    cfg = _cfg_1z()
+                    app = self._make_app(d, cfg)
+                    writes = _setup_mock_ha(app, {
+                        EID: {"entity_id": EID, "state": "-2.0", "attributes": {"min": -10, "max": 10, "step": 1}},
+                    })
+                    app.ha.detect_foreign_changes(cfg, _st("-1"))
+                    app.ha.detect_foreign_changes(cfg, _st("-2"))
+                    await app.ha.restore_safe_defaults(
+                        app.config_store.get(),
+                        telemetry={"alarm_active": False, "alarm_unknown": False},
+                        prefer_base_offset=False,
+                    )
+                    self.assertTrue(any(p[1].get("entity_id") == EID and p[1].get("value") == 0.0 for p in writes))
+
+                # 4) Two zones, pause only on S1: S2 is restored, S1 is left untouched.
+                with tempfile.TemporaryDirectory() as d:
+                    cfg2 = _cfg_1z()
+                    cfg2["pump_profile"]["climate_systems"] = 2
+                    cfg2["entities"]["curve_offset_s2"] = EID_S2
+                    cfg2["pump_settings"]["base_offset_s2"] = 1.0
+                    app = self._make_app(d, cfg2)
+                    writes = _setup_mock_ha(app, {
+                        EID: {"entity_id": EID, "state": "-2.0", "attributes": {"min": -10, "max": 10, "step": 1}},
+                        EID_S2: {"entity_id": EID_S2, "state": "3.0", "attributes": {"min": -10, "max": 10, "step": 1}},
+                    })
+                    app.ha.detect_foreign_changes(cfg2, _st("-1"))
+                    app.ha.detect_foreign_changes(cfg2, _st("-2"))
+                    await app.ha.restore_safe_defaults(
+                        app.config_store.get(),
+                        telemetry={"alarm_active": False, "alarm_unknown": False},
+                        prefer_base_offset=True,
+                    )
+                    self.assertFalse(any(p[1].get("entity_id") == EID for p in writes))
+                    self.assertTrue(any(p[1].get("entity_id") == EID_S2 and p[1].get("value") == 1.0 for p in writes))
+            finally:
+                SafetyValidator.entity_target_allowed = orig_allow
+
+        asyncio.run(_run())
+
+    def test_clock_skew_caps_loaded_hold_to_saved_pause_h(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            holds_path = Path(d) / "foreign_holds.json"
+            now_wall = time.time()
+            now_mono = time.monotonic()
+            holds_path.write_text(
+                json.dumps({
+                    EID: {
+                        "key": "curve_offset_s1",
+                        "ours": "-1",
+                        "to": "-2",
+                        "until_wall": now_wall + 10.0 * 3600.0,
+                        "pause_h": 0.75,
+                    }
+                }),
+                encoding="utf-8",
+            )
+            with (
+                patch("backend.ha_client.time.time", return_value=now_wall),
+                patch("backend.ha_client.time.monotonic", return_value=now_mono),
+            ):
+                app = self._make_app(d, _active_cfg(pause_h=0.75))
+            until_mono, _cnt, reason = app.ha._write_fail_backoff[EID]
+            self.assertEqual(reason, "foreign_change")
+            self.assertAlmostEqual(until_mono - now_mono, 0.75 * 3600.0, delta=1.0)
+            saved = json.loads(holds_path.read_text(encoding="utf-8"))
+            self.assertAlmostEqual(saved[EID]["until_wall"], now_wall + 0.75 * 3600.0, delta=1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

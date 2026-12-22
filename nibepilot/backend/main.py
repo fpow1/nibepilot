@@ -2820,6 +2820,13 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
                     f"Failsafe vid omstart/uppdatering: återställde pumpen ({detail}).",
                     f"Failsafe on restart/update: restored pump ({detail}).",
                 )
+            for skipped in getattr(app.ha, "restore_skipped_foreign", None) or []:
+                app.history_store.log_decision(
+                    "active",
+                    "safety",
+                    skipped["msg_sv"],
+                    skipped["msg_en"],
+                )
             if app.ha.restore_failures:
                 logger.warning("Shutdown restore incomplete: %s", app.ha.restore_failures)
         except Exception as exc:

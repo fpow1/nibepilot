@@ -559,6 +559,7 @@ class ControlsMixin:
     ) -> List[Dict[str, str]]:
         """Failsafe restore: return pump to saved original backup snapshot (or safe defaults)."""
         self.restore_failures = []
+        self.restore_skipped_foreign = []
         # P2 (v1.9.7): when the current profile is unverified but the snapshot
         # records a last verified profile for the same pump, validate/write
         # the restore against that profile — otherwise every target check
@@ -592,8 +593,10 @@ class ControlsMixin:
 
         if not self.is_connected_to_ha:
             if prefer_base_offset:
-                self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
-                self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
+                if not self.has_active_foreign_hold(ent.get("curve_offset_s1", "")):
+                    self._sim_offset_s1 = float(ps.get("base_offset_s1", 0.0))
+                if not self.has_active_foreign_hold(ent.get("curve_offset_s2", "")):
+                    self._sim_offset_s2 = float(ps.get("base_offset_s2", 0.0))
             else:
                 if has_backup and "base_offset_s1" in snap:
                     self._sim_offset_s1 = float(snap["base_offset_s1"])
@@ -637,6 +640,24 @@ class ControlsMixin:
                     else float(snap[snap_key] if snap_key in snap else ps.get(snap_key, 0.0))
                 )
                 c_eid = ent.get(e_key, "")
+                if prefer_base_offset and self.has_active_foreign_hold(c_eid):
+                    msg_sv = (
+                        f"Failsafe vid avstängning: lämnar kurvjustering S{sys_idx} ({c_eid}) orörd "
+                        "eftersom paus efter ändring utanför NibePilot är aktiv."
+                    )
+                    msg_en = (
+                        f"Shutdown failsafe: leaving curve offset S{sys_idx} ({c_eid}) untouched "
+                        "while foreign-change pause is active."
+                    )
+                    logger.info("%s / %s", msg_sv, msg_en)
+                    self.restore_skipped_foreign.append({
+                        "entity_id": c_eid,
+                        "key": e_key,
+                        "zone": f"S{sys_idx}",
+                        "msg_sv": msg_sv,
+                        "msg_en": msg_en,
+                    })
+                    continue
                 if SafetyValidator.entity_target_allowed(
                     e_key, c_eid, config=config, entity_obj=self._last_states_cache.get(c_eid)
                 ):

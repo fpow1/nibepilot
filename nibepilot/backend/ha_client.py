@@ -122,6 +122,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._cache_fetched_at: Dict[str, float] = {}
         self._hw_period_forced_off = False
         self.restore_failures: List[Dict[str, str]] = []
+        self.restore_skipped_foreign: List[Dict[str, str]] = []
         self.last_error: Optional[str] = None
         self.last_write_error: Optional[str] = None
         # P1-2 (v1.9.13): True when the last apply_controls() cycle had a
@@ -237,7 +238,17 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     "dismiss_always": True,
                 })
                 continue
-            remaining = min(remaining, 48.0 * 3600.0)
+            raw_pause_h = entry.get("pause_h")
+            parsed_pause_h = None if isinstance(raw_pause_h, bool) else _parse_float(raw_pause_h)
+            if parsed_pause_h is not None and math.isfinite(parsed_pause_h) and parsed_pause_h > 0.0:
+                saved_pause_h = min(float(parsed_pause_h), 48.0)
+            else:
+                saved_pause_h = 0.75
+            max_remaining = saved_pause_h * 3600.0
+            if remaining > max_remaining:
+                remaining = max_remaining
+                until_wall = now_wall + remaining
+                changed = True
             until_mono = now_mono + remaining
             self._foreign_hold[str(eid)] = {
                 "ours": str(entry["ours"]),
@@ -245,7 +256,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 "until": until_mono,
                 "until_wall": until_wall,
                 "to": str(entry["to"]),
-                "pause_h": remaining / 3600.0,
+                "pause_h": saved_pause_h,
             }
             self._write_fail_backoff[str(eid)] = (until_mono, 1, "foreign_change")
             self._known_values[str(eid)] = str(entry["to"])
@@ -271,6 +282,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 "ours": hold["ours"],
                 "to": hold["to"],
                 "until_wall": hold["until_wall"],
+                "pause_h": float(hold.get("pause_h", 0.75)),
             }
         try:
             tmp = path.with_suffix(".tmp")
@@ -852,6 +864,15 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
 
     FOREIGN_WATCH_KEYS = ("curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4")
     FOREIGN_WRITE_GRACE_SEC = 600.0
+
+    def has_active_foreign_hold(self, entity_id: str) -> bool:
+        """True while ``entity_id`` has an active foreign-change pause."""
+        if not entity_id:
+            return False
+        hold = self._foreign_hold.get(entity_id)
+        if not hold:
+            return False
+        return time.monotonic() < float(hold.get("until", 0.0))
 
     def pop_foreign_release_events(self) -> List[Dict[str, Any]]:
         """Return and clear pending foreign-change release/expiry events."""
