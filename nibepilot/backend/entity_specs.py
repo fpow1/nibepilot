@@ -783,7 +783,7 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
     "rmu40_sensor_s2": "kräver RMU-40 aktiverad + klimatsystem 2",
     "rmu40_sensor_s3": "kräver RMU-40 aktiverad + klimatsystem 3",
     "rmu40_sensor_s4": "kräver RMU-40 aktiverad + klimatsystem 4",
-    "hotwater_period": "kräver VV-AI + NibeGW",
+    "hotwater_period": "kräver NibeGW",
     "hw_stop_eco": "kräver VV-AI",
     "hw_stop_normal": "kräver VV-AI",
     "hw_stop_lux": "kräver VV-AI",
@@ -957,7 +957,7 @@ def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None
     if key == "dm_start_heating":
         return cpr == "on_off" or bool(ctx.get("fast_start_dm_enabled"))
     if key == "hotwater_period":
-        return hw_vv_ai and conn == "nibegw"
+        return conn == "nibegw"
     if key in {"hw_stop_eco", "hw_stop_normal", "hw_stop_lux"}:
         return hw_vv_ai
     return True

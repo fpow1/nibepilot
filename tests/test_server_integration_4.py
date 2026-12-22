@@ -917,10 +917,12 @@ class NibePilotServerIntegrationTests4(unittest.TestCase):
             self.assertEqual(m2.get("brine_in_2"), "sensor.borrhal_2_in")
             self.assertEqual(m2.get("rmu40_sensor_s1"), "number.nibe_rmu_10060")
 
-            # price_levels hot-water strategy: VV-AI-only fields stay empty.
+            # price_levels hot-water strategy: hotwater_period stays active on
+            # NibeGW for every strategy (v1.9.45, #69), while VV-AI-only stop
+            # temps stay empty.
             disc_pl = await ha.auto_discover(**base, gate_ctx={"hw_strategy": "price_levels"})
             mpl = disc_pl["matched_entities"]
-            self.assertNotIn("hotwater_period", mpl)
+            self.assertEqual(mpl.get("hotwater_period"), "number.period_hw_47134")
             self.assertNotIn("hw_stop_eco", mpl)
 
             # Gate helpers mirror the UI conditions directly.

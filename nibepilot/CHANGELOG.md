@@ -1,5 +1,10 @@
 # Changelog – NibePilot
 
+## 1.9.45 (2026-12-22) — VV Periodtid (47134) sparas även med prisnivåer på NibeGW (#69)
+
+- **Servern raderar inte längre `hotwater_period` (47134) under prisnivåer (`entity_specs.py`, `js/forms.js`):** 1.9.43 gjorde fältet synligt på NibeGW för alla varmvattenstrategier, men funktionsspärren i `entity_specs.py` krävde fortfarande `VV-AI` och rensade mappningen vid varje sparning under `price_levels`. Nu gäller bara `kräver NibeGW` (samma villkor som i formuläret), och `hw_stop_eco/normal/lux` kräver fortsatt `VV-AI`. Engelsk översättning av kravtexten uppdaterad i `forms.js`.
+- **Tester:** Nya regressionstester i `tests/test_fix_1945_hw_period_save.py` (spara/ladda om via både `ConfigStore.update` och `POST /api/config`, `vv_ai` + `hw_stop_*`, `myuplink`/`modbus_tcp` fortsatt spärrade, hela kedjan Stopp → `47134=0` → återställning, samt paritetskontroll mellan `forms.js` och `entity_specs.py`). Befintligt discovery-test i `tests/test_server_integration_4.py` uppdaterat för det nya beteendet.
+
 ## 1.9.44 (2026-12-21) — Innetemp-tak: billiga timmar höjer inte kurvan när det redan är varmt inne
 
 - **Tak för prishöjning (`engine/ctl_price.py`, `config_store.py`):** 21 dec kl 22–23 var det 21,7 °C inne (mål 21,0) i en F1245 med grund +2. Prisplanen gav +2 K för billig natt och innetermen bara −1,4 K, så pumpen gick till +3. Golvet spärrade redan prissänkningar när det är för kallt; nu spärrar ett tak prishöjningar när det är för varmt. Ny inställning *Elpris → Innetemp-tak vid billigt elpris* (`price.max_indoor_guard_enabled`, på som standard) och *Tillåten innehöjning över måltemp* (`price.max_indoor_offset_c`, 0,5 °C). Gäller bara höjningar, kräver inomhusstyrning och använder samma glidande innemedel som golvet. Hysteres: taket släpper först 0,3 °C under gränsen, så en rumstemp som vilar på gränsen inte slår +2 ↔ 0. Beslutsloggen säger "innetemp X, tak Y (släpper under Z) → spärrar prishöjning".

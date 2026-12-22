@@ -540,7 +540,7 @@
     "kräver RMU-40 aktiverad + klimatsystem 2": "requires RMU-40 enabled + climate system 2",
     "kräver RMU-40 aktiverad + klimatsystem 3": "requires RMU-40 enabled + climate system 3",
     "kräver RMU-40 aktiverad + klimatsystem 4": "requires RMU-40 enabled + climate system 4",
-    "kräver VV-AI + NibeGW": "requires VV-AI + NibeGW",
+    "kräver NibeGW": "requires NibeGW",
     "kräver VV-AI": "requires VV-AI",
   };
 
