@@ -52,6 +52,7 @@
     hasUnsavedFormEdits: false,
     savedConfigSnapshot: null,
     config: null,
+    configDefaults: null,
     pumpModels: { models: [], registers: {} },
     connectionProfiles: {},
     haInfo: {},

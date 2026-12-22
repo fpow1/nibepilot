@@ -24,7 +24,7 @@ _APP_ROOT = Path(__file__).resolve().parent.parent
 if str(_APP_ROOT) not in sys.path:
     sys.path.insert(0, str(_APP_ROOT))
 
-from backend.config_store import ConfigStore
+from backend.config_store import ConfigStore, export_config_defaults_for_client
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
@@ -863,6 +863,7 @@ class NibePilotApp:
         return {
             "app_version": APP_VERSION,
             "config": _sanitize_config_for_client(cfg_now),
+            "config_defaults": export_config_defaults_for_client(),
             "config_warnings": list(self.config_store.load_warnings),
             "pump_models": export_catalog_for_client(),
             "connection_profiles": export_connection_profiles_for_client(),

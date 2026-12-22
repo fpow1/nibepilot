@@ -177,6 +177,7 @@
   function applyBootstrapData(boot) {
     const { state } = NP;
     state.config = boot.config;
+    if (boot.config_defaults) state.configDefaults = boot.config_defaults;
     if (boot.app_version) state.appVersion = boot.app_version;
     if (boot.pump_models) state.pumpModels = boot.pump_models;
     if (boot.connection_profiles) state.connectionProfiles = boot.connection_profiles;
@@ -535,6 +536,42 @@
         }
         return;
       }
+      const resetBtn = ev.target.closest("[data-reset-field]");
+      if (resetBtn) {
+        ev.preventDefault();
+        const path = resetBtn.dataset.resetField;
+        const defVal = NP.getDefaultForPath ? NP.getDefaultForPath(path) : undefined;
+        if (defVal === undefined || !state.config) return;
+        NP.syncDraftToStateConfig();
+        setDeep(state.config, path, defVal);
+        const numEl = document.querySelector(`[data-cfg-num="${path}"]`);
+        if (numEl) {
+          numEl.value = String(defVal);
+          if (numEl.type === "range" && numEl.classList.contains("apple-range")) {
+            const minV = Number(numEl.min);
+            const maxV = Number(numEl.max);
+            const val = Number(numEl.value);
+            const pct = Math.max(0, Math.min(100, ((val - minV) / Math.max(1e-6, maxV - minV)) * 100));
+            numEl.style.setProperty("--pct", `${pct.toFixed(1)}%`);
+            const wrap = numEl.closest(".slider-field");
+            const badge = wrap && wrap.querySelector(".slider-val-badge");
+            if (badge) {
+              const digits = Number(numEl.dataset.digits || 0);
+              const sign = numEl.dataset.plus === "1" && val > 0 ? "+" : "";
+              const unit = numEl.dataset.unit || "";
+              badge.textContent = `${sign}${val.toFixed(digits)}${unit}`;
+            }
+          }
+          if (NP.refreshFieldDefaultRow) NP.refreshFieldDefaultRow(numEl);
+          if (path === "safety.min_total_offset" || path === "safety.max_total_offset") {
+            if (NP.refreshTotalOffsetRange) NP.refreshTotalOffsetRange();
+          }
+        } else {
+          NP.renderFormsFromConfig();
+          NP.renderAll();
+        }
+        return;
+      }
       const helpBtn = ev.target.closest("[data-help-key]");
       if (helpBtn) {
         ev.preventDefault();
@@ -560,6 +597,7 @@
       if (!el || !el.dataset) return;
       if (el.dataset.cfgNum || el.dataset.cfgStr) {
         markDirty(true);
+        if (NP.refreshFieldDefaultRow) NP.refreshFieldDefaultRow(el);
       }
       if (el.type === "range" && el.classList.contains("apple-range")) {
         const minV = Number(el.min);
@@ -639,8 +677,12 @@
             NP.renderAll();
           } else if (el.dataset.cfgStr.startsWith("entities.")) {
             NP.renderEntitiesListOnly();
+          } else if (NP.refreshFieldDefaultRow) {
+            NP.refreshFieldDefaultRow(el);
           }
         }
+      } else if (el.dataset.cfgNum && NP.refreshFieldDefaultRow) {
+        NP.refreshFieldDefaultRow(el);
       }
     });
 

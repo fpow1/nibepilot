@@ -1488,3 +1488,37 @@ class ConfigStore:
             encoding="utf-8",
         )
         tmp_path.replace(self.path)
+
+
+_CLIENT_DEFAULT_SECTIONS = (
+    "quick_modes",
+    "house_profile",
+    "rmu40",
+    "indoor",
+    "weather",
+    "price",
+    "solar",
+    "safety",
+    "hotwater",
+    "fan",
+    "ha_publish",
+)
+_CLIENT_DEFAULT_EXCLUDED_KEYS = {
+    "quick_modes": frozenset({"away_mode_enabled", "away_return_at"}),
+    "house_profile": frozenset({"extra_room_1_label", "extra_room_2_label"}),
+    "rmu40": frozenset({"nibegw_host"}),
+    "price": frozenset({"tibber_api_token"}),
+    "safety": frozenset({"acknowledged_alarm_codes"}),
+}
+
+
+def export_config_defaults_for_client() -> Dict[str, Any]:
+    """Return non-secret setting defaults from DEFAULT_CONFIG for per-field UI reset (#72)."""
+    out: Dict[str, Any] = {}
+    for sec in _CLIENT_DEFAULT_SECTIONS:
+        src = DEFAULT_CONFIG.get(sec)
+        if not isinstance(src, dict):
+            continue
+        skip = _CLIENT_DEFAULT_EXCLUDED_KEYS.get(sec, frozenset())
+        out[sec] = {k: copy.deepcopy(v) for k, v in src.items() if k not in skip}
+    return out

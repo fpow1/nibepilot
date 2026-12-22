@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.49 (2026-12-22) — Visa standardvärde och återställ ett fält i taget (#72)
+
+- **Servern levererar standardvärden (`config_store.py`, `main.py`):** Ny `export_config_defaults_for_client()` skickas i `/api/bootstrap` som `config_defaults` direkt från `DEFAULT_CONFIG` (inga duplicerade standardvärden i JavaScript). Omfattar bara inställningssektioner — aldrig entiteter, pumpmodell/anslutning, grundförskjutning, plats eller hemligheter som `tibber_api_token`.
+- **Standardvärde & återställningsknapp (`js/forms.js`, `js/utils.js`, `app.js`, `i18n.js`, `styles.css`):** `sliderField`, `numField`, `selectField` och `toggleField` visar `Standard: ...` / `Default: ...` och en liten **Återställ** / **Reset**-knapp bara när värdet avviker från standardvärdet. Knappen uppdaterar bara fältet i formuläret (och markerar som osparad) — inget sparas förrän du trycker **Spara**.
+- **Tester:** Nya regressionstester i `tests/test_fix_1949_field_defaults.py` (sanerat `config_defaults` i `/api/bootstrap`, mutationssäker kopia, frontend-kontrakt och i18n).
+
 ## 1.9.48 (2026-12-22) — Export av hela beslutsloggen som CSV
 
 - **Ny CSV-export (`history_store.py`, `main.py`):** Lade till `GET /api/export/decisions.csv?hours=168` (upp till 8760 h, standard 168 h) efter samma mönster som `/api/export/telemetry.csv`. Diagnostikfilen innehöll bara de senaste 100 raderna; exporten tar med alla sparade rader i valt fönster med kolumnerna `time_local`, `time_utc`, `mode`, `category`, `msg_sv` och `msg_en` i kronologisk ordning (UTF-8 med BOM för Excel).

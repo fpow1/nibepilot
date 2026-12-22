@@ -4,8 +4,80 @@
 
   const NP = (window.NibePilot = window.NibePilot || {});
 
+  const SKIP_DEFAULT_PREFIXES = ["pump_profile.", "pump_settings.", "entities.", "location."];
+
+  function getDefaultForPath(path) {
+    if (!path || typeof path !== "string") return undefined;
+    if (SKIP_DEFAULT_PREFIXES.some((pfx) => path.startsWith(pfx))) return undefined;
+    const defs = NP.state && NP.state.configDefaults;
+    if (!defs || typeof defs !== "object") return undefined;
+    const parts = path.split(".");
+    let cur = defs;
+    for (let i = 0; i < parts.length; i++) {
+      if (cur === null || cur === undefined || typeof cur !== "object") return undefined;
+      if (!Object.prototype.hasOwnProperty.call(cur, parts[i])) return undefined;
+      cur = cur[parts[i]];
+    }
+    return cur;
+  }
+
+  NP.getDefaultForPath = getDefaultForPath;
+
+  function isSameAsDefault(val, defVal, kind) {
+    if (kind === "bool") return Boolean(val) === Boolean(defVal);
+    if (kind === "num") {
+      const n = Number(val);
+      const d = Number(defVal);
+      return Number.isFinite(n) && Number.isFinite(d) && Math.abs(n - d) <= 1e-6;
+    }
+    if (String(val ?? "") === String(defVal ?? "")) return true;
+    const sVal = String(val ?? "").trim();
+    const sDef = String(defVal ?? "").trim();
+    if (sVal !== "" && sDef !== "") {
+      const n = Number(sVal);
+      const d = Number(sDef);
+      if (Number.isFinite(n) && Number.isFinite(d)) return Math.abs(n - d) <= 1e-6;
+    }
+    return false;
+  }
+
+  function renderDefaultHint(path, isDiff, dispText) {
+    const { t, escapeHtml } = NP;
+    return `
+      <div class="field-default-row${isDiff ? "" : " hidden"}" data-default-row="${escapeHtml(path)}">
+        <span class="field-default-text">${escapeHtml(t("lbl_default_prefix"))} ${escapeHtml(dispText)}</span>
+        <button type="button" class="field-reset-btn" data-reset-field="${escapeHtml(path)}">${escapeHtml(t("btn_reset_field"))}</button>
+      </div>`;
+  }
+
+  NP.refreshFieldDefaultRow = function refreshFieldDefaultRow(el) {
+    if (!el || !el.dataset) return;
+    const path = el.dataset.cfgNum || el.dataset.cfgStr || el.dataset.cfgBool;
+    const defVal = getDefaultForPath(path);
+    if (defVal === undefined) return;
+    const box = el.closest(".slider-field, .field, .toggle-row");
+    const row = box && box.querySelector(`[data-default-row="${path}"]`);
+    if (!row) return;
+    let same = true;
+    if (el.dataset.cfgBool) {
+      same = isSameAsDefault(el.checked, defVal, "bool");
+    } else if (el.dataset.cfgNum) {
+      same = isSameAsDefault(el.value, defVal, "num");
+    } else {
+      same = isSameAsDefault(el.value, defVal, "str");
+    }
+    row.classList.toggle("hidden", same);
+  };
+
   function toggleField(path, labelKey, val, isMaster = false, descKey = "") {
     const { t, escapeHtml } = NP;
+    const defVal = getDefaultForPath(path);
+    let defHtml = "";
+    if (defVal !== undefined) {
+      const isDiff = !isSameAsDefault(Boolean(val), defVal, "bool");
+      const disp = defVal ? t("val_on") : t("val_off");
+      defHtml = renderDefaultHint(path, isDiff, disp);
+    }
     return `
       <div class="toggle-row ${isMaster ? "master-toggle" : ""}">
         <div class="toggle-label-stack">
@@ -14,6 +86,7 @@
             <button type="button" class="help-badge" data-help-key="${escapeHtml(path)}" title="?">?</button>
           </span>
           ${descKey ? `<div class="field-desc">${escapeHtml(t(descKey))}</div>` : ""}
+          ${defHtml}
         </div>
         <label class="switch">
           <input type="checkbox" data-cfg-bool="${escapeHtml(path)}" ${val ? "checked" : ""} />
@@ -66,10 +139,16 @@
     const { t, escapeHtml } = NP;
     const minAttr = min !== null && min !== undefined ? ` min="${escapeHtml(min)}"` : "";
     const maxAttr = max !== null && max !== undefined ? ` max="${escapeHtml(max)}"` : "";
+    const defVal = getDefaultForPath(path);
+    const defHtml =
+      defVal !== undefined
+        ? renderDefaultHint(path, !isSameAsDefault(val ?? 0, defVal, "num"), String(defVal))
+        : "";
     return `
       <div class="field">
         <label>${escapeHtml(t(labelKey))}</label>
         <input type="number" step="${escapeHtml(step)}"${minAttr}${maxAttr} data-cfg-num="${escapeHtml(path)}" value="${escapeHtml(val ?? 0)}" />
+        ${defHtml}
       </div>`;
   }
 
@@ -80,6 +159,14 @@
     const pct = Math.max(0, Math.min(100, ((nVal - min) / Math.max(1e-6, max - min)) * 100));
     const sign = plusSign && nVal > 0 ? "+" : "";
     const disp = `${sign}${nVal.toFixed(digits)}${unit}`;
+    const defVal = getDefaultForPath(path);
+    let defHtml = "";
+    if (defVal !== undefined) {
+      const dNum = Number(defVal);
+      const dSign = plusSign && dNum > 0 ? "+" : "";
+      const dDisp = `${dSign}${dNum.toFixed(digits)}${unit}`;
+      defHtml = renderDefaultHint(path, !isSameAsDefault(nVal, dNum, "num"), dDisp);
+    }
     return `
       <div class="slider-field">
         <div class="slider-header">
@@ -91,6 +178,7 @@
                data-cfg-num="${escapeHtml(path)}" data-unit="${escapeHtml(unit)}"
                data-plus="${plusSign ? "1" : "0"}" data-digits="${digits}"
                style="--pct: ${pct.toFixed(1)}%;" />
+        ${defHtml}
       </div>`;
   }
 
@@ -141,11 +229,19 @@
     const labelHtml = descKey
       ? `<span class="toggle-label-wrap"><label>${escapeHtml(t(labelKey))}</label><button type="button" class="help-badge" data-help-key="${escapeHtml(path)}" title="?">?</button></span>`
       : `<label>${escapeHtml(t(labelKey))}</label>`;
+    const defVal = getDefaultForPath(path);
+    let defHtml = "";
+    if (defVal !== undefined) {
+      const matchOpt = options.find(([ov]) => isSameAsDefault(ov, defVal, "str"));
+      const disp = matchOpt ? String(matchOpt[1]) : String(defVal);
+      defHtml = renderDefaultHint(path, !isSameAsDefault(val, defVal, "str"), disp);
+    }
     return `
       <div class="field">
         ${labelHtml}
         ${descKey ? `<div class="field-desc">${escapeHtml(t(descKey))}</div>` : ""}
         <select data-cfg-str="${escapeHtml(path)}">${optsHtml}</select>
+        ${defHtml}
       </div>`;
   }
 
