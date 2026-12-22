@@ -1067,6 +1067,7 @@
       sliderField("safety.max_offset_kelvin_per_day", "lbl_max_kelvin_day", c.safety.max_offset_kelvin_per_day ?? 40, 8, 64, 2, " K", false, "desc_max_kelvin_day") +
       `</div>` +
       toggleField("safety.external_controller_active", "lbl_ext_ctrl_active", Boolean(c.safety.external_controller_active), false, "desc_ext_ctrl_active") +
+      toggleField("safety.heat_stop_alert_enabled", "lbl_heat_stop_alert_en", c.safety.heat_stop_alert_enabled !== false, false, "desc_heat_stop_alert") +
       subFeatureBox(
         "safety.heater_guard_enabled",
         "lbl_heater_guard_en",

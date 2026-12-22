@@ -110,6 +110,7 @@ def explain_cycle(
     actions: Optional[List[Dict[str, Any]]] = None,
     blocked_reason_sv: str = "",
     blocked_reason_en: str = "",
+    hw_controllable: Optional[bool] = None,
 ) -> Tuple[str, str]:
     """Return (sv, en) plain-language text for one control cycle.
 
@@ -193,10 +194,14 @@ def explain_cycle(
             if hg_txt:
                 segs.append(hg_txt if hg_txt.endswith(".") else hg_txt + ".")
         if hw.get("enabled"):
-            mode_key = str(hw.get("demand_mode") or "normal")
-            name = (_HW_MODE_SV if sv else _HW_MODE_EN).get(mode_key, mode_key)
-            reason = str(hw.get("reason_sv" if sv else "reason_en") or "").strip()
-            segs.append(f"{'Varmvatten' if sv else 'Hot water'}: {name}" + (f" ({reason})" if reason else "") + ".")
+            can_hw = hw.get("controllable", True) if hw_controllable is None else bool(hw_controllable)
+            if not can_hw:
+                segs.append("Varmvatten: styrs av pumpen." if sv else "Hot water: controlled by the pump.")
+            else:
+                mode_key = str(hw.get("demand_mode") or "normal")
+                name = (_HW_MODE_SV if sv else _HW_MODE_EN).get(mode_key, mode_key)
+                reason = str(hw.get("reason_sv" if sv else "reason_en") or "").strip()
+                segs.append(f"{'Varmvatten' if sv else 'Hot water'}: {name}" + (f" ({reason})" if reason else "") + ".")
         state = _state(telemetry, sv)
         if state:
             segs.append(f"{'Läge' if sv else 'State'}: {state}.")

@@ -961,6 +961,17 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         )
         return True
 
+    async def dismiss_notification(self, notification_id: str) -> bool:
+        """v1.9.54: dismiss an HA persistent notification. Not a pump write."""
+        if not self.is_connected_to_ha:
+            return False
+        await self._http(
+            "POST",
+            "/services/persistent_notification/dismiss",
+            {"notification_id": notification_id},
+        )
+        return True
+
     async def fetch_ha_config(self) -> Dict[str, Any]:
         if not self.is_connected_to_ha:
             return {

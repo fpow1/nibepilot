@@ -405,7 +405,11 @@
         <text x="618" y="43" fill="#f59e0b" font-size="14.5" font-weight="700">${escapeHtml(t("sch_hotwater_tank"))}</text>
         <text x="618" y="77" fill="var(--sch-text)" font-size="26" font-weight="800">${escapeHtml(fmt(tel.hotwater_top, 1, " °C"))}</text>
         <text x="618" y="102" fill="var(--sch-text-dim)" font-size="14">BT6: <tspan fill="var(--sch-text-mid)" font-weight="700">${escapeHtml(fmt(tel.hotwater_charging, 1, " °C"))}</tspan></text>
-        <text x="618" y="126" fill="#fbbf24" font-size="14" font-weight="700">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}${hw.target_temp_c ? ` → ${escapeHtml(fmt(hw.target_temp_c, 0, "°C"))}` : ""}</text>
+        <text x="618" y="126" fill="#fbbf24" font-size="14" font-weight="700">${escapeHtml(
+          NP.isHwControllable()
+            ? `${hwModeName(hw.demand_mode || "normal")}${hw.target_temp_c ? ` → ${fmt(hw.target_temp_c, 0, "°C")}` : ""}`
+            : t("hw_controlled_by_pump")
+        )}</text>
         <rect x="838" y="34" width="46" height="94" rx="15" fill="url(#hwTankGrad)" opacity="0.92" stroke="#cbd5e1" stroke-width="1.5" />
         <path d="M 847 68 Q 861 61 875 68 T 847 81 T 875 94" fill="none" stroke="rgba(255,255,255,0.68)" stroke-width="2" />
 

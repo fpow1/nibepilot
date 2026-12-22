@@ -28,8 +28,10 @@ from backend.config_store import ConfigStore, export_config_defaults_for_client
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
+from backend.engine.heat_stop_watch import NOTIFICATION_ID as HEAT_STOP_NOTIFICATION_ID, HeatStopWatch
 from backend.engine.safety_validator import SafetyValidator
 from backend.entity_specs import (
+    can_control_hotwater,
     export_connection_profiles_for_client,
     export_entity_specs_for_client,
     gate_context_from_config,
@@ -117,6 +119,9 @@ class NibePilotApp:
         self._ext_target_fallback_logged: bool = False
         self._write_notify_sent_ts: List[float] = []
         self._pending_notify_tasks: set = set()
+        # v1.9.54: alert-only heat-stop watchdog (in memory, resets on restart).
+        self.heat_stop_watch = HeatStopWatch()
+        self._heat_stop_user_notified: bool = False
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -416,6 +421,74 @@ class NibePilotApp:
         task.add_done_callback(self._pending_notify_tasks.discard)
         return 1
 
+    async def _update_heat_stop_watch(
+        self,
+        cfg: Dict[str, Any],
+        telemetry: Dict[str, Any],
+        evaluation: Dict[str, Any],
+        now_ts: float,
+    ) -> None:
+        """v1.9.54: read-only alert when the pump stops heating for 2 hours.
+
+        Runs in active, simulation, and paused modes. Never writes to the pump,
+        never alters curve offsets, and never counts against write_notify_max_per_hour.
+        """
+        safety = cfg.get("safety") or {}
+        enabled = bool(safety.get("heat_stop_alert_enabled", True))
+        res = self.heat_stop_watch.observe(telemetry, evaluation, now_ts=now_ts, enabled=enabled)
+        op_mode = str(cfg.get("operation_mode") or "simulation")
+        is_en = str(cfg.get("language") or "sv").strip().lower() == "en"
+
+        if res.get("started"):
+            self.history_store.log_decision(
+                op_mode,
+                "safety",
+                f"{res['title_sv']}. {res['msg_sv']}",
+                f"{res['title_en']}. {res['msg_en']}",
+            )
+            self._heat_stop_user_notified = False
+
+        if res.get("should_notify"):
+            title = str(res["title_en"] if is_en else res["title_sv"])
+            msg = str(res["msg_en"] if is_en else res["msg_sv"])
+            ok = False
+            try:
+                ok = bool(await self.ha.create_notification(title, msg, HEAT_STOP_NOTIFICATION_ID))
+            except Exception as exc:
+                logger.warning("Heat stop alert: failed to create HA notification: %s", exc)
+                ok = False
+            self.heat_stop_watch.mark_notify_attempt(now_ts, ok)
+
+            if not self._heat_stop_user_notified and safety.get("write_notify_enabled"):
+                target = str(safety.get("write_notify_target") or "").strip()
+                if re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target):
+                    self._heat_stop_user_notified = True
+
+                    async def _send_heat_stop() -> None:
+                        try:
+                            await self.ha.call_notify_target(target, title, msg)
+                        except Exception as exc:
+                            logger.warning("Heat stop alert: failed to send notification to %s: %s", target, exc)
+
+                    task = asyncio.create_task(_send_heat_stop())
+                    self._pending_notify_tasks.add(task)
+                    task.add_done_callback(self._pending_notify_tasks.discard)
+
+        if res.get("recovered"):
+            self.history_store.log_decision(
+                op_mode,
+                "safety",
+                str(res.get("log_sv") or ""),
+                str(res.get("log_en") or ""),
+            )
+            self._heat_stop_user_notified = False
+
+        if res.get("dismiss"):
+            try:
+                await self.ha.dismiss_notification(HEAT_STOP_NOTIFICATION_ID)
+            except Exception as exc:
+                logger.warning("Heat stop alert: failed to dismiss HA notification: %s", exc)
+
     ALARM_STARTUP_GRACE_SEC = 180.0
 
     def _mark_alarm_startup_grace(self, telemetry: Dict[str, Any]) -> None:
@@ -483,6 +556,7 @@ class NibePilotApp:
             telemetry["_compressor_starts"] = self._compressor_starts_signal(cfg)
             telemetry["_outdoor_avg_24h"] = self._outdoor_avg_24h()
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
+            evaluation.setdefault("hotwater", {})["controllable"] = can_control_hotwater(cfg)
             indoor_ev = evaluation.get("indoor") or {}
             if indoor_ev.get("target_s1_source") == "config_fallback":
                 if not self._ext_target_fallback_logged:
@@ -530,6 +604,7 @@ class NibePilotApp:
             now = time.time()
             comb = evaluation.get("combined", {})
             self._apply_house_watchdog(cfg, telemetry, evaluation)
+            await self._update_heat_stop_watch(cfg, telemetry, evaluation, now_ts=now)
 
             approved, saf_sv, saf_en, overrides = SafetyValidator.validate_cycle_writes(
                 cfg, telemetry, evaluation, now_ts=now, last_write_ts=self._last_write_ts, force_write=force_write
@@ -969,6 +1044,7 @@ class NibePilotApp:
                 "climate_systems": mp.get("climate_systems"),
                 "verified": bool(mp["verified"]),
                 "reason": mp["reason"],
+                "hotwater_controllable": can_control_hotwater(cfg_now, mp),
             },
             "entity_specs": export_entity_specs_for_client(),
             "ha_info": self.ha_info,
@@ -1115,7 +1191,10 @@ class NibePilotApp:
             "app_version": APP_VERSION,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "mapping_profile": {k: mp.get(k) for k in ("id", "connection_type", "effective_series", "verified", "reason", "s_control_beta", "myuplink_control_beta")}
-            | {"auto_write_keys": list(mp.get("auto_write_keys") or ())},
+            | {
+                "auto_write_keys": list(mp.get("auto_write_keys") or ()),
+                "hotwater_controllable": can_control_hotwater(self.config_store.get(), mp),
+            },
             "config": cfg,
             "config_warnings": list(self.config_store.load_warnings),
             "entities": states,
@@ -1195,6 +1274,7 @@ class NibePilotApp:
                 "climate_systems": mp.get("climate_systems"),
                 "verified": bool(mp["verified"]),
                 "reason": mp["reason"],
+                "hotwater_controllable": can_control_hotwater(cfg_now, mp),
             },
             "telemetry": self.latest_telemetry,
             "evaluation": self.latest_evaluation,

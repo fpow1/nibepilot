@@ -1423,7 +1423,14 @@
     setBadge("badgeSafetyLive", guardOn, guardTriggered ? t("lbl_heater_guard") : `${t("badge_active")}`);
 
     const hw = ev.hotwater || {};
-    setBadge("badgeHwLive", c.hotwater && c.hotwater.enabled, `${t("badge_active")} • ${hwModeName(hw.demand_mode || "normal")}`);
+    const hwCtrl = NP.isHwControllable();
+    if (!hwCtrl) {
+      setBadge("badgeHwLive", false, "");
+      const hwBadge = document.getElementById("badgeHwLive");
+      if (hwBadge) hwBadge.textContent = t("hw_controlled_by_pump");
+    } else {
+      setBadge("badgeHwLive", c.hotwater && c.hotwater.enabled, `${t("badge_active")} • ${hwModeName(hw.demand_mode || "normal")}`);
+    }
 
     const fan = ev.fan || {};
     setBadge("badgeFanLive", c.fan && c.fan.enabled, `${t("badge_active")} • ${fan.target_speed || "normal"}`);
@@ -1628,7 +1635,11 @@
     const hwPanel = document.getElementById("hwLiveSummaryPanel");
     if (hwPanel) {
       const hwCfg = c.hotwater || {};
-      const reason = state.lang === "en" ? hw.reason_en : hw.reason_sv;
+      const reason = hwCtrl ? (state.lang === "en" ? hw.reason_en : hw.reason_sv) : t("hw_readonly_notice");
+      const hwModeDisplay = hwCtrl ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump");
+      const hwSubDisplay = hwCtrl
+        ? (hw.target_temp_c ? `${escapeHtml(t("hw_target_temp"))}: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? escapeHtml(t("hw_active_control")) : escapeHtml(t("badge_off"))))
+        : escapeHtml(t("hw_readonly_sub"));
       hwPanel.innerHTML = `
         <div class="kpi-grid" style="margin-bottom: 12px;">
           <div class="kpi-box">
@@ -1643,8 +1654,8 @@
           </div>
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "Active HW Mode" : "Aktivt varmvattenläge"}</div>
-            <div class="kpi-value">${escapeHtml(hwModeName(hw.demand_mode || "normal"))}</div>
-            <div class="kpi-sub">${hw.target_temp_c ? `${escapeHtml(t("hw_target_temp"))}: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? t("hw_active_control") : t("badge_off"))}</div>
+            <div class="kpi-value">${escapeHtml(hwModeDisplay)}</div>
+            <div class="kpi-sub">${hwSubDisplay}</div>
           </div>
           <div class="kpi-box">
             <div class="kpi-label">${state.lang === "en" ? "24h Hot Water Runtime" : "VV-drifttid senaste 24h"}</div>
@@ -1897,7 +1908,9 @@
       {
         label: t("kpi_hotwater"),
         val: fmt(tel.hotwater_top, 1, " °C"),
-        sub: `${hwModeName(hw.demand_mode || "normal")} (${hw.strategy === "vv_ai" ? "VV-AI" : t("lbl_price_part")})`,
+        sub: NP.isHwControllable()
+          ? `${hwModeName(hw.demand_mode || "normal")} (${hw.strategy === "vv_ai" ? "VV-AI" : t("lbl_price_part")})`
+          : t("hw_controlled_by_pump"),
       },
     ];
 
@@ -2108,7 +2121,7 @@
     const shortParts = [
       `${isEn ? "Curve" : "Kurva"} ${shownCurve >= 0 ? "+" : ""}${fmt(shownCurve, 1)} K${blockedNote}`,
       priceBit,
-      `${t("lbl_hw_chip")} ${hwModeName(hw.demand_mode || "normal")}`,
+      `${t("lbl_hw_chip")} ${NP.isHwControllable() ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump")}`,
     ].filter(Boolean);
     document.getElementById("decisionSummaryText").textContent = shortParts.join(" · ");
     // v1.9.17: "what is happening now" in plain language (from the backend).
@@ -2152,7 +2165,7 @@
       }
     }
     chipsHtml += `<span class="chip" style="border-color: #ff9f0a; color: #ff9f0a;">${escapeHtml(t("lbl_hw_chip"))}: ${escapeHtml(
-      hwModeName(hw.demand_mode || "normal")
+      NP.isHwControllable() ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump")
     )}</span>`;
     if (comb.away_mode_active) {
       chipsHtml += `<span class="chip" style="border-color: var(--amber); color: var(--amber);">🧳 ${escapeHtml(t("qm_away_title"))}</span>`;

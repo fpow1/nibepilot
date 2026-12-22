@@ -1632,6 +1632,31 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+HOTWATER_CONTROL_KEYS: Tuple[str, ...] = (
+    "hotwater_demand_mode",
+    "hotwater_temp_lux",
+    "hotwater_period",
+)
+
+
+def can_control_hotwater(
+    config: Optional[Dict[str, Any]],
+    mapping_profile: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Return True iff at least one hot-water write key is in the active
+    mapping profile's auto_write_keys AND mapped in config.entities."""
+    cfg = config if isinstance(config, dict) else {}
+    mp = mapping_profile if isinstance(mapping_profile, dict) else resolve_mapping_profile(cfg)
+    auto_keys = set(mp.get("auto_write_keys") or ())
+    entities = cfg.get("entities") or {}
+    if not isinstance(entities, dict):
+        return False
+    return any(
+        key in auto_keys and bool(str(entities.get(key) or "").strip())
+        for key in HOTWATER_CONTROL_KEYS
+    )
+
+
 # v1.9.17: S-series control beta. Opt-in only, Modbus TCP only, and only
 # curve offset S1 on register 40031 (confirmed by yozik04/nibe and a real
 # VVM S325 register export). Everything else stays monitor-only.

@@ -329,6 +329,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "write_notify_enabled": False,
         "write_notify_target": "",
         "write_notify_max_per_hour": 6,
+        # v1.9.54: alert-only watchdog when degree minutes stay low and supply
+        # stays cold without compressor/heater activity for 2 hours.
+        "heat_stop_alert_enabled": True,
     },
     "hotwater": {
         "enabled": False,

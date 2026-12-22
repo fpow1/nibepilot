@@ -108,6 +108,14 @@
     return map[modeOrCode] || String(modeOrCode);
   };
 
+  NP.isHwControllable = function isHwControllable() {
+    const hw = NP.state.evaluation && NP.state.evaluation.hotwater;
+    if (hw && typeof hw.controllable === "boolean") return hw.controllable;
+    const mp = NP.state.mappingProfile;
+    if (mp && typeof mp.hotwater_controllable === "boolean") return mp.hotwater_controllable;
+    return true;
+  };
+
   NP.updateSaveBarVisibility = function updateSaveBarVisibility() {
     const bar = document.getElementById("saveBar");
     if (!bar) return;

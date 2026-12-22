@@ -72,6 +72,7 @@ class DemoMixin:
             "dm_start_heating": -90.0,
             "dm_diff_start_additive": 700.0,
             "compressor_freq": cpr_freq,
+            "compressor_state_running": is_running if cpr_type != "inverter" else None,
             "compressor_running": is_running,
             "compressor_state_text": "running" if is_running else "stopped",
             "supply_pump_speed": gp1_speed,

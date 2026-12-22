@@ -676,12 +676,14 @@ class TelemetryMixin:
             else ""
         )
         cpr_hz_val = float(tel.get("compressor_freq") or 0.0)
+        tel["compressor_state_running"] = None
         if raw_cpr_st and raw_cpr_st not in ("unknown", "unavailable", "none", "null"):
             num_st = _parse_float(raw_cpr_st)
             is_run = (
                 (num_st is not None and num_st in (1.0, 40.0, 60.0))
                 or _compressor_text_running(raw_cpr_st)
             )
+            tel["compressor_state_running"] = is_run
             tel["compressor_running"] = is_run
             tel["compressor_state_text"] = by_id[cpr_st_eid]["state"]
         elif cpr_hz_val > 5.0:
