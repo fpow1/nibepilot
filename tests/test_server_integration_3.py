@@ -111,7 +111,6 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
 
     def test_consolidated_entity_specs_s1256_config_preservation_mode_restore_and_nan(self) -> None:
         import time
-        from unittest import mock
         from backend.engine.safety_validator import SafetyValidator
         from backend.ha_client import HomeAssistantClient
         from backend.main import NibePilotApp, route_request
@@ -263,14 +262,6 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                 self.assertTrue(await ha2._set_number_if_changed("number.good_ent", 2.0))
             self.assertEqual([c[2]["entity_id"] for c in calls_attr if c[0] == "POST"], ["number.good_ent"])
 
-            # 4. RMU-40 invalid port in apply_controls never crashes control cycle
-            cfg_rmu = copy.deepcopy(DEFAULT_CONFIG)
-            cfg_rmu["operation_mode"] = "active"
-            cfg_rmu["rmu40"].update({"enabled": True, "mode": "nibegw_udp", "s1_enabled": True, "nibegw_host": "192.168.1.50", "udp_port_s1": "bad"})
-            with mock.patch("socket.socket") as sock_cls:
-                await ha2.apply_controls(cfg_rmu, {"combined": {}, "hotwater": {}, "fan": {}, "indoor": {"smoothed_s1": 21.0}})
-                sock_cls.assert_not_called()
-
             # 5. Old/invalid config.json preserves valid user fields, backs up file, forces simulation, and emits load_warnings
             with tempfile.TemporaryDirectory() as tmpdir:
                 cfg_path = Path(tmpdir) / "config.json"
@@ -379,24 +370,13 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
 
     def test_pump_catalog_families_capabilities_and_register_collisions(self) -> None:
         from backend.ha_client import HomeAssistantClient
-        from backend.pump_models import PUMP_MODELS, export_catalog_for_client, model_supports_rmu40
+        from backend.pump_models import PUMP_MODELS, export_catalog_for_client
 
-        # 1. Verify entire 23-model catalog invariants & RMU-40 gating across all models and connections
+        # 1. Verify the catalog size; the removed RMU-40 flag is gone from every model
         concrete_models = [m for m in PUMP_MODELS if m["id"] != "custom"]
         self.assertGreaterEqual(len(concrete_models), 22)
         for spec in concrete_models:
-            if spec["series"] == "s_series":
-                self.assertFalse(spec["supports_rmu40"], f"{spec['id']} is s_series and must not support RMU-40")
-                self.assertFalse(
-                    model_supports_rmu40({"model_id": spec["id"], "pump_series": spec["series"], "connection_type": "nibegw"})
-                )
-            else:
-                self.assertTrue(
-                    model_supports_rmu40({"model_id": spec["id"], "pump_series": "f_series", "connection_type": "nibegw"})
-                )
-            self.assertFalse(
-                model_supports_rmu40({"model_id": spec["id"], "pump_series": spec["series"], "connection_type": "myuplink"})
-            )
+            self.assertNotIn("supports_rmu40", spec)
         cat = export_catalog_for_client()
         self.assertIn("unverified_register_keys", cat)
         self.assertIn("dm_start_heating", cat["unverified_register_keys"].get("s_series", []))
@@ -433,18 +413,13 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             ha.list_entities = lambda: asyncio.sleep(0, result=mixed_pool)  # type: ignore[method-assign,assignment]
 
             # 2. Family-representative auto_discover() & collision tests
-            # F1245 (F Ground On/Off): matches 40012 BT3 Return, 43427, 47206, 10060; skips freq & evaporator
-            # v1.9.11: RMU-40 discovery needs the RMU-40 function enabled.
-            m_f1245 = (
-                await ha.auto_discover(
-                    "nibegw", "f_series", "f1245", gate_ctx={"rmu_enabled": True}
-                )
-            )["matched_entities"]
+            # F1245 (F Ground On/Off): matches 40012 BT3 Return, 43427, 47206; skips freq, evaporator & 10060
+            m_f1245 = (await ha.auto_discover("nibegw", "f_series", "f1245"))["matched_entities"]
             self.assertEqual(m_f1245.get("return_temp"), "sensor.bt3_return_40012")
             self.assertEqual(m_f1245.get("degree_minutes"), "sensor.nibe_43005")
             self.assertEqual(m_f1245.get("compressor_state"), "sensor.compressor_state_43427")
             self.assertEqual(m_f1245.get("dm_start_heating"), "number.nibe_47206")
-            self.assertEqual(m_f1245.get("rmu40_sensor_s1"), "number.nibe_rmu_10060")
+            self.assertNotIn("rmu40_sensor_s1", m_f1245)
             self.assertNotIn("compressor_freq", m_f1245)
             self.assertNotIn("evaporator_temp", m_f1245)
 
@@ -501,7 +476,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             m_auto = (await ha.auto_discover("nibegw", "auto", "custom"))["matched_entities"]
             self.assertNotIn("degree_minutes", m_auto)
 
-            # 3. Runtime behavior: F370 on_off ignores low_cpr_enabled; S1256/SMO-S40 block RMU-40 writes
+            # 3. Runtime behavior: F370 on_off ignores low_cpr_enabled
             cfg_f370 = copy.deepcopy(DEFAULT_CONFIG)
             cfg_f370["pump_profile"].update({"model_id": "f370", "pump_type": "exhaust", "compressor_type": "on_off"})
             cfg_f370["fan"].update({"enabled": True, "low_cpr_enabled": True, "low_cpr_freq_hz": 35.0, "cold_outdoor_limit_c": -5.0})
@@ -511,17 +486,9 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             self.assertTrue(ev_f370["fan"]["applicable"])
             self.assertEqual(ev_f370["fan"]["target_speed"], "normal")
 
-            cfg_s1256 = copy.deepcopy(DEFAULT_CONFIG)
-            cfg_s1256["operation_mode"] = "active"
-            cfg_s1256["pump_profile"].update({"model_id": "s1256", "pump_series": "s_series", "connection_type": "nibegw"})
-            cfg_s1256["rmu40"].update({"enabled": True, "mode": "nibegw_udp", "s1_enabled": True, "nibegw_host": "192.168.1.50"})
-            cfg_s1256["entities"]["rmu40_sensor_s1"] = "number.nibe_rmu_10060"
-            ev_s1256 = ControlEngine(seed_demo=False).evaluate(cfg_s1256, {"indoor_temp_s1": 21.0}, [], [])
-            self.assertFalse(ev_s1256["rmu40"]["enabled"])
-            self.assertFalse(ev_s1256["rmu40"]["supported"])
-            ha_rmu = HomeAssistantClient()
-            ha_rmu.base_url = "http://mock-ha"
-            ha_rmu.token = "mock-token"
+            ha_fan = HomeAssistantClient()
+            ha_fan.base_url = "http://mock-ha"
+            ha_fan.token = "mock-token"
             ha_writes = []
 
             async def _fake_http(method: str, path: str, payload=None):
@@ -532,10 +499,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                     return {"entity_id": "number.fan_step", "state": "0", "attributes": {"min": 0, "max": 4, "step": 1}}
                 return {}
 
-            ha_rmu._http = _fake_http  # type: ignore[method-assign]
-            acts_rmu = await ha_rmu.apply_controls(cfg_s1256, ev_s1256)
-            self.assertEqual(acts_rmu, [])
-            self.assertEqual(ha_writes, [])
+            ha_fan._http = _fake_http  # type: ignore[method-assign]
 
             # 4. Number fan_speed_mode: fails closed on 0..100% entity, writes discrete step on verified 0..4 entity
             cfg_s735 = copy.deepcopy(DEFAULT_CONFIG)
@@ -548,12 +512,12 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                 "connection_type": "nibegw",
             })
             cfg_s735["entities"]["fan_speed_mode"] = "number.fan_pct"
-            ev_fan = {"combined": {}, "hotwater": {}, "rmu40": {}, "fan": {"applicable": True, "enabled": True, "target_speed": "speed_4"}}
-            await ha_rmu.apply_controls(cfg_s735, ev_fan)
+            ev_fan = {"combined": {}, "hotwater": {}, "fan": {"applicable": True, "enabled": True, "target_speed": "speed_4"}}
+            await ha_fan.apply_controls(cfg_s735, ev_fan)
             self.assertFalse(any(m == "POST" for m, _, _ in ha_writes))
 
             cfg_s735["entities"]["fan_speed_mode"] = "number.fan_step"
-            await ha_rmu.apply_controls(cfg_s735, ev_fan)
+            await ha_fan.apply_controls(cfg_s735, ev_fan)
             post_fan = [p for m, _, p in ha_writes if m == "POST"]
             self.assertEqual(post_fan, [{"entity_id": "number.fan_step", "value": 4.0}])
 
@@ -566,25 +530,21 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
         from backend.entity_specs import resolve_mapping_profile
         from backend.ha_client import HomeAssistantClient
         from backend.main import NibePilotApp, route_request
-        from backend.pump_models import model_supports_rmu40
 
         # 1. Profile resolution: valid profiles vs unknown/auto & series mismatch fail closed
         p_gw = resolve_mapping_profile({"pump_profile": {"connection_type": "nibegw", "pump_series": "f_series"}})
         self.assertTrue(p_gw["verified"])
         self.assertEqual(p_gw["id"], "nibegw")
-        self.assertTrue(p_gw["supports_rmu40"])
         self.assertTrue(p_gw["supports_hw_period"])
 
         p_mtcp = resolve_mapping_profile({"pump_profile": {"connection_type": "modbus_tcp", "pump_series": "s_series"}})
         self.assertTrue(p_mtcp["verified"])
         self.assertEqual(p_mtcp["id"], "modbus_tcp")
-        self.assertFalse(p_mtcp["supports_rmu40"])
         self.assertFalse(p_mtcp["supports_hw_period"])
 
         p_up = resolve_mapping_profile({"pump_profile": {"connection_type": "myuplink", "pump_series": "f_series"}})
         self.assertTrue(p_up["verified"])
         self.assertEqual(p_up["id"], "myuplink")
-        self.assertFalse(p_up["supports_rmu40"])
         self.assertFalse(p_up["supports_hw_period"])
         self.assertEqual(p_up["min_write_interval_min"], 15.0)
 
@@ -610,9 +570,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             self.assertFalse(ok_cycle)
             self.assertFalse(SafetyValidator.entity_target_allowed("curve_offset_s1", "number.nibe_47011", config=cfg_bad))
 
-        self.assertTrue(model_supports_rmu40({"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw"}))
-        self.assertFalse(model_supports_rmu40({"model_id": "f1245", "pump_series": "f_series", "connection_type": "modbus_tcp"}))
-        self.assertFalse(model_supports_rmu40({"model_id": "f1245", "pump_series": "f_series", "connection_type": "auto"}))
+        self.assertNotIn("supports_rmu40", p_gw)
 
         async def _run() -> None:
             ha = HomeAssistantClient()
@@ -640,15 +598,12 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             ha.list_entities = lambda: asyncio.sleep(0, result=mixed_pool)  # type: ignore[method-assign,assignment]
 
             # 2. auto_discover() strictly isolates profiles without mixing registers, names or writability
-            # v1.9.11: RMU-40 discovery needs the RMU-40 function enabled.
-            d_gw = await ha.auto_discover(
-                "nibegw", "f_series", "f1245", gate_ctx={"rmu_enabled": True}
-            )
+            d_gw = await ha.auto_discover("nibegw", "f_series", "f1245")
             self.assertTrue(d_gw["profile_verified"])
             self.assertEqual(d_gw["matched_entities"].get("outdoor_temp"), "sensor.nibe_40004")
             self.assertEqual(d_gw["matched_entities"].get("curve_offset_s1"), "number.nibe_47011")
             self.assertEqual(d_gw["matched_entities"].get("hotwater_period"), "number.nibe_47134")
-            self.assertEqual(d_gw["matched_entities"].get("rmu40_sensor_s1"), "number.nibe_rmu_10060")
+            self.assertNotIn("rmu40_sensor_s1", d_gw["matched_entities"])
             self.assertEqual(d_gw["matched_entities"].get("alarm_number"), "sensor.nibe_45001")
 
             d_mtcp = await ha.auto_discover("modbus_tcp", "s_series", "s1256")
@@ -732,7 +687,6 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                     "combined": {"auto_heating_enabled": True, "offset_s1": 2.0},
                     "hotwater": {"enabled": True, "block_hw": True, "demand_mode": "blocked"},
                     "fan": {"applicable": True, "enabled": True, "target_speed": "speed_3"},
-                    "rmu40": {},
                 },
             )
             # v1.9.15: modbus_tcp (S-series) is monitor-only, so nothing is written
@@ -995,7 +949,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
 
             acts_cycle = await ha.apply_controls(
                 cfg_bad,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}},
             )
             self.assertEqual(acts_cycle, [])
             self.assertEqual(writes, [])
@@ -1036,7 +990,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                 )
                 acts_ok = await ha.apply_controls(
                     cfg_ok,
-                    {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "rmu40": {}},
+                    {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}},
                 )
                 self.assertEqual([a["target"] for a in acts_ok], [eid] if writes_expected else [])
                 self.assertEqual(len(writes), 1 if writes_expected else 0)
@@ -1062,8 +1016,6 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
 
     def test_unknown_pump_series_with_nibegw_or_modbus_tcp_fails_closed(self) -> None:
         from backend.entity_specs import resolve_mapping_profile
-        from backend.pump_models import model_supports_rmu40
-
         async def _run() -> None:
             for conn, target_eid in (
                 ("nibegw", "number.nibe_offset_s1_47011"),
@@ -1083,7 +1035,6 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                 self.assertFalse(prof["verified"])
                 self.assertEqual(prof["id"], "unknown")
                 self.assertEqual(prof["reason"], "unknown_pump_series")
-                self.assertFalse(model_supports_rmu40(cfg["pump_profile"]))
 
                 tel = {"alarm_unknown": False, "alarm_active": False}
                 ok_cycle, r_sv, r_en, _ = SafetyValidator.validate_cycle_writes(
@@ -1121,7 +1072,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                 ha._http = _fake_http  # type: ignore[method-assign]
                 acts = await ha.apply_controls(
                     cfg,
-                    {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "rmu40": {}},
+                    {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}},
                 )
                 self.assertEqual(acts, [])
                 self.assertEqual(writes, [])
@@ -1130,7 +1081,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
 
     def test_all_catalog_models_x_connection_profiles_matrix(self) -> None:
         from backend.entity_specs import resolve_mapping_profile
-        from backend.pump_models import PUMP_MODELS, model_supports_rmu40
+        from backend.pump_models import PUMP_MODELS
 
         self.assertEqual(len(PUMP_MODELS), 23)
         for model_id, model in PUMP_MODELS.items() if isinstance(PUMP_MODELS, dict) else [(m["id"], m) for m in PUMP_MODELS]:
@@ -1144,27 +1095,21 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                     "connection_type": conn,
                 })
                 prof = resolve_mapping_profile(cfg)
-                rmu40_ok = model_supports_rmu40(cfg["pump_profile"])
 
                 if conn == "auto":
                     self.assertFalse(prof["verified"], f"{model_id}+{conn} should not verify")
                     self.assertEqual(prof["reason"], "unknown_connection_type")
-                    self.assertFalse(rmu40_ok)
                 elif series == "f_series":
                     if conn == "nibegw":
                         self.assertTrue(prof["verified"], f"{model_id}+nibegw")
                         self.assertEqual(prof["id"], "nibegw")
-                        self.assertTrue(rmu40_ok)
                     elif conn == "modbus_tcp":
                         self.assertFalse(prof["verified"], f"{model_id}+modbus_tcp")
                         self.assertEqual(prof["reason"], "series_connection_mismatch")
-                        self.assertFalse(rmu40_ok)
                     else:  # myuplink
                         self.assertTrue(prof["verified"], f"{model_id}+myuplink")
                         self.assertEqual(prof["id"], "myuplink")
-                        self.assertFalse(rmu40_ok)
                 elif series == "s_series":
-                    self.assertFalse(rmu40_ok, f"S-series {model_id} must never enable RMU-40")
                     if conn == "modbus_tcp":
                         self.assertTrue(prof["verified"], f"{model_id}+modbus_tcp")
                         self.assertEqual(prof["id"], "modbus_tcp")
@@ -1178,11 +1123,9 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
                     if conn in ("nibegw", "modbus_tcp"):
                         self.assertFalse(prof["verified"], f"custom+auto+{conn} must stay unverified")
                         self.assertEqual(prof["reason"], "unknown_pump_series")
-                        self.assertFalse(rmu40_ok)
                     else:  # myuplink
                         self.assertTrue(prof["verified"])
                         self.assertEqual(prof["id"], "myuplink")
-                        self.assertFalse(rmu40_ok)
 
     def test_climate_system_s1_s4_write_target_mismatch_blocked(self) -> None:
         from backend.entity_specs import (
@@ -1303,7 +1246,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             self.assertTrue({"curve_offset_s1", "heat_curve_write_s1"}.issubset(uv_mu))
             acts_bad_mu = await ha.apply_controls(
                 cfg_bad_mu,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}},
             )
             self.assertEqual(acts_bad_mu, [])
             cfg_bad_mu["pump_settings"]["heat_curve_s1"] = 8.0
@@ -1320,7 +1263,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             cfg_bad_gw["entities"]["heat_curve_write_s2"] = "number.nibe_47006"
             acts_bad_gw = await ha.apply_controls(
                 cfg_bad_gw,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0, "offset_s2": 1.0}, "hotwater": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0, "offset_s2": 1.0}, "hotwater": {}},
             )
             self.assertEqual(acts_bad_gw, [])
             cfg_bad_gw["pump_settings"]["heat_curve_s2"] = 6.0
@@ -1372,7 +1315,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             self.assertEqual(
                 await ha.apply_controls(
                     cfg_generic_cs2,
-                    {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "rmu40": {}},
+                    {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}},
                 ),
                 [],
             )
@@ -1396,7 +1339,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             self.assertFalse({"curve_offset_s1", "heat_curve_write_s1"} & set(tel_gen_cs1.get("_unverified_entity_keys") or []))
             acts_gen_cs1 = await ha.apply_controls(
                 cfg_generic_cs1,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.5}, "hotwater": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.5}, "hotwater": {}},
             )
             # v1.9.15: myUplink is monitor-only, so the verified mapping is still not written
             self.assertEqual([a["target"] for a in acts_gen_cs1], [])
@@ -1486,7 +1429,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             })
             acts_ok = await ha.apply_controls(
                 cfg_ok_mu,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.5, "offset_s2": -1.0}, "hotwater": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.5, "offset_s2": -1.0}, "hotwater": {}},
             )
             # v1.9.15: myUplink is monitor-only, so valid S1/S2 mappings are still not written
             self.assertEqual({a["target"] for a in acts_ok}, set())
@@ -1536,7 +1479,7 @@ class NibePilotServerIntegrationTests3(unittest.TestCase):
             self.assertNotIn("hotwater_temp_lux", set(tel_missing_cs.get("_unverified_entity_keys") or []))
             acts_missing_cs = await ha.apply_controls(
                 cfg_missing_cs,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}},
             )
             self.assertEqual(acts_missing_cs, [])
             cfg_missing_cs["pump_settings"]["heat_curve_s2"] = 6.0

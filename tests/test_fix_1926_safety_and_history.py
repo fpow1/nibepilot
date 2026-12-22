@@ -197,7 +197,7 @@ class TestWriteSafetyFixes(unittest.TestCase):
         actions = asyncio.run(
             ha.apply_controls(
                 cfg,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": -1.0}, "hotwater": {}, "fan": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": -1.0}, "hotwater": {}, "fan": {}},
             )
         )
         self.assertEqual(actions, [])
@@ -224,7 +224,7 @@ class TestWriteSafetyFixes(unittest.TestCase):
         asyncio.run(
             ha.apply_controls(
                 cfg,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.0}, "hotwater": {}, "fan": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.0}, "hotwater": {}, "fan": {}},
             )
         )
         self.assertEqual(writes, [])
@@ -239,7 +239,7 @@ class TestWriteSafetyFixes(unittest.TestCase):
         asyncio.run(
             ha.apply_controls(
                 cfg,
-                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.0}, "hotwater": {}, "fan": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": True, "offset_s1": 1.0}, "hotwater": {}, "fan": {}},
             )
         )
         # v1.9.38: already at base 0, so no pump write; only the HA notice.
@@ -323,7 +323,7 @@ class TestWriteSafetyFixes(unittest.TestCase):
         asyncio.run(
             ha.apply_controls(
                 cfg,
-                {"combined": {"auto_heating_enabled": False}, "hotwater": {}, "fan": {}, "rmu40": {}},
+                {"combined": {"auto_heating_enabled": False}, "hotwater": {}, "fan": {}},
             )
         )
         self.assertEqual(writes, [])

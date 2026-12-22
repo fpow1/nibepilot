@@ -1,10 +1,9 @@
-"""Hot water, fan and RMU-40 decisions of the control engine (split from controller in v1.9.22)."""
+"""Hot water and fan decisions of the control engine (split from controller in v1.9.22)."""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from backend.pump_models import model_supports_rmu40
 from backend.engine.ctl_common import (  # noqa: F401
     HW_MODE_TO_CODE,
 )
@@ -429,33 +428,3 @@ class HotwaterMixin:
             "reason_sv": reason_sv,
             "reason_en": reason_en,
         }
-
-    # ------------------------------------------------------------------
-    # 6b. Virtual RMU-40 Room Sensor Mirror (Optional)
-    # ------------------------------------------------------------------
-    def _eval_rmu40(self, config: Dict[str, Any], tel: Dict[str, Any]) -> Dict[str, Any]:
-        rmu = config.get("rmu40", {})
-        profile = config.get("pump_profile", {})
-        systems = max(1, min(4, int(profile.get("climate_systems", 1))))
-        supported = model_supports_rmu40(profile)
-        enabled = bool(rmu.get("enabled", False)) and supported
-        out: Dict[str, Any] = {
-            "enabled": enabled,
-            "supported": supported,
-            "mode": str(rmu.get("mode", "ha_register")),
-            "systems": systems,
-        }
-        unverified_keys = set(tel.get("_unverified_entity_keys") or ())
-        mode_str = str(rmu.get("mode", "ha_register"))
-        for idx in (1, 2, 3, 4):
-            key_blocked = mode_str != "nibegw_udp" and f"rmu40_sensor_s{idx}" in unverified_keys
-            s_en = enabled and (idx <= systems) and bool(rmu.get(f"s{idx}_enabled", False)) and not key_blocked
-            t_val = tel.get(f"indoor_temp_s{idx}")
-            out[f"s{idx}_enabled"] = s_en
-            out[f"s{idx}_temp"] = round(float(t_val), 1) if t_val is not None else None
-            out[f"s{idx}_status"] = (
-                "unverified"
-                if key_blocked
-                else (("ok" if t_val is not None else "missing") if s_en else "off")
-            )
-        return out

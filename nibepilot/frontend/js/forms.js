@@ -304,9 +304,6 @@
       } else if (spec.series === "s_series" && prof.connection_type === "nibegw") {
         prof.connection_type = "modbus_tcp";
       }
-      if (!spec.supports_rmu40 && cfgObj.rmu40) {
-        cfgObj.rmu40.enabled = false;
-      }
     } else if (!["f_series", "s_series", "auto"].includes(prof.pump_series)) {
       prof.pump_series = "auto";
     }
@@ -330,11 +327,6 @@
     const boreholes = Math.max(1, Math.min(2, Number(prof.boreholes || 1)));
     const hasVent = ptype === "exhaust" || (ptype === "ground" && prof.has_flm);
     const hwStrategy = c.hotwater.strategy || "vv_ai";
-    const rmuEnabled =
-      Boolean(c.rmu40 && c.rmu40.enabled) &&
-      connType === "nibegw" &&
-      effSeries !== "s_series" &&
-      (!spec || spec.supports_rmu40 !== false);
     const extHwNote = spec && spec.integrated_hw === false ? t("lbl_ext_hw_opt") : "";
     // v1.9.11: prerequisite note for gated fields (Swedish/English, same
     // style as the other inline labels), and whether a field already has
@@ -380,10 +372,6 @@
       "pump_operating_mode": "Pump operating mode (Auto/Manual)",
       "degree_minutes_write": "Degree minutes (writable)",
       "fan_speed_mode": "Fan speed (select)",
-      "rmu40_sensor_s1": "Virtual RMU-40 S1",
-      "rmu40_sensor_s2": "Virtual RMU-40 S2",
-      "rmu40_sensor_s3": "Virtual RMU-40 S3",
-      "rmu40_sensor_s4": "Virtual RMU-40 S4",
       "degree_minutes": "Degree minutes (sensor)",
       "dm_start_heating": "Compressor start DM",
       "dm_diff_start_additive": "Aux heater start diff DM",
@@ -457,10 +445,6 @@
       ["writes", "max_supply_s1_write", withHint("max_supply_s1_write", "Max framledning S1"), true],
       ["writes", "allow_heating_switch", withHint("allow_heating_switch", "Tillåt värme", req("valfri; läses, NibePilot stänger aldrig av den", "optional; read, NibePilot never turns it off")), true],
       ["writes", "fan_speed_mode", withHint("fan_speed_mode", "Fläktläge", req("kräver ventilation (frånluft/FLM)", "requires ventilation (exhaust air/FLM)")), hasVent || mapped("fan_speed_mode")],
-      ["writes", "rmu40_sensor_s1", withHint("rmu40_sensor_s1", "Virtuell RMU-40 S1", req("kräver RMU-40 aktiverad", "requires RMU-40 enabled")), rmuEnabled || mapped("rmu40_sensor_s1")],
-      ["writes", "rmu40_sensor_s2", withHint("rmu40_sensor_s2", "Virtuell RMU-40 S2", req("kräver RMU-40 aktiverad + klimatsystem 2", "requires RMU-40 enabled + climate system 2")), (rmuEnabled && systemsCount >= 2) || mapped("rmu40_sensor_s2")],
-      ["writes", "rmu40_sensor_s3", withHint("rmu40_sensor_s3", "Virtuell RMU-40 S3", req("kräver RMU-40 aktiverad + klimatsystem 3", "requires RMU-40 enabled + climate system 3")), (rmuEnabled && systemsCount >= 3) || mapped("rmu40_sensor_s3")],
-      ["writes", "rmu40_sensor_s4", withHint("rmu40_sensor_s4", "Virtuell RMU-40 S4", req("kräver RMU-40 aktiverad + klimatsystem 4", "requires RMU-40 enabled + climate system 4")), (rmuEnabled && systemsCount >= 4) || mapped("rmu40_sensor_s4")],
 
       // Category 3: Pumps, Compressor & Runtime
       ["pumps", "degree_minutes", withHint("degree_minutes", "Gradminuter (givare)"), true],
@@ -642,10 +626,6 @@
     "kräver on/off-kompressor eller snabbstart": "requires on/off compressor or fast start",
     "kräver on/off-kompressor, snabbstart eller elpatronvakt": "requires on/off compressor, fast start or heater guard",
     "kräver elpatronvakt + NibeGW": "requires heater guard + NibeGW",
-    "kräver RMU-40 aktiverad": "requires RMU-40 enabled",
-    "kräver RMU-40 aktiverad + klimatsystem 2": "requires RMU-40 enabled + climate system 2",
-    "kräver RMU-40 aktiverad + klimatsystem 3": "requires RMU-40 enabled + climate system 3",
-    "kräver RMU-40 aktiverad + klimatsystem 4": "requires RMU-40 enabled + climate system 4",
     "kräver NibeGW": "requires NibeGW",
     "kräver VV-AI": "requires VV-AI",
   };
@@ -1251,7 +1231,7 @@
       toggleField("fan.enabled", "sec_fan_enable", c.fan.enabled, true) + fanBody;
 
     // ----------------------------------------------------------------
-    // 7. SYSTEM PROFILE + OPTIONAL VIRTUAL RMU-40
+    // 7. SYSTEM PROFILE
     // ----------------------------------------------------------------
     const hp = c.house_profile || {};
     const hpEl = document.getElementById("formHouseProfile");
@@ -1416,51 +1396,6 @@
       balanceTipNote +
       connProfileHint;
     if (connType === "myuplink" && NP.refreshMyuplinkCheck) NP.refreshMyuplinkCheck(effSeries);
-
-    const rmu = c.rmu40 || {};
-    const rmuEl = document.getElementById("formRmu40");
-    if (rmuEl) {
-      const rmuBlockedBySeries = effSeries === "s_series" || (modelSpec && modelSpec.supports_rmu40 === false);
-      const rmuBlockedByConn = connType !== "nibegw";
-      if (rmuBlockedBySeries || rmuBlockedByConn) {
-        const msgKey = rmuBlockedBySeries
-          ? "rmu_s_series_note"
-          : connType === "myuplink"
-          ? "myuplink_info_note"
-          : "rmu_conn_note";
-        rmuEl.innerHTML = `<div class="helper-note">ℹ️ ${escapeHtml(t(msgKey))}</div>`;
-      } else {
-        let rmuBody = collapsedHint();
-        if (rmu.enabled) {
-          const isUdp = rmu.mode === "nibegw_udp";
-          let rmuToggles = "";
-          let rmuPorts = "";
-          for (let z = 1; z <= systemsCount; z++) {
-            rmuToggles += toggleField(`rmu40.s${z}_enabled`, `lbl_rmu_s${z}`, Boolean(rmu[`s${z}_enabled`]));
-            rmuPorts += numField(`rmu40.udp_port_s${z}`, `lbl_rmu_port_s${z}`, rmu[`udp_port_s${z}`] ?? (9998 + z), "1", 1, 65535);
-          }
-          rmuBody =
-            `<div class="slider-stack">` +
-            selectField("rmu40.mode", "lbl_rmu_mode", rmu.mode || "ha_register", [
-              ["ha_register", t("opt_rmu_ha")],
-              ["nibegw_udp", t("opt_rmu_udp")],
-            ]) +
-            `</div>` +
-            rmuToggles +
-            (isUdp
-              ? `<div class="form-grid" style="margin-bottom: 10px;">
-                 <div class="field"><label>${escapeHtml(t("lbl_rmu_host"))}</label><input type="text" data-cfg-str="rmu40.nibegw_host" value="${escapeHtml(rmu.nibegw_host || "")}" placeholder="192.168.1.50" /></div>
-                 ${rmuPorts}
-               </div>`
-              : "") +
-            `<div class="slider-stack">` +
-            sliderField("rmu40.sensor_timeout_min", "lbl_rmu_timeout", rmu.sensor_timeout_min ?? 30, 5, 120, 5, " min") +
-            `</div>`;
-        }
-        rmuEl.innerHTML =
-          toggleField("rmu40.enabled", "lbl_rmu_enable", Boolean(rmu.enabled), true, "desc_rmu_enable") + rmuBody;
-      }
-    }
 
     // ----------------------------------------------------------------
     // 8. CATEGORIZED ENTITY MAPPING WITH LIVE STATUS PILLS

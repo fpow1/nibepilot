@@ -133,7 +133,6 @@ class DemoMixin:
             ("switch.nibe_temporary_lux_48132", "Tillfällig Lyx (48132)", "off", ""),
             ("switch.nibe_allow_heating_47371", "Tillåt värme (47371)", "on", ""),
             ("select.nibe_operational_mode_47137", "Driftläge (47137)", "Auto", ""),
-            ("number.nibe_rmu40_s1_10060", "RMU-40 Rumsgivare S1 (10060)", "21.2", "°C"),
             ("select.nibe_fan_speed_47260", "Fläkthastighet (47260)", "normal", ""),
             ("sensor.vardagsrum_temperatur", "Vardagsrum Temperatur", "21.2", "°C"),
             ("sensor.aqara_vardagsrum_temperature", "Aqara Vardagsrum Temperatur", "21.4", "°C"),

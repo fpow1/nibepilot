@@ -101,22 +101,6 @@ window.NIBEPILOT_I18N = {
     leg_vv_rel_price: "Elpris (relativ)",
     vv_glossary_text: "Inlärd förbrukning = hur mycket BT6 brukar sjunka varje timme • Planerad laddtemperatur = måltemp för läget (Eko/Normal/Lyx) • Grönt = valda billigaste laddtimmar • Pris och läge per timme syns när du pekar på grafen.",
 
-    sec_rmu_title: "Virtuell RMU-40 (Tillval)",
-    sub_rmu_card: "Speglar din inomhusgivare till värmepumpen som en virtuell RMU-40-rumspanel via HA-register eller NibeGW UDP.",
-    lbl_rmu_enable: "Aktivera Virtuell RMU-40",
-    lbl_rmu_mode: "Överföringsmetod till pumpen",
-    opt_rmu_ha: "Home Assistant-register (10060–10360)",
-    opt_rmu_udp: "Direkt NibeGW UDP-ram",
-    lbl_rmu_s1: "Skicka virtuell RMU-40 för Klimatsystem S1",
-    lbl_rmu_s2: "Skicka virtuell RMU-40 för Klimatsystem S2",
-    lbl_rmu_s3: "Skicka virtuell RMU-40 för Klimatsystem S3",
-    lbl_rmu_s4: "Skicka virtuell RMU-40 för Klimatsystem S4",
-    lbl_rmu_host: "NibeGW värdnamn / IP-adress",
-    lbl_rmu_port_s1: "UDP-port S1",
-    lbl_rmu_port_s2: "UDP-port S2",
-    lbl_rmu_port_s3: "UDP-port S3",
-    lbl_rmu_port_s4: "UDP-port S4",
-    lbl_rmu_timeout: "Givartimeout (minuter innan varning)",
     dial_curve_s3: "Värmekurva S3",
     dial_curve_s3_hint: "Branthet klimatsystem S3",
     dial_offset_s3: "Grundförskjutning S3",
@@ -154,7 +138,6 @@ window.NIBEPILOT_I18N = {
     desc_vvai_price: "Lägger uppvärmningen på den eller de billigaste timmarna före varje inlärd duschtopp.",
     desc_vvai_rate: "Inlärningshastighet: 1–2 Långsam • 4–6 Balanserad • 8–10 Snabb anpassning.",
     desc_auto_lux: "Triggar Tillfällig Lyx direkt vid snabb tömning/badkar eller låg topptemp.",
-    desc_rmu_enable: "Avstängd som standard. Slå bara på om din pump saknar fysisk RMU-40 och du vill spegla innegivaren.",
     ov_card_weather: "Väderprognos",
     ov_card_price: "Elpris",
 
@@ -616,16 +599,14 @@ window.NIBEPILOT_I18N = {
     opt_series_f: "F-serie (NibeGW / Modbus 40)",
     opt_series_s: "S-serie (Inbyggd Modbus TCP / myUplink)",
     opt_series_auto: "Auto (detektera automatiskt)",
-    rmu_s_series_note: "S-serien använder trådlös RMU S40 direkt i värmepumpen i stället för NibeGW:s RMU-40-register (10060). Därför behövs ingen RMU-40-koppling här.",
-    rmu_conn_note: "RMU-40-spegling stöds endast för F-serie via NibeGW / MODBUS40 och är inaktiverad för vald anslutningsprofil.",
-    modbus_tcp_info_note: "Modbus TCP-läge: Använder S-seriens inbyggda lokala Modbus TCP/IP-register (port 502, meny 7.5.9, NIBE M12676 — t.ex. 30002 ute, 30006 framledning, 40012 gradminuter, 40031 kurvjustering S1). F-seriens MODBUS40/NibeGW-register (47011, 45001, 47134, 10060) blandas inte in och RMU-40 är inaktiverat.",
+    modbus_tcp_info_note: "Modbus TCP-läge: Använder S-seriens inbyggda lokala Modbus TCP/IP-register (port 502, meny 7.5.9, NIBE M12676 — t.ex. 30002 ute, 30006 framledning, 40012 gradminuter, 40031 kurvjustering S1). F-seriens MODBUS40/NibeGW-register (47011, 45001, 47134) blandas inte in.",
     conn_profile_unverified_note: "Varning: Anslutningstypen är okänd (Auto) eller saknar känd/kompatibel pumpserie. Entitetsmappningar markeras som overifierade och fysiska pumpskrivningar är spärrade tills en giltig profil och serie väljs.",
     lbl_ext_hw_opt: "valfri vid extern beredare",
     model_badge_integrated_hw: "Inbyggd VV-beredare",
     model_badge_external_hw: "Extern VV-beredare",
     model_badge_dual_cpr: "Dubbla kompressorer",
     model_balance_tip: "Tips för din modell: under Värmekurva & Läge → Totala gränser & Smart Elpatronvakt, slå på elpatronvakten och ”Pausa även prissänkning vid kyla / låg GM”, och sätt ”Ingen prissänkning under utetemp” till runt {temp} °C. Då sparar NibePilot inte på dyra timmar när det är så kallt att elpatronen ändå skulle få ta igen det.",
-    myuplink_info_note: "myUplink-läge: Använder Home Assistants inbyggda myUplink-integration över molnet (fungerar även på distans). Skrivning kräver myUplink Premium (Ändra inställningar). NibePilot använder automatiskt minst 15 min skrivintervall och hoppar över lokal NibeGW RMU40-UDP.",
+    myuplink_info_note: "myUplink-läge: Använder Home Assistants inbyggda myUplink-integration över molnet (fungerar även på distans). Skrivning kräver myUplink Premium (Ändra inställningar). NibePilot använder automatiskt minst 15 min skrivintervall.",
     lbl_pump_type: "Pumptyp",
     opt_ground: "Bergvärme / Jordvärme",
     opt_exhaust: "Frånluftsvärmepump",
@@ -911,22 +892,6 @@ window.NIBEPILOT_I18N = {
     leg_vv_rel_price: "Price (relative)",
     vv_glossary_text: "Learned use = how much BT6 usually drops each hour • Planned charge temperature = target for the mode (Eco/Normal/Lux) • Green = chosen cheapest charge hours • Price and mode per hour show when you point at the chart.",
 
-    sec_rmu_title: "Virtual RMU-40 (Optional)",
-    sub_rmu_card: "Mirrors your room temperature sensor to the heat pump as a virtual RMU-40 room unit via HA register or NibeGW UDP.",
-    lbl_rmu_enable: "Enable Virtual RMU-40",
-    lbl_rmu_mode: "Pump transport method",
-    opt_rmu_ha: "Home Assistant register (10060–10360)",
-    opt_rmu_udp: "Direct NibeGW UDP frame",
-    lbl_rmu_s1: "Send virtual RMU-40 for Climate System S1",
-    lbl_rmu_s2: "Send virtual RMU-40 for Climate System S2",
-    lbl_rmu_s3: "Send virtual RMU-40 for Climate System S3",
-    lbl_rmu_s4: "Send virtual RMU-40 for Climate System S4",
-    lbl_rmu_host: "NibeGW host / IP address",
-    lbl_rmu_port_s1: "UDP port S1",
-    lbl_rmu_port_s2: "UDP port S2",
-    lbl_rmu_port_s3: "UDP port S3",
-    lbl_rmu_port_s4: "UDP port S4",
-    lbl_rmu_timeout: "Sensor timeout (minutes before warning)",
     dial_curve_s3: "Heat Curve S3",
     dial_curve_s3_hint: "Slope for climate system S3",
     dial_offset_s3: "Base offset S3",
@@ -964,7 +929,6 @@ window.NIBEPILOT_I18N = {
     desc_vvai_price: "Schedules hot water charging on the cheapest hour(s) before each learned peak.",
     desc_vvai_rate: "Learning speed: 1–2 Slow • 4–6 Balanced • 8–10 Fast adaptation.",
     desc_auto_lux: "Triggers Temporary Luxury immediately during heavy bath draws or low top temp.",
-    desc_rmu_enable: "Disabled by default. Enable only if you lack a physical RMU-40 and want to mirror your room sensor.",
     ov_card_weather: "Weather Forecast",
     ov_card_price: "Electricity Price",
 
@@ -1426,16 +1390,14 @@ window.NIBEPILOT_I18N = {
     opt_series_f: "F-series (NibeGW / Modbus 40)",
     opt_series_s: "S-series (Built-in Modbus TCP / myUplink)",
     opt_series_auto: "Auto (detect automatically)",
-    rmu_s_series_note: "S-series heat pumps use wireless RMU S40 directly instead of NibeGW RMU-40 register 10060, so RMU-40 register mapping is not needed here.",
-    rmu_conn_note: "RMU-40 mirroring is only supported for F-series over NibeGW / MODBUS40 and is disabled for the selected connection profile.",
-    modbus_tcp_info_note: "Modbus TCP mode: Uses S-series built-in local Modbus TCP/IP registers (port 502, menu 7.5.9, NIBE M12676 — e.g. 30002 outdoor, 30006 supply, 40012 degree minutes, 40031 curve offset S1). F-series MODBUS40/NibeGW registers (47011, 45001, 47134, 10060) are kept strictly separate and RMU-40 is disabled.",
+    modbus_tcp_info_note: "Modbus TCP mode: Uses S-series built-in local Modbus TCP/IP registers (port 502, menu 7.5.9, NIBE M12676 — e.g. 30002 outdoor, 30006 supply, 40012 degree minutes, 40031 curve offset S1). F-series MODBUS40/NibeGW registers (47011, 45001, 47134) are kept strictly separate.",
     conn_profile_unverified_note: "Warning: Connection type is unknown (Auto) or lacks a known/compatible pump series. Entity mappings are marked unverified and physical pump writes are blocked until a valid profile and series are selected.",
     lbl_ext_hw_opt: "optional with external tank",
     model_badge_integrated_hw: "Integrated DHW tank",
     model_badge_external_hw: "External DHW tank",
     model_badge_dual_cpr: "Dual compressors",
     model_balance_tip: "Model tip: under Heat Curve & Mode → Global Limits & Smart Aux Heater Guard, switch on the guard and \"Also pause price cuts when cold / near heater DM\", and set \"Block price cuts below outdoor temp\" to around {temp} °C. NibePilot then stops saving on expensive hours when it is so cold that the immersion heater would have to make up for it.",
-    myuplink_info_note: "myUplink mode: Uses Home Assistant's built-in myUplink cloud integration (works remotely). Writing changes requires myUplink Premium (Change Settings). NibePilot automatically enforces a 15-minute minimum write interval and skips local NibeGW RMU40 UDP.",
+    myuplink_info_note: "myUplink mode: Uses Home Assistant's built-in myUplink cloud integration (works remotely). Writing changes requires myUplink Premium (Change Settings). NibePilot automatically enforces a 15-minute minimum write interval.",
     lbl_pump_type: "Heat pump type",
     opt_ground: "Ground Source / Geothermal",
     opt_exhaust: "Exhaust Air Heat Pump",
@@ -1863,41 +1825,6 @@ window.NIBEPILOT_HELP = {
       on: "Sänker måltemp/värmekurva med inställd sänkning och sätter varmvatten på Ekonomi eller Stopp (med komfortgolv).",
       off: "Återställer normal temperatur och varmvattenplan.",
       tip: "Tips: Kan även kopplas automatiskt till en Home Assistant-knapp under Entiteter."
-    },
-    "rmu40.enabled": {
-      title: "Virtuell RMU-40 (Tillval)",
-      what: "Gör att din vanliga rumsgivare i Home Assistant syns inne i Nibe-värmepumpen som en fysisk RMU-40.",
-      on: "Visar register 10060–10360 eller NibeGW UDP-inställningar för de klimatsystem du har valt.",
-      off: "Avstängd — NibePilot sköter inomhusregleringen helt via kurvjustering (47011) utan RMU-40.",
-      tip: "Tips: Du behöver inte slå på detta om du bara använder NibePilots vanliga inomhusreglering."
-    },
-    "rmu40.s1_enabled": {
-      title: "Virtuell RMU-40 Klimatsystem S1",
-      what: "Skickar aktuell innetemp S1 till pumpens RMU-40 S1-ingång vid skarp drift.",
-      on: "Speglar innegivare S1 till Nibe (10060 eller UDP).",
-      off: "Ingen virtuell RMU-40 skickas för S1.",
-      tip: "Tips: Kontrollera att 'Inomhusgivare S1' har giltiga värden under Entiteter."
-    },
-    "rmu40.s2_enabled": {
-      title: "Virtuell RMU-40 Klimatsystem S2",
-      what: "Skickar aktuell innetemp S2 till pumpens RMU-40 S2-ingång vid skarp drift.",
-      on: "Speglar innegivare S2 till Nibe (10160 eller UDP).",
-      off: "Ingen virtuell RMU-40 skickas för S2.",
-      tip: "Tips: Visas när du valt minst 2 klimatsystem (t.ex. golvvärme + radiatorer)."
-    },
-    "rmu40.s3_enabled": {
-      title: "Virtuell RMU-40 Klimatsystem S3",
-      what: "Skickar aktuell innetemp S3 till pumpens RMU-40 S3-ingång vid skarp drift.",
-      on: "Speglar innegivare S3 till Nibe (10260 eller UDP).",
-      off: "Ingen virtuell RMU-40 skickas för S3.",
-      tip: "Tips: Visas när du valt minst 3 klimatsystem (t.ex. garage eller källarzon)."
-    },
-    "rmu40.s4_enabled": {
-      title: "Virtuell RMU-40 Klimatsystem S4",
-      what: "Skickar aktuell innetemp S4 till pumpens RMU-40 S4-ingång vid skarp drift.",
-      on: "Speglar innegivare S4 till Nibe (10360 eller UDP).",
-      off: "Ingen virtuell RMU-40 skickas för S4.",
-      tip: "Tips: Visas när du valt 4 klimatsystem."
     }
   },
   en: {
@@ -2138,41 +2065,6 @@ window.NIBEPILOT_HELP = {
       on: "Applies your away setback and keeps the tank safe above the minimum comfort floor.",
       off: "Restores normal indoor comfort and hot water scheduling.",
       tip: "Tip: Can also mirror a Home Assistant away_mode entity under Entities."
-    },
-    "rmu40.enabled": {
-      title: "Virtual RMU-40 (Optional)",
-      what: "Mirrors your Home Assistant room sensor to the Nibe heat pump as if a physical RMU-40 room panel were installed.",
-      on: "Exposes register 10060–10360 or NibeGW UDP settings for your selected climate systems.",
-      off: "Disabled — NibePilot regulates indoor temp via curve offset (47011) without RMU-40.",
-      tip: "Tip: Leave OFF unless you specifically want the pump itself to see a virtual RMU-40."
-    },
-    "rmu40.s1_enabled": {
-      title: "Virtual RMU-40 Climate System S1",
-      what: "Sends room sensor S1 temperature to the pump's RMU-40 S1 channel during Active Control.",
-      on: "Mirrors S1 room temperature via register 10060 or NibeGW UDP.",
-      off: "No virtual RMU-40 data sent for S1.",
-      tip: "Tip: Make sure 'Indoor sensor S1' is mapped and live under Entities."
-    },
-    "rmu40.s2_enabled": {
-      title: "Virtual RMU-40 Climate System S2",
-      what: "Sends room sensor S2 temperature to the pump's RMU-40 S2 channel during Active Control.",
-      on: "Mirrors S2 room temperature via register 10160 or NibeGW UDP.",
-      off: "No virtual RMU-40 data sent for S2.",
-      tip: "Tip: Shown when at least 2 climate systems are selected."
-    },
-    "rmu40.s3_enabled": {
-      title: "Virtual RMU-40 Climate System S3",
-      what: "Sends room sensor S3 temperature to the pump's RMU-40 S3 channel during Active Control.",
-      on: "Mirrors S3 room temperature via register 10260 or NibeGW UDP.",
-      off: "No virtual RMU-40 data sent for S3.",
-      tip: "Tip: Shown when at least 3 climate systems are selected."
-    },
-    "rmu40.s4_enabled": {
-      title: "Virtual RMU-40 Climate System S4",
-      what: "Sends room sensor S4 temperature to the pump's RMU-40 S4 channel during Active Control.",
-      on: "Mirrors S4 room temperature via register 10360 or NibeGW UDP.",
-      off: "No virtual RMU-40 data sent for S4.",
-      tip: "Tip: Shown when 4 climate systems are selected."
     }
   }
 };

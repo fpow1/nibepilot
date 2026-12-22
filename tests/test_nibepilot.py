@@ -354,7 +354,6 @@ class NibePilotEngineTests(unittest.TestCase):
                 },
                 "hotwater": {"enabled": False},
                 "fan": {},
-                "rmu40": {},
             }
             actions = await ha.apply_controls(write_cfg, evaluation)
             self.assertEqual(actions, [])
@@ -700,7 +699,7 @@ class NibePilotEngineTests(unittest.TestCase):
             self.assertEqual(len(hist), 1)
             self.assertAlmostEqual(hist[0]["calc_supply_s1"], 35.0, places=2)
 
-    def test_quick_modes_rmu40_rel_price_and_weather_offset(self) -> None:
+    def test_quick_modes_rel_price_and_weather_offset(self) -> None:
         base_hr = (int(self.now) // 3600) * 3600
         tel_base = {
             "indoor_temp_s1": 21.0,
@@ -759,24 +758,8 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertTrue(len(has_rel) > 0)
         self.assertTrue(all(0.0 <= rp <= 1.0 for rp in has_rel))
 
-        # 4. RMU-40 status checks & parent-child cascade
-        cfg_rmu = copy.deepcopy(DEFAULT_CONFIG)
-        cfg_rmu["rmu40"]["enabled"] = True
-        cfg_rmu["rmu40"]["s1_enabled"] = True
-        res_rmu_ok = self.engine.evaluate(cfg_rmu, tel_base, [], [], now_ts=float(base_hr + 600))
-        self.assertEqual(res_rmu_ok["rmu40"]["s1_status"], "ok")
-        self.assertEqual(res_rmu_ok["rmu40"]["s1_temp"], 21.0)
-
-        tel_no_in = dict(tel_base, indoor_temp_s1=None)
-        res_rmu_miss = self.engine.evaluate(cfg_rmu, tel_no_in, [], [], now_ts=float(base_hr + 600))
-        self.assertEqual(res_rmu_miss["rmu40"]["s1_status"], "missing")
-
-        with tempfile.TemporaryDirectory() as cdir:
-            cs = ConfigStore(data_dir=cdir)
-            cs.update({"rmu40": {"enabled": True, "s1_enabled": True, "s2_enabled": True}})
-            updated_off = cs.update({"rmu40": {"enabled": False}})
-            self.assertFalse(updated_off["rmu40"]["s1_enabled"])
-            self.assertFalse(updated_off["rmu40"]["s2_enabled"])
+        # 4. The removed RMU-40 mirror leaves no trace in the evaluation
+        self.assertNotIn("rmu40", res_wp)
 
         # 5. POST /api/quick_modes persists and logs cleanly
         async def _run_qm_api() -> None:
@@ -798,7 +781,7 @@ class NibePilotEngineTests(unittest.TestCase):
 
         asyncio.run(_run_qm_api())
 
-    def test_dynamic_four_climate_systems_and_rmu40_s1_to_s4(self) -> None:
+    def test_dynamic_four_climate_systems_s1_to_s4(self) -> None:
         base_hr = (int(self.now) // 3600) * 3600
         tel_4 = {
             "indoor_temp_s1": 20.0,
@@ -809,7 +792,7 @@ class NibePilotEngineTests(unittest.TestCase):
             "degree_minutes": -120.0,
         }
 
-        # 1. With climate_systems = 4, S1-S4 all compute indoor + combined + rmu40 statuses
+        # 1. With climate_systems = 4, S1-S4 all compute indoor + combined offsets
         cfg4 = copy.deepcopy(DEFAULT_CONFIG)
         cfg4["pump_profile"]["climate_systems"] = 4
         cfg4["indoor"]["enabled"] = True
@@ -817,11 +800,6 @@ class NibePilotEngineTests(unittest.TestCase):
         cfg4["indoor"]["target_s2"] = 20.5
         cfg4["indoor"]["target_s3"] = 20.0
         cfg4["indoor"]["target_s4"] = 20.0
-        cfg4["rmu40"]["enabled"] = True
-        cfg4["rmu40"]["s1_enabled"] = True
-        cfg4["rmu40"]["s2_enabled"] = True
-        cfg4["rmu40"]["s3_enabled"] = True
-        cfg4["rmu40"]["s4_enabled"] = True
 
         res4 = self.engine.evaluate(cfg4, tel_4, [], [], now_ts=float(base_hr + 600))
         self.assertEqual(res4["indoor"]["offset_s1"], 2.0)
@@ -830,9 +808,6 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertEqual(res4["indoor"]["offset_s4"], 3.0)
         self.assertEqual(res4["combined"]["offset_s3"], 2.0)
         self.assertEqual(res4["combined"]["offset_s4"], 3.0)
-        self.assertEqual(res4["rmu40"]["systems"], 4)
-        for z in (1, 2, 3, 4):
-            self.assertEqual(res4["rmu40"][f"s{z}_status"], "ok")
 
         # 2. Switching climate_systems back to 1 suppresses S2-S4 cleanly
         cfg4["pump_profile"]["climate_systems"] = 1
@@ -840,18 +815,6 @@ class NibePilotEngineTests(unittest.TestCase):
         self.assertIsNone(res1["combined"]["offset_s2"])
         self.assertIsNone(res1["combined"]["offset_s3"])
         self.assertIsNone(res1["combined"]["offset_s4"])
-        self.assertTrue(res1["rmu40"]["s1_enabled"])
-        for z in (2, 3, 4):
-            self.assertFalse(res1["rmu40"][f"s{z}_enabled"])
-            self.assertEqual(res1["rmu40"][f"s{z}_status"], "off")
-
-        # 3. Parent-child cascade turns off s1..s4 when rmu40.enabled = False
-        with tempfile.TemporaryDirectory() as cdir:
-            cs = ConfigStore(data_dir=cdir)
-            cs.update({"rmu40": {"enabled": True, "s1_enabled": True, "s2_enabled": True, "s3_enabled": True, "s4_enabled": True}})
-            off_cfg = cs.update({"rmu40": {"enabled": False}})
-            for z in (1, 2, 3, 4):
-                self.assertFalse(off_cfg["rmu40"][f"s{z}_enabled"])
 
 
 

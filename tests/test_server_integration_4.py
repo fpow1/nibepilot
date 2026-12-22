@@ -863,7 +863,7 @@ class NibePilotServerIntegrationTests4(unittest.TestCase):
             base = dict(connection_type="nibegw", pump_series="f_series", model_id="f1245")
 
             # Default Freddie setup: ground source, 1 climate system,
-            # 1 borehole, no FLM, VV-AI, RMU-40 off.
+            # 1 borehole, no FLM, VV-AI.
             disc = await ha.auto_discover(**base)
             m = disc["matched_entities"]
             self.assertEqual(m.get("curve_offset_s1"), "number.heat_offset_s1_47011")
@@ -904,18 +904,18 @@ class NibePilotServerIntegrationTests4(unittest.TestCase):
             disc_grid = await ha.auto_discover(**base, gate_ctx={"has_flm": True})
             self.assertNotIn("co2_sensor", disc_grid["matched_entities"])
 
-            # 2 climate systems + 2 boreholes + RMU-40 on: S2, borehole 2
-            # and RMU-40 are discovered.
+            # 2 climate systems + 2 boreholes: S2 and borehole 2 are
+            # discovered; the removed RMU-40 mirror never is.
             ha.list_entities = _fake_list  # type: ignore[method-assign]
             disc2 = await ha.auto_discover(
                 **base,
                 climate_systems=2,
-                gate_ctx={"boreholes": 2, "rmu_enabled": True},
+                gate_ctx={"boreholes": 2},
             )
             m2 = disc2["matched_entities"]
             self.assertEqual(m2.get("curve_offset_s2"), "number.heat_offset_s2_47010")
             self.assertEqual(m2.get("brine_in_2"), "sensor.borrhal_2_in")
-            self.assertEqual(m2.get("rmu40_sensor_s1"), "number.nibe_rmu_10060")
+            self.assertNotIn("rmu40_sensor_s1", m2)
 
             # price_levels hot-water strategy: hotwater_period stays active on
             # NibeGW for every strategy (v1.9.45, #69), while VV-AI-only stop
@@ -1151,9 +1151,6 @@ class NibePilotServerIntegrationTests4(unittest.TestCase):
         self.assertTrue(_is_safety_relevant_load_warning(
             "Out-of-range value 99.0 for 'indoor.gain_s1' — reverted to 1.0"
         ))
-        self.assertTrue(_is_safety_relevant_load_warning(
-            "Invalid rmu40.nibegw_host 'bad host' — cleared"
-        ))
         self.assertTrue(_is_safety_relevant_load_warning("Something unexpected happened"))
 
         # 3. Load: harmless warning keeps Active; safety-relevant forces simulation
@@ -1365,7 +1362,7 @@ class NibePilotServerIntegrationTests4(unittest.TestCase):
                         "pump_type": "exhaust", "connection_type": "nibegw",
                     })
                     cfg_fan["entities"]["fan_speed_mode"] = "number.fan_1_4"
-                    ev_fan = {"combined": {}, "hotwater": {}, "rmu40": {},
+                    ev_fan = {"combined": {}, "hotwater": {},
                               "fan": {"applicable": True, "enabled": True, "target_speed": "speed_2"}}
                     await ha.apply_controls(cfg_fan, ev_fan)
                     self.assertEqual(

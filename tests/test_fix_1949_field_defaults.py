@@ -32,7 +32,6 @@ class TestConfigDefaultsExport(unittest.TestCase):
         for sec in (
             "quick_modes",
             "house_profile",
-            "rmu40",
             "indoor",
             "weather",
             "price",
@@ -69,9 +68,9 @@ class TestConfigDefaultsExport(unittest.TestCase):
         ):
             self.assertNotIn(forbidden_sec, defs, f"Forbidden section leaked: {forbidden_sec}")
 
-        # Excluded sensitive/user-specific keys.
+        # Excluded sensitive/user-specific keys (rmu40 was removed in v1.9.53).
+        self.assertNotIn("rmu40", defs)
         self.assertNotIn("tibber_api_token", defs["price"])
-        self.assertNotIn("nibegw_host", defs["rmu40"])
         self.assertNotIn("away_return_at", defs["quick_modes"])
         self.assertNotIn("away_mode_enabled", defs["quick_modes"])
         self.assertNotIn("acknowledged_alarm_codes", defs["safety"])

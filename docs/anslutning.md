@@ -18,6 +18,31 @@ Bygg gatewayen med ESPHome: [elupus/esphome-nibe](https://github.com/elupus/esph
 
 Hela gången, med portar och tabellerna över sensorer och reglage, står i [manualen](manual.md). Samma tabeller visas under **Dokumentation** på tillägget. Gå sedan till **NibePilot → System & Entiteter**, välj **NibeGW / MODBUS40 (F-serie)** och klicka **Sök & fyll i Nibe-entiteter automatiskt**.
 
+### Virtuell RMU-40 i ESPHome (valfritt)
+
+NibePilot har ingen egen virtuell RMU-40-spegling längre (borttagen i 1.9.53). Vill du att pumpen själv ska visa en rumstemperatur från Home Assistant kan du konfigurera `nibegw`s inbyggda virtuella RMU-40 direkt i ESPHome (verifierat exempel från användarkonfiguration):
+
+```yaml
+nibegw:
+  acknowledge:
+    - MODBUS40
+    - RMU40_S4
+    - RMU40_S1
+
+climate:
+  - platform: nibegw
+    name: "Rumsenhet S1"
+    system: 1
+    sensor: inne_temp
+
+sensor:
+  - platform: homeassistant
+    id: inne_temp
+    entity_id: sensor.median_temp_inomhus
+```
+
+> **Varning mot dubbel innekompensering:** Kör du NibePilots inomhusreglering ska pumpens **rumsgivarfaktor** (`47402`) stå på **`0`** (bara visning) eller **rumsgivarstyrning** (`47394`) stå på **Från**. Annars kompenserar pumpen och NibePilot samtidigt för innetemperaturen — och när rumsgivarstyrningen är på spärrar NibePilot dessutom sina kurvjusteringar mot den zonen för att undvika krock.
+
 ## Modbus TCP (S-serie)
 
 **Rekommenderat för S-serien om du vill att NibePilot ska styra.** Modbus TCP går lokalt i ditt nätverk: snabbt, fungerar utan internet, kostar inget och kräver ingen extra hårdvara. myUplink låter bara ibland NibePilot ändra något, beroende på modell, tillverkare och abonnemang (se nedan).
@@ -33,7 +58,7 @@ Hela gången, med portar och tabellerna över sensorer och reglage, står i [man
 
 Har du redan myUplink kan den ligga kvar för appen i mobilen. Välj ändå **Modbus TCP** i NibePilot, så tas värden och styrning från de lokala entiteterna.
 
-**Register.** S-serien använder egna Modbus-register: `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan beta skriver NibePilot inget till S-serien. Välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten, så kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). RMU-40 över UDP och `hotwater_period` gäller bara F-serien med NibeGW (S-serien använder RMU S40 och faller säkert tillbaka till **Ekonomi** vid prisblockering).
+**Register.** S-serien använder egna Modbus-register: `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan beta skriver NibePilot inget till S-serien. Välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten, så kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). `hotwater_period` gäller bara F-serien med NibeGW (S-serien faller säkert tillbaka till **Ekonomi** vid prisblockering).
 
 ## myUplink
 
