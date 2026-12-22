@@ -119,6 +119,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         op_mode = str(config.get("operation_mode", "simulation"))
         self.governor.persist = op_mode == "active"
         if op_mode != self._gov_mode:
+            if op_mode == "active" and self._gov_mode is not None:
+                self.governor.reload()
             self.governor.resync()
             self._heater_guard_latched = False
             self._heater_guard_prev_boost = False

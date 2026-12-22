@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.47 (2026-12-22) — Småfel i skrivvakten och rättade S-register i dokumentationen
+
+- **Rent omladdat läge vid byte från Simulering till Skarp drift (`engine/write_governor.py`, `engine/controller.py`):** `OffsetGovernor._load()` börjar nu alltid från tomt tillstånd (via `_reset_state()`), och ny publik `reload()` körs tillsammans med `resync()` vid övergång från simulering/paus till Skarp drift. Simuleringens mål, räknare, dämpning och frysning kan inte längre följa med in i Skarp drift, och simuleringen skriver aldrig över `offset_governor.json`.
+- **`_last_skip` nollställs (`engine/write_governor.py`):** Nollställs för aktuellt klimatsystem när ett nytt mål godtas (inkl. ny grund under frysning och när pendlingsvakten löser ut), och för alla system vid dygnsbyte, `sync()` och `resync()`, så samma spärr räknas korrekt nästa gång.
+- **Skadade historikrader hoppas över (`engine/write_governor.py`):** `_clean_history_entry()` hoppar över historikrader i sparfilen som saknar obligatoriska flaggor eller `sig`-fält (eller har ogiltiga värden) i stället för att fylla i `0`, som tidigare kunde få en oförklarad vändning att se förklarad ut.
+- **Dokumentation (`docs/modellmatris.md`):** Rättade off-by-one-register för S-serien i avsnitt 4A (`30002`, `30006`, `30008`, `30009`, `30010`, `30011`/`30012`, `40027`, `40031`, `40057`, `40698`) och förtydligade i avsnitt 4C att `40026`/`40030` på S-serien hör till klimatsystem 2. Inga kodändringar för register.
+- **Tester:** Nya regressionstester i `tests/test_fix_1947_governor_fixes.py`. Två förväntade assertioner i `tests/test_fix_1939_governor.py` uppdaterade eftersom ofullständiga/skadade historikrader nu hoppas över.
+
 ## 1.9.46 (2026-12-22) — Elpatronvakten läser pumpens egna gränser, vilar över utestopp och får hysteres (#85)
 
 - **Tillsatsstart från pumpen (`entity_specs.py`, `pump_models.py`, `ha_discovery.py`, `ha_telemetry.py`, `engine/controller.py`):** Ny läs-entitet `dm_diff_start_additive` (`48072`, verifierad för F-serien via NibeGW; saknas på F370/F470) och `dm_start_heating` (`47206`) öppnad även för inverterpumpar när elpatronvakten är på. Med nya inställningen `safety.heater_start_from_pump` (på som standard) räknas tillsatsstarten som `47206 − 48072` (t.ex. `−120 − 1000 = −1120 GM`) när båda är lästa och rimliga; annars gäller `safety.heater_start_dm`. Bredvid fältet visas vilket värde som används.

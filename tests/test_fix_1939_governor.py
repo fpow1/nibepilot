@@ -288,7 +288,9 @@ class TestGovernor(unittest.TestCase):
             self.assertEqual(set(g.systems), {"s2"})
             s2 = g.systems["s2"]
             self.assertEqual((s2["since"], s2["frozen_until"], s2["frozen_value"], s2["sig"]), (0.0, 0.0, None, {}))
-            self.assertEqual(len(s2["history"]), 1)
+            # v1.9.47: incomplete history rows (missing sig/flags) are skipped
+            # rather than defaulting missing values to 0.
+            self.assertEqual(len(s2["history"]), 0)
             self.assertEqual(g.counters["changes"], {"indoor": 2.0})
             self.assertEqual(g.counters["reversals"], 0)
             # And it still decides and saves without error.
@@ -307,7 +309,8 @@ class TestGovernor(unittest.TestCase):
             Path(d, OffsetGovernor.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
             g = OffsetGovernor(d)
             self.assertEqual(g.systems["s1"]["sig"], {})
-            self.assertEqual(g.systems["s1"]["history"][0]["sig"], {})
+            # v1.9.47: history rows with invalid signature fields are skipped.
+            self.assertEqual(g.systems["s1"]["history"], [])
             # An upward change after a downward one: runs both the reason and
             # the reversal check against the saved signatures.
             res = g.decide(1, 3.0, 2.0, 2.0, 1.0, DAY0 + 4 * 3600, self.rules, SIG, False)
