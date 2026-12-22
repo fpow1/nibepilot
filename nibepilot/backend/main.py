@@ -122,6 +122,9 @@ class NibePilotApp:
         # v1.9.54: alert-only heat-stop watchdog (in memory, resets on restart).
         self.heat_stop_watch = HeatStopWatch()
         self._heat_stop_user_notified: bool = False
+        # v1.9.55: foreign-change persistent notification state per zone (1..4).
+        self._foreign_notify_state: Dict[int, Dict[str, Any]] = {}
+        self._foreign_seen_seq: int = 0
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -355,9 +358,20 @@ class NibePilotApp:
         return await self.send_weekly_report(now)
 
     async def _dispatch_write_notifications(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> int:
-        """v1.9.51 (#1): notify configured script.*/notify.* only after confirmed read-back."""
+        """v1.9.51 (#1) / v1.9.55: notify configured script.*/notify.* only after confirmed read-back."""
         confirmed = self.ha.pop_confirmed_writes() if hasattr(self.ha, "pop_confirmed_writes") else []
         if not confirmed:
+            return 0
+        # v1.9.55 (Del A): drop confirmed writes where from and to are equal
+        # (numeric comparison when both parse as numbers, else string).
+        real_changes: List[Dict[str, Any]] = []
+        for entry in confirmed:
+            from_v = entry.get("from")
+            to_v = entry.get("to")
+            if from_v is not None and to_v is not None and HomeAssistantClient._states_match(from_v, to_v):
+                continue
+            real_changes.append(entry)
+        if not real_changes:
             return 0
         safety = cfg.get("safety") or {}
         if not safety.get("write_notify_enabled"):
@@ -372,7 +386,7 @@ class NibePilotApp:
             return 0
         lang = str(cfg.get("language") or "sv").strip().lower()
         is_en = lang == "en"
-        item = confirmed[-1]
+        item = real_changes[-1]
         key = str(item.get("key") or item.get("entity_id") or "")
         from_v = item.get("from")
         to_v = str(item.get("to") or "")
@@ -399,10 +413,10 @@ class NibePilotApp:
             "allow_heating_switch": "Allow heating",
         }
         label = (labels_en if is_en else labels_sv).get(key, key)
-        if len(confirmed) > 1:
+        if len(real_changes) > 1:
             title = "NibePilot: Pump updated" if is_en else "NibePilot: Pumpen uppdaterad"
             change_txt = f"{label}: {from_v} → {to_v}" if from_v is not None else f"{label}: {to_v}"
-            msg = f"{len(confirmed)} confirmed changes (latest: {change_txt})" if is_en else f"{len(confirmed)} bekräftade ändringar (senaste: {change_txt})"
+            msg = f"{len(real_changes)} confirmed changes (latest: {change_txt})" if is_en else f"{len(real_changes)} bekräftade ändringar (senaste: {change_txt})"
         else:
             title = "NibePilot: Pump updated" if is_en else "NibePilot: Pumpen uppdaterad"
             msg = f"{label}: {from_v} → {to_v}" if from_v is not None else f"{label}: {to_v}"
@@ -494,6 +508,7 @@ class NibePilotApp:
             logger.warning("Heat stop watch error: %s", exc)
 
     ALARM_STARTUP_GRACE_SEC = 180.0
+    FOREIGN_NOTIFY_RETRY_SEC = 600.0
 
     def _mark_alarm_startup_grace(self, telemetry: Dict[str, Any]) -> None:
         """v1.9.38: flag an unknown alarm status within ALARM_STARTUP_GRACE_SEC
@@ -514,6 +529,7 @@ class NibePilotApp:
             extras = extras or {}
             self._mark_alarm_startup_grace(telemetry)
             cfg = self._handle_new_verify_failures(cfg)
+            await self._process_foreign_change_notifications(cfg)
             await self._dispatch_write_notifications(cfg)
             if (
                 cfg.get("safety", {}).get("acknowledged_alarm_codes")
@@ -1109,24 +1125,190 @@ class NibePilotApp:
                 f"Watchdog: indoor is back ({float(t_in):.1f} °C). Normal control again.",
             )
 
+    @staticmethod
+    def _format_foreign_change_notification(
+        sys_idx: int,
+        from_v: Any,
+        to_v: Any,
+        pause_h: float,
+        is_en: bool,
+    ) -> Tuple[str, str]:
+        zone = f"S{sys_idx}"
+        if is_en:
+            title = "NibePilot: Curve offset changed outside NibePilot"
+            if pause_h > 0:
+                pause_min = max(1, int(round(pause_h * 60.0)))
+                msg = (
+                    f"{zone} changed from {from_v} to {to_v}, e.g. on the pump display, in myUplink or by an automation. "
+                    f"NibePilot will not control {zone} for the next {pause_min} minutes, or until the value is back at {from_v}. "
+                    "Save settings to resume immediately."
+                )
+            else:
+                msg = (
+                    f"{zone} changed from {from_v} to {to_v}, e.g. on the pump display, in myUplink or by an automation. "
+                    "NibePilot will resume control next cycle."
+                )
+            return title, msg
+        title = "NibePilot: Kurvjusteringen ändrades utanför NibePilot"
+        if pause_h > 0:
+            pause_min = max(1, int(round(pause_h * 60.0)))
+            msg = (
+                f"{zone} ändrades från {from_v} till {to_v}, t.ex. på pumpens display, i myUplink eller av en automation. "
+                f"NibePilot styr inte {zone} de närmaste {pause_min} minuterna, eller tills värdet är tillbaka på {from_v}. "
+                "Spara inställningarna för att fortsätta direkt."
+            )
+        else:
+            msg = (
+                f"{zone} ändrades från {from_v} till {to_v}, t.ex. på pumpens display, i myUplink eller av en automation. "
+                "NibePilot styr vidare vid nästa cykel."
+            )
+        return title, msg
+
     def _handle_new_foreign_changes(self, cfg: Dict[str, Any]) -> None:
-        """v1.9.17: log changes made outside NibePilot, once each."""
+        """v1.9.17 / v1.9.55: log changes made outside NibePilot, once each, and queue HA notification."""
         changes = list(getattr(self.ha, "foreign_changes", []) or [])
         seen_ts = getattr(self, "_foreign_seen_ts", 0)
-        new = [c for c in changes if int(c.get("ts", 0)) > seen_ts]
+        seen_seq = getattr(self, "_foreign_seen_seq", 0)
+        new = [
+            c for c in changes
+            if (int(c["_seq"]) > seen_seq if "_seq" in c else int(c.get("ts", 0)) > seen_ts)
+        ]
         if not new:
             return
-        self._foreign_seen_ts = max(int(c.get("ts", 0)) for c in new)
+        self._foreign_seen_ts = max([seen_ts] + [int(c.get("ts", 0)) for c in new])
+        seq_vals = [int(c["_seq"]) for c in new if "_seq" in c]
+        if seq_vals:
+            self._foreign_seen_seq = max([seen_seq] + seq_vals)
         mode = cfg.get("operation_mode", "simulation")
+        is_en = str(cfg.get("language") or "sv").strip().lower() == "en"
         for c in new:
             self.history_store.log_decision(mode, "safety", c.get("message_sv", ""), c.get("message_en", ""))
             # v1.9.39: the governor takes the pump's new value as its target.
             key = str(c.get("key") or "")
             if key.startswith("curve_offset_s") and key[-1:].isdigit():
+                sys_idx = int(key[-1])
                 try:
-                    self.engine.governor.sync(int(key[-1]), float(c.get("to")), float(c.get("ts") or time.time()))
+                    self.engine.governor.sync(sys_idx, float(c.get("to")), float(c.get("ts") or time.time()))
                 except (TypeError, ValueError):
                     pass
+                if mode == "active" and 1 <= sys_idx <= 4:
+                    try:
+                        pause_h = float(c.get("pause_h", 0.75))
+                    except (TypeError, ValueError):
+                        pause_h = 0.75
+                    title, msg = self._format_foreign_change_notification(
+                        sys_idx, c.get("from"), c.get("to"), pause_h, is_en
+                    )
+                    self._foreign_notify_state[sys_idx] = {
+                        "notification_id": f"nibepilot_foreign_change_s{sys_idx}",
+                        "title": title,
+                        "message": msg,
+                        "sent": False,
+                        "last_attempt_ts": None,
+                        "user_notified": False,
+                        "_seq": int(c.get("_seq", 0)),
+                    }
+
+    async def _process_foreign_change_notifications(
+        self, cfg: Dict[str, Any], now_ts: Optional[float] = None
+    ) -> None:
+        """v1.9.55 (B2/B3): handle foreign-change release events and persistent HA notifications.
+
+        Errors never disrupt the control cycle. Retries failed create_notification calls
+        at most once every FOREIGN_NOTIFY_RETRY_SEC (10 min).
+        """
+        try:
+            now = float(now_ts if now_ts is not None else time.time())
+            mode = str(cfg.get("operation_mode") or "simulation")
+            releases = (
+                self.ha.pop_foreign_release_events()
+                if hasattr(self.ha, "pop_foreign_release_events")
+                else []
+            )
+            for ev in releases:
+                key = str(ev.get("key") or "")
+                sys_idx = int(key[-1]) if key.startswith("curve_offset_s") and key[-1:].isdigit() else 0
+                if ev.get("reason") == "returned":
+                    self.history_store.log_decision(
+                        mode,
+                        "safety",
+                        "Kurvjusteringen är tillbaka på NibePilots värde, styrningen fortsätter",
+                        "The curve offset is back at NibePilot's value, control resumes",
+                    )
+                    if 1 <= sys_idx <= 4 and ev.get("value") is not None:
+                        try:
+                            self.engine.governor.sync(sys_idx, float(ev["value"]), float(ev.get("ts") or now))
+                        except (TypeError, ValueError):
+                            pass
+                if 1 <= sys_idx <= 4:
+                    cur_st = self._foreign_notify_state.get(sys_idx)
+                    if cur_st is not None:
+                        ev_seq = ev.get("_seq")
+                        if ev_seq is None or int(cur_st.get("_seq", 0)) <= int(ev_seq):
+                            self._foreign_notify_state.pop(sys_idx, None)
+                            if cur_st.get("sent"):
+                                try:
+                                    await self.ha.dismiss_notification(cur_st["notification_id"])
+                                except Exception as exc:
+                                    logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
+
+            if not self._foreign_notify_state:
+                return
+            safety = cfg.get("safety") or {}
+            write_notify_on = bool(safety.get("write_notify_enabled"))
+            target = str(safety.get("write_notify_target") or "").strip()
+            valid_target = bool(write_notify_on and re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target))
+            max_per_h = max(1, min(30, int(safety.get("write_notify_max_per_hour", 6) or 6)))
+
+            for sys_idx, st in list(self._foreign_notify_state.items()):
+                if st.get("sent"):
+                    continue
+                last_try = st.get("last_attempt_ts")
+                if last_try is not None and (now - float(last_try)) < self.FOREIGN_NOTIFY_RETRY_SEC:
+                    continue
+                st["last_attempt_ts"] = now
+                ok = False
+                try:
+                    ok = bool(
+                        await self.ha.create_notification(st["title"], st["message"], st["notification_id"])
+                    )
+                except Exception as exc:
+                    logger.warning("Foreign change alert: failed to create HA notification: %s", exc)
+                    ok = False
+                if ok:
+                    st["sent"] = True
+
+                if not st.get("user_notified") and valid_target:
+                    self._write_notify_sent_ts = [ts for ts in self._write_notify_sent_ts if now - ts < 3600.0]
+                    if len(self._write_notify_sent_ts) < max_per_h:
+                        self._write_notify_sent_ts.append(now)
+                        st["user_notified"] = True
+                        n_title = st["title"]
+                        n_msg = st["message"]
+
+                        async def _send_foreign(t: str = target, ti: str = n_title, m: str = n_msg) -> None:
+                            try:
+                                await self.ha.call_notify_target(t, ti, m)
+                            except Exception as exc:
+                                logger.warning("Foreign change alert: failed to send notification to %s: %s", t, exc)
+
+                        task = asyncio.create_task(_send_foreign())
+                        self._pending_notify_tasks.add(task)
+                        task.add_done_callback(self._pending_notify_tasks.discard)
+        except Exception as exc:
+            logger.warning("Foreign change notification error: %s", exc)
+
+    async def _dismiss_foreign_change_notifications(self) -> None:
+        """v1.9.55 (B3): dismiss all active foreign-change notifications (e.g. on Save)."""
+        if hasattr(self.ha, "pop_foreign_release_events"):
+            self.ha.pop_foreign_release_events()
+        for st in list(self._foreign_notify_state.values()):
+            if st.get("sent"):
+                try:
+                    await self.ha.dismiss_notification(st["notification_id"])
+                except Exception as exc:
+                    logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
+        self._foreign_notify_state.clear()
 
     def _handle_new_verify_failures(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
         """v1.9.17: log new read-back failures; a failure on the S-series
@@ -1835,6 +2017,7 @@ async def route_request(
                 updated = app.config_store.update(patch)
                 updated_ps = dict(updated.get("pump_settings") or {})
                 app.ha.clear_write_backoff()
+                await app._dismiss_foreign_change_notifications()
                 if prev_mode != "active" and updated.get("operation_mode") == "active":
                     updated = await _capture_backup_if_needed(app, updated)
                 elif prev_mode == "active" and updated.get("operation_mode") == "active":

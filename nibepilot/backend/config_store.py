@@ -44,6 +44,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # NibePilot may have left Allow heating (47371) OFF in the pump; this
     # flag turns it back ON once, then clears itself.
     "allow_heating_restore_pending": False,
+    # v1.9.55: one-time migration marker for shortening default
+    # safety.foreign_change_pause_hours from 6.0 h to 0.75 h (45 min).
+    "foreign_pause_migrated_1955": True,
     # v1.9.22: weekly summary as a Home Assistant notification (Monday
     # 08:00 local). weekly_report_last_week is the ISO week last sent.
     # v1.9.23: "off", "weekly" or "monthly" (replaces weekly_report_enabled).
@@ -321,10 +324,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # v1.9.17: house watchdog (never lower the curve on a cold house).
         "watchdog_enabled": True,
         "watchdog_cold_margin_c": 1.5,
-        # v1.9.17: when something else (pump display, myUplink, an HA
+        # v1.9.17 / v1.9.55: when something else (pump display, myUplink, an HA
         # automation) changes the curve offset, NibePilot pauses its own
-        # writes there this many hours. 0 = do not pause.
-        "foreign_change_pause_hours": 6.0,
+        # writes there this many hours (default 45 min = 0.75 h). 0 = do not pause.
+        "foreign_change_pause_hours": 0.75,
         # v1.9.51 (#1): optional notification after a confirmed pump write.
         "write_notify_enabled": False,
         "write_notify_target": "",
@@ -1072,6 +1075,25 @@ def _migrate_removed_summer_mode(raw: Dict[str, Any]) -> None:
             raw["allow_heating_restore_pending"] = True
 
 
+def _migrate_foreign_change_pause(raw: Dict[str, Any]) -> bool:
+    """v1.9.55: migrate saved default 6.0 h foreign-change pause to 0.75 h once.
+
+    Uses foreign_pause_migrated_1955 so a user who later sets 6.0 h keeps it.
+    Returns True only when the file on disk actually changed and must be saved.
+    """
+    if raw.get("foreign_pause_migrated_1955") is True:
+        return False
+    saf = raw.get("safety")
+    if isinstance(saf, dict) and "foreign_change_pause_hours" in saf:
+        val = saf.get("foreign_change_pause_hours")
+        if not isinstance(val, bool) and isinstance(val, (int, float)) and float(val) == 6.0:
+            saf["foreign_change_pause_hours"] = 0.75
+            raw["foreign_pause_migrated_1955"] = True
+            logger.info("v1.9.55: paus vid ändring utanför NibePilot ändras från 6 h till 45 min (0.75 h)")
+            return True
+    return False
+
+
 def _sanitize_loaded_config(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str]]:
     warnings: List[str] = []
     sanitized = _sanitize_section(raw, DEFAULT_CONFIG, (), warnings)
@@ -1306,6 +1328,7 @@ class ConfigStore:
                 _migrate_report_frequency(raw)
                 _migrate_write_governor(raw)
                 rmu_changed, rmu_was_on = _migrate_removed_rmu40(raw)
+                foreign_pause_changed = _migrate_foreign_change_pause(raw)
             except Exception as exc:
                 logger.error("Corrupt config.json at %s (%s) — resetting to defaults", self.path, exc)
                 self._backup_corrupt_file()
@@ -1350,7 +1373,7 @@ class ConfigStore:
                 if rmu_was_on:
                     self.load_warnings.append(RMU40_REMOVED_NOTICE)
                     self.rmu40_removed_notice = True
-                if cleanup_warnings or unknown_keys or rmu_changed:
+                if cleanup_warnings or unknown_keys or rmu_changed or foreign_pause_changed:
                     self._persist_cleaned_config(loaded)
                 return loaded
             except Exception as exc:
@@ -1374,7 +1397,7 @@ class ConfigStore:
                 if rmu_was_on:
                     self.load_warnings.append(RMU40_REMOVED_NOTICE)
                     self.rmu40_removed_notice = True
-                if warnings or rmu_changed:
+                if warnings or rmu_changed or foreign_pause_changed:
                     self._persist_cleaned_config(sanitized)
                 return sanitized
         return copy.deepcopy(DEFAULT_CONFIG)

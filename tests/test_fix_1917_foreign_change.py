@@ -13,7 +13,7 @@ from backend.ha_client import HomeAssistantClient  # noqa: E402
 EID = "number.heat_offset_s1_47011"
 
 
-def _cfg(mode="active", pause=6.0):
+def _cfg(mode="active", pause=0.75):
     return {"operation_mode": mode, "entities": {"curve_offset_s1": EID}, "safety": {"foreign_change_pause_hours": pause}}
 
 
@@ -34,7 +34,7 @@ class TestForeignChange(unittest.TestCase):
         found = ha.detect_foreign_changes(_cfg(), _st("2"))
         self.assertEqual(len(found), 1)
         self.assertEqual((found[0]["from"], found[0]["to"]), ("-1", "2"))
-        self.assertIn("6 h", found[0]["message_sv"])
+        self.assertIn("45 minuter", found[0]["message_sv"])
         self.assertIn(EID, ha._write_fail_backoff)
         # Same value again is not a new change.
         self.assertEqual(ha.detect_foreign_changes(_cfg(), _st("2")), [])

@@ -407,6 +407,96 @@ class TestWriteNotificationOnConfirm(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_write_notify_skips_equal_from_to_and_counts_only_real_changes(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://mock-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                cfg = app.config_store.update({
+                    "language": "sv",
+                    "safety": {
+                        "write_notify_enabled": True,
+                        "write_notify_target": "notify.mobile_app_phone",
+                        "write_notify_max_per_hour": 6,
+                    },
+                })
+                sent: list[tuple[str, str, str]] = []
+
+                async def fake_notify(target: str, title: str, message: str) -> bool:
+                    sent.append((target, title, message))
+                    return True
+
+                app.ha.call_notify_target = fake_notify  # type: ignore[method-assign]
+
+                # 1. from="-3.0", to="-3.0" -> no call, hourly cap untouched.
+                app.ha._confirmed_writes_queue.append({
+                    "entity_id": "number.offset_s1",
+                    "key": "curve_offset_s1",
+                    "from": "-3.0",
+                    "to": "-3.0",
+                    "late": False,
+                    "ts": DAY0,
+                })
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0), 0)
+                self.assertEqual(sent, [])
+                self.assertEqual(app._write_notify_sent_ts, [])
+
+                # 2. from="-3", to="-3.0" -> numeric equality, no call, cap untouched.
+                app.ha._confirmed_writes_queue.append({
+                    "entity_id": "number.offset_s1",
+                    "key": "curve_offset_s1",
+                    "from": "-3",
+                    "to": "-3.0",
+                    "late": False,
+                    "ts": DAY0 + 10,
+                })
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 10), 0)
+                self.assertEqual(sent, [])
+                self.assertEqual(app._write_notify_sent_ts, [])
+
+                # 3. One equal + one real (-3 -> -2) -> one call with single-change text.
+                app.ha._confirmed_writes_queue.extend([
+                    {
+                        "entity_id": "number.offset_s1",
+                        "key": "curve_offset_s1",
+                        "from": "-3.0",
+                        "to": "-3.0",
+                        "late": False,
+                        "ts": DAY0 + 20,
+                    },
+                    {
+                        "entity_id": "number.offset_s1",
+                        "key": "curve_offset_s1",
+                        "from": "-3",
+                        "to": "-2",
+                        "late": False,
+                        "ts": DAY0 + 25,
+                    },
+                ])
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 25), 1)
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(sent[0][2], "Kurvjustering S1: -3 → -2")
+                self.assertNotIn("2 bekräftade ändringar", sent[0][2])
+
+                # 4. from=None -> still sent as before.
+                app.ha._confirmed_writes_queue.append({
+                    "entity_id": "number.offset_s1",
+                    "key": "curve_offset_s1",
+                    "from": None,
+                    "to": "-2",
+                    "late": False,
+                    "ts": DAY0 + 40,
+                })
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 40), 1)
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(len(sent), 2)
+                self.assertEqual(sent[1][2], "Kurvjustering S1: -2")
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

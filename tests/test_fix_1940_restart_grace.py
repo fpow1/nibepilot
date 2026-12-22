@@ -26,7 +26,7 @@ EID = "number.heat_offset_s1_47011"
 
 
 def _cfg():
-    return {"operation_mode": "active", "entities": {"curve_offset_s1": EID}, "safety": {"foreign_change_pause_hours": 6.0}}
+    return {"operation_mode": "active", "entities": {"curve_offset_s1": EID}, "safety": {"foreign_change_pause_hours": 0.75}}
 
 
 def _st(v):
