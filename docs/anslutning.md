@@ -89,7 +89,7 @@ NibePilot ändrar aldrig värmekurva, min eller max framledning via myUplink. Pu
 - högst 1 K per ändring, högst 12 ändringar och 6 K per dygn;
 - varje ändring kontrolleras inom 10 minuter. Tar pumpen inte värdet stängs betan av automatiskt och det loggas;
 - är *Smart prisanpassning* på i pumpen eller myUplink skriver NibePilot ingenting;
-- ändras kurvjusteringen utanför NibePilot pausar den i 6 timmar.
+- ändras kurvjusteringen utanför NibePilot pausar den i 45 minuter (eller tills värdet är tillbaka) och skickar en avisering i Home Assistant.
 
 Kontrollera Max och Min framledning S1 först. Ser något konstigt ut: *Diagnostik och logg → Ladda ner diagnostik* och rapportera på [GitHub](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml).
 

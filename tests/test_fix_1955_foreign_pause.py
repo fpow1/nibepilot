@@ -354,6 +354,234 @@ class TestForeignChangePauseAndNotifications(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_restart_preserves_remaining_pause_and_handles_return_expiry_save_and_corrupt(self) -> None:
+        async def _run() -> None:
+            # 1) Restart while pause is active: remaining time is NOT extended;
+            #    returning to ours releases immediately, dismisses alert, and removes file.
+            with tempfile.TemporaryDirectory() as d:
+                holds_path = Path(d) / "foreign_holds.json"
+                app1 = self._make_app(d, _active_cfg(pause_h=0.75))
+                cfg = app1.config_store.get()
+                t0_wall = time.time()
+                t0_mono = time.monotonic()
+                with (
+                    patch("backend.ha_client.time.time", return_value=t0_wall),
+                    patch("backend.ha_client.time.monotonic", return_value=t0_mono),
+                ):
+                    app1.ha.detect_foreign_changes(cfg, _st("-1"))
+                    app1.ha.detect_foreign_changes(cfg, _st("-2"))
+                self.assertTrue(holds_path.is_file())
+                saved = json.loads(holds_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved[EID]["ours"], "-1")
+                self.assertEqual(saved[EID]["to"], "-2")
+                self.assertAlmostEqual(saved[EID]["until_wall"], t0_wall + 0.75 * 3600.0, delta=0.5)
+
+                # Restart 15 min later (30 min left, must NOT reset to 45 min).
+                t1_wall = t0_wall + 900.0
+                t1_mono = t0_mono + 900.0
+                with (
+                    patch("backend.ha_client.time.time", return_value=t1_wall),
+                    patch("backend.ha_client.time.monotonic", return_value=t1_mono),
+                ):
+                    app2 = self._make_app(d, _active_cfg(pause_h=0.75))
+                self.assertIn(EID, app2.ha._write_fail_backoff)
+                until_mono, _cnt, reason = app2.ha._write_fail_backoff[EID]
+                self.assertEqual(reason, "foreign_change")
+                self.assertAlmostEqual(until_mono - t1_mono, 1800.0, delta=1.0)
+                self.assertEqual(app2.ha._foreign_hold[EID]["ours"], "-1")
+
+                created2: list[str] = []
+                dismissed2: list[str] = []
+
+                async def fake_create2(title: str, message: str, nid: str) -> bool:
+                    created2.append(nid)
+                    return True
+
+                async def fake_dismiss2(nid: str) -> bool:
+                    dismissed2.append(nid)
+                    return True
+
+                app2.ha.create_notification = fake_create2  # type: ignore[method-assign]
+                app2.ha.dismiss_notification = fake_dismiss2  # type: ignore[method-assign]
+
+                # Still on -2 -> pause continues, no duplicate notification.
+                with patch("backend.ha_client.time.monotonic", return_value=t1_mono + 60.0):
+                    self.assertEqual(app2.ha.detect_foreign_changes(cfg, _st("-2")), [])
+                app2._handle_new_foreign_changes(cfg)
+                await app2._process_foreign_change_notifications(cfg, now_ts=t1_wall + 60.0)
+                self.assertIn(EID, app2.ha._write_fail_backoff)
+                self.assertEqual(created2, [])
+
+                # Back to -1 -> releases immediately, dismisses HA alert, removes file, no new pause.
+                with patch("backend.ha_client.time.monotonic", return_value=t1_mono + 120.0):
+                    self.assertEqual(app2.ha.detect_foreign_changes(cfg, _st("-1.0")), [])
+                app2._handle_new_foreign_changes(cfg)
+                await app2._process_foreign_change_notifications(cfg, now_ts=t1_wall + 120.0)
+                self.assertNotIn(EID, app2.ha._write_fail_backoff)
+                self.assertFalse(holds_path.exists())
+                self.assertEqual(dismissed2, ["nibepilot_foreign_change_s1"])
+
+            # 2) Restart after pause expired while NibePilot was stopped:
+            #    no pause, HA alert dismissed on first cycle, file removed.
+            with tempfile.TemporaryDirectory() as d:
+                holds_path = Path(d) / "foreign_holds.json"
+                holds_path.write_text(
+                    json.dumps({
+                        EID: {
+                            "key": "curve_offset_s1",
+                            "ours": "-1",
+                            "to": "-2",
+                            "until_wall": time.time() - 60.0,
+                        }
+                    }),
+                    encoding="utf-8",
+                )
+                app = self._make_app(d, _active_cfg(pause_h=0.75))
+                dismissed: list[str] = []
+
+                async def fake_dismiss(nid: str) -> bool:
+                    dismissed.append(nid)
+                    return True
+
+                app.ha.dismiss_notification = fake_dismiss  # type: ignore[method-assign]
+                self.assertNotIn(EID, app.ha._write_fail_backoff)
+                self.assertFalse(holds_path.exists())
+                await app._process_foreign_change_notifications(app.config_store.get(), now_ts=DAY0)
+                self.assertEqual(dismissed, ["nibepilot_foreign_change_s1"])
+
+            # 3) Save / leaving active mode after restart clears file and dismisses alert.
+            for action in ("save", "leave_active"):
+                with tempfile.TemporaryDirectory() as d:
+                    holds_path = Path(d) / "foreign_holds.json"
+                    holds_path.write_text(
+                        json.dumps({
+                            EID: {
+                                "key": "curve_offset_s1",
+                                "ours": "-1",
+                                "to": "-2",
+                                "until_wall": time.time() + 1800.0,
+                            }
+                        }),
+                        encoding="utf-8",
+                    )
+                    app = self._make_app(d, _active_cfg(pause_h=0.75))
+                    dismissed = []
+
+                    async def fake_dismiss_s(nid: str) -> bool:
+                        dismissed.append(nid)
+                        return True
+
+                    app.ha.dismiss_notification = fake_dismiss_s  # type: ignore[method-assign]
+                    payload = b"{}" if action == "save" else b'{"operation_mode":"simulation"}'
+                    with patch.object(app, "run_cycle", return_value={}):
+                        raw = await route_request(app, "POST", "/api/config", {}, payload)
+                    self.assertIn(b"200 OK", raw.split(b"\r\n\r\n", 1)[0])
+                    self.assertNotIn(EID, app.ha._write_fail_backoff)
+                    self.assertFalse(holds_path.exists())
+                    self.assertEqual(dismissed, ["nibepilot_foreign_change_s1"])
+
+            # 4) Corrupt or missing foreign_holds.json starts cleanly without crashing.
+            for content in (
+                None,
+                "not json",
+                "[]",
+                json.dumps({EID: "bad"}),
+                json.dumps({EID: {"key": "curve_offset_s1", "ours": "-1", "to": "-2", "until_wall": "nan"}}),
+                json.dumps({EID: {"key": "curve_offset_s1", "ours": "-1", "to": "-2", "until_wall": True}}),
+            ):
+                with tempfile.TemporaryDirectory() as d:
+                    if content is not None:
+                        (Path(d) / "foreign_holds.json").write_text(content, encoding="utf-8")
+                    app = self._make_app(d, _active_cfg(pause_h=0.75))
+                    self.assertNotIn(EID, app.ha._write_fail_backoff)
+                    self.assertEqual(app.ha._foreign_hold, {})
+
+        asyncio.run(_run())
+
+    def test_second_foreign_change_keeps_ours_in_notification_and_release(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                app = self._make_app(d, _active_cfg(pause_h=0.75, lang="sv"))
+                cfg = app.config_store.get()
+                created: list[tuple[str, str, str]] = []
+                dismissed: list[str] = []
+
+                async def fake_create(title: str, message: str, nid: str) -> bool:
+                    created.append((title, message, nid))
+                    return True
+
+                async def fake_dismiss(nid: str) -> bool:
+                    dismissed.append(nid)
+                    return True
+
+                app.ha.create_notification = fake_create  # type: ignore[method-assign]
+                app.ha.dismiss_notification = fake_dismiss  # type: ignore[method-assign]
+
+                t0 = time.monotonic()
+                with patch("backend.ha_client.time.monotonic", return_value=t0):
+                    app.ha.detect_foreign_changes(cfg, _st("-1"))
+                    app.ha.detect_foreign_changes(cfg, _st("-2"))
+                app._handle_new_foreign_changes(cfg)
+                await app._process_foreign_change_notifications(cfg, now_ts=DAY0)
+
+                # Second external change: -2 -> -3. Return target must STILL be -1!
+                with patch("backend.ha_client.time.monotonic", return_value=t0 + 60.0):
+                    found2 = app.ha.detect_foreign_changes(cfg, _st("-3"))
+                self.assertEqual(len(found2), 1)
+                self.assertEqual(found2[0]["ours"], "-1")
+                app._handle_new_foreign_changes(cfg)
+                await app._process_foreign_change_notifications(cfg, now_ts=DAY0 + 60.0)
+
+                self.assertEqual(len(created), 2)
+                self.assertIn("S1 ändrades från -2 till -3", created[1][1])
+                self.assertIn("tills värdet är tillbaka på -1.", created[1][1])
+                self.assertNotIn("tills värdet är tillbaka på -2", created[1][1])
+
+                _, msg_en = NibePilotApp._format_foreign_change_notification(1, "-2", "-3", 0.75, True, ours_v="-1")
+                self.assertIn("S1 changed from -2 to -3", msg_en)
+                self.assertIn("back at -1.", msg_en)
+
+                # Returning to -2 must NOT release the pause.
+                with patch("backend.ha_client.time.monotonic", return_value=t0 + 120.0):
+                    app.ha.detect_foreign_changes(cfg, _st("-2"))
+                self.assertIn(EID, app.ha._write_fail_backoff)
+
+                # Returning to -1 releases the pause immediately.
+                with patch("backend.ha_client.time.monotonic", return_value=t0 + 180.0):
+                    self.assertEqual(app.ha.detect_foreign_changes(cfg, _st("-1")), [])
+                self.assertNotIn(EID, app.ha._write_fail_backoff)
+                await app._process_foreign_change_notifications(cfg, now_ts=DAY0 + 180.0)
+                self.assertEqual(dismissed, ["nibepilot_foreign_change_s1"])
+
+        asyncio.run(_run())
+
+    def test_pause_zero_logs_but_creates_no_persistent_notification(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                holds_path = Path(d) / "foreign_holds.json"
+                app = self._make_app(d, _active_cfg(pause_h=0.0, lang="sv"))
+                cfg = app.config_store.get()
+                created: list[str] = []
+
+                async def fake_create(title: str, message: str, nid: str) -> bool:
+                    created.append(nid)
+                    return True
+
+                app.ha.create_notification = fake_create  # type: ignore[method-assign]
+                app.ha.detect_foreign_changes(cfg, _st("-1"))
+                found = app.ha.detect_foreign_changes(cfg, _st("-2"))
+                self.assertEqual(len(found), 1)
+                app._handle_new_foreign_changes(cfg)
+                await app._process_foreign_change_notifications(cfg, now_ts=DAY0)
+
+                self.assertEqual(created, [])
+                self.assertNotIn(EID, app.ha._write_fail_backoff)
+                self.assertFalse(holds_path.exists())
+                msgs = [r["msg_sv"] for r in app.history_store.get_logs(limit=20)]
+                self.assertTrue(any("ändrades utanför NibePilot" in m for m in msgs))
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

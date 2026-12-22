@@ -37,7 +37,7 @@ NibePilot startar alltid i **Simulering** och skriver ingenting till pumpen för
 
 **Simulering** fungerar för alla pumpar och anslutningar, utan beta. NibePilot räknar och skriver i loggen vad den skulle ha gjort, men skriver inget till pumpen.
 
-**En som styr.** Startguiden frågar vem som ska styra pumpen, och en etikett högst upp visar alltid om NibePilot styr, simulerar, är pausad eller bara övervakar. Har du myUplink styr du där och följer pumpen i NibePilot. Ändras kurvjusteringen utanför NibePilot medan den styr, pausar NibePilot där i 6 timmar.
+**En som styr.** Startguiden frågar vem som ska styra pumpen, och en etikett högst upp visar alltid om NibePilot styr, simulerar, är pausad eller bara övervakar. Har du myUplink styr du där och följer pumpen i NibePilot. Ändras kurvjusteringen utanför NibePilot medan den styr, pausar NibePilot där i 45 minuter (eller tills värdet är tillbaka) och skickar en avisering i Home Assistant.
 
 **Automatiken** ändrar aldrig kurvlutning, stopptemperaturer, min/max framledning eller gradminuter. Värden utanför entitetens gränser avvisas, en ändring är högst 1 K, varje skrivning kontrolleras mot pumpen efteråt och det finns tak per dygn. Kurvlutning, stopptemperaturer och min/max framledning kan **du** ändra själv under *Värmekurva & Läge* (F-serien via NibeGW, Skarp drift), med bekräftelse och logg. Gradminuter skrivs aldrig.
 
@@ -91,7 +91,7 @@ NibePilot shows how your Nibe heat pump works (live flow diagram, temperatures, 
 
 **Simulation** works for every pump and connection, no beta needed: NibePilot logs what it would have done and writes nothing.
 
-**One controller per pump.** The wizard asks who controls the pump and a badge always shows it. With myUplink you control in myUplink and follow the pump in NibePilot. If the curve offset is changed outside NibePilot while it controls, NibePilot pauses there for 6 hours.
+**One controller per pump.** The wizard asks who controls the pump and a badge always shows it. With myUplink you control in myUplink and follow the pump in NibePilot. If the curve offset is changed outside NibePilot while it controls, NibePilot pauses there for 45 minutes (or until the value is back) and sends a Home Assistant notification.
 
 The **automation** never changes curve slope, stop temperatures, min/max supply or degree minutes; out-of-range values are rejected, one change is at most 1 K, every write is verified afterwards and there are daily caps. **You** can change curve slope, stop temperatures and min/max supply yourself under *Heating curve & mode* (F-series via NibeGW, Active control), with a confirmation and a log entry. Degree minutes are never written.
 

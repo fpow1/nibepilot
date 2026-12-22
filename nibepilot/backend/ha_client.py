@@ -178,6 +178,8 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._load_daily_caps()
         self._own_writes_path = Path(data_dir) / "own_writes.json"
         self._load_own_writes()
+        self._foreign_holds_path = Path(data_dir) / "foreign_holds.json"
+        self._load_foreign_holds()
 
     # --- v1.9.40: own writes survive a restart ---------------------------
     # The shutdown failsafe writes the base offset from the old process
@@ -187,6 +189,95 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     # writes are therefore saved with their wall-clock time, and the new
     # process gives them the same read-back grace as its own writes.
     _own_writes_path: Optional[Path] = None
+    _foreign_holds_path: Optional[Path] = None
+
+    def _load_foreign_holds(self) -> None:
+        """v1.9.55: reload active foreign-change pauses after a restart without extending until_wall."""
+        path = self._foreign_holds_path
+        if not path or not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(raw, dict):
+            return
+        now_wall, now_mono = time.time(), time.monotonic()
+        changed = False
+        for eid, entry in raw.items():
+            if not isinstance(entry, dict):
+                changed = True
+                continue
+            key = str(entry.get("key") or "")
+            raw_until = entry.get("until_wall")
+            if isinstance(raw_until, bool):
+                changed = True
+                continue
+            until_wall = _parse_float(raw_until)
+            if (
+                key not in self.FOREIGN_WATCH_KEYS
+                or entry.get("ours") is None
+                or entry.get("to") is None
+                or until_wall is None
+                or not math.isfinite(until_wall)
+            ):
+                changed = True
+                continue
+            remaining = until_wall - now_wall
+            if remaining <= 0.0:
+                changed = True
+                self._foreign_release_events.append({
+                    "entity_id": str(eid),
+                    "key": key,
+                    "reason": "expired",
+                    "value": None,
+                    "ours": str(entry["ours"]),
+                    "ts": now_wall,
+                    "_seq": self._foreign_seq,
+                    "dismiss_always": True,
+                })
+                continue
+            remaining = min(remaining, 48.0 * 3600.0)
+            until_mono = now_mono + remaining
+            self._foreign_hold[str(eid)] = {
+                "ours": str(entry["ours"]),
+                "key": key,
+                "until": until_mono,
+                "until_wall": until_wall,
+                "to": str(entry["to"]),
+                "pause_h": remaining / 3600.0,
+            }
+            self._write_fail_backoff[str(eid)] = (until_mono, 1, "foreign_change")
+            self._known_values[str(eid)] = str(entry["to"])
+        if changed:
+            self._persist_foreign_holds()
+
+    def _persist_foreign_holds(self) -> None:
+        path = self._foreign_holds_path
+        if not path:
+            return
+        if not self._foreign_hold:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            except Exception as exc:
+                logger.debug("Could not remove foreign_holds.json: %s", exc)
+            return
+        data: Dict[str, Any] = {}
+        for eid, hold in self._foreign_hold.items():
+            data[str(eid)] = {
+                "key": hold["key"],
+                "ours": hold["ours"],
+                "to": hold["to"],
+                "until_wall": hold["until_wall"],
+            }
+        try:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, path)
+        except Exception as exc:
+            logger.debug("Could not save foreign_holds.json: %s", exc)
 
     def _load_own_writes(self) -> None:
         path = self._own_writes_path
@@ -792,6 +883,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                         "_seq": self._foreign_seq,
                     })
                 self._foreign_hold.clear()
+                self._persist_foreign_holds()
             return []
         safety = config.get("safety", {}) or {}
         try:
@@ -803,9 +895,11 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         now_mono = time.monotonic()
         # v1.9.55 (B3): expire holds whose timer has elapsed even if the entity
         # is absent from this cycle's fresh snapshot.
+        expired_any = False
         for eid_h, hold in list(self._foreign_hold.items()):
             if now_mono >= float(hold["until"]):
                 self._foreign_hold.pop(eid_h, None)
+                expired_any = True
                 backoff = self._write_fail_backoff.get(eid_h)
                 if backoff and backoff[2] == "foreign_change" and now_mono >= float(backoff[0]):
                     self._write_fail_backoff.pop(eid_h, None)
@@ -818,6 +912,8 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     "ts": time.time(),
                     "_seq": self._foreign_seq,
                 })
+        if expired_any:
+            self._persist_foreign_holds()
         for key in self.FOREIGN_WATCH_KEYS:
             eid = str(ent_map.get(key) or "").strip()
             st = fresh.get(eid) if eid else None
@@ -841,6 +937,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     if self._states_match(val, hold["ours"]):
                         self._write_fail_backoff.pop(eid, None)
                         self._foreign_hold.pop(eid, None)
+                        self._persist_foreign_holds()
                         self._known_values[eid] = str(val)
                         self._foreign_release_events.append({
                             "entity_id": eid,
@@ -859,24 +956,29 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                         continue
                 else:
                     self._foreign_hold.pop(eid, None)
+                    self._persist_foreign_holds()
             known = self._known_values.get(eid)
             self._known_values[eid] = str(val)
             if known is None or self._states_match(val, known):
                 continue
             if self._confirm_late_write(eid, val):
                 continue
+            ours_val = known
             if pause_h > 0:
                 pause_min = max(1, int(round(pause_h * 60.0)))
                 until_mono = now_mono + pause_h * 3600.0
+                until_wall = time.time() + pause_h * 3600.0
                 self._write_fail_backoff[eid] = (until_mono, 1, "foreign_change")
                 ours_val = self._foreign_hold[eid]["ours"] if eid in self._foreign_hold else known
                 self._foreign_hold[eid] = {
                     "ours": ours_val,
                     "key": key,
                     "until": until_mono,
+                    "until_wall": until_wall,
                     "to": str(val),
                     "pause_h": pause_h,
                 }
+                self._persist_foreign_holds()
                 tail_sv = f" NibePilot pausar sin styrning där i {pause_min} minuter. Spara inställningarna för att återuppta direkt."
                 tail_en = f" NibePilot pauses its control there for {pause_min} minutes. Save the settings to resume at once."
             else:
@@ -887,6 +989,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 "entity_id": eid,
                 "key": key,
                 "from": known,
+                "ours": ours_val,
                 "to": str(val),
                 "ts": int(time.time()),
                 "_seq": self._foreign_seq,
@@ -954,6 +1057,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     "ts": now_wall,
                 })
             self._foreign_hold.clear()
+        self._persist_foreign_holds()
         self._write_fail_backoff.clear()
         self._write_backoff_conn_error.clear()
         self._late_confirm.clear()

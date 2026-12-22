@@ -135,6 +135,23 @@ class NibePilotApp:
         if init_tz:
             set_default_timezone(init_tz)
         self.ha.set_state_dir(resolved_data_dir)
+        # v1.9.55: remember active foreign-change holds loaded from disk so
+        # returning to ours, expiry, or Save dismisses the existing HA alert
+        # without re-sending duplicates on startup.
+        for _hold in getattr(self.ha, "_foreign_hold", {}).values():
+            _key = str(_hold.get("key") or "")
+            if _key.startswith("curve_offset_s") and _key[-1:].isdigit():
+                _sys_idx = int(_key[-1])
+                if 1 <= _sys_idx <= 4:
+                    self._foreign_notify_state[_sys_idx] = {
+                        "notification_id": f"nibepilot_foreign_change_s{_sys_idx}",
+                        "title": "",
+                        "message": "",
+                        "sent": True,
+                        "last_attempt_ts": None,
+                        "user_notified": True,
+                        "_seq": 0,
+                    }
 
         if not self.ha.is_connected_to_ha:
             self.history_store.seed_demo_if_empty()
@@ -1132,15 +1149,17 @@ class NibePilotApp:
         to_v: Any,
         pause_h: float,
         is_en: bool,
+        ours_v: Any = None,
     ) -> Tuple[str, str]:
         zone = f"S{sys_idx}"
+        return_v = from_v if ours_v is None else ours_v
         if is_en:
             title = "NibePilot: Curve offset changed outside NibePilot"
             if pause_h > 0:
                 pause_min = max(1, int(round(pause_h * 60.0)))
                 msg = (
                     f"{zone} changed from {from_v} to {to_v}, e.g. on the pump display, in myUplink or by an automation. "
-                    f"NibePilot will not control {zone} for the next {pause_min} minutes, or until the value is back at {from_v}. "
+                    f"NibePilot will not control {zone} for the next {pause_min} minutes, or until the value is back at {return_v}. "
                     "Save settings to resume immediately."
                 )
             else:
@@ -1154,7 +1173,7 @@ class NibePilotApp:
             pause_min = max(1, int(round(pause_h * 60.0)))
             msg = (
                 f"{zone} ändrades från {from_v} till {to_v}, t.ex. på pumpens display, i myUplink eller av en automation. "
-                f"NibePilot styr inte {zone} de närmaste {pause_min} minuterna, eller tills värdet är tillbaka på {from_v}. "
+                f"NibePilot styr inte {zone} de närmaste {pause_min} minuterna, eller tills värdet är tillbaka på {return_v}. "
                 "Spara inställningarna för att fortsätta direkt."
             )
         else:
@@ -1196,18 +1215,24 @@ class NibePilotApp:
                         pause_h = float(c.get("pause_h", 0.75))
                     except (TypeError, ValueError):
                         pause_h = 0.75
-                    title, msg = self._format_foreign_change_notification(
-                        sys_idx, c.get("from"), c.get("to"), pause_h, is_en
-                    )
-                    self._foreign_notify_state[sys_idx] = {
-                        "notification_id": f"nibepilot_foreign_change_s{sys_idx}",
-                        "title": title,
-                        "message": msg,
-                        "sent": False,
-                        "last_attempt_ts": None,
-                        "user_notified": False,
-                        "_seq": int(c.get("_seq", 0)),
-                    }
+                    if pause_h > 0:
+                        title, msg = self._format_foreign_change_notification(
+                            sys_idx,
+                            c.get("from"),
+                            c.get("to"),
+                            pause_h,
+                            is_en,
+                            ours_v=c.get("ours", c.get("from")),
+                        )
+                        self._foreign_notify_state[sys_idx] = {
+                            "notification_id": f"nibepilot_foreign_change_s{sys_idx}",
+                            "title": title,
+                            "message": msg,
+                            "sent": False,
+                            "last_attempt_ts": None,
+                            "user_notified": False,
+                            "_seq": int(c.get("_seq", 0)),
+                        }
 
     async def _process_foreign_change_notifications(
         self, cfg: Dict[str, Any], now_ts: Optional[float] = None
@@ -1251,6 +1276,11 @@ class NibePilotApp:
                                     await self.ha.dismiss_notification(cur_st["notification_id"])
                                 except Exception as exc:
                                     logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
+                    elif ev.get("dismiss_always"):
+                        try:
+                            await self.ha.dismiss_notification(f"nibepilot_foreign_change_s{sys_idx}")
+                        except Exception as exc:
+                            logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
 
             if not self._foreign_notify_state:
                 return
@@ -1300,14 +1330,25 @@ class NibePilotApp:
 
     async def _dismiss_foreign_change_notifications(self) -> None:
         """v1.9.55 (B3): dismiss all active foreign-change notifications (e.g. on Save)."""
+        to_dismiss: List[str] = []
         if hasattr(self.ha, "pop_foreign_release_events"):
-            self.ha.pop_foreign_release_events()
+            for ev in self.ha.pop_foreign_release_events():
+                if ev.get("dismiss_always"):
+                    key = str(ev.get("key") or "")
+                    if key.startswith("curve_offset_s") and key[-1:].isdigit():
+                        nid = f"nibepilot_foreign_change_s{int(key[-1])}"
+                        if nid not in to_dismiss:
+                            to_dismiss.append(nid)
         for st in list(self._foreign_notify_state.values()):
             if st.get("sent"):
-                try:
-                    await self.ha.dismiss_notification(st["notification_id"])
-                except Exception as exc:
-                    logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
+                nid = str(st["notification_id"])
+                if nid not in to_dismiss:
+                    to_dismiss.append(nid)
+        for nid in to_dismiss:
+            try:
+                await self.ha.dismiss_notification(nid)
+            except Exception as exc:
+                logger.warning("Foreign change alert: failed to dismiss HA notification: %s", exc)
         self._foreign_notify_state.clear()
 
     def _handle_new_verify_failures(self, cfg: Dict[str, Any]) -> Dict[str, Any]:
