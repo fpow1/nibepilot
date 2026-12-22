@@ -1889,7 +1889,7 @@ async def route_request(
         cfg_now = app.config_store.get()
         old_hp = valid_backup_hw_period(cfg_now.get("pump_backup_snapshot"))
         snap = await app.ha.capture_pump_backup_snapshot(cfg_now)
-        snap.pop("partial_hw_period_only", None)
+        snap["partial_hw_period_only"] = False
         if valid_backup_hw_period(snap) is None and old_hp is not None:
             snap["hotwater_period"] = old_hp
         updated = app.config_store.update({"pump_backup_snapshot": snap})

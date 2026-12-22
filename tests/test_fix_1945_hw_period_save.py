@@ -1117,6 +1117,53 @@ class TestHwPeriodSave1945(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_partial_backup_upgraded_to_full_persists_across_disk_reload(self) -> None:
+        from backend.ha_common import has_full_backup_snapshot
+        from backend.main import _capture_backup_if_needed
+
+        async def _run() -> None:
+            for mode in ("auto", "manual"):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    app = NibePilotApp(data_dir=tmpdir)
+                    _stub_live_providers(app)
+                    app.ha.base_url = "http://fake-ha/api"
+                    app.ha.token = "tok"
+                    app.ha.mode = "supervisor"
+
+                    async def fake_fetch(eid: str):
+                        if eid == "number.offset_s1_47011":
+                            return eid, {"entity_id": eid, "state": "1.0"}, ""
+                        if eid == "number.period_hw_47134":
+                            return eid, {"entity_id": eid, "state": "0"}, ""
+                        return eid, None, "missing"
+
+                    app.ha._fetch_single_entity = fake_fetch  # type: ignore[method-assign]
+                    cfg = _base_cfg("nibegw", "price_levels")
+                    cfg["operation_mode"] = "active"
+                    cfg["entities"].update({
+                        "curve_offset_s1": "number.offset_s1_47011",
+                        "hotwater_period": "number.period_hw_47134",
+                    })
+                    cfg["pump_backup_snapshot"] = {
+                        "hotwater_period": 30.0,
+                        "partial_hw_period_only": True,
+                    }
+                    app.config_store.update(cfg)
+
+                    if mode == "auto":
+                        await _capture_backup_if_needed(app, app.config_store.get())
+                    else:
+                        raw = await route_request(app, "POST", "/api/backup/capture", {}, b"{}")
+                        self.assertTrue(raw.startswith(b"HTTP/1.1 200"), raw[:200])
+
+                    reloaded = ConfigStore(data_dir=tmpdir).get()["pump_backup_snapshot"]
+                    self.assertTrue(has_full_backup_snapshot(reloaded), f"{mode}: {reloaded}")
+                    self.assertIs(reloaded.get("partial_hw_period_only"), False, f"{mode}: {reloaded}")
+                    self.assertEqual(reloaded.get("hotwater_period"), 30.0, f"{mode}: {reloaded}")
+                    self.assertEqual(reloaded.get("base_offset_s1"), 1.0, f"{mode}: {reloaded}")
+
+        asyncio.run(_run())
+
     def test_forms_js_visibility_matches_backend_gate(self) -> None:
         js = (ROOT / "nibepilot" / "frontend" / "js" / "forms.js").read_text(encoding="utf-8")
         line = next(x for x in js.splitlines() if '["hw", "hotwater_period"' in x)

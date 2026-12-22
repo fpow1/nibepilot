@@ -209,7 +209,7 @@ def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Di
         if key != "hotwater_period":
             added_non_period = True
     if base.get("partial_hw_period_only") and added_non_period:
-        base.pop("partial_hw_period_only", None)
+        base["partial_hw_period_only"] = False
     if added and not has_full_backup_snapshot(existing):
         if (fresh or {}).get("captured_at"):
             base["captured_at"] = fresh["captured_at"]
