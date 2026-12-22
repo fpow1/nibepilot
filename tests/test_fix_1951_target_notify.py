@@ -221,119 +221,191 @@ class TestWriteNotificationOnConfirm(unittest.TestCase):
                     cs.update({"safety": {"write_notify_target": bad}})
 
     def test_write_notify_fires_only_after_confirmed_readback(self) -> None:
-        with tempfile.TemporaryDirectory() as d:
-            app = NibePilotApp(data_dir=d)
-            app.ha.base_url = "http://mock-ha/api"
-            app.ha.token = "tok"
-            app.ha.mode = "supervisor"
-            calls: List[Tuple[str, str, Dict[str, Any]]] = []
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://mock-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                calls: List[Tuple[str, str, Dict[str, Any]]] = []
 
-            async def fake_http(method: str, path: str, payload: Any = None, timeout: float = 8.0) -> Any:
-                calls.append((method, path, payload))
-                return {}
+                async def fake_http(method: str, path: str, payload: Any = None, timeout: float = 8.0) -> Any:
+                    calls.append((method, path, payload))
+                    return {}
 
-            app.ha._http = fake_http  # type: ignore[method-assign]
-            app.config_store.update({
-                "safety": {"write_notify_enabled": True, "write_notify_target": "notify.mobile_app_freddie"},
-            })
-
-            # Queued write (not yet read back) -> NO notification!
-            app.ha._known_values["number.offset_s1"] = "2.0"
-            app.ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "3.0"}
-            app.ha._queue_verify("number.offset_s1", "curve_offset_s1")
-            app.ha._pending_verify["number.offset_s1"]["at"] -= 120.0
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(app.config_store.get())), 0)
-            self.assertEqual(calls, [])
-
-            # Read-back mismatch & timeout -> NO notification!
-            app.ha._pending_verify["number.offset_s1"]["at"] -= 700.0
-            app.ha._pending_verify["number.offset_s1"]["checks"] = 2
-            app.ha.verify_pending_writes({"number.offset_s1": {"state": "2.0"}})
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(app.config_store.get())), 0)
-            self.assertEqual(calls, [])
-
-            # Late confirmation -> notification fires!
-            self.assertTrue(app.ha._confirm_late_write("number.offset_s1", "3.0"))
-            sent = asyncio.run(app._dispatch_write_notifications(app.config_store.get()))
-            self.assertEqual(sent, 1)
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(calls[0][1], "/services/notify/mobile_app_freddie")
-            self.assertIn("title", calls[0][2])
-            self.assertIn("message", calls[0][2])
-
-            # Normal confirmation -> script.* target works!
-            app.config_store.update({"safety": {"write_notify_target": "script.pump_log"}})
-            app.ha._known_values["number.offset_s1"] = "3.0"
-            app.ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "2.0"}
-            app.ha._queue_verify("number.offset_s1", "curve_offset_s1")
-            app.ha._pending_verify["number.offset_s1"]["at"] -= 120.0
-            app.ha.verify_pending_writes({"number.offset_s1": {"state": "2.0"}})
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(app.config_store.get())), 1)
-            self.assertEqual(calls[-1][1], "/services/script/pump_log")
-
-            # Disabled -> queue drained, no call made!
-            app.config_store.update({"safety": {"write_notify_enabled": False}})
-            app.ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "1.0"}
-            app.ha._queue_verify("number.offset_s1", "curve_offset_s1")
-            app.ha._pending_verify["number.offset_s1"]["at"] -= 120.0
-            app.ha.verify_pending_writes({"number.offset_s1": {"state": "1.0"}})
-            count_before = len(calls)
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(app.config_store.get())), 0)
-            self.assertEqual(len(calls), count_before)
-            self.assertEqual(app.ha.pop_confirmed_writes(), [])
-
-    def test_write_notify_error_never_disrupts_control_and_rate_limit_applies(self) -> None:
-        with tempfile.TemporaryDirectory() as d:
-            app = NibePilotApp(data_dir=d)
-            app.ha.base_url = "http://mock-ha/api"
-            app.ha.token = "tok"
-            app.ha.mode = "supervisor"
-            cfg = app.config_store.update({
-                "safety": {
-                    "write_notify_enabled": True,
-                    "write_notify_target": "notify.mobile_app_phone",
-                    "write_notify_max_per_hour": 2,
-                },
-            })
-
-            sent_count = 0
-
-            async def flaky_notify(target: str, title: str, message: str) -> bool:
-                nonlocal sent_count
-                sent_count += 1
-                if sent_count == 1:
-                    raise RuntimeError("HA 500")
-                return True
-
-            app.ha.call_notify_target = flaky_notify  # type: ignore[method-assign]
-
-            def enqueue_confirmed(val: str) -> None:
-                app.ha._confirmed_writes_queue.append({
-                    "entity_id": "number.offset_s1",
-                    "key": "curve_offset_s1",
-                    "from": "0.0",
-                    "to": val,
-                    "late": False,
-                    "ts": DAY0,
+                app.ha._http = fake_http  # type: ignore[method-assign]
+                app.config_store.update({
+                    "safety": {"write_notify_enabled": True, "write_notify_target": "notify.mobile_app_freddie"},
                 })
 
-            # First fails with exception -> caught cleanly, never crashes.
-            enqueue_confirmed("1.0")
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(cfg, now_ts=DAY0)), 0)
+                # Queued write (not yet read back) -> NO notification!
+                app.ha._known_values["number.offset_s1"] = "2.0"
+                app.ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "3.0"}
+                app.ha._queue_verify("number.offset_s1", "curve_offset_s1")
+                app.ha._pending_verify["number.offset_s1"]["at"] -= 120.0
+                self.assertEqual(await app._dispatch_write_notifications(app.config_store.get()), 0)
+                self.assertEqual(calls, [])
 
-            # Next 2 succeed within the hour -> allowed (max 2/h).
-            enqueue_confirmed("2.0")
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(cfg, now_ts=DAY0 + 60)), 1)
-            enqueue_confirmed("3.0")
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(cfg, now_ts=DAY0 + 120)), 1)
+                # Read-back mismatch & timeout -> NO notification!
+                app.ha._pending_verify["number.offset_s1"]["at"] -= 700.0
+                app.ha._pending_verify["number.offset_s1"]["checks"] = 2
+                app.ha.verify_pending_writes({"number.offset_s1": {"state": "2.0"}})
+                self.assertEqual(await app._dispatch_write_notifications(app.config_store.get()), 0)
+                self.assertEqual(calls, [])
 
-            # 3rd successful send within the same hour -> rate-limited!
-            enqueue_confirmed("4.0")
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(cfg, now_ts=DAY0 + 180)), 0)
+                # Late confirmation -> notification fires in background task!
+                self.assertTrue(app.ha._confirm_late_write("number.offset_s1", "3.0"))
+                sent = await app._dispatch_write_notifications(app.config_store.get())
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(sent, 1)
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][1], "/services/notify/mobile_app_freddie")
+                self.assertIn("title", calls[0][2])
+                self.assertIn("message", calls[0][2])
 
-            # After >1 hour -> allowed again!
-            enqueue_confirmed("5.0")
-            self.assertEqual(asyncio.run(app._dispatch_write_notifications(cfg, now_ts=DAY0 + 3700)), 1)
+                # Normal confirmation -> script.* target works!
+                app.config_store.update({"safety": {"write_notify_target": "script.pump_log"}})
+                app.ha._known_values["number.offset_s1"] = "3.0"
+                app.ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "2.0"}
+                app.ha._queue_verify("number.offset_s1", "curve_offset_s1")
+                app.ha._pending_verify["number.offset_s1"]["at"] -= 120.0
+                app.ha.verify_pending_writes({"number.offset_s1": {"state": "2.0"}})
+                self.assertEqual(await app._dispatch_write_notifications(app.config_store.get()), 1)
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(calls[-1][1], "/services/script/pump_log")
+
+                # Disabled -> queue drained, no call made!
+                app.config_store.update({"safety": {"write_notify_enabled": False}})
+                app.ha._last_states_cache["number.offset_s1"] = {"entity_id": "number.offset_s1", "state": "1.0"}
+                app.ha._queue_verify("number.offset_s1", "curve_offset_s1")
+                app.ha._pending_verify["number.offset_s1"]["at"] -= 120.0
+                app.ha.verify_pending_writes({"number.offset_s1": {"state": "1.0"}})
+                count_before = len(calls)
+                self.assertEqual(await app._dispatch_write_notifications(app.config_store.get()), 0)
+                self.assertEqual(len(calls), count_before)
+                self.assertEqual(app.ha.pop_confirmed_writes(), [])
+
+        asyncio.run(_run())
+
+    def test_write_notify_error_never_disrupts_control_and_rate_limit_applies(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://mock-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                cfg = app.config_store.update({
+                    "safety": {
+                        "write_notify_enabled": True,
+                        "write_notify_target": "notify.mobile_app_phone",
+                        "write_notify_max_per_hour": 2,
+                    },
+                })
+
+                attempts = 0
+
+                async def flaky_notify(target: str, title: str, message: str) -> bool:
+                    nonlocal attempts
+                    attempts += 1
+                    if attempts == 1:
+                        raise RuntimeError("HA 500")
+                    return True
+
+                app.ha.call_notify_target = flaky_notify  # type: ignore[method-assign]
+
+                def enqueue_confirmed(val: str) -> None:
+                    app.ha._confirmed_writes_queue.append({
+                        "entity_id": "number.offset_s1",
+                        "key": "curve_offset_s1",
+                        "from": "0.0",
+                        "to": val,
+                        "late": False,
+                        "ts": DAY0,
+                    })
+
+                # First attempt fails with exception -> caught cleanly, still COUNTS toward max_per_hour!
+                enqueue_confirmed("1.0")
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0), 1)
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(attempts, 1)
+
+                # Second attempt succeeds within the hour -> allowed (2 of 2).
+                enqueue_confirmed("2.0")
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 60), 1)
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(attempts, 2)
+
+                # Third attempt within the same hour -> rate-limited even though first failed!
+                enqueue_confirmed("3.0")
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 120), 0)
+                self.assertEqual(attempts, 2)
+
+                # After >1 hour -> allowed again!
+                enqueue_confirmed("4.0")
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 3700), 1)
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(attempts, 3)
+
+        asyncio.run(_run())
+
+    def test_write_notify_timeout_does_not_block_and_counts_toward_limit(self) -> None:
+        import time
+
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                app = NibePilotApp(data_dir=d)
+                app.ha.base_url = "http://mock-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                cfg = app.config_store.update({
+                    "safety": {
+                        "write_notify_enabled": True,
+                        "write_notify_target": "script.slow_notify",
+                        "write_notify_max_per_hour": 2,
+                    },
+                })
+                attempts = 0
+
+                async def always_timeout(target: str, title: str, message: str) -> bool:
+                    nonlocal attempts
+                    attempts += 1
+                    await asyncio.sleep(0.25)
+                    raise asyncio.TimeoutError("simulated >8s script timeout")
+
+                app.ha.call_notify_target = always_timeout  # type: ignore[method-assign]
+
+                def enqueue_confirmed(val: str) -> None:
+                    app.ha._confirmed_writes_queue.append({
+                        "entity_id": "number.offset_s1",
+                        "key": "curve_offset_s1",
+                        "from": "0.0",
+                        "to": val,
+                        "late": False,
+                        "ts": DAY0,
+                    })
+
+                enqueue_confirmed("1.0")
+                t0 = time.monotonic()
+                r1 = await app._dispatch_write_notifications(cfg, now_ts=DAY0)
+                elapsed = time.monotonic() - t0
+                self.assertEqual(r1, 1)
+                self.assertLess(elapsed, 0.1, f"Notify must not block control cycle (took {elapsed:.3f}s)")
+
+                enqueue_confirmed("2.0")
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 60), 1)
+                enqueue_confirmed("3.0")
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 120), 0)
+
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(attempts, 2)
+
+                # After >1 hour, a new attempt is allowed again.
+                enqueue_confirmed("4.0")
+                self.assertEqual(await app._dispatch_write_notifications(cfg, now_ts=DAY0 + 3700), 1)
+                await asyncio.gather(*list(app._pending_notify_tasks))
+                self.assertEqual(attempts, 3)
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

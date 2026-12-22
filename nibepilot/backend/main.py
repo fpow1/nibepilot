@@ -116,6 +116,7 @@ class NibePilotApp:
         # v1.9.51 (#76/#1): external target fallback log gate & notify rate limit.
         self._ext_target_fallback_logged: bool = False
         self._write_notify_sent_ts: List[float] = []
+        self._pending_notify_tasks: set = set()
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -391,15 +392,20 @@ class NibePilotApp:
         else:
             title = "NibePilot: Pump updated" if is_en else "NibePilot: Pumpen uppdaterad"
             msg = f"{label}: {from_v} → {to_v}" if from_v is not None else f"{label}: {to_v}"
-        try:
-            ok = await self.ha.call_notify_target(target, title, msg)
-        except Exception as exc:
-            logger.warning("Failed to send confirmed write notification to %s: %s", target, exc)
-            return 0
-        if ok:
-            self._write_notify_sent_ts.append(now)
-            return 1
-        return 0
+        # v1.9.51 (#1): count every attempt (including timeouts/errors) against the hourly
+        # cap and dispatch outside the control cycle so slow scripts never stall control.
+        self._write_notify_sent_ts.append(now)
+
+        async def _send() -> None:
+            try:
+                await self.ha.call_notify_target(target, title, msg)
+            except Exception as exc:
+                logger.warning("Failed to send confirmed write notification to %s: %s", target, exc)
+
+        task = asyncio.create_task(_send())
+        self._pending_notify_tasks.add(task)
+        task.add_done_callback(self._pending_notify_tasks.discard)
+        return 1
 
     ALARM_STARTUP_GRACE_SEC = 180.0
 
