@@ -1232,7 +1232,7 @@ class NibePilotServerIntegrationTests4(unittest.TestCase):
                     })
                     # Current profile becomes unverified (custom model +
                     # unknown series) -- but keeps connection "nibegw":
-                    # the hotwater_period gate (VV-AI + NibeGW) must stay
+                    # the hotwater_period gate (NibeGW) must stay
                     # satisfied, otherwise the 1.9.12 update() cleanup --
                     # like the 1.9.11 load cleanup -- legitimately clears
                     # the mapping and the restore has no period target.

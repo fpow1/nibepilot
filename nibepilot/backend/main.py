@@ -35,6 +35,7 @@ from backend.entity_specs import (
     gate_context_from_config,
     resolve_mapping_profile,
 )
+from backend.ha_common import _parse_float
 from backend.ha_client import (
     NON_ACKABLE_ALARM_CODES,
     HomeAssistantClient,
@@ -1127,6 +1128,33 @@ async def _capture_backup_if_needed(app: "NibePilotApp", cfg: Dict[str, Any]) ->
     return updated
 
 
+async def _capture_hw_period_backup_if_missing(app: "NibePilotApp", cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Fill pump_backup_snapshot.hotwater_period when mapped during Active Control (never save <= 0)."""
+    if cfg.get("operation_mode") != "active" or not app.ha.is_connected_to_ha:
+        return cfg
+    hw_period_eid = str((cfg.get("entities") or {}).get("hotwater_period") or "").strip()
+    if not hw_period_eid:
+        return cfg
+    snap = dict(cfg.get("pump_backup_snapshot") or {})
+    if "hotwater_period" in snap:
+        return cfg
+    _, st_obj, _err = await app.ha._fetch_single_entity(hw_period_eid)
+    if st_obj is None:
+        return cfg
+    val = _parse_float(st_obj.get("state"))
+    if val is None or not math.isfinite(val) or val <= 0:
+        return cfg
+    snap["hotwater_period"] = round(val, 2)
+    updated = app.config_store.update({"pump_backup_snapshot": snap})
+    app.history_store.log_decision(
+        "active",
+        "safety",
+        f"Kompletterade backupen med VV Periodtid (47134) = {snap['hotwater_period']:g}.",
+        f"Filled the pump backup snapshot with hot water period (47134) = {snap['hotwater_period']:g}.",
+    )
+    return updated
+
+
 def _sanitize_config_for_client(cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Never leak raw secret tokens (e.g. Tibber API token) in API responses."""
     out = json.loads(json.dumps(cfg))
@@ -1568,6 +1596,8 @@ async def route_request(
                 app.ha.clear_write_backoff()
                 if prev_mode != "active" and updated.get("operation_mode") == "active":
                     updated = await _capture_backup_if_needed(app, updated)
+                elif prev_mode == "active" and updated.get("operation_mode") == "active":
+                    updated = await _capture_hw_period_backup_if_missing(app, updated)
                 if prev_mode == "active" and updated.get("operation_mode") != "active":
                     restore_block = SafetyValidator.restore_write_block_reason(
                         updated, require_active=False, telemetry=app.latest_telemetry

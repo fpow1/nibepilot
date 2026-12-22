@@ -172,6 +172,15 @@ def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Di
             continue
         if key in _BACKUP_META_KEYS or key in base:
             continue
+        if key == "hotwater_period":
+            if isinstance(val, bool):
+                continue
+            try:
+                hp_val = float(val)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(hp_val) or hp_val <= 0:
+                continue
         base[key] = val
         added = True
     if added and not backup_value_keys(existing):

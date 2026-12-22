@@ -290,9 +290,20 @@ class ControlsMixin:
                 restore_period = snap_period if snap_period is not None else 20.0
             else:
                 current_period = self._cached_float(hw_period_eid)
-                if current_period is None or abs(current_period) >= 1e-9 or snap_period is None:
+                if current_period is None or abs(current_period) >= 1e-9:
+                    self._hw_period_zero_no_backup_logged = False
+                    return
+                if snap_period is None:
+                    if not getattr(self, "_hw_period_zero_no_backup_logged", False):
+                        logger.warning(
+                            "VV Periodtid (47134) står på 0 utanför Stopp, men giltigt backupvärde saknas — "
+                            "automatisk återställning hoppas över / Hot water period (47134) is 0 outside Stop "
+                            "with no valid backup value — skipping automatic restore"
+                        )
+                        self._hw_period_zero_no_backup_logged = True
                     return
                 restore_period = snap_period
+            self._hw_period_zero_no_backup_logged = False
             await _try_write(
                 hw_period_eid,
                 str(restore_period),
@@ -316,6 +327,7 @@ class ControlsMixin:
             elif not hw.get("block_hw"):
                 self._hw_stop_unmapped_logged = False
             if hw.get("block_hw") and period_ok:
+                self._hw_period_zero_no_backup_logged = False
                 await _try_write(
                     hw_period_eid,
                     "0.0",
@@ -555,6 +567,8 @@ class ControlsMixin:
             if kind == "float":
                 val = _parse_float(raw_state)
                 if val is not None:
+                    if snap_key == "hotwater_period" and (not math.isfinite(val) or val <= 0):
+                        continue
                     snap[snap_key] = round(val, 2)
             else:
                 snap[snap_key] = str(raw_state).strip()
