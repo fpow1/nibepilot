@@ -259,9 +259,50 @@ class TestHeaterGuard1946(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             hs = HistoryStore(data_dir=tmpdir)
             self.assertIsNone(hs.outdoor_avg_24h(now_ts=BASE_TS))
+            # Single sample -> insufficient coverage -> None
             with hs._conn_ctx() as conn:
-                conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - 3600, 2.0))
                 conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - 1800, 4.0))
+                conn.commit()
+            self.assertIsNone(hs.outdoor_avg_24h(now_ts=BASE_TS))
+
+        # Long outage: 12 hours covered, 12 hours missing -> None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hs = HistoryStore(data_dir=tmpdir)
+            with hs._conn_ctx() as conn:
+                for h in range(12):
+                    conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - (h + 0.5) * 3600, 3.0))
+                conn.commit()
+            self.assertIsNone(hs.outdoor_avg_24h(now_ts=BASE_TS))
+
+        # 19 of 24 hours covered (5h outage) -> None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hs = HistoryStore(data_dir=tmpdir)
+            with hs._conn_ctx() as conn:
+                for h in range(19):
+                    conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - (h + 0.5) * 3600, 3.0))
+                conn.commit()
+            self.assertIsNone(hs.outdoor_avg_24h(now_ts=BASE_TS))
+
+        # 20 of 24 hours covered -> valid hourly-bucketed mean
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hs = HistoryStore(data_dir=tmpdir)
+            with hs._conn_ctx() as conn:
+                for h in range(20):
+                    val = 2.0 if h < 10 else 4.0
+                    conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - (h + 0.5) * 3600, val))
+                # Extra dense sampling inside one bucket must not skew the 24h mean
+                for m in range(1, 6):
+                    conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - 1800 + m * 60, 2.0))
+                conn.commit()
+            self.assertAlmostEqual(hs.outdoor_avg_24h(now_ts=BASE_TS), 3.0, places=2)
+
+        # All 24 hours covered (row >24h old ignored) -> valid mean
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hs = HistoryStore(data_dir=tmpdir)
+            with hs._conn_ctx() as conn:
+                for h in range(24):
+                    val = 2.0 if h < 12 else 4.0
+                    conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - (h + 0.5) * 3600, val))
                 conn.execute("INSERT INTO telemetry (ts, outdoor_temp) VALUES (?, ?)", (BASE_TS - 90000, -10.0))
                 conn.commit()
             self.assertAlmostEqual(hs.outdoor_avg_24h(now_ts=BASE_TS), 3.0, places=2)

@@ -729,18 +729,34 @@ class HistoryStore:
                 )
 
     def outdoor_avg_24h(self, now_ts: Optional[float] = None) -> Optional[float]:
-        """v1.9.46 (#85): mean outdoor temperature over the last 24 h from telemetry."""
+        """v1.9.46 (#85): mean outdoor temperature over the last 24 h from telemetry.
+
+        Requires readings in at least 20 of the 24 one-hour buckets so a single
+        sample or a long outage can never let the heater guard rest on a stale mean.
+        """
         end = time.time() if now_ts is None else float(now_ts)
         start = end - 86400.0
         with self._conn_ctx() as conn:
-            row = conn.execute(
-                "SELECT AVG(outdoor_temp) AS avg_t FROM telemetry "
+            rows = conn.execute(
+                "SELECT ts, outdoor_temp FROM telemetry "
                 "WHERE ts >= ? AND ts <= ? AND outdoor_temp IS NOT NULL",
                 (start, end),
-            ).fetchone()
-        if not row or row["avg_t"] is None:
+            ).fetchall()
+        buckets: Dict[int, List[float]] = {}
+        for r in rows:
+            try:
+                ts = float(r["ts"])
+                temp = float(r["outdoor_temp"])
+            except (TypeError, ValueError):
+                continue
+            if not (math.isfinite(ts) and math.isfinite(temp)):
+                continue
+            b = min(23, max(0, int((ts - start) // 3600.0)))
+            buckets.setdefault(b, []).append(temp)
+        if len(buckets) < 20:
             return None
-        return round(float(row["avg_t"]), 2)
+        hour_means = [sum(vals) / len(vals) for vals in buckets.values()]
+        return round(sum(hour_means) / len(hour_means), 2)
 
     def compressor_days(self, days: int = 15) -> List[Dict[str, Any]]:
         """Per-day deltas of the compressor counters, oldest first. A day's
