@@ -604,9 +604,242 @@ class TestHwPeriodSave1945(unittest.TestCase):
                 await ha.apply_controls(cfg, ev_norm)
             hits = [m for m in cm.output if "47134" in m and "backup" in m]
             self.assertEqual(len(hits), 1, f"Expected exactly 1 warning, got {cm.output}")
+            self.assertIn("blockerat", hits[0])
+            self.assertIn("Period varmvatten", hits[0])
+            self.assertIn("blocked", hits[0])
+            self.assertIn("Hot water period", hits[0])
             self.assertFalse(
                 any(c.get("entity_id") == "number.period_hw_47134" for c in calls),
                 f"Expected no write to 47134, got {calls}",
+            )
+
+        asyncio.run(_run())
+
+    def test_active_save_full_chain_same_restart_and_shutdown_restore(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                app.ha.base_url = "http://fake-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                state_map = {"number.period_hw_47134": "30"}
+                calls = []
+
+                async def fake_fetch(eid: str):
+                    if eid in state_map:
+                        return eid, {"entity_id": eid, "state": state_map[eid], "attributes": {"min": 0, "max": 60, "step": 1}}, ""
+                    return eid, None, "not found"
+
+                async def fake_http(method, path, payload=None, timeout=8.0):
+                    calls.append(payload or {})
+                    return {}
+
+                app.ha._fetch_single_entity = fake_fetch  # type: ignore[method-assign]
+                app.ha._http = fake_http  # type: ignore[method-assign]
+                app.ha._last_states_cache["number.period_hw_47134"] = {
+                    "entity_id": "number.period_hw_47134",
+                    "state": "30",
+                    "attributes": {"min": 0, "max": 60, "step": 1},
+                }
+                app.ha._last_states_cache["select.hw_mode_47041"] = {
+                    "entity_id": "select.hw_mode_47041",
+                    "state": "NORMAL",
+                    "attributes": {"options": ["ECONOMY", "NORMAL", "LUXURY"]},
+                }
+
+                init_cfg = _base_cfg("nibegw", "price_levels")
+                init_cfg["operation_mode"] = "active"
+                init_cfg["price"]["enabled"] = True
+                init_cfg["hotwater"].update({
+                    "enabled": True,
+                    "strategy": "price_levels",
+                    "hw_mode_very_expensive": "blocked",
+                    "hw_mode_expensive": "blocked",
+                    "hw_mode_normal": "normal",
+                    "min_comfort_temp_c": 42.0,
+                })
+                init_cfg["entities"]["hotwater_demand_mode"] = "select.hw_mode_47041"
+                init_cfg["pump_backup_snapshot"] = {
+                    "captured_at": "2026-12-20T00:00:00+00:00",
+                    "source": "home_assistant",
+                    "base_offset_s1": 1.0,
+                    "hotwater_demand_mode": "NORMAL",
+                }
+                app.config_store.update(init_cfg)
+
+                # Save mapping while pump is at 0 -> must NOT save 0; then save at 30 -> fills 30.0
+                state_map["number.period_hw_47134"] = "0"
+                raw0 = await route_request(app, "POST", "/api/config", {}, json.dumps({"entities": {"hotwater_period": "number.period_hw_47134"}}).encode("utf-8"))
+                self.assertTrue(raw0.startswith(b"HTTP/1.1 200"), raw0[:200])
+                snap0 = app.config_store.get()["pump_backup_snapshot"]
+                self.assertNotIn("hotwater_period", snap0)
+                self.assertEqual(snap0.get("base_offset_s1"), 1.0)
+
+                state_map["number.period_hw_47134"] = "30"
+                raw30 = await route_request(app, "POST", "/api/config", {}, json.dumps({"entities": {"hotwater_period": "number.period_hw_47134"}}).encode("utf-8"))
+                self.assertTrue(raw30.startswith(b"HTTP/1.1 200"), raw30[:200])
+                cfg = app.config_store.get()
+                self.assertEqual(cfg["pump_backup_snapshot"].get("hotwater_period"), 30.0)
+                self.assertEqual(cfg["pump_backup_snapshot"].get("base_offset_s1"), 1.0)
+                self.assertEqual(cfg["pump_backup_snapshot"].get("hotwater_demand_mode"), "NORMAL")
+
+                # Stop writes 0.0, then normal price restores 30.0 in the SAME process
+                tel = {"hotwater_top": 52.0, "outdoor_temp": 4.0, "degree_minutes": -50.0, "alarm_active": False, "alarm_unknown": False}
+                engine = ControlEngine(seed_demo=False)
+                ev_stop = engine.evaluate(cfg, tel, [], _price_slots(current_expensive=True), now_ts=float(BASE_HR + 600))
+                self.assertTrue(ev_stop["hotwater"]["block_hw"])
+                calls.clear()
+                await app.ha.apply_controls(cfg, ev_stop)
+                self.assertTrue(any(c.get("entity_id") == "number.period_hw_47134" and c.get("value") == 0.0 for c in calls))
+
+                calls.clear()
+                app.ha._last_states_cache["number.period_hw_47134"]["state"] = "0"
+                ev_norm = engine.evaluate(cfg, tel, [], _price_slots(current_expensive=False), now_ts=float(BASE_HR + 4200))
+                await app.ha.apply_controls(cfg, ev_norm)
+                self.assertTrue(any(c.get("entity_id") == "number.period_hw_47134" and c.get("value") == 30.0 for c in calls))
+
+                # NEW process (flag lost) with pump still at 0 -> restores 30.0
+                ha2 = HomeAssistantClient()
+                ha2.base_url = "http://fake-ha/api"
+                ha2.token = "tok"
+                ha2.mode = "supervisor"
+                calls2 = []
+
+                async def fake_http2(method, path, payload=None, timeout=8.0):
+                    calls2.append(payload or {})
+                    return {}
+
+                ha2._http = fake_http2  # type: ignore[method-assign]
+                ha2._last_states_cache["number.period_hw_47134"] = {"entity_id": "number.period_hw_47134", "state": "0", "attributes": {"min": 0, "max": 60, "step": 1}}
+                ha2._last_states_cache["select.hw_mode_47041"] = {"entity_id": "select.hw_mode_47041", "state": "ECONOMY", "attributes": {"options": ["ECONOMY", "NORMAL", "LUXURY"]}}
+                self.assertFalse(ha2._hw_period_forced_off)
+                await ha2.apply_controls(cfg, ev_norm)
+                self.assertTrue(any(c.get("entity_id") == "number.period_hw_47134" and c.get("value") == 30.0 for c in calls2))
+
+                # Shutdown restore (restore_safe_defaults) -> restores 30.0
+                calls3 = []
+
+                async def fake_http3(method, path, payload=None, timeout=8.0):
+                    calls3.append(payload or {})
+                    return {}
+
+                ha3 = HomeAssistantClient()
+                ha3.base_url = "http://fake-ha/api"
+                ha3.token = "tok"
+                ha3.mode = "supervisor"
+                ha3._http = fake_http3  # type: ignore[method-assign]
+                ha3._last_states_cache["number.period_hw_47134"] = {"entity_id": "number.period_hw_47134", "state": "0", "attributes": {"min": 0, "max": 60, "step": 1}}
+                ha3._last_states_cache["select.hw_mode_47041"] = {"entity_id": "select.hw_mode_47041", "state": "ECONOMY", "attributes": {"options": ["ECONOMY", "NORMAL", "LUXURY"]}}
+                await ha3.restore_safe_defaults(cfg, telemetry=tel)
+                self.assertTrue(any(c.get("entity_id") == "number.period_hw_47134" and c.get("value") == 30.0 for c in calls3))
+
+        asyncio.run(_run())
+
+    def test_active_save_without_any_backup_skips_partial_and_logs(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                app.ha.base_url = "http://fake-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+
+                async def fake_fetch(eid: str):
+                    return eid, {"entity_id": eid, "state": "30"}, ""
+
+                app.ha._fetch_single_entity = fake_fetch  # type: ignore[method-assign]
+                init_cfg = _base_cfg("nibegw", "price_levels")
+                init_cfg["operation_mode"] = "active"
+                init_cfg["pump_backup_snapshot"] = {}
+                app.config_store.update(init_cfg)
+
+                with self.assertLogs("nibepilot", level="WARNING") as cm:
+                    raw = await route_request(app, "POST", "/api/config", {}, json.dumps({"entities": {"hotwater_period": "number.period_hw_47134"}}).encode("utf-8"))
+                self.assertTrue(raw.startswith(b"HTTP/1.1 200"), raw[:200])
+                self.assertEqual(app.config_store.get()["pump_backup_snapshot"], {})
+                self.assertTrue(any("47134" in m and "backup" in m.lower() for m in cm.output), cm.output)
+
+        asyncio.run(_run())
+
+    def test_old_zero_in_backup_is_replaced_and_manual_capture_keeps_valid(self) -> None:
+        from backend.ha_common import backup_snapshot_needs_fill, merge_backup_snapshot
+        from backend.main import _capture_backup_if_needed
+
+        async def _run() -> None:
+            # 1) Old 0 counts as missing and is replaced by 30.0 in merge & _capture_backup_if_needed
+            cfg = _base_cfg("nibegw", "price_levels")
+            cfg["entities"]["hotwater_period"] = "number.period_hw_47134"
+            old_snap = {"captured_at": "2026-12-20T00:00:00+00:00", "base_offset_s1": 1.0, "hotwater_period": 0.0}
+            self.assertTrue(backup_snapshot_needs_fill(old_snap, cfg))
+            replaced = merge_backup_snapshot(old_snap, {"hotwater_period": 30.0})
+            self.assertEqual(replaced["hotwater_period"], 30.0)
+            self.assertEqual(replaced["base_offset_s1"], 1.0)
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app = NibePilotApp(data_dir=tmpdir)
+                app.ha.base_url = "http://fake-ha/api"
+                app.ha.token = "tok"
+                app.ha.mode = "supervisor"
+                state_map = {"number.period_hw_47134": "30"}
+
+                async def fake_fetch(eid: str):
+                    if eid in state_map:
+                        return eid, {"entity_id": eid, "state": state_map[eid]}, ""
+                    return eid, None, "not found"
+
+                app.ha._fetch_single_entity = fake_fetch  # type: ignore[method-assign]
+                cfg["operation_mode"] = "active"
+                cfg["pump_backup_snapshot"] = dict(old_snap)
+                app.config_store.update(cfg)
+                updated = await _capture_backup_if_needed(app, app.config_store.get())
+                self.assertEqual(updated["pump_backup_snapshot"]["hotwater_period"], 30.0)
+
+                # 2) Manual /api/backup/capture during Stop (pump at 0) keeps previous valid 30.0
+                state_map["number.period_hw_47134"] = "0"
+                raw = await route_request(app, "POST", "/api/backup/capture", {}, b"{}")
+                self.assertTrue(raw.startswith(b"HTTP/1.1 200"), raw[:200])
+                self.assertEqual(app.config_store.get()["pump_backup_snapshot"]["hotwater_period"], 30.0)
+
+                # 3) POST /api/config under Active Control also replaces old 0 with 30.0
+                cfg_zero = app.config_store.get()
+                cfg_zero["pump_backup_snapshot"]["hotwater_period"] = 0.0
+                app.config_store.update({"pump_backup_snapshot": cfg_zero["pump_backup_snapshot"]})
+                state_map["number.period_hw_47134"] = "30"
+                raw2 = await route_request(app, "POST", "/api/config", {}, json.dumps({"entities": {"hotwater_period": "number.period_hw_47134"}}).encode("utf-8"))
+                self.assertTrue(raw2.startswith(b"HTTP/1.1 200"), raw2[:200])
+                self.assertEqual(app.config_store.get()["pump_backup_snapshot"]["hotwater_period"], 30.0)
+
+        asyncio.run(_run())
+
+    def test_restore_safe_defaults_never_writes_zero_from_backup(self) -> None:
+        async def _run() -> None:
+            cfg = _base_cfg("nibegw", "price_levels")
+            cfg["operation_mode"] = "active"
+            cfg["entities"]["hotwater_period"] = "number.period_hw_47134"
+            cfg["pump_backup_snapshot"] = {
+                "captured_at": "2026-12-20T00:00:00+00:00",
+                "base_offset_s1": 1.0,
+                "hotwater_period": 0.0,
+            }
+            ha = HomeAssistantClient()
+            ha.base_url = "http://fake-ha/api"
+            ha.token = "tok"
+            ha.mode = "supervisor"
+            calls = []
+
+            async def fake_http(method, path, payload=None, timeout=8.0):
+                calls.append(payload or {})
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            ha._last_states_cache["number.period_hw_47134"] = {
+                "entity_id": "number.period_hw_47134",
+                "state": "30",
+                "attributes": {"min": 0, "max": 60, "step": 1},
+            }
+            await ha.restore_safe_defaults(cfg, telemetry={"alarm_active": False, "alarm_unknown": False})
+            self.assertFalse(
+                any(c.get("entity_id") == "number.period_hw_47134" for c in calls),
+                f"restore_safe_defaults must never write 0 from backup, got {calls}",
             )
 
         asyncio.run(_run())

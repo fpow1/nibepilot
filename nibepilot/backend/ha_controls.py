@@ -29,6 +29,7 @@ from backend.ha_common import (  # noqa: F401
     backup_read_plan,
     backup_value_keys,
     logger,
+    valid_backup_hw_period,
 )
 
 
@@ -270,17 +271,7 @@ class ControlsMixin:
         )
 
         def _snapshot_hw_period() -> Optional[float]:
-            snap = config.get("pump_backup_snapshot") or {}
-            raw = snap.get("hotwater_period")
-            if isinstance(raw, bool):
-                return None
-            try:
-                val = float(raw)
-            except (TypeError, ValueError):
-                return None
-            if not math.isfinite(val) or val <= 0:
-                return None
-            return val
+            return valid_backup_hw_period(config.get("pump_backup_snapshot"))
 
         async def _maybe_restore_hw_period() -> None:
             if not period_ok:
@@ -296,9 +287,10 @@ class ControlsMixin:
                 if snap_period is None:
                     if not getattr(self, "_hw_period_zero_no_backup_logged", False):
                         logger.warning(
-                            "VV Periodtid (47134) står på 0 utanför Stopp, men giltigt backupvärde saknas — "
-                            "automatisk återställning hoppas över / Hot water period (47134) is 0 outside Stop "
-                            "with no valid backup value — skipping automatic restore"
+                            "VV Periodtid (47134) står på 0 utanför Stopp utan giltigt backupvärde — "
+                            "varmvattnet kan vara blockerat, sätt Period varmvatten i pumpen / "
+                            "Hot water period (47134) is 0 outside Stop with no valid backup value — "
+                            "hot water may be blocked, set Hot water period in the pump"
                         )
                         self._hw_period_zero_no_backup_logged = True
                     return
@@ -672,10 +664,11 @@ class ControlsMixin:
                         actions.append({"target": c_eid, "value": str(w_val if w_val is not None else base_val)})
 
             hw_p_eid = ent.get("hotwater_period", "")
-            if (not has_backup or "hotwater_period" in snap) and SafetyValidator.entity_target_allowed(
+            snap_hw_period = valid_backup_hw_period(snap)
+            if (not has_backup or snap_hw_period is not None) and SafetyValidator.entity_target_allowed(
                 "hotwater_period", hw_p_eid, config=config, entity_obj=self._last_states_cache.get(hw_p_eid)
             ):
-                period_val = float(snap["hotwater_period"] if "hotwater_period" in snap else 20.0)
+                period_val = float(snap_hw_period if snap_hw_period is not None else 20.0)
                 if await _attempt(hw_p_eid, lambda val=period_val, target=hw_p_eid: self._set_number_if_changed(target, val), entity_key="hotwater_period"):
                     w_hp = self._cached_float(hw_p_eid)
                     actions.append({"target": hw_p_eid, "value": str(w_hp if w_hp is not None else period_val)})

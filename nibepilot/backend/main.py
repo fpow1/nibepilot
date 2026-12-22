@@ -35,7 +35,7 @@ from backend.entity_specs import (
     gate_context_from_config,
     resolve_mapping_profile,
 )
-from backend.ha_common import _parse_float
+from backend.ha_common import _parse_float, valid_backup_hw_period
 from backend.ha_client import (
     NON_ACKABLE_ALARM_CODES,
     HomeAssistantClient,
@@ -1111,7 +1111,7 @@ async def _capture_backup_if_needed(app: "NibePilotApp", cfg: Dict[str, Any]) ->
         return cfg
     fresh = await app.ha.capture_pump_backup_snapshot(cfg)
     merged = merge_backup_snapshot(snap, fresh)
-    if backup_value_keys(merged) == backup_value_keys(snap):
+    if merged == snap:
         return cfg
     updated = app.config_store.update({"pump_backup_snapshot": merged})
     first = not backup_value_keys(snap)
@@ -1136,7 +1136,13 @@ async def _capture_hw_period_backup_if_missing(app: "NibePilotApp", cfg: Dict[st
     if not hw_period_eid:
         return cfg
     snap = dict(cfg.get("pump_backup_snapshot") or {})
-    if "hotwater_period" in snap:
+    if not backup_value_keys(snap):
+        logger.warning(
+            "Ingen pumpbackup finns ännu vid sparning i Skarp drift — sparar ingen halv backup för VV Periodtid (47134) / "
+            "No pump backup snapshot exists yet while saving in Active Control — skipping partial hotwater_period (47134) backup"
+        )
+        return cfg
+    if valid_backup_hw_period(snap) is not None:
         return cfg
     _, st_obj, _err = await app.ha._fetch_single_entity(hw_period_eid)
     if st_obj is None:
@@ -1835,7 +1841,10 @@ async def route_request(
 
     if path == "/api/backup/capture" and method == "POST":
         cfg_now = app.config_store.get()
+        old_hp = valid_backup_hw_period(cfg_now.get("pump_backup_snapshot"))
         snap = await app.ha.capture_pump_backup_snapshot(cfg_now)
+        if valid_backup_hw_period(snap) is None and old_hp is not None:
+            snap["hotwater_period"] = old_hp
         updated = app.config_store.update({"pump_backup_snapshot": snap})
         app.history_store.log_decision(
             updated.get("operation_mode", "simulation"),

@@ -158,6 +158,22 @@ def _record_snapshot_profile(snap: Dict[str, Any], config: Dict[str, Any]) -> No
     snap["model_id"] = str(prof.get("model_id") or "")
 
 
+def valid_backup_hw_period(snap: Optional[Dict[str, Any]]) -> Optional[float]:
+    """Return a positive finite hotwater_period from a backup snapshot, else None."""
+    if not isinstance(snap, dict):
+        return None
+    raw = snap.get("hotwater_period")
+    if isinstance(raw, bool):
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val) or val <= 0:
+        return None
+    return val
+
+
 def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Keep already saved originals and fill only keys the previous read missed."""
     base = dict(existing or {})
@@ -170,17 +186,16 @@ def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Di
             if key not in base:
                 base[key] = val
             continue
-        if key in _BACKUP_META_KEYS or key in base:
+        if key in _BACKUP_META_KEYS:
             continue
         if key == "hotwater_period":
-            if isinstance(val, bool):
+            if valid_backup_hw_period({"hotwater_period": val}) is None:
                 continue
-            try:
-                hp_val = float(val)
-            except (TypeError, ValueError):
+            # Treat a previously stored <= 0 as missing so a positive reading can replace it.
+            if valid_backup_hw_period(base) is not None:
                 continue
-            if not math.isfinite(hp_val) or hp_val <= 0:
-                continue
+        elif key in base:
+            continue
         base[key] = val
         added = True
     if added and not backup_value_keys(existing):
@@ -205,7 +220,13 @@ def backup_snapshot_needs_fill(snap: Optional[Dict[str, Any]], config: Dict[str,
     saved = snap or {}
     if not configured:
         return not backup_value_keys(saved)
-    return any(snap_key not in saved for snap_key, _ent_key in configured)
+    for snap_key, _ent_key in configured:
+        if snap_key == "hotwater_period":
+            if valid_backup_hw_period(saved) is None:
+                return True
+        elif snap_key not in saved:
+            return True
+    return False
 
 
 # Separate discovery rule tables per connection profile so register addresses,
