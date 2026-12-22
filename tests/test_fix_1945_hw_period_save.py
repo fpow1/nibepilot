@@ -67,6 +67,14 @@ def _base_cfg(connection: str = "nibegw", strategy: str = "price_levels") -> dic
     return cfg
 
 
+def _stub_live_providers(app: NibePilotApp) -> None:
+    async def _empty(*args, **kwargs):
+        return []
+
+    app.price_provider.get_prices = _empty  # type: ignore[method-assign]
+    app.weather_provider.get_forecast = _empty  # type: ignore[method-assign]
+
+
 def _price_slots(current_expensive: bool) -> list:
     # 24h window with a clear peak when current_expensive is True, else normal.
     if current_expensive:
@@ -106,6 +114,7 @@ class TestHwPeriodSave1945(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app = NibePilotApp(data_dir=tmpdir)
+                _stub_live_providers(app)
                 patch = _base_cfg("nibegw", "price_levels")
                 patch["entities"]["hotwater_period"] = "number.period_hw_47134"
                 raw = await route_request(
@@ -472,6 +481,7 @@ class TestHwPeriodSave1945(unittest.TestCase):
             for state_val, expect_saved in (("30", True), ("0", False)):
                 with tempfile.TemporaryDirectory() as tmpdir:
                     app = NibePilotApp(data_dir=tmpdir)
+                    _stub_live_providers(app)
                     app.ha.base_url = "http://fake-ha/api"
                     app.ha.token = "tok"
                     app.ha.mode = "supervisor"
@@ -619,6 +629,7 @@ class TestHwPeriodSave1945(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app = NibePilotApp(data_dir=tmpdir)
+                _stub_live_providers(app)
                 app.ha.base_url = "http://fake-ha/api"
                 app.ha.token = "tok"
                 app.ha.mode = "supervisor"
@@ -684,9 +695,11 @@ class TestHwPeriodSave1945(unittest.TestCase):
                 self.assertEqual(cfg["pump_backup_snapshot"].get("hotwater_demand_mode"), "NORMAL")
 
                 # Stop writes 0.0, then normal price restores 30.0 in the SAME process.
-                # Reset cache/backoff because raw0/raw30's own POST /api/config cycle
-                # ran with state_map="0" (and CI runners can reach live price APIs).
+                # Reset cache/pending_verify/backoff so POST /api/config's own cycle
+                # cannot suppress or replay the Stop write step.
                 app.ha.clear_write_backoff()
+                app.ha._pending_verify.clear()
+                app.ha.retry_only_eids = None
                 app.ha._last_states_cache["number.period_hw_47134"] = {
                     "entity_id": "number.period_hw_47134",
                     "state": "30",
@@ -750,6 +763,7 @@ class TestHwPeriodSave1945(unittest.TestCase):
         async def _run() -> None:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app = NibePilotApp(data_dir=tmpdir)
+                _stub_live_providers(app)
                 app.ha.base_url = "http://fake-ha/api"
                 app.ha.token = "tok"
                 app.ha.mode = "supervisor"
@@ -787,6 +801,7 @@ class TestHwPeriodSave1945(unittest.TestCase):
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 app = NibePilotApp(data_dir=tmpdir)
+                _stub_live_providers(app)
                 app.ha.base_url = "http://fake-ha/api"
                 app.ha.token = "tok"
                 app.ha.mode = "supervisor"
