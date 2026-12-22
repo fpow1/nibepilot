@@ -1021,7 +1021,17 @@
           "price_adv",
           `<div class="slider-stack">` +
             sliderField("price.window_hours", "lbl_window_h", c.price.window_hours, 4, 24, 1, " h") +
-            sliderField("price.window_hours_hw", "lbl_window_hw_h", c.price.window_hours_hw ?? 7, 2, 18, 1, " h") +
+            sliderField(
+              "price.window_hours_hw",
+              "lbl_window_hw_h",
+              c.price.window_hours_hw ?? 7,
+              2,
+              18,
+              1,
+              " h",
+              false,
+              pMode === "trading" && c.price.hourly_plan_enabled !== false ? "desc_window_hw_plan_active" : ""
+            ) +
             sliderField("price.extra_fee_sek_kwh", "lbl_extra_fee", c.price.extra_fee_sek_kwh, 0, 2.0, 0.05, " kr") +
             `</div>`
         );

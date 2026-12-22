@@ -93,9 +93,10 @@ class PriceSolarMixin:
             item["heat_level"] = hl
             item["hw_level"] = wl
 
-        # v1.9.39: heating follows an hourly plan with clear peaks and
-        # valleys only (median and quartiles of each day). Hot water keeps
-        # its own levels. Fixed and hybrid modes keep the user's thresholds.
+        # v1.9.39/v1.9.52: heating and hot water share the hourly price plan
+        # (median and quartiles around each hour) so both agree on peaks and
+        # valleys. Damping and cautious amplitude still apply to heat offsets
+        # only. Fixed/hybrid modes and VV-AI's own learned plan stay unchanged.
         self._last_heat_plan = []
         # The plan compares hours within a day, so it needs at least 12 hours of
         # prices; with fewer (a provider hiccup) the old relative levels apply.
@@ -109,6 +110,7 @@ class PriceSolarMixin:
                 entry = by_hour.get(int(float(item.get("start_ts", 0)) // 3600))
                 if entry is not None:
                     item["heat_level"] = entry["heat_level"]
+                    item["hw_level"] = entry["heat_level"]
                     item["plan_offset"] = entry["offset"]
                     item["plan_spike"] = entry["spike"]
                     item["plan_median"] = entry["median"]

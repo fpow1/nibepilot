@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.52 (2026-12-22) — Varmvatten på samma timplan som värmen och tydligare förvärmningstext
+
+- **Varmvatten följer samma prisplan (`engine/ctl_price.py`, `js/forms.js`, `i18n.js`):** När elprisets timplan är aktiv (Handelsläge med minst 12 h priser) sätter planen nu även `hw_level` så värme och varmvatten inte längre säger olika saker samma timme. Startdämpning och halverat utslag i läge Försiktig gäller fortsatt bara värmen. Fasta/kombinerade prislägen, varmvattnets komfortgolv och VV-AI:s inlärda plan är oförändrade. Under *Avancerade inställningar* visas att `Varmvatten prisfönster` inte har effekt när timplanen är aktiv.
+- **Förvärmning (`i18n.js`, `docs/manual.md`):** Uppdaterade hjälptexten för *Max förvärmning i prisdal*: förvärmning flyttar värme men sparar sällan pengar när natten har jämnt pris, och `0` stänger av den (sänkningar och varmvatten fungerar som vanligt). Standardvärdet `2.0` är oförändrat.
+- **Tester & replay:** Nya tester i `tests/test_fix_1952_hw_plan_boost_zero.py`. F1245-veckan jämförd med `max_boost_offset` `2,0` mot `0` (redovisas i PR-beskrivningen).
+
 ## 1.9.51 (2026-12-22) — Måltemperatur S1 från HA (#76) och meddelande vid bekräftad pumpskrivning (#1)
 
 - **Måltemperatur S1 från Home Assistant (#76, `config_store.py`, `entity_specs.py`, `ha_telemetry.py`, `engine/controller.py`, `main.py`, `js/forms.js`, `i18n.js`):** Ny valfri läs-entitet `indoor_target_s1` (`input_number`, `number` eller `sensor`, `°C`, `15–25 °C`). Löses en gång i början av varje styrningscykel så inomhusstyrning, elprisgolv, elpristak, elpatronvakt och bortaläge använder exakt samma effektiva måltemperatur — utan att någonsin skriva över den sparade konfigurationen. Saknat eller orimligt värde faller tillbaka till NibePilots `indoor.target_s1` och loggas en gång.
