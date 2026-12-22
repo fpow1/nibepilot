@@ -318,6 +318,7 @@ class TelemetryMixin:
             "degree_minutes",
             "degree_minutes_write",
             "dm_start_heating",
+            "dm_diff_start_additive",
             "compressor_freq",
             "supply_pump_speed",
             "brine_pump_speed",

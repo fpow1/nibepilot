@@ -1,5 +1,13 @@
 # Changelog – NibePilot
 
+## 1.9.46 (2026-12-22) — Elpatronvakten läser pumpens egna gränser, vilar över utestopp och får hysteres (#85)
+
+- **Tillsatsstart från pumpen (`entity_specs.py`, `pump_models.py`, `ha_discovery.py`, `ha_telemetry.py`, `engine/controller.py`):** Ny läs-entitet `dm_diff_start_additive` (`48072`, verifierad för F-serien via NibeGW; saknas på F370/F470) och `dm_start_heating` (`47206`) öppnad även för inverterpumpar när elpatronvakten är på. Med nya inställningen `safety.heater_start_from_pump` (på som standard) räknas tillsatsstarten som `47206 − 48072` (t.ex. `−120 − 1000 = −1120 GM`) när båda är lästa och rimliga; annars gäller `safety.heater_start_dm`. Bredvid fältet visas vilket värde som används.
+- **Vilar när pumpen själv spärrar elpatronen (`history_store.py`, `main.py`, `engine/controller.py`):** När både aktuell utetemp och 24 h-medelvärde ur historiken ligger minst `1,0 °C` över pumpens lästa `47376` (`stop_additive_outdoor_c`, aldrig standardvärdet från `pump_settings`) och elpatronen står still (`≤ 0,1 kW`) vilar reglerna för "nära elpatronen". Regel A och köldskyddet (`too_cold_for_drop`) gäller fortfarande.
+- **Hysteres (`+50 GM`) och mellanzon (`engine/controller.py`):** Vakten slår till vid `GM ≤ gräns` och släpper först vid `GM > gräns + 50`. I mellanzonen tillåts ingen ny pris- eller väderhöjning, men en pågående höjning får fortsätta tills gränsen nås och prissänkningar pausas inte av mellanzonen ensam. Minnet nollställs när vakten stängs av, när GM saknas eller vid byte av driftläge.
+- **Diagnostik & logg (`explain.py`, `diagnostics_view.js`, `app.js`, `i18n.js`):** Visar aktiv GM-gräns och källa (eller viloläge med ute-/24h-temp och `47376`) på svenska och engelska.
+- **Tester:** Nya regressionstester i `tests/test_fix_1946_heater_guard.py`.
+
 ## 1.9.45 (2026-12-22) — VV Periodtid (47134) sparas även med prisnivåer på NibeGW (#69)
 
 - **Servern raderar inte längre `hotwater_period` (47134) under prisnivåer (`entity_specs.py`, `js/forms.js`):** 1.9.43 gjorde fältet synligt på NibeGW för alla varmvattenstrategier, men funktionsspärren i `entity_specs.py` krävde fortfarande `VV-AI` och rensade mappningen vid varje sparning under `price_levels`. Nu gäller bara `kräver NibeGW` (samma villkor som i formuläret), och `hw_stop_eco/normal/lux` kräver fortsatt `VV-AI`. Engelsk översättning av kravtexten uppdaterad i `forms.js`.

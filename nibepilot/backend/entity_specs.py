@@ -72,6 +72,14 @@ _DM_START_EXPLICIT_RE = re.compile(
     r"|start.*(?:heating|compressor|kompressor).*(?:dm|gm|gradminut|degree))",
     re.IGNORECASE,
 )
+_DM_DIFF_ADD_EXCLUDE_PATTERN = (
+    r"freq|frekvens|(?<![a-z0-9])hz(?![a-z0-9])|cooling|kyl|current.?value|aktuellt.?v.rde"
+    r"|(?<![0-9])(?:43005|47206|40012|40018)(?![0-9])|hot.?gas|hetgas"
+)
+_DM_DIFF_ADD_EXPLICIT_RE = re.compile(
+    r"(?:(?<![0-9])48072(?![0-9])|dm.*diff.*add|diff.*start.*add|startdifferens.*tillsats|add.*heat.*diff)",
+    re.IGNORECASE,
+)
 
 
 def _spec(
@@ -214,6 +222,17 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         value_range=(-1000.0, 0.0),
         exclude_pattern=_DM_START_EXCLUDE_PATTERN,
         verified_registers={"f_series": ("47206",)},
+    ),
+    "dm_diff_start_additive": _spec(
+        access="read",
+        domains=("number", "sensor"),
+        semantic_kind="dm_diff_start_additive",
+        expected_units=DM_UNITS,
+        forbidden_units=NON_DM_UNITS,
+        forbidden_device_classes=FORBIDDEN_NON_DM_DEVICE_CLASSES,
+        value_range=(10.0, 2000.0),
+        exclude_pattern=_DM_DIFF_ADD_EXCLUDE_PATTERN,
+        verified_registers={"f_series": ("48072",)},
     ),
     "compressor_freq": _spec(
         access="read",
@@ -778,7 +797,8 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
     "pump_power_sensor_2": "kräver luft/vatten",
     "compressor_state": "kräver on/off-kompressor",
     "compressor_freq": "kräver inverterkompressor",
-    "dm_start_heating": "kräver on/off-kompressor eller snabbstart",
+    "dm_start_heating": "kräver on/off-kompressor, snabbstart eller elpatronvakt",
+    "dm_diff_start_additive": "kräver elpatronvakt + NibeGW",
     "rmu40_sensor_s1": "kräver RMU-40 aktiverad",
     "rmu40_sensor_s2": "kräver RMU-40 aktiverad + klimatsystem 2",
     "rmu40_sensor_s3": "kräver RMU-40 aktiverad + klimatsystem 3",
@@ -798,7 +818,8 @@ ENTITY_GATE_REQUIREMENTS: Dict[str, str] = {
 # on", and the empty field itself already shows it. Gated-off keys (e.g.
 # S4 fields with one climate system) never appear here at all.
 OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
-    "dm_start_heating",       # valfri, on/off-kompressor eller snabbstart
+    "dm_start_heating",       # valfri, on/off-kompressor, snabbstart eller elpatronvakt
+    "dm_diff_start_additive", # valfri, elpatronvakt + NibeGW (saknas på F370/F470)
     "price_sensor",           # valfri
     "house_power_sensor",     # extern elmätare, additiv
     "pump_power_sensor",      # extern elmätare, additiv
@@ -853,6 +874,7 @@ def gate_context_from_config(
 
     hw = cfg.get("hotwater") if isinstance(cfg.get("hotwater"), dict) else {}
     price = cfg.get("price") if isinstance(cfg.get("price"), dict) else {}
+    saf = cfg.get("safety") if isinstance(cfg.get("safety"), dict) else {}
     rmu = cfg.get("rmu40") if isinstance(cfg.get("rmu40"), dict) else {}
     return {
         "pump_type": str(
@@ -869,6 +891,7 @@ def gate_context_from_config(
         "has_flm": bool(prof.get("has_flm", False)),
         "hw_strategy": str(hw.get("strategy") or "vv_ai").strip().lower(),
         "fast_start_dm_enabled": bool(price.get("fast_start_dm_enabled", False)),
+        "heater_guard_enabled": bool(saf.get("heater_guard_enabled", False)),
         "rmu_enabled": bool(rmu.get("enabled", False)),
         "connection_type": str(
             connection_type or prof.get("connection_type") or "auto"
@@ -955,7 +978,17 @@ def entity_key_active(entity_key: str, gate_ctx: Optional[Dict[str, Any]] = None
     if key == "compressor_freq":
         return cpr == "inverter"
     if key == "dm_start_heating":
-        return cpr == "on_off" or bool(ctx.get("fast_start_dm_enabled"))
+        return (
+            cpr == "on_off"
+            or bool(ctx.get("fast_start_dm_enabled"))
+            or bool(ctx.get("heater_guard_enabled"))
+        )
+    if key == "dm_diff_start_additive":
+        return (
+            bool(ctx.get("heater_guard_enabled"))
+            and conn == "nibegw"
+            and str(ctx.get("pump_series") or "").strip().lower() != "s_series"
+        )
     if key == "hotwater_period":
         return conn == "nibegw"
     if key in {"hw_stop_eco", "hw_stop_normal", "hw_stop_lux"}:
@@ -1035,6 +1068,14 @@ def validate_entity_candidate(
             has_explicit_dm_start = bool(_DM_START_EXPLICIT_RE.search(text))
             if not (has_dm_unit or has_explicit_dm_start):
                 return False, "lacks DM/GM unit or explicit start-GM wording"
+        return True, ""
+
+    if kind == "dm_diff_start_additive":
+        if strict_semantic:
+            has_dm_unit = unit in DM_UNITS
+            has_explicit = bool(_DM_DIFF_ADD_EXPLICIT_RE.search(text))
+            if not (has_dm_unit or has_explicit):
+                return False, "lacks DM/GM unit or explicit diff-start-add wording"
         return True, ""
 
     if kind in ("degree_minutes", "degree_minutes_write"):
@@ -1358,6 +1399,7 @@ _NIBEGW_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "heat_curve_s1": ("47007",),
     "degree_minutes": ("43005",),
     "dm_start_heating": ("47206",),
+    "dm_diff_start_additive": ("48072",),
     "compressor_freq": ("43136", "41778"),
     "compressor_state": ("43427",),
     "supply_pump_speed": ("43437", "43181"),  # 43181 = charge pump GP1 on F730/F750 (#61)

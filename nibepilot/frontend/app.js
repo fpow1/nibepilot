@@ -1462,19 +1462,25 @@
 
     const combRes = ev.combined || {};
     const guardCfgOn = Boolean(c.safety && c.safety.heater_guard_enabled);
+    const hgInfo = combRes.heater_guard || null;
     const guardIsActive = Boolean(combRes.heater_guard_active);
-    const dmStartVal = Number((c.safety && c.safety.heater_start_dm) ?? -400);
+    const guardIsResting = Boolean(hgInfo && hgInfo.resting);
+    const dmStartVal = Number((hgInfo && hgInfo.start_dm !== null && hgInfo.start_dm !== undefined) ? hgInfo.start_dm : ((c.safety && c.safety.heater_start_dm) ?? -400));
     const dmMarginVal = Number((c.safety && c.safety.heater_margin_dm) ?? 90);
-    const dmFloorVal = Math.round(dmStartVal + dmMarginVal);
+    const dmFloorVal = Math.round((hgInfo && hgInfo.floor_dm !== null && hgInfo.floor_dm !== undefined) ? Number(hgInfo.floor_dm) : (dmStartVal + dmMarginVal));
     const indoorDropCfg = Number((c.safety && c.safety.heater_guard_indoor_drop_c) ?? 1.0);
     const guardStateTxt = !guardCfgOn
       ? t("heater_guard_state_off")
       : guardIsActive
       ? t("heater_guard_state_active")
+      : guardIsResting
+      ? t("heater_guard_state_resting")
       : t("heater_guard_state_ready");
     const guardStateCls = !guardCfgOn ? "amber" : guardIsActive ? "amber" : "green";
     const guardSubTxt = guardCfgOn
-      ? `${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`
+      ? (guardIsResting && hgInfo && (state.lang === "en" ? hgInfo.summary_en : hgInfo.summary_sv)
+          ? (state.lang === "en" ? hgInfo.summary_en : hgInfo.summary_sv)
+          : `${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`)
       : t("heater_guard_open_sub");
     renderStrip("safetyLiveStrip", [
       { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },

@@ -69,6 +69,8 @@
   ]);
   const DM_START_EXCLUDE_RE = /freq|frekvens|\bhz\b|additional.*heat|step.*controlled|tillsats|accessory|elpatron|cooling|kyl|current.?value|aktuellt.?v.rde|degree.?minutes?_(?:16|32|43005|40012|40018)/i;
   const DM_START_EXPLICIT_RE = /(?:47206|start[_ ]?compressor|dm.*start|start.*dm|start.*gm|degree.*minute.*start|start.*(?:heating|compressor|kompressor).*(?:dm|gm|gradminut|degree))/i;
+  const DM_DIFF_ADD_EXCLUDE_RE = /freq|frekvens|\bhz\b|cooling|kyl|current.?value|aktuellt.?v.rde|(?<![0-9])(?:43005|47206|40012|40018)(?![0-9])|hot.?gas|hetgas/i;
+  const DM_DIFF_ADD_EXPLICIT_RE = /(?:(?<![0-9])48072(?![0-9])|dm.*diff.*add|diff.*start.*add|startdifferens.*tillsats|add.*heat.*diff)/i;
   const DM_CURRENT_EXCLUDE_RE = /cooling|kyl|start|stop|add|tillsats|compressor|kompressor|aux|diff|hot.?gas|hetgas|bt14/i;
   const ALARM_EXCLUDE_RE = /condensor|condenser|level|reset|lower|brine|ground.*water|aa23|45171|action|delay|time|count|history|log|limit|temp|high|low|min|max|setpoint|threshold|smoke|battery|clock|next|phone|mobile|siren|burglar|security|panel|zone|armed/i;
   // v1.9.11: grid CO2-intensity sensors (Electricity Maps) are not indoor
@@ -85,7 +87,7 @@
     "43136", "41778", "43181", "43427", "43437", "43439", "45001", "47004", "47005", "47006",
     "47007", "47008", "47009", "47010", "47011", "47015", "47019", "47041", "47047",
     "47048", "47049", "47134", "47137", "47206", "47260", "47371", "47375", "47376",
-    "47391", "47392", "47393", "47394", "47399", "47400", "47401", "47402", "48132",
+    "47391", "47392", "47393", "47394", "47399", "47400", "47401", "47402", "48072", "48132",
   ]);
   // S-only holding registers (HA suffixes; the old 40026/40030 are
   // deliberately NOT here: 40026 is also the F-series NibeGW extract
@@ -414,6 +416,18 @@
         // the myUplink parameter name for Start compressor GM, which the
         // backend treats as a strong myUplink signal.
         return DM_START_EXPLICIT_RE.test(txt);
+      };
+    }
+    if (entKey === "dm_diff_start_additive") {
+      return (e) => {
+        if (!e || (e.domain !== "number" && e.domain !== "sensor") || !passesSharedSpec(e, spec)) return false;
+        const unit = String(e.unit || "").trim().toLowerCase();
+        const dc = getEntityDeviceClass(e);
+        if (dc && FORBIDDEN_NON_DM_DC.has(dc)) return false;
+        if (unit && NON_DM_UNITS.has(unit)) return false;
+        const txt = `${e.entity_id || ""} ${e.friendly_name || ""}`;
+        if (DM_DIFF_ADD_EXCLUDE_RE.test(txt)) return false;
+        return DM_DIFF_ADD_EXPLICIT_RE.test(txt);
       };
     }
     if (entKey === "degree_minutes" || entKey === "degree_minutes_write") {

@@ -129,7 +129,7 @@ class TestInactiveEntities(unittest.TestCase):
         self.assertEqual(item["entity_id"], "number.nibe_start_compressor_gm_47206")
         self.assertEqual(item["status"], "available")
         self.assertFalse(item["gated"])
-        self.assertEqual(item["requirement"], "kräver on/off-kompressor eller snabbstart")
+        self.assertEqual(item["requirement"], "kräver on/off-kompressor, snabbstart eller elpatronvakt")
 
     def test_mapped_keys_excluded(self):
         res = self._find(

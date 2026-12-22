@@ -113,6 +113,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "hw_stop_lux": "",
         "degree_minutes": "",
         "dm_start_heating": "",
+        "dm_diff_start_additive": "",
         "compressor_freq": "",
         "compressor_state": "",
         "supply_pump_speed": "",
@@ -314,6 +315,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "acknowledged_alarm_codes": [],  # Per-code alarm acknowledgements (new codes still trigger safety stop)
         "heater_guard_enabled": False,
         "heater_start_dm": -400.0,
+        "heater_start_from_pump": True,
         "heater_margin_dm": 90.0,
         "allow_heater_below_outdoor_c": -20.0,
         "heater_guard_indoor_drop_c": 1.0,

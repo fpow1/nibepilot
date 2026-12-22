@@ -187,6 +187,11 @@ def explain_cycle(
             guard_reason = str(comb.get("reason_sv" if sv else "reason_en") or "").strip()
             if guard_reason:
                 segs.append(guard_reason if guard_reason.endswith(".") else guard_reason + ".")
+        hg = comb.get("heater_guard") if isinstance(comb.get("heater_guard"), dict) else None
+        if hg and hg.get("enabled") and hg.get("resting") and not comb.get("heater_guard_active"):
+            hg_txt = str(hg.get("summary_sv" if sv else "summary_en") or "").strip()
+            if hg_txt:
+                segs.append(hg_txt if hg_txt.endswith(".") else hg_txt + ".")
         if hw.get("enabled"):
             mode_key = str(hw.get("demand_mode") or "normal")
             name = (_HW_MODE_SV if sv else _HW_MODE_EN).get(mode_key, mode_key)

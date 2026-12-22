@@ -83,6 +83,18 @@
           ].filter(Boolean).join(" · "),
         });
       }
+      // v1.9.46 (#85): show the active heater guard threshold or resting state.
+      const hgDiag = ((state.evaluation && state.evaluation.combined) || {}).heater_guard || null;
+      if (hgDiag && hgDiag.enabled) {
+        const isEn = state.lang === "en";
+        healthTiles.push({
+          label: isEn ? "Heater guard" : "Elpatronvakt",
+          val: hgDiag.resting
+            ? (isEn ? "Resting" : "Vilar")
+            : (hgDiag.floor_dm !== null && hgDiag.floor_dm !== undefined ? `${isEn ? "DM" : "GM"} ${Math.round(Number(hgDiag.floor_dm))}` : "—"),
+          sub: (isEn ? hgDiag.summary_en : hgDiag.summary_sv) || "",
+        });
+      }
       const telNow = state.telemetry || {};
       const hasPumpPwr = telNow.pump_power_kw !== null && telNow.pump_power_kw !== undefined;
       const hasHousePwr = telNow.house_power_kw !== null && telNow.house_power_kw !== undefined;

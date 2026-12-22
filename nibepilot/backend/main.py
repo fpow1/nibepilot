@@ -400,6 +400,7 @@ class NibePilotApp:
             )
 
             telemetry["_compressor_starts"] = self._compressor_starts_signal(cfg)
+            telemetry["_outdoor_avg_24h"] = self._outdoor_avg_24h()
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
             await self._report_governor_trips(cfg, evaluation)
             # v1.9.15: always tell the UI and HA where the price came from.
@@ -746,6 +747,14 @@ class NibePilotApp:
         except Exception as exc:  # advisory only
             logger.info("Compressor health skipped: %s", exc)
         return adv
+
+    def _outdoor_avg_24h(self, now_ts: Optional[float] = None) -> Optional[float]:
+        """v1.9.46 (#85): 24 h outdoor mean for checking pump additive stop temp."""
+        try:
+            return self.history_store.outdoor_avg_24h(now_ts=now_ts)
+        except Exception as exc:  # optional safety refinement; never block a cycle
+            logger.info("Outdoor 24h average skipped: %s", exc)
+            return None
 
     def _compressor_starts_signal(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> Dict[str, Any]:
         """v1.9.39: starts over the last 24 h against the pump's 7-14 day baseline."""

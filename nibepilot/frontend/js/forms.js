@@ -290,6 +290,7 @@
       "rmu40_sensor_s4": "Virtual RMU-40 S4",
       "degree_minutes": "Degree minutes (sensor)",
       "dm_start_heating": "Compressor start DM",
+      "dm_diff_start_additive": "Aux heater start diff DM",
       "supply_pump_speed": "GP1 heating medium pump %",
       "brine_pump_speed": "GP2 brine pump %",
       "compressor_state": "Compressor on/off EP14",
@@ -370,8 +371,14 @@
       [
         "pumps",
         "dm_start_heating",
-        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor", "optional · requires on/off compressor")),
-        cprType === "on_off" || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
+        withHint("dm_start_heating", "Start kompressor GM", req("valfri · kräver on/off-kompressor, snabbstart eller elpatronvakt", "optional · requires on/off compressor, fast start or heater guard")),
+        cprType === "on_off" || Boolean(c.safety && c.safety.heater_guard_enabled) || Boolean((c.entities && c.entities.dm_start_heating || "").trim()),
+      ],
+      [
+        "pumps",
+        "dm_diff_start_additive",
+        withHint("dm_diff_start_additive", "Startdifferens tillsats GM (48072)", req("valfri · kräver elpatronvakt + NibeGW", "optional · requires heater guard + NibeGW")),
+        (connType === "nibegw" && effSeries !== "s_series" && Boolean(c.safety && c.safety.heater_guard_enabled)) || mapped("dm_diff_start_additive"),
       ],
       ["pumps", "supply_pump_speed", withHint("supply_pump_speed", "GP1 Värmebärarpump %"), true],
       ["pumps", "brine_pump_speed", withHint("brine_pump_speed", "GP2 Köldbärarpump %", req("kräver bergvärme", "requires ground source")), ptype === "ground" || mapped("brine_pump_speed")],
@@ -536,6 +543,8 @@
     "kräver on/off-kompressor": "requires on/off compressor",
     "kräver inverterkompressor": "requires inverter compressor",
     "kräver on/off-kompressor eller snabbstart": "requires on/off compressor or fast start",
+    "kräver on/off-kompressor, snabbstart eller elpatronvakt": "requires on/off compressor, fast start or heater guard",
+    "kräver elpatronvakt + NibeGW": "requires heater guard + NibeGW",
     "kräver RMU-40 aktiverad": "requires RMU-40 enabled",
     "kräver RMU-40 aktiverad + klimatsystem 2": "requires RMU-40 enabled + climate system 2",
     "kräver RMU-40 aktiverad + klimatsystem 3": "requires RMU-40 enabled + climate system 3",
@@ -922,6 +931,22 @@
     // ----------------------------------------------------------------
     // 4. GLOBAL SAFETY & AUXILIARY HEATER GUARD
     // ----------------------------------------------------------------
+    const hgNow = ((state.evaluation || {}).combined || {}).heater_guard || null;
+    const hgStartNote = (() => {
+      if (!c.safety.heater_guard_enabled) return "";
+      const isEn = state.lang === "en";
+      const cfgDm = Math.round(Number(c.safety.heater_start_dm ?? -400));
+      if (hgNow && hgNow.start_source === "pump" && hgNow.pump_start_dm !== null && hgNow.pump_start_dm !== undefined) {
+        const pDm = Math.round(Number(hgNow.pump_start_dm));
+        return `<div class="field-desc" style="margin:-4px 0 8px;">${escapeHtml(
+          isEn ? `Pump says ${pDm} DM, in use` : `Pumpen säger ${pDm} GM, används`
+        )}</div>`;
+      }
+      if (c.safety.heater_start_from_pump === false) return "";
+      return `<div class="field-desc" style="margin:-4px 0 8px;">${escapeHtml(
+        isEn ? `Cannot be read from pump, ${cfgDm} DM used` : `Kan inte läsas från pumpen, ${cfgDm} GM används`
+      )}</div>`;
+    })();
     document.getElementById("formSafety").innerHTML =
       `<div class="slider-stack">` +
       sliderField("safety.min_total_offset", "lbl_min_total_off", c.safety.min_total_offset, -10, 0, 0.5, " K") +
@@ -940,7 +965,9 @@
         "safety.heater_guard_enabled",
         "lbl_heater_guard_en",
         c.safety.heater_guard_enabled,
-        numField("safety.heater_start_dm", "lbl_heater_start_dm", c.safety.heater_start_dm, "10", -2000, -50) +
+        toggleField("safety.heater_start_from_pump", "lbl_heater_start_from_pump", c.safety.heater_start_from_pump !== false, false, "desc_heater_start_from_pump") +
+          numField("safety.heater_start_dm", "lbl_heater_start_dm", c.safety.heater_start_dm, "10", -2000, -50) +
+          hgStartNote +
           sliderField("safety.heater_margin_dm", "lbl_heater_margin_dm", c.safety.heater_margin_dm, 20, 250, 10, " GM") +
           sliderField("safety.heater_guard_indoor_drop_c", "lbl_heater_indoor_drop_c", c.safety.heater_guard_indoor_drop_c ?? 1.0, 0.2, 4.0, 0.1, " °C", false, "desc_heater_indoor_drop_c") +
           sliderField("safety.allow_heater_below_outdoor_c", "lbl_allow_heater_c", c.safety.allow_heater_below_outdoor_c ?? -20, -30, 5, 1, " °C", false, "desc_allow_heater_c") +

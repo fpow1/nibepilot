@@ -470,6 +470,8 @@ window.NIBEPILOT_I18N = {
     lbl_ext_ctrl_active: "🛡️ Skydd mot dubbel styrning (NibePi eller annan styrning aktiv)",
     desc_ext_ctrl_active: "Slå på så länge t.ex. NibePi styr din panna – blockerar garanterat alla skrivningar från NibePilot även om någon råkar klicka Skarp drift.",
     lbl_heater_guard_en: "Aktivera Smart Elpatronvakt (spärrar pris/prognos-boost nära tillsats)",
+    lbl_heater_start_from_pump: "Läs tillsatsstart från pumpen (47206 − 48072)",
+    desc_heater_start_from_pump: "Använder pumpens egna GM-gränser på F-serien via NibeGW när båda kan läsas. Annars gäller värdet nedan.",
     lbl_heater_start_dm: "Pumpens tillsatsstart (GM)",
     lbl_heater_margin_dm: "Säkerhetsmarginal innan tillsats (GM)",
     lbl_heater_indoor_drop_c: "Tillåten innesänkning under måltemp (°C)",
@@ -482,6 +484,7 @@ window.NIBEPILOT_I18N = {
     lbl_heater_guard_tile: "Elpatronvakt",
     heater_guard_state_active: "Aktiv • Spärrar",
     heater_guard_state_ready: "På • Redo",
+    heater_guard_state_resting: "Vilar (utespärr)",
     heater_guard_state_off: "Av (rekommenderas)",
     heater_guard_open_sub: "Öppna inställningar →",
 
@@ -1265,6 +1268,8 @@ window.NIBEPILOT_I18N = {
     lbl_ext_ctrl_active: "🛡️ Double-control guard (NibePi or another controller active)",
     desc_ext_ctrl_active: "Enable while e.g. NibePi controls your pump — hard-blocks all writes from NibePilot even if Active Control is clicked.",
     lbl_heater_guard_en: "Enable Smart Heater Guard (blocks price/weather boost near backup heat)",
+    lbl_heater_start_from_pump: "Read addition start from pump (47206 − 48072)",
+    desc_heater_start_from_pump: "Uses the pump's own DM limits on F-series via NibeGW when both are readable. Otherwise uses the value below.",
     lbl_heater_start_dm: "Pump aux heater start (DM)",
     lbl_heater_margin_dm: "Safety margin before aux heater (DM)",
     lbl_heater_indoor_drop_c: "Allowed indoor drop below target (°C)",
@@ -1277,6 +1282,7 @@ window.NIBEPILOT_I18N = {
     lbl_heater_guard_tile: "Heater Guard",
     heater_guard_state_active: "Active • Guarding",
     heater_guard_state_ready: "On • Ready",
+    heater_guard_state_resting: "Resting (outdoor stop)",
     heater_guard_state_off: "Off (recommended)",
     heater_guard_open_sub: "Open settings →",
 
