@@ -328,6 +328,7 @@ class TelemetryMixin:
             "curve_offset_s3",
             "curve_offset_s4",
             "indoor_temp_s1",
+            "indoor_target_s1",
             "indoor_temp_s2",
             "indoor_temp_s3",
             "indoor_temp_s4",

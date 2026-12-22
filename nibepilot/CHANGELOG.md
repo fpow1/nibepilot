@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.51 (2026-12-22) — Måltemperatur S1 från HA (#76) och meddelande vid bekräftad pumpskrivning (#1)
+
+- **Måltemperatur S1 från Home Assistant (#76, `config_store.py`, `entity_specs.py`, `ha_telemetry.py`, `engine/controller.py`, `main.py`, `js/forms.js`, `i18n.js`):** Ny valfri läs-entitet `indoor_target_s1` (`input_number`, `number` eller `sensor`, `°C`, `15–25 °C`). Löses en gång i början av varje styrningscykel så inomhusstyrning, elprisgolv, elpristak, elpatronvakt och bortaläge använder exakt samma effektiva måltemperatur — utan att någonsin skriva över den sparade konfigurationen. Saknat eller orimligt värde faller tillbaka till NibePilots `indoor.target_s1` och loggas en gång.
+- **Meddelande efter bekräftad pumpskrivning (#1, `config_store.py`, `ha_client.py`, `main.py`, `js/forms.js`, `i18n.js`):** Ny valfri inställning (av som standard) under *Värmekurva & Läge* → Säkerhet: `safety.write_notify_enabled`, `safety.write_notify_target` (`notify.*` eller `script.*`) och `safety.write_notify_max_per_hour` (1–30, standard 6). Anropas med `title` och `message` **bara efter bekräftad återläsning** (inkl. sen bekräftelse), aldrig vid misslyckad skrivning. Eventuella anropsfel loggas bara som varning och stör aldrig styrningen.
+- **Tester:** Nya regressionstester i `tests/test_fix_1951_target_notify.py`.
+
 ## 1.9.50 (2026-12-22) — GP1-register 31637 på VVM S320/S325/S2125 (#58)
 
 - **Godkänner `31637` som GP1 (`supply_pump_speed`) på VVM S (`entity_specs.py`, `ha_common.py`, `ha_discovery.py`, `pump_models.py`, `js/utils.js`):** Kontrollerat mot `yozik04/nibe`: i `s320_s325.json` och `s2125.json` är `31637` *Heating medium pump speed (GP1)* (`%`), medan `smos40.json` använder `31637` för *Charge pump speed (EB101-GP12)* och `s1155_s1255`/`s1156_s1256`/`s735` saknar registret. `31637` godkänns därför bara för `f2050_vvm_s`, `s2125_vvm_s` och `custom` (`s_series`), och `GP12` blockeras alltid.

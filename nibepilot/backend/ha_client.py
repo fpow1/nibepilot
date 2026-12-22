@@ -147,6 +147,9 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         # that value shows up later it is our own write, not someone else's.
         # eid -> (expected value, monotonic deadline)
         self._late_confirm: Dict[str, Tuple[str, float]] = {}
+        # v1.9.51 (#1): confirmed writes waiting to be notified (read-back OK only).
+        self._confirmed_writes_queue: List[Dict[str, Any]] = []
+        self._late_confirm_meta: Dict[str, Tuple[str, Optional[str]]] = {}
         # v1.9.17: daily write caps (per local day, in memory).
         self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
         self._daily_caps_path: Optional[Path] = None
@@ -627,6 +630,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             self._pending_verify[eid] = {
                 "expected": str(expected),
                 "key": entity_key or existing.get("key") or "",
+                "from": existing.get("from"),
                 "at": float(existing.get("at", time.monotonic())),
                 "checks": int(existing.get("checks", 0)),
                 "give_up": min(float(existing.get("give_up", self.VERIFY_GIVE_UP_SEC)), requested_give_up),
@@ -636,6 +640,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._pending_verify[eid] = {
             "expected": str(expected),
             "key": entity_key or "",
+            "from": self._known_values.get(eid),
             "at": time.monotonic(),
             "checks": 0,
             "give_up": requested_give_up,
@@ -711,6 +716,14 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             if self._states_match(actual, pend["expected"]):
                 self.write_verify_ok_count += 1
                 self._known_values[eid] = str(pend["expected"])
+                self._confirmed_writes_queue.append({
+                    "entity_id": eid,
+                    "key": pend.get("key") or "",
+                    "from": pend.get("from"),
+                    "to": str(pend["expected"]),
+                    "late": False,
+                    "ts": time.time(),
+                })
                 logger.info("Skrivning bekräftad: %s = %s", eid, pend["expected"])
                 self._pending_verify.pop(eid, None)
                 continue
@@ -738,6 +751,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 self.write_verify_failures = (self.write_verify_failures + [entry])[-20:]
                 self._write_fail_backoff[eid] = (now + self.VERIFY_PAUSE_SEC, 1, msg)
                 self._late_confirm[eid] = (str(pend["expected"]), now + self.VERIFY_PAUSE_SEC)
+                self._late_confirm_meta[eid] = (str(pend.get("key") or ""), pend.get("from"))
                 self.last_write_error = msg
                 failed.append(entry)
         return failed
@@ -826,7 +840,16 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         if not self._states_match(val, expected):
             return False
         self._late_confirm.pop(eid, None)
+        late_key, late_from = self._late_confirm_meta.pop(eid, ("", None))
         self.write_verify_ok_count += 1
+        self._confirmed_writes_queue.append({
+            "entity_id": eid,
+            "key": late_key,
+            "from": late_from,
+            "to": str(expected),
+            "late": True,
+            "ts": time.time(),
+        })
         backoff = self._write_fail_backoff.get(eid)
         if backoff and str(backoff[2]).startswith("Pumpen tog inte värdet"):
             self._write_fail_backoff.pop(eid, None)
@@ -843,6 +866,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._write_fail_backoff.clear()
         self._write_backoff_conn_error.clear()
         self._late_confirm.clear()
+        self._late_confirm_meta.clear()
         self.foreign_changes.clear()
         self._last_curve_write.clear()
         self.last_write_error = None
@@ -908,6 +932,25 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         except Exception as exc:
             logger.info("Could not look up myUplink offset entities via WebSocket: %s", exc)
             return None
+
+    def pop_confirmed_writes(self) -> List[Dict[str, Any]]:
+        """Return and clear writes confirmed by read-back since last call."""
+        items = self._confirmed_writes_queue
+        self._confirmed_writes_queue = []
+        return items
+
+    async def call_notify_target(self, target: str, title: str, message: str) -> bool:
+        """v1.9.51 (#1): call a user-configured notify.* or script.* service."""
+        m = re.fullmatch(r"(script|notify)\.([a-z0-9_]+)", str(target or "").strip())
+        if not m or not self.is_connected_to_ha:
+            return False
+        domain, service = m.group(1), m.group(2)
+        await self._http(
+            "POST",
+            f"/services/{domain}/{service}",
+            {"title": title, "message": message},
+        )
+        return True
 
     async def create_notification(self, title: str, message: str, notification_id: str) -> bool:
         """v1.9.22: HA persistent notification (weekly report). Not a pump write."""

@@ -513,6 +513,7 @@
 
       // Category 5: Home Sensors (Indoor, Price, Weather, Air)
       ["home", "indoor_temp_s1", t("ent_indoor_s1"), true],
+      ["home", "indoor_target_s1", t("ent_indoor_target_s1"), true],
       ["home", "indoor_temp_s2", t("ent_indoor_s2"), systemsCount >= 2 || mapped("indoor_temp_s2")],
       ["home", "indoor_temp_s3", t("ent_indoor_s3"), systemsCount >= 3 || mapped("indoor_temp_s3")],
       ["home", "indoor_temp_s4", t("ent_indoor_s4"), systemsCount >= 4 || mapped("indoor_temp_s4")],
@@ -839,9 +840,28 @@
           sliderField(`indoor.target_s${z}`, `lbl_target_s${z}`, c.indoor[`target_s${z}`] ?? 20.0, 16, 26, 0.1, " °C") +
           sliderField(`indoor.gain_s${z}`, `lbl_gain_s${z}`, c.indoor[`gain_s${z}`] ?? 2.0, 0.5, 5.0, 0.1, " K/°");
       }
+      const indEval = (state.evaluation && state.evaluation.indoor) || {};
+      const extTargetNote = (() => {
+        const extEid = String(((c.entities || {}).indoor_target_s1) || "").trim();
+        if (!extEid) return "";
+        const isEn = state.lang === "en";
+        if (indEval.target_s1_source === "ha" && indEval.effective_target_s1 !== undefined) {
+          return `<div class="field-desc" style="margin:-4px 0 8px;">${escapeHtml(
+            isEn
+              ? `Using HA target ${Number(indEval.effective_target_s1).toFixed(1)} °C (${extEid})`
+              : `Använder HA-mål ${Number(indEval.effective_target_s1).toFixed(1)} °C (${extEid})`
+          )}</div>`;
+        }
+        return `<div class="field-desc" style="margin:-4px 0 8px;">${escapeHtml(
+          isEn
+            ? `HA target (${extEid}) unavailable or outside 15–25 °C — using NibePilot value`
+            : `HA-mål (${extEid}) saknas eller utanför 15–25 °C — använder NibePilots värde`
+        )}</div>`;
+      })();
       indoorBody =
         `<div class="slider-stack">` +
         sliderField("indoor.target_s1", "lbl_target_s1", c.indoor.target_s1, 16, 26, 0.1, " °C", false, "desc_target_s1") +
+        extTargetNote +
         sliderField("indoor.gain_s1", "lbl_gain_s1", c.indoor.gain_s1, 0.5, 5.0, 0.1, " K/°", false, "desc_gain_s1") +
         extraZoneIndoor +
         sliderField("indoor.away_drop_c", "lbl_away_drop", c.indoor.away_drop_c, 0, 6, 0.5, " °C", false, "desc_away_drop") +
@@ -1070,6 +1090,16 @@
           toggleField("safety.heater_guard_block_price_drop", "lbl_heater_block_drop", c.safety.heater_guard_block_price_drop !== false, false, "desc_heater_block_drop") +
           sliderField("safety.heater_guard_no_drop_below_c", "lbl_heater_no_drop_c", c.safety.heater_guard_no_drop_below_c ?? -5, -20, 5, 1, " °C"),
         "desc_heater_guard"
+      ) +
+      subFeatureBox(
+        "safety.write_notify_enabled",
+        "lbl_write_notify_en",
+        Boolean(c.safety.write_notify_enabled),
+        `<div class="field"><label>${escapeHtml(t("lbl_write_notify_target"))}</label>` +
+          `<div class="field-desc">${escapeHtml(t("desc_write_notify_target"))}</div>` +
+          `<input type="text" autocomplete="off" spellcheck="false" data-cfg-str="safety.write_notify_target" value="${escapeHtml(c.safety.write_notify_target || "")}" placeholder="notify.mobile_app_... / script...." /></div>` +
+          sliderField("safety.write_notify_max_per_hour", "lbl_write_notify_max", c.safety.write_notify_max_per_hour ?? 6, 1, 30, 1, " /h"),
+        "desc_write_notify"
       );
 
     // ----------------------------------------------------------------

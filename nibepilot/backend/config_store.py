@@ -148,6 +148,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "hotwater_period": "",
         "fan_speed_mode": "",
         "indoor_temp_s1": "",
+        "indoor_target_s1": "",
         "indoor_temp_s2": "",
         "indoor_temp_s3": "",
         "indoor_temp_s4": "",
@@ -343,6 +344,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # automation) changes the curve offset, NibePilot pauses its own
         # writes there this many hours. 0 = do not pause.
         "foreign_change_pause_hours": 6.0,
+        # v1.9.51 (#1): optional notification after a confirmed pump write.
+        "write_notify_enabled": False,
+        "write_notify_target": "",
+        "write_notify_max_per_hour": 6,
     },
     "hotwater": {
         "enabled": False,
@@ -622,6 +627,7 @@ _RANGE_RULES: Dict[Tuple[str, ...], Tuple[float, float]] = {
     ("price", "spike_sek"): (1.0, 20.0),
     ("safety", "watchdog_cold_margin_c"): (0.5, 5.0),
     ("safety", "foreign_change_pause_hours"): (0.0, 48.0),
+    ("safety", "write_notify_max_per_hour"): (1, 30),
     ("price", "fixed_very_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_cheap_sek"): (-10.0, 50.0),
     ("price", "fixed_expensive_sek"): (-10.0, 50.0),
@@ -773,6 +779,12 @@ def validate_config_patch(
     rmu_host = str(merged_cfg.get("rmu40", {}).get("nibegw_host") or "").strip()
     if rmu_host and not _is_valid_host(rmu_host):
         raise ValueError("Invalid rmu40.nibegw_host: expected IP address or hostname")
+
+    notify_target = str((merged_cfg.get("safety") or {}).get("write_notify_target") or "").strip()
+    if notify_target and not re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", notify_target):
+        raise ValueError(
+            f"Invalid safety.write_notify_target: {notify_target!r} (expected 'notify.<service>' or 'script.<name>')"
+        )
 
     # P3-4 (v1.9.13): an invalid time_zone used to fall back to the system
     # timezone silently, shifting daily history boundaries without warning.
@@ -1508,7 +1520,7 @@ _CLIENT_DEFAULT_EXCLUDED_KEYS = {
     "house_profile": frozenset({"extra_room_1_label", "extra_room_2_label"}),
     "rmu40": frozenset({"nibegw_host"}),
     "price": frozenset({"tibber_api_token"}),
-    "safety": frozenset({"acknowledged_alarm_codes"}),
+    "safety": frozenset({"acknowledged_alarm_codes", "write_notify_target"}),
 }
 
 

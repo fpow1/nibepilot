@@ -113,6 +113,9 @@ class NibePilotApp:
         # unavailable for a minute or two. Writes stay blocked, but the
         # "alarm status unknown" block is only logged if it outlasts this grace.
         self._alarm_grace_from: float = time.monotonic()
+        # v1.9.51 (#76/#1): external target fallback log gate & notify rate limit.
+        self._ext_target_fallback_logged: bool = False
+        self._write_notify_sent_ts: List[float] = []
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -336,6 +339,68 @@ class NibePilotApp:
             return None
         return await self.send_weekly_report(now)
 
+    async def _dispatch_write_notifications(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> int:
+        """v1.9.51 (#1): notify configured script.*/notify.* only after confirmed read-back."""
+        confirmed = self.ha.pop_confirmed_writes() if hasattr(self.ha, "pop_confirmed_writes") else []
+        if not confirmed:
+            return 0
+        safety = cfg.get("safety") or {}
+        if not safety.get("write_notify_enabled"):
+            return 0
+        target = str(safety.get("write_notify_target") or "").strip()
+        if not re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target):
+            return 0
+        now = float(now_ts if now_ts is not None else time.time())
+        max_per_h = max(1, min(30, int(safety.get("write_notify_max_per_hour", 6) or 6)))
+        self._write_notify_sent_ts = [ts for ts in self._write_notify_sent_ts if now - ts < 3600.0]
+        if len(self._write_notify_sent_ts) >= max_per_h:
+            return 0
+        lang = str(cfg.get("language") or "sv").strip().lower()
+        is_en = lang == "en"
+        item = confirmed[-1]
+        key = str(item.get("key") or item.get("entity_id") or "")
+        from_v = item.get("from")
+        to_v = str(item.get("to") or "")
+        labels_sv = {
+            "curve_offset_s1": "Kurvjustering S1",
+            "curve_offset_s2": "Kurvjustering S2",
+            "curve_offset_s3": "Kurvjustering S3",
+            "curve_offset_s4": "Kurvjustering S4",
+            "hotwater_demand_mode": "Varmvattenläge",
+            "hotwater_temp_lux": "Tillfällig lyx",
+            "hotwater_period": "VV-period",
+            "fan_speed_mode": "Fläktsteg",
+            "allow_heating_switch": "Tillåt värme",
+        }
+        labels_en = {
+            "curve_offset_s1": "Curve offset S1",
+            "curve_offset_s2": "Curve offset S2",
+            "curve_offset_s3": "Curve offset S3",
+            "curve_offset_s4": "Curve offset S4",
+            "hotwater_demand_mode": "Hot water mode",
+            "hotwater_temp_lux": "Temporary lux",
+            "hotwater_period": "HW period",
+            "fan_speed_mode": "Fan speed",
+            "allow_heating_switch": "Allow heating",
+        }
+        label = (labels_en if is_en else labels_sv).get(key, key)
+        if len(confirmed) > 1:
+            title = "NibePilot: Pump updated" if is_en else "NibePilot: Pumpen uppdaterad"
+            change_txt = f"{label}: {from_v} → {to_v}" if from_v is not None else f"{label}: {to_v}"
+            msg = f"{len(confirmed)} confirmed changes (latest: {change_txt})" if is_en else f"{len(confirmed)} bekräftade ändringar (senaste: {change_txt})"
+        else:
+            title = "NibePilot: Pump updated" if is_en else "NibePilot: Pumpen uppdaterad"
+            msg = f"{label}: {from_v} → {to_v}" if from_v is not None else f"{label}: {to_v}"
+        try:
+            ok = await self.ha.call_notify_target(target, title, msg)
+        except Exception as exc:
+            logger.warning("Failed to send confirmed write notification to %s: %s", target, exc)
+            return 0
+        if ok:
+            self._write_notify_sent_ts.append(now)
+            return 1
+        return 0
+
     ALARM_STARTUP_GRACE_SEC = 180.0
 
     def _mark_alarm_startup_grace(self, telemetry: Dict[str, Any]) -> None:
@@ -357,6 +422,7 @@ class NibePilotApp:
             extras = extras or {}
             self._mark_alarm_startup_grace(telemetry)
             cfg = self._handle_new_verify_failures(cfg)
+            await self._dispatch_write_notifications(cfg)
             if (
                 cfg.get("safety", {}).get("acknowledged_alarm_codes")
                 and not telemetry.get("alarm_active")
@@ -402,6 +468,20 @@ class NibePilotApp:
             telemetry["_compressor_starts"] = self._compressor_starts_signal(cfg)
             telemetry["_outdoor_avg_24h"] = self._outdoor_avg_24h()
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
+            indoor_ev = evaluation.get("indoor") or {}
+            if indoor_ev.get("target_s1_source") == "config_fallback":
+                if not self._ext_target_fallback_logged:
+                    ext_eid = str(indoor_ev.get("target_s1_entity") or "")
+                    fb_t = float(indoor_ev.get("target_s1") or (cfg.get("indoor") or {}).get("target_s1", 21.0))
+                    self.history_store.log_decision(
+                        cfg.get("operation_mode", "simulation"),
+                        "indoor",
+                        f"Måltemperatur från HA ({ext_eid}) saknas eller är ogiltig (15–25 °C) — använder NibePilots värde {fb_t:.1f} °C.",
+                        f"Target temperature from HA ({ext_eid}) is missing or invalid (15–25 °C) — using NibePilot value {fb_t:.1f} °C.",
+                    )
+                    self._ext_target_fallback_logged = True
+            else:
+                self._ext_target_fallback_logged = False
             await self._report_governor_trips(cfg, evaluation)
             # v1.9.15: always tell the UI and HA where the price came from.
             price_ev = evaluation.setdefault("price", {})

@@ -54,6 +54,20 @@ def _finite_float(raw: Any) -> Optional[float]:
     return v if math.isfinite(v) else None
 
 
+def _resolve_effective_target_s1(config: Dict[str, Any], telemetry: Dict[str, Any]) -> Tuple[float, str, str]:
+    """v1.9.51 (#76): resolve climate system 1 target once per cycle without mutating config."""
+    cfg_target = float((config.get("indoor") or {}).get("target_s1", 21.0))
+    ext_eid = str((config.get("entities") or {}).get("indoor_target_s1") or "").strip()
+    if not ext_eid:
+        return cfg_target, "config", ""
+    raw = telemetry.get("indoor_target_s1")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        f_val = float(raw)
+        if math.isfinite(f_val) and 15.0 <= f_val <= 25.0:
+            return round(f_val, 2), "ha", ext_eid
+    return cfg_target, "config_fallback", ext_eid
+
+
 class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
     """Deterministic + rolling-memory controller for Nibe heat pumps."""
 
@@ -128,24 +142,32 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         starts_sig = telemetry.get("_compressor_starts") if isinstance(telemetry.get("_compressor_starts"), dict) else {}
         self._damping_active = self.governor.update_damping(starts_sig, rules, now)
         self._indoor_window_sec = float(rules.get("indoor_avg_min", 15.0)) * 60.0
-        prepared_slots = self._prepare_price_slots(config, price_slots)
-        away_state = self._eval_away_state(config, telemetry, now)
-        indoor_res = self._eval_indoor(config, telemetry, now, away_state=away_state)
+        eff_target_s1, target_s1_src, target_s1_eid = _resolve_effective_target_s1(config, telemetry)
+        if target_s1_src == "ha":
+            eval_cfg = {**config, "indoor": {**(config.get("indoor") or {}), "target_s1": eff_target_s1}}
+        else:
+            eval_cfg = config
+        prepared_slots = self._prepare_price_slots(eval_cfg, price_slots)
+        away_state = self._eval_away_state(eval_cfg, telemetry, now)
+        indoor_res = self._eval_indoor(eval_cfg, telemetry, now, away_state=away_state)
+        indoor_res["target_s1_source"] = target_s1_src
+        indoor_res["target_s1_entity"] = target_s1_eid
+        indoor_res["effective_target_s1"] = round(eff_target_s1, 2)
         # v1.9.44: the price ceiling reads the same indoor value the indoor
         # control used (averaged, held by the airing guard).
         self._eff_indoor_s1 = indoor_res.get("effective_indoor_temp_s1")
-        weather_res = self._eval_weather(config, telemetry, weather_forecast, now)
-        price_res = self._eval_price(config, telemetry, prepared_slots, now)
-        solar_res = self._eval_solar(config, telemetry, now)
+        weather_res = self._eval_weather(eval_cfg, telemetry, weather_forecast, now)
+        price_res = self._eval_price(eval_cfg, telemetry, prepared_slots, now)
+        solar_res = self._eval_solar(eval_cfg, telemetry, now)
         combined = self._combine_and_guard(
-            config, telemetry, indoor_res, weather_res, price_res, now, solar_res, away_state=away_state
+            eval_cfg, telemetry, indoor_res, weather_res, price_res, now, solar_res, away_state=away_state
         )
 
         vv_ai_res = self.vv_ai.build_plan_and_evaluate(
-            config.get("hotwater", {}), telemetry, prepared_slots, now
+            eval_cfg.get("hotwater", {}), telemetry, prepared_slots, now
         )
         hotwater_res = self._eval_hotwater(
-            config,
+            eval_cfg,
             telemetry,
             price_res,
             vv_ai_res,
@@ -154,11 +176,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             away_state=away_state,
             prepared_slots=prepared_slots,
         )
-        fan_res = self._eval_fan(config, telemetry, now)
-        rmu40_res = self._eval_rmu40(config, telemetry)
-        diagnostics = self._eval_diagnostics(config, telemetry)
+        fan_res = self._eval_fan(eval_cfg, telemetry, now)
+        rmu40_res = self._eval_rmu40(eval_cfg, telemetry)
+        diagnostics = self._eval_diagnostics(eval_cfg, telemetry)
         schedule = self._build_schedule(
-            config, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now
+            eval_cfg, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now
         )
 
         reasons_sv: List[str] = []

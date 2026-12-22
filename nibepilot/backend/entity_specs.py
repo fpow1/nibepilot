@@ -573,6 +573,17 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
     ),
 
     # House sensors & external entities
+    "indoor_target_s1": _spec(
+        access="read",
+        domains=("input_number", "number", "sensor"),
+        semantic_kind="temperature",
+        profile_scoped=False,
+        expected_units=TEMP_UNITS,
+        forbidden_units=NON_TEMP_UNITS | frozenset({"°f", "f"}),
+        expected_device_classes=("temperature",),
+        forbidden_device_classes=("power", "energy", "frequency", "humidity", "carbon_dioxide", "monetary", "pressure"),
+        value_range=(15.0, 25.0),
+    ),
     "price_sensor": _spec(
         access="read",
         domains=("sensor",),
@@ -1119,6 +1130,8 @@ def validate_entity_candidate(
     if kind == "temperature" and strict_semantic:
         if dc == "temperature" or unit in TEMP_UNITS or "°" in unit:
             return True, ""
+        if entity_key == "indoor_target_s1":
+            return bool(re.search(r"temp|target|m.l|setpoint|b.rv|rum|room|inne|indoor", text)), "lacks temperature metadata"
         if entity_key.startswith(("indoor_temp_", "extra_room_")):
             return bool(re.search(r"temp|aqara|\brum\b|room|\binne\b|indoor", text)), "lacks temperature metadata"
         return bool(
