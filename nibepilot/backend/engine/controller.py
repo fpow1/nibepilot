@@ -32,6 +32,7 @@ from backend.engine.ctl_common import (  # noqa: F401
 from backend.engine.ctl_hotwater import HotwaterMixin
 from backend.engine.ctl_diagnostics import DiagnosticsScheduleMixin
 from backend.engine.ctl_price import PriceSolarMixin
+from backend.entity_specs import can_control_hotwater
 
 
 _DRAFT_WINDOW_SEC = 1800.0
@@ -182,9 +183,17 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             eval_cfg, telemetry, weather_forecast, prepared_slots, indoor_res, vv_ai_res, now
         )
 
+        hw_ctrl = can_control_hotwater(eval_cfg)
+        hotwater_res["controllable"] = hw_ctrl
+
         reasons_sv: List[str] = []
         reasons_en: List[str] = []
         for part in (indoor_res, weather_res, price_res, solar_res, away_state, combined, hotwater_res, fan_res):
+            if part is hotwater_res and not hw_ctrl:
+                if part.get("enabled"):
+                    reasons_sv.append("Varmvatten: styrs av pumpen")
+                    reasons_en.append("Hot water: controlled by the pump")
+                continue
             if part.get("reason_sv"):
                 reasons_sv.append(part["reason_sv"])
             if part.get("reason_en"):

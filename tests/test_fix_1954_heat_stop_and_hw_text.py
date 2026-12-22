@@ -608,6 +608,232 @@ class TestHonestReadOnlyHotWaterText(unittest.TestCase):
         self.assertIn("NP.isHwControllable", sch_js)
         self.assertIn("safety.heat_stop_alert_enabled", forms_js)
 
+    def test_window_anchor_with_jitter_and_30s_cadence(self) -> None:
+        import random
+
+        # 60s cadence with deterministic drift of 0.01, 0.3 and 2.0 s.
+        for drift in (0.01, 0.3, 2.0):
+            with self.subTest(drift=drift):
+                rng = random.Random(42)
+                w = HeatStopWatch()
+                t = 10_000.0
+                start_t = t
+                triggered_at: Optional[float] = None
+                for i in range(0, 125):
+                    tel = _tel(dm=-459.0, supply=20.9 - i * 0.005, calc=30.0, bt7=30.0 - i * 0.02, cpr_hz=0.0)
+                    r = w.observe(tel, _ev(), now_ts=t)
+                    if t - start_t < WINDOW_SEC:
+                        self.assertFalse(r["started"], f"Should not trigger before 120 min (elapsed={t - start_t:.2f}s)")
+                    if r["started"] and triggered_at is None:
+                        triggered_at = t - start_t
+                        break
+                    t += 60.0 + rng.uniform(-drift, drift)
+                self.assertIsNotNone(triggered_at, f"Expected trigger with drift={drift}s")
+                assert triggered_at is not None
+                self.assertGreaterEqual(triggered_at, WINDOW_SEC)
+
+        # 30s cadence: must NOT trigger at 119 min, MUST trigger at 120 min.
+        w30 = HeatStopWatch()
+        triggered_30: Optional[float] = None
+        for step in range(0, 245):
+            ts = 5000.0 + step * 30.0
+            tel = _tel(dm=-459.0, supply=20.9 - step * 0.002, calc=30.0, bt7=30.0 - step * 0.01, cpr_hz=0.0)
+            r = w30.observe(tel, _ev(), now_ts=ts)
+            if step * 30.0 <= 119 * 60.0:
+                self.assertFalse(r["started"])
+            if r["started"] and triggered_30 is None:
+                triggered_30 = step * 30.0
+                break
+        self.assertEqual(triggered_30, WINDOW_SEC)
+
+    def test_unknown_compressor_3h_hw_charge_rising_bt7_no_alert(self) -> None:
+        watch = HeatStopWatch()
+        for m in range(0, 181):
+            tel = _tel(
+                dm=-300.0,  # flat GM
+                supply=21.0 - m * 0.002,  # low heating supply
+                calc=30.0,
+                bt7=40.0 + (12.0 * m / 180.0),  # BT7 rises 40 -> 52 C (> 1 C)
+                cpr_hz=None,
+                cpr_state_run=None,
+            )
+            r = watch.observe(tel, _ev(), now_ts=m * 60.0)
+            self.assertFalse(r["started"], f"Unexpected heat-stop alert during HW charge at min {m}")
+
+    def test_update_heat_stop_watch_exception_never_blocks_control_cycle(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                app = NibePilotApp(data_dir=tmp)
+                app.config_store.update(
+                    {
+                        "operation_mode": "active",
+                        "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw"},
+                        "entities": {"curve_offset_s1": "number.offset_s1_47011"},
+                        "safety": {"heat_stop_alert_enabled": True},
+                    }
+                )
+                apply_called = {"count": 0}
+
+                async def fake_apply(cfg: Dict[str, Any], ev: Dict[str, Any]) -> List[Dict[str, Any]]:
+                    apply_called["count"] += 1
+                    return []
+
+                app.ha.apply_controls = fake_apply  # type: ignore[method-assign]
+                with (
+                    patch.object(app.heat_stop_watch, "observe", side_effect=RuntimeError("observe boom")),
+                    patch("backend.main.SafetyValidator.validate_cycle_writes", return_value=(True, "", "", {})),
+                ):
+                    res = await app.run_cycle()
+                self.assertIsInstance(res, dict)
+                self.assertEqual(apply_called["count"], 1)
+
+                # Also verify a log_decision error inside _update_heat_stop_watch is swallowed cleanly.
+                with (
+                    patch.object(
+                        app.heat_stop_watch,
+                        "observe",
+                        return_value={
+                            "active": True,
+                            "started": True,
+                            "recovered": False,
+                            "dismiss": False,
+                            "should_notify": False,
+                            "title_sv": "t",
+                            "title_en": "t",
+                            "msg_sv": "m",
+                            "msg_en": "m",
+                        },
+                    ),
+                    patch.object(app.history_store, "log_decision", side_effect=RuntimeError("log boom")),
+                ):
+                    await app._update_heat_stop_watch(app.config_store.get(), _tel(), _ev(), now_ts=123.0)
+
+        asyncio.run(_run())
+
+    def test_startup_dismiss_once_after_restart(self) -> None:
+        async def _run() -> None:
+            # Path 1: measured GM > -200 right after startup -> dismiss ONCE, no recovery log row.
+            with tempfile.TemporaryDirectory() as tmp:
+                app = NibePilotApp(data_dir=tmp)
+                dismissed: List[str] = []
+
+                async def fake_dismiss(nid: str) -> bool:
+                    dismissed.append(nid)
+                    return True
+
+                app.ha.dismiss_notification = fake_dismiss  # type: ignore[method-assign]
+                await app._update_heat_stop_watch(app.config_store.get(), _tel(dm=-150.0, cpr_hz=0.0), _ev(), now_ts=100.0)
+                await app._update_heat_stop_watch(app.config_store.get(), _tel(dm=-140.0, cpr_hz=0.0), _ev(), now_ts=160.0)
+                self.assertEqual(dismissed, [NOTIFICATION_ID])
+                rec_logs = [r for r in app.history_store.get_logs(limit=20) if "V\u00e4rmestopp \u00f6ver" in r["msg_sv"]]
+                self.assertEqual(rec_logs, [])
+
+            # Path 2: GM <= -200, compressor running continuously for 10 min -> dismiss ONCE at 10 min.
+            with tempfile.TemporaryDirectory() as tmp:
+                app = NibePilotApp(data_dir=tmp)
+                dismissed = []
+
+                async def fake_dismiss(nid: str) -> bool:
+                    dismissed.append(nid)
+                    return True
+
+                app.ha.dismiss_notification = fake_dismiss  # type: ignore[method-assign]
+                for m in range(0, 10):
+                    await app._update_heat_stop_watch(app.config_store.get(), _tel(dm=-350.0, cpr_hz=45.0), _ev(), now_ts=1000.0 + m * 60.0)
+                self.assertEqual(dismissed, [])
+                await app._update_heat_stop_watch(app.config_store.get(), _tel(dm=-350.0, cpr_hz=45.0), _ev(), now_ts=1000.0 + 600.0)
+                await app._update_heat_stop_watch(app.config_store.get(), _tel(dm=-350.0, cpr_hz=45.0), _ev(), now_ts=1000.0 + 660.0)
+                self.assertEqual(dismissed, [NOTIFICATION_ID])
+
+        asyncio.run(_run())
+
+    def test_publish_status_sensors_and_controller_summary_s_myuplink_vs_f(self) -> None:
+        from backend.engine.controller import ControlEngine
+
+        async def _run() -> None:
+            hw_reason_sv = "VV-AI Komfortgolv aktivt (BT7 14.7\u00b0C \u2192 v\u00e4rmer till 46\u00b0C)"
+            hw_reason_en = "VV-AI Comfort floor active (BT7 14.7\u00b0C \u2192 heating to 46\u00b0C)"
+            raw_ev = {
+                "mode": "active",
+                "combined": {"offset_s1": 1.0},
+                "price": {},
+                "indoor": {},
+                "weather": {},
+                "hotwater": {
+                    "enabled": True,
+                    "demand_mode": "normal",
+                    "trigger_temp_lux": True,
+                    "reason_sv": hw_reason_sv,
+                    "reason_en": hw_reason_en,
+                },
+                "summary_sv": f"Elpris billigt \u2022 {hw_reason_sv}",
+                "summary_en": f"Price cheap \u2022 {hw_reason_en}",
+            }
+
+            async def _capture(cfg: Dict[str, Any], ev: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+                ha = HomeAssistantClient()
+                ha.token = "dummy"
+                ha.base_url = "http://127.0.0.1:8123/api"
+                posted: Dict[str, Dict[str, Any]] = {}
+
+                async def fake_http(method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                    posted[path] = dict(payload or {})
+                    return {}
+
+                ha._http = fake_http  # type: ignore[method-assign]
+                await ha.publish_status_sensors(cfg, ev)
+                return posted
+
+            # S1256 Modbus TCP beta & myUplink beta: pump_controlled + honest summary
+            for prof in (
+                {"model_id": "s1256", "pump_series": "s_series", "connection_type": "modbus_tcp", "s_control_beta": True},
+                {"model_id": "s735", "pump_series": "s_series", "connection_type": "myuplink", "myuplink_control_beta": True},
+            ):
+                cfg = {
+                    "pump_profile": prof,
+                    "entities": {"hotwater_demand_mode": "select.hw_mode"},
+                    "hotwater": {"enabled": True, "strategy": "vv_ai", "min_comfort_temp_c": 42.0},
+                    "ha_publish": {"enabled": True, "entity_prefix": "nibepilot"},
+                }
+                posted = await _capture(cfg, raw_ev)
+                hw_s = posted["/states/sensor.nibepilot_hotwater_mode"]
+                st_s = posted["/states/sensor.nibepilot_status"]["attributes"]
+                self.assertEqual(hw_s["state"], "pump_controlled")
+                self.assertIs(hw_s["attributes"]["temp_lux"], False)
+                self.assertIn("Varmvatten: styrs av pumpen", st_s["summary_sv"])
+                self.assertIn("Hot water: controlled by the pump", st_s["summary_en"])
+                self.assertNotIn("v\u00e4rmer till", st_s["summary_sv"])
+                self.assertNotIn("heating to", st_s["summary_en"])
+                self.assertNotIn("VV-AI", st_s["summary_sv"])
+
+                # Also verify ControlEngine.evaluate directly
+                with tempfile.TemporaryDirectory() as tmp:
+                    eng = ControlEngine(data_dir=tmp, seed_demo=False)
+                    ev_real = eng.evaluate(cfg, {"hotwater_top": 14.7, "outdoor_temp": 4.0, "degree_minutes": -100.0}, [], [])
+                self.assertIs(ev_real["hotwater"]["controllable"], False)
+                self.assertIn("Varmvatten: styrs av pumpen", ev_real["summary_sv"])
+                self.assertIn("Hot water: controlled by the pump", ev_real["summary_en"])
+                self.assertNotIn("v\u00e4rmer till", ev_real["summary_sv"])
+                self.assertNotIn("heating to", ev_real["summary_en"])
+
+            # F1245 & F750 NibeGW with mapped HW: unchanged!
+            for mid in ("f1245", "f750"):
+                cfg_f = {
+                    "pump_profile": {"model_id": mid, "pump_series": "f_series", "connection_type": "nibegw"},
+                    "entities": {"hotwater_demand_mode": "select.hot_water_comfort_mode_47041"},
+                    "hotwater": {"enabled": True, "strategy": "vv_ai"},
+                    "ha_publish": {"enabled": True, "entity_prefix": "nibepilot"},
+                }
+                posted_f = await _capture(cfg_f, raw_ev)
+                hw_f = posted_f["/states/sensor.nibepilot_hotwater_mode"]
+                st_f = posted_f["/states/sensor.nibepilot_status"]["attributes"]
+                self.assertEqual(hw_f["state"], "normal")
+                self.assertIs(hw_f["attributes"]["temp_lux"], True)
+                self.assertEqual(st_f["summary_sv"], raw_ev["summary_sv"])
+                self.assertEqual(st_f["summary_en"], raw_ev["summary_en"])
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

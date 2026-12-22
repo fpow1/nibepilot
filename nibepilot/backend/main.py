@@ -431,63 +431,67 @@ class NibePilotApp:
         """v1.9.54: read-only alert when the pump stops heating for 2 hours.
 
         Runs in active, simulation, and paused modes. Never writes to the pump,
-        never alters curve offsets, and never counts against write_notify_max_per_hour.
+        never alters curve offsets, never counts against write_notify_max_per_hour,
+        and never aborts the control cycle if any step raises.
         """
-        safety = cfg.get("safety") or {}
-        enabled = bool(safety.get("heat_stop_alert_enabled", True))
-        res = self.heat_stop_watch.observe(telemetry, evaluation, now_ts=now_ts, enabled=enabled)
-        op_mode = str(cfg.get("operation_mode") or "simulation")
-        is_en = str(cfg.get("language") or "sv").strip().lower() == "en"
+        try:
+            safety = cfg.get("safety") or {}
+            enabled = bool(safety.get("heat_stop_alert_enabled", True))
+            res = self.heat_stop_watch.observe(telemetry, evaluation, now_ts=now_ts, enabled=enabled)
+            op_mode = str(cfg.get("operation_mode") or "simulation")
+            is_en = str(cfg.get("language") or "sv").strip().lower() == "en"
 
-        if res.get("started"):
-            self.history_store.log_decision(
-                op_mode,
-                "safety",
-                f"{res['title_sv']}. {res['msg_sv']}",
-                f"{res['title_en']}. {res['msg_en']}",
-            )
-            self._heat_stop_user_notified = False
+            if res.get("started"):
+                self.history_store.log_decision(
+                    op_mode,
+                    "safety",
+                    f"{res['title_sv']}. {res['msg_sv']}",
+                    f"{res['title_en']}. {res['msg_en']}",
+                )
+                self._heat_stop_user_notified = False
 
-        if res.get("should_notify"):
-            title = str(res["title_en"] if is_en else res["title_sv"])
-            msg = str(res["msg_en"] if is_en else res["msg_sv"])
-            ok = False
-            try:
-                ok = bool(await self.ha.create_notification(title, msg, HEAT_STOP_NOTIFICATION_ID))
-            except Exception as exc:
-                logger.warning("Heat stop alert: failed to create HA notification: %s", exc)
+            if res.get("should_notify"):
+                title = str(res["title_en"] if is_en else res["title_sv"])
+                msg = str(res["msg_en"] if is_en else res["msg_sv"])
                 ok = False
-            self.heat_stop_watch.mark_notify_attempt(now_ts, ok)
+                try:
+                    ok = bool(await self.ha.create_notification(title, msg, HEAT_STOP_NOTIFICATION_ID))
+                except Exception as exc:
+                    logger.warning("Heat stop alert: failed to create HA notification: %s", exc)
+                    ok = False
+                self.heat_stop_watch.mark_notify_attempt(now_ts, ok)
 
-            if not self._heat_stop_user_notified and safety.get("write_notify_enabled"):
-                target = str(safety.get("write_notify_target") or "").strip()
-                if re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target):
-                    self._heat_stop_user_notified = True
+                if not self._heat_stop_user_notified and safety.get("write_notify_enabled"):
+                    target = str(safety.get("write_notify_target") or "").strip()
+                    if re.fullmatch(r"(?:script|notify)\.[a-z0-9_]+", target):
+                        self._heat_stop_user_notified = True
 
-                    async def _send_heat_stop() -> None:
-                        try:
-                            await self.ha.call_notify_target(target, title, msg)
-                        except Exception as exc:
-                            logger.warning("Heat stop alert: failed to send notification to %s: %s", target, exc)
+                        async def _send_heat_stop() -> None:
+                            try:
+                                await self.ha.call_notify_target(target, title, msg)
+                            except Exception as exc:
+                                logger.warning("Heat stop alert: failed to send notification to %s: %s", target, exc)
 
-                    task = asyncio.create_task(_send_heat_stop())
-                    self._pending_notify_tasks.add(task)
-                    task.add_done_callback(self._pending_notify_tasks.discard)
+                        task = asyncio.create_task(_send_heat_stop())
+                        self._pending_notify_tasks.add(task)
+                        task.add_done_callback(self._pending_notify_tasks.discard)
 
-        if res.get("recovered"):
-            self.history_store.log_decision(
-                op_mode,
-                "safety",
-                str(res.get("log_sv") or ""),
-                str(res.get("log_en") or ""),
-            )
-            self._heat_stop_user_notified = False
+            if res.get("recovered"):
+                self.history_store.log_decision(
+                    op_mode,
+                    "safety",
+                    str(res.get("log_sv") or ""),
+                    str(res.get("log_en") or ""),
+                )
+                self._heat_stop_user_notified = False
 
-        if res.get("dismiss"):
-            try:
-                await self.ha.dismiss_notification(HEAT_STOP_NOTIFICATION_ID)
-            except Exception as exc:
-                logger.warning("Heat stop alert: failed to dismiss HA notification: %s", exc)
+            if res.get("dismiss"):
+                try:
+                    await self.ha.dismiss_notification(HEAT_STOP_NOTIFICATION_ID)
+                except Exception as exc:
+                    logger.warning("Heat stop alert: failed to dismiss HA notification: %s", exc)
+        except Exception as exc:
+            logger.warning("Heat stop watch error: %s", exc)
 
     ALARM_STARTUP_GRACE_SEC = 180.0
 

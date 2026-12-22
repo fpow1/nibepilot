@@ -32,6 +32,7 @@ SUPPLY_DEFICIT_C = 4.0
 SUPPLY_MAX_RISE_C = 1.0
 COMPRESSOR_IDLE_HZ = 5.0
 HEATER_IDLE_KW = 0.1
+BT7_MAX_RISE_UNKNOWN_CPR_C = 1.0
 RECOVERY_DM_RISE = 20.0
 RECOVERY_CPR_RUN_SEC = 10 * 60.0
 NOTIFY_RETRY_SEC = 10 * 60.0
@@ -153,6 +154,8 @@ class HeatStopWatch:
         self._cpr_run_since: Optional[float] = None
         self._last_payload: Optional[Dict[str, str]] = None
         self._is_flat_alert: bool = True
+        self._startup_dismiss_pending: bool = True
+        self._startup_cpr_run_since: Optional[float] = None
 
     def reset(self) -> None:
         self._samples.clear()
@@ -163,6 +166,7 @@ class HeatStopWatch:
         self._cpr_run_since = None
         self._last_payload = None
         self._is_flat_alert = True
+        self._startup_cpr_run_since = None
 
     @property
     def active(self) -> bool:
@@ -260,6 +264,24 @@ class HeatStopWatch:
         if self._samples and ts < self._samples[-1]["ts"]:
             return {"active": False, "started": False, "recovered": False, "dismiss": False, "should_notify": False}
 
+        # After an add-on restart, dismiss any stale notification left over from
+        # before the restart once measured GM > -200 or the compressor has run
+        # continuously for 10 minutes. Done at most once per process startup.
+        startup_dismiss = False
+        if self._startup_dismiss_pending:
+            if dm_measured and dm is not None and dm > DM_THRESHOLD:
+                startup_dismiss = True
+            elif cpr_running is True:
+                if self._startup_cpr_run_since is None:
+                    self._startup_cpr_run_since = ts
+                elif (ts - self._startup_cpr_run_since) >= RECOVERY_CPR_RUN_SEC:
+                    startup_dismiss = True
+            else:
+                self._startup_cpr_run_since = None
+            if startup_dismiss:
+                self._startup_dismiss_pending = False
+                self._startup_cpr_run_since = None
+
         valid_required = dm_measured and dm is not None and supply is not None and calc_supply is not None
         self._samples.append(
             {
@@ -281,11 +303,27 @@ class HeatStopWatch:
         self._samples = [s for s in self._samples if s["ts"] >= cutoff_keep]
 
         win_start = ts - WINDOW_SEC
-        win = [s for s in self._samples if s["ts"] >= win_start]
+        anchors = [s for s in self._samples if s["ts"] <= win_start]
+        if not anchors:
+            return {
+                "active": False,
+                "started": False,
+                "recovered": False,
+                "dismiss": startup_dismiss,
+                "should_notify": False,
+            }
+        anchor = anchors[-1]
+        win = [anchor] + [s for s in self._samples if s["ts"] > win_start]
         valid = [s for s in win if s["valid_required"]]
 
         if not self._window_qualifies(win, valid, win_start, ts):
-            return {"active": False, "started": False, "recovered": False, "dismiss": False, "should_notify": False}
+            return {
+                "active": False,
+                "started": False,
+                "recovered": False,
+                "dismiss": startup_dismiss,
+                "should_notify": False,
+            }
 
         dms = [float(s["dm"]) for s in valid]
         is_flat = (max(dms) - min(dms)) <= DM_FLAT_TOLERANCE
@@ -303,6 +341,8 @@ class HeatStopWatch:
         self._last_notify_attempt_ts = 0.0
         self._min_dm_since_alert = float(latest["dm"])
         self._cpr_run_since = None
+        self._startup_dismiss_pending = False
+        self._startup_cpr_run_since = None
         self._is_flat_alert = is_flat
         self._last_payload = payload
         return {
@@ -391,9 +431,17 @@ class HeatStopWatch:
             if s["bt7"] is not None:
                 bt7_vals.append(float(s["bt7"]))
 
-        # When compressor freq/state is unknown, require strictly flat degree minutes.
-        if any_cpr_unknown and (max(dms) - min(dms)) > DM_FLAT_TOLERANCE:
-            return False
+        # When compressor freq/state is unknown, require strictly flat degree minutes
+        # and no hot-water charging rise on BT7 (> 1 C) across the window.
+        if any_cpr_unknown:
+            if (max(dms) - min(dms)) > DM_FLAT_TOLERANCE:
+                return False
+            running_min_bt7: Optional[float] = None
+            for b in bt7_vals:
+                if running_min_bt7 is None or b < running_min_bt7:
+                    running_min_bt7 = b
+                elif (b - running_min_bt7) > BT7_MAX_RISE_UNKNOWN_CPR_C:
+                    return False
 
         # Frozen-sensor guard: identical supply AND identical BT7 across the whole window.
         if len(set(sup_vals)) == 1 and len(bt7_vals) == len(valid) and len(set(bt7_vals)) == 1:

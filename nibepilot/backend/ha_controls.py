@@ -14,6 +14,7 @@ from backend.entity_specs import (
     MYUPLINK_BETA_VERIFY_GIVE_UP_SEC,
     MANUAL_WRITE_KEYS,
     MANUAL_WRITE_MAX_DELTA,
+    can_control_hotwater,
     manual_write_profile_ok,
     manual_write_scope,
     resolve_mapping_profile,
@@ -927,13 +928,36 @@ class ControlsMixin:
         # cycle even in simulation with an unverified profile. Simulation
         # with a verified profile still publishes (unchanged behaviour);
         # these are status sensors, never pump writes.
-        if not resolve_mapping_profile(config).get("verified"):
+        mp = resolve_mapping_profile(config)
+        if not mp.get("verified"):
             logger.debug("Skipping status sensor publish: unverified mapping profile")
             return
         prefix = re.sub(r"[^a-z0-9_]", "_", str(config["ha_publish"].get("entity_prefix", "nibepilot")).lower())
         comb = evaluation.get("combined", {})
         price = evaluation.get("price", {})
         hw = evaluation.get("hotwater", {})
+        hw_ctrl = can_control_hotwater(config, mp)
+        summary_sv = str(evaluation.get("summary_sv", "") or "")
+        summary_en = str(evaluation.get("summary_en", "") or "")
+        if hw_ctrl:
+            hw_state = hw.get("demand_mode", "normal")
+            hw_temp_lux = hw.get("trigger_temp_lux", False)
+        else:
+            hw_state = "pump_controlled"
+            hw_temp_lux = False
+            hw_note_sv = "Varmvatten: styrs av pumpen"
+            hw_note_en = "Hot water: controlled by the pump"
+            raw_hw_sv = str(hw.get("reason_sv") or "").strip()
+            raw_hw_en = str(hw.get("reason_en") or "").strip()
+            if raw_hw_sv and raw_hw_sv in summary_sv:
+                summary_sv = summary_sv.replace(raw_hw_sv, hw_note_sv)
+            if raw_hw_en and raw_hw_en in summary_en:
+                summary_en = summary_en.replace(raw_hw_en, hw_note_en)
+            if hw.get("enabled"):
+                if hw_note_sv not in summary_sv:
+                    summary_sv = f"{summary_sv} • {hw_note_sv}" if summary_sv else hw_note_sv
+                if hw_note_en not in summary_en:
+                    summary_en = f"{summary_en} • {hw_note_en}" if summary_en else hw_note_en
 
         sensors = [
             (
@@ -942,8 +966,8 @@ class ControlsMixin:
                 {
                     "friendly_name": "NibePilot Status",
                     "icon": "mdi:heat-pump",
-                    "summary_sv": evaluation.get("summary_sv", ""),
-                    "summary_en": evaluation.get("summary_en", ""),
+                    "summary_sv": summary_sv,
+                    "summary_en": summary_en,
                     "heater_guard_active": comb.get("heater_guard_active", False),
                 },
             ),
@@ -961,11 +985,11 @@ class ControlsMixin:
             ),
             (
                 f"sensor.{prefix}_hotwater_mode",
-                hw.get("demand_mode", "normal"),
+                hw_state,
                 {
                     "friendly_name": "NibePilot Varmvattenläge",
                     "icon": "mdi:water-boiler",
-                    "temp_lux": hw.get("trigger_temp_lux", False),
+                    "temp_lux": hw_temp_lux,
                 },
             ),
         ]
