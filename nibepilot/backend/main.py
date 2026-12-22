@@ -2249,6 +2249,30 @@ async def route_request(
             extra_headers=['Content-Disposition: attachment; filename="nibepilot_telemetry_7d.csv"'],
         )
 
+    if path == "/api/export/decisions.csv" and method == "GET":
+        try:
+            hours = _parse_positive_int((query.get("hours") or ["168"])[0], "hours", max_val=8760)
+        except ValueError as exc:
+            return _json_response({"error": str(exc)}, status=400)
+        cfg = app.config_store.get()
+        tz_name = cfg.get("location", {}).get("time_zone")
+        secrets = [
+            s for s in (
+                (cfg.get("price") or {}).get("tibber_api_token"),
+                getattr(app.ha, "token", None),
+                os.environ.get("SUPERVISOR_TOKEN"),
+                os.environ.get("HA_TOKEN"),
+            )
+            if isinstance(s, str) and len(s.strip()) >= 4
+        ]
+        csv_text = app.history_store.export_decisions_csv(hours=hours, tz_name=tz_name, redact_secrets=secrets)
+        return _build_http_response(
+            200,
+            csv_text.encode("utf-8"),
+            "text/csv; charset=utf-8",
+            extra_headers=['Content-Disposition: attachment; filename="nibepilot_decisions_7d.csv"'],
+        )
+
     if path == "/api/logs" and method == "GET":
         try:
             limit = _parse_positive_int((query.get("limit") or ["60"])[0], "limit", max_val=5000)

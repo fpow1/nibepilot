@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.48 (2026-12-22) — Export av hela beslutsloggen som CSV
+
+- **Ny CSV-export (`history_store.py`, `main.py`):** Lade till `GET /api/export/decisions.csv?hours=168` (upp till 8760 h, standard 168 h) efter samma mönster som `/api/export/telemetry.csv`. Diagnostikfilen innehöll bara de senaste 100 raderna; exporten tar med alla sparade rader i valt fönster med kolumnerna `time_local`, `time_utc`, `mode`, `category`, `msg_sv` och `msg_en` i kronologisk ordning (UTF-8 med BOM för Excel).
+- **Excel- och sekretesskydd (`history_store.py`):** Celler som börjar med `=`, `+`, `-`, `@` (inkl. efter inledande mellanslag/tabb) prefixas med `'` mot formelinjektion. URL:er (`http://`, `https://`, `ws://`, `wss://`), `Bearer`-värden, `token=`/`api_key=`/`password=`/`secret=` samt kända tokens (Tibber/HA) rensas bort ur exporten.
+- **UI & i18n (`index.html`, `i18n.js`, `docs/manual.md`):** Ny knapp **⬇ Beslutslogg (CSV)** / **⬇ Decision Log (CSV)** under *Diagnostik & Logg → Långtidshistorik, Borrhålstrend & Export*.
+- **Tester:** Nya regressionstester i `tests/test_fix_1948_decisions_csv.py` (tomt resultat, ogiltigt `hours`, >100 rader, `å/ä/ö`, citattecken och radbrytningar, formeltecken `= + - @`, inga tokens/adresser, UI-knapp och i18n).
+
 ## 1.9.47 (2026-12-22) — Småfel i skrivvakten och rättade S-register i dokumentationen
 
 - **Rent omladdat läge vid byte från Simulering till Skarp drift (`engine/write_governor.py`, `engine/controller.py`):** `OffsetGovernor._load()` börjar nu alltid från tomt tillstånd (via `_reset_state()`), och ny publik `reload()` körs tillsammans med `resync()` vid övergång från simulering/paus till Skarp drift. Simuleringens mål, räknare, dämpning och frysning kan inte längre följa med in i Skarp drift, och simuleringen skriver aldrig över `offset_governor.json`.

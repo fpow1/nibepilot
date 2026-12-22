@@ -7,10 +7,11 @@ import csv
 import io
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -45,6 +46,36 @@ def _is_row_running(row: sqlite3.Row) -> Tuple[bool, bool]:
     is_active_prio = any(w in prio for w in ("heat", "värme", "varme", "hot", "varm")) or prio in ("20", "30")
     is_running = cpr > 5.0 or (row["compressor_freq"] is None and is_active_prio)
     return is_running, is_hw_prio
+
+
+_URL_RE = re.compile(r"(?:https?|wss?)://[^\s\"'<>]+", re.IGNORECASE)
+_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
+_SECRET_KV_RE = re.compile(r"\b(token|api_key|apikey|password|secret)\s*([:=])\s*[^\s,;\"'`]+", re.IGNORECASE)
+
+
+def _scrub_decision_text(val: Any, redact_secrets: Optional[List[str]] = None) -> str:
+    """Strip URLs, bearer tokens, secret key/value pairs, and known credentials."""
+    if val is None:
+        return ""
+    s = str(val)
+    for sec in redact_secrets or ():
+        tok = sec.strip() if isinstance(sec, str) else ""
+        if len(tok) >= 4:
+            s = s.replace(tok, "[redacted]")
+    s = _URL_RE.sub("[url]", s)
+    s = _BEARER_RE.sub("Bearer [redacted]", s)
+    s = _SECRET_KV_RE.sub(r"\1\2[redacted]", s)
+    return s
+
+
+def _csv_safe_cell(text: str) -> str:
+    """Neutralize Excel/spreadsheet formula injection on untrusted text cells."""
+    if text and (
+        text[0] in ("=", "+", "-", "@", "\t", "\r")
+        or text.lstrip(" \t\r\n").startswith(("=", "+", "-", "@"))
+    ):
+        return "'" + text
+    return text
 
 
 def _safe_avg(vals: List[float], digits: int = 1) -> Optional[float]:
@@ -903,6 +934,38 @@ class HistoryStore:
             iso = local_dt(float(r["ts"]), tz_name).isoformat(timespec="seconds")
             row_vals = [iso] + ["" if r.get(c) is None else r.get(c) for c in cols[1:]]
             writer.writerow(row_vals)
+        return "\ufeff" + buf.getvalue()
+
+    def export_decisions_csv(
+        self,
+        hours: int = 168,
+        tz_name: Optional[str] = None,
+        redact_secrets: Optional[List[str]] = None,
+    ) -> str:
+        """Export decision_log entries within the last `hours` as Excel-safe CSV."""
+        hours_clamped = max(1, min(int(hours), 8760))
+        cutoff = time.time() - hours_clamped * 3600.0
+        with self._conn_ctx() as conn:
+            rows = conn.execute(
+                "SELECT ts, mode, category, msg_sv, msg_en FROM decision_log WHERE ts >= ? ORDER BY ts ASC, id ASC",
+                (cutoff,),
+            ).fetchall()
+        cols = ["time_local", "time_utc", "mode", "category", "msg_sv", "msg_en"]
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(cols)
+        for r in rows:
+            ts = float(r["ts"])
+            iso_local = local_dt(ts, tz_name).isoformat(timespec="seconds")
+            iso_utc = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="seconds")
+            writer.writerow([
+                iso_local,
+                iso_utc,
+                _csv_safe_cell(_scrub_decision_text(r["mode"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["category"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["msg_sv"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["msg_en"], redact_secrets)),
+            ])
         return "\ufeff" + buf.getvalue()
 
     def clear_logs(self) -> None:
