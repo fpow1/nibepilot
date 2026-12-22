@@ -40,7 +40,6 @@ from backend.ha_client import (
     NON_ACKABLE_ALARM_CODES,
     HomeAssistantClient,
     backup_snapshot_needs_fill,
-    backup_value_keys,
     merge_backup_snapshot,
 )
 from backend.history_store import HistoryStore
