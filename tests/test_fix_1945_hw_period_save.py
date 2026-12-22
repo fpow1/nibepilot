@@ -683,14 +683,25 @@ class TestHwPeriodSave1945(unittest.TestCase):
                 self.assertEqual(cfg["pump_backup_snapshot"].get("base_offset_s1"), 1.0)
                 self.assertEqual(cfg["pump_backup_snapshot"].get("hotwater_demand_mode"), "NORMAL")
 
-                # Stop writes 0.0, then normal price restores 30.0 in the SAME process
+                # Stop writes 0.0, then normal price restores 30.0 in the SAME process.
+                # Reset cache/backoff because raw0/raw30's own POST /api/config cycle
+                # ran with state_map="0" (and CI runners can reach live price APIs).
+                app.ha.clear_write_backoff()
+                app.ha._last_states_cache["number.period_hw_47134"] = {
+                    "entity_id": "number.period_hw_47134",
+                    "state": "30",
+                    "attributes": {"min": 0, "max": 60, "step": 1},
+                }
                 tel = {"hotwater_top": 52.0, "outdoor_temp": 4.0, "degree_minutes": -50.0, "alarm_active": False, "alarm_unknown": False}
                 engine = ControlEngine(seed_demo=False)
                 ev_stop = engine.evaluate(cfg, tel, [], _price_slots(current_expensive=True), now_ts=float(BASE_HR + 600))
                 self.assertTrue(ev_stop["hotwater"]["block_hw"])
                 calls.clear()
                 await app.ha.apply_controls(cfg, ev_stop)
-                self.assertTrue(any(c.get("entity_id") == "number.period_hw_47134" and c.get("value") == 0.0 for c in calls))
+                self.assertTrue(
+                    any(c.get("entity_id") == "number.period_hw_47134" and c.get("value") == 0.0 for c in calls),
+                    f"Expected Stop write 47134=0.0, got {calls} (last_cache={app.ha._last_states_cache.get('number.period_hw_47134')})",
+                )
 
                 calls.clear()
                 app.ha._last_states_cache["number.period_hw_47134"]["state"] = "0"
