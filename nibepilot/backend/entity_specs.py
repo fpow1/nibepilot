@@ -261,7 +261,8 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         forbidden_units=("°c", "c", "hz", "w", "kw", "kwh", "dm", "gm", "ppm", "bar"),
         forbidden_device_classes=("temperature", "frequency", "power", "energy", "monetary"),
         value_range=(0.0, 100.0),
-        verified_registers={"f_series": ("43437", "43181"), "s_series": ("31103",)},  # 43181 = GP1 on F730/F750 (#61)
+        exclude_pattern=r"gp12|eb10\d.*gp12",
+        verified_registers={"f_series": ("43437", "43181"), "s_series": ("31103", "31637")},  # 43181 = F730/F750 (#61); 31637 = VVM S320/S325/S2125 (#58)
     ),
     "brine_pump_speed": _spec(
         access="read",
@@ -1473,7 +1474,7 @@ _MODBUS_TCP_VERIFIED_REGISTERS: Dict[str, Tuple[str, ...]] = {
     "calc_supply_s1": ("31018",),
     "compressor_freq": ("31047", "31804"),
     "heater_power": ("31028",),
-    "supply_pump_speed": ("31103",),
+    "supply_pump_speed": ("31103", "31637"),  # 31637 = GP1 on VVM S320/S325/S2125 (#58)
     "brine_pump_speed": ("31105",),
     # v1.9.22: outdoor-unit / compressor-module BT16 (EB101 on VVM S/SMO S,
     # EP15/EP14 on S735) - never S135 (30363, exhaust-air recovery module);
@@ -1506,6 +1507,11 @@ _S_SERIES_ONLY_REGISTERS: FrozenSet[str] = frozenset({
     "40027", "40031", "40056", "40057", "40697", "40698", "40940", "40159", "40063",
 })
 _UNVERIFIED_BARE_REGISTERS: FrozenSet[str] = frozenset({"40159"})
+# v1.9.50 (#58): verified against yozik04/nibe nibe/data/*.json:
+# s320_s325.json and s2125.json expose 31637 as "Heating medium pump speed (GP1)".
+# smos40.json exposes 31637 as "Charge pump speed (EB101-GP12)" (NOT GP1), and
+# s1155_s1255/s1156_s1256/s735 do not have 31637 at all (only 31103).
+_S_GP1_31637_MODELS: FrozenSet[str] = frozenset({"f2050_vvm_s", "s2125_vvm_s"})
 
 CONNECTION_PROFILES: Dict[str, Dict[str, Any]] = {
     "nibegw": {
@@ -1664,6 +1670,7 @@ def resolve_mapping_profile(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "id": conn_type,
         "connection_type": conn_type,
         "effective_series": eff_series,
+        "model_id": mid,
         "climate_systems": climate_systems,
         "verified": True,
         "reason": "",
@@ -1959,6 +1966,12 @@ def validate_entity_for_profile(
             return False, f"NibeGW/F-series register in '{eid}' is not valid for modbus_tcp"
         if any(r in _UNVERIFIED_BARE_REGISTERS for r in reg5_hits):
             return False, f"unverified register in '{eid}' is not valid for modbus_tcp"
+        if entity_key == "supply_pump_speed" and "31637" in reg5_hits:
+            if "gp12" in text:
+                return False, f"register 31637 in '{eid}' is GP12 charge pump, not GP1"
+            prof_model = str(prof.get("model_id") or "").strip().lower()
+            if prof_model and prof_model != "custom" and prof_model not in _S_GP1_31637_MODELS:
+                return False, f"register 31637 is not GP1 on model '{prof_model}'"
         allowed_regs = (prof.get("verified_registers") or {}).get(entity_key) or ()
         if reg5_hits and allowed_regs and not any(r in allowed_regs for r in reg5_hits):
             return False, f"register {reg5_hits[0]} in '{eid}' does not match modbus_tcp '{entity_key}'"

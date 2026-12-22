@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.50 (2026-12-22) — GP1-register 31637 på VVM S320/S325/S2125 (#58)
+
+- **Godkänner `31637` som GP1 (`supply_pump_speed`) på VVM S (`entity_specs.py`, `ha_common.py`, `ha_discovery.py`, `pump_models.py`, `js/utils.js`):** Kontrollerat mot `yozik04/nibe`: i `s320_s325.json` och `s2125.json` är `31637` *Heating medium pump speed (GP1)* (`%`), medan `smos40.json` använder `31637` för *Charge pump speed (EB101-GP12)* och `s1155_s1255`/`s1156_s1256`/`s735` saknar registret. `31637` godkänns därför bara för `f2050_vvm_s`, `s2125_vvm_s` och `custom` (`s_series`), och `GP12` blockeras alltid.
+- **Discovery & befintliga mappningar:** Auto-upptäckt föredrar `31637` på `f2050_vvm_s`/`s2125_vvm_s` och behåller `31103` på övriga S-modeller (eller om bara `31103` finns). Befintlig mappning på `31103` byts aldrig automatiskt. Registertipsen visar `31637 / 31103` för VVM S.
+- **Dokumentation (`docs/modellmatris.md`):** Uppdaterade GP1-noten för S-serien.
+- **Tester:** Nya regressionstester i `tests/test_fix_1950_s320_gp1.py`.
+
 ## 1.9.49 (2026-12-22) — Visa standardvärde och återställ ett fält i taget (#72)
 
 - **Servern levererar standardvärden (`config_store.py`, `main.py`):** Ny `export_config_defaults_for_client()` skickas i `/api/bootstrap` som `config_defaults` direkt från `DEFAULT_CONFIG` (inga duplicerade standardvärden i JavaScript). Omfattar bara inställningssektioner — aldrig entiteter, pumpmodell/anslutning, grundförskjutning, plats eller hemligheter som `tibber_api_token`.

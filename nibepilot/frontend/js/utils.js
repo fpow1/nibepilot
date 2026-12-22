@@ -284,7 +284,7 @@
     // v1.9.38 (#61): a few NibeGW registers differ per model (F730/F750 GP1 = 43181).
     const perModel = (NP.state.pumpModels && NP.state.pumpModels.model_registers) || {};
     const mid = String(modelId || "").trim().toLowerCase();
-    if (ct === "nibegw" && perModel[mid] && perModel[mid][key]) return perModel[mid][key];
+    if ((ct === "nibegw" || ct === "modbus_tcp") && perModel[mid] && perModel[mid][key]) return perModel[mid][key];
     if (ct === "nibegw" || ct === "modbus_tcp" || ct === "myuplink") {
       return (regs[ct] && regs[ct][key]) || "";
     }

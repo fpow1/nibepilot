@@ -816,6 +816,8 @@ def cop_available(config: Optional[Dict[str, Any]]) -> bool:
 MODEL_REGISTER_OVERRIDES: Dict[str, Dict[str, str]] = {
     "f730": {"supply_pump_speed": "43181"},
     "f750": {"supply_pump_speed": "43181"},
+    "f2050_vvm_s": {"supply_pump_speed": "31637 / 31103"},
+    "s2125_vvm_s": {"supply_pump_speed": "31637 / 31103"},
 }
 
 

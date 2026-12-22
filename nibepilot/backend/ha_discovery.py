@@ -118,7 +118,7 @@ class DiscoveryMixin:
         _nibe_model_re = re.compile(r"(?<![a-z0-9])(f1[12]\d\d|f[347]\d\d|s1[12]\d\d|s[237]\d\d|vvm|smo)(?![a-z0-9])", re.IGNORECASE)
         _alarm_reg_re = re.compile(r"(?<![0-9])(45001|31976)(?![0-9])")
         _s_modbus_sig_re = re.compile(
-            r"(?<![0-9])(30001|30002|30005|30006|30007|30008|30009|30010|30011|30012|30020|30021|31029|31047|31976|31977|40027|40030|40031|40056|40057|40697|40698|40019|40940)(?![0-9])"
+            r"(?<![0-9])(30001|30002|30005|30006|30007|30008|30009|30010|30011|30012|30020|30021|31029|31047|31103|31637|31976|31977|40027|40030|40031|40056|40057|40697|40698|40019|40940)(?![0-9])"
         )
         _f_nibegw_sig_re = re.compile(
             r"(?<![0-9])(40004|40008|40013|40014|40015|40016|43005|43009|43084|43086|43136|43181|43427|43437|43439|45001|47007|47011|47041|47134|47206|47371|48072|48132|10060)(?![0-9])"
@@ -244,6 +244,7 @@ class DiscoveryMixin:
         concrete_spec = model_spec if (model_spec and model_spec.get("id") != "custom") else None
         is_f750 = str((concrete_spec or {}).get("id") or model_id or "").strip().lower() == "f750"
         is_f7x0 = str((concrete_spec or {}).get("id") or model_id or "").strip().lower() in ("f730", "f750")
+        is_vvm_s = str((concrete_spec or {}).get("id") or model_id or "").strip().lower() in ("f2050_vvm_s", "s2125_vvm_s")
 
         active_rules = _DISCOVERY_RULES_BY_PROFILE.get(active_rule_profile_id, _COMMON_HOUSE_DISCOVERY_RULES)
 
@@ -297,6 +298,10 @@ class DiscoveryMixin:
             elif is_f7x0 and key == "supply_pump_speed":
                 # v1.9.38 (#61): GP1 on F730/F750 is the charge pump, 43181.
                 key_patterns = [r"(?<![0-9])43181(?![0-9])", r"charge.?pump.*speed", r"laddpump"] + key_patterns
+            elif is_vvm_s and key == "supply_pump_speed":
+                # v1.9.50 (#58): on VVM S320/S325 (+ F2050/S2125), 31103 often
+                # reads only 0/100 % while 31637 reports live GP1 speed.
+                key_patterns = [r"(?<![0-9])31637(?![0-9])"] + key_patterns
             for pat in key_patterns:
                 regex = re.compile(pat, re.IGNORECASE)
                 found = None
