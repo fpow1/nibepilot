@@ -926,7 +926,12 @@ def _clear_stale_entity_mappings(config: Dict[str, Any]) -> List[str]:
     # case — clearing it here used to make a blocked VV period (47134=0)
     # permanent after exit/restart, with the step silently skipped.
     snap = config.get("pump_backup_snapshot")
-    snapshot_has_hw_period = isinstance(snap, dict) and snap.get("hotwater_period") is not None
+    raw_snap_hp = snap.get("hotwater_period") if isinstance(snap, dict) else None
+    try:
+        snap_hp_val = None if isinstance(raw_snap_hp, bool) or raw_snap_hp is None else float(raw_snap_hp)
+    except (TypeError, ValueError):
+        snap_hp_val = None
+    snapshot_has_hw_period = snap_hp_val is not None and math.isfinite(snap_hp_val) and snap_hp_val > 0
     gate_ctx = gate_context_from_config(
         config,
         model_spec=get_model_spec(

@@ -488,6 +488,7 @@ class NibePilotEngineTests(unittest.TestCase):
             live["operation_mode"] = "active"
             live["entities"]["hotwater_period"] = "number.period_hw"
             live["entities"]["hotwater_demand_mode"] = "select.hw_mode"
+            live["pump_backup_snapshot"] = {"hotwater_period": 20.0}
             ha._last_states_cache["number.period_hw"] = {"entity_id": "number.period_hw", "state": "20"}
             ha._last_states_cache["select.hw_mode"] = {
                 "entity_id": "select.hw_mode",

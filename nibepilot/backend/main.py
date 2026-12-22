@@ -35,7 +35,7 @@ from backend.entity_specs import (
     gate_context_from_config,
     resolve_mapping_profile,
 )
-from backend.ha_common import _parse_float, valid_backup_hw_period
+from backend.ha_common import _parse_float, has_full_backup_snapshot, valid_backup_hw_period
 from backend.ha_client import (
     NON_ACKABLE_ALARM_CODES,
     HomeAssistantClient,
@@ -475,6 +475,7 @@ class NibePilotApp:
                     # State-Diff Guard inside apply_controls ensures ONLY changed registers are written!
                     self.ha.retry_only_eids = retry_only
                     try:
+                        cfg = await _ensure_hw_period_backup_before_stop(self, cfg, evaluation)
                         actions = await self.ha.apply_controls(cfg, evaluation)
                     finally:
                         self.ha.retry_only_eids = None
@@ -1114,7 +1115,7 @@ async def _capture_backup_if_needed(app: "NibePilotApp", cfg: Dict[str, Any]) ->
     if merged == snap:
         return cfg
     updated = app.config_store.update({"pump_backup_snapshot": merged})
-    first = not backup_value_keys(snap)
+    first = not has_full_backup_snapshot(snap)
     app.history_store.log_decision(
         "active",
         "safety",
@@ -1136,10 +1137,10 @@ async def _capture_hw_period_backup_if_missing(app: "NibePilotApp", cfg: Dict[st
     if not hw_period_eid:
         return cfg
     snap = dict(cfg.get("pump_backup_snapshot") or {})
-    if not backup_value_keys(snap):
+    if not has_full_backup_snapshot(snap):
         logger.warning(
-            "Ingen pumpbackup finns ännu vid sparning i Skarp drift — sparar ingen halv backup för VV Periodtid (47134) / "
-            "No pump backup snapshot exists yet while saving in Active Control — skipping partial hotwater_period (47134) backup"
+            "Ingen full pumpbackup finns ännu vid sparning i Skarp drift — sparar ingen halv backup för VV Periodtid (47134) / "
+            "No full pump backup snapshot exists yet while saving in Active Control — skipping partial hotwater_period (47134) backup"
         )
         return cfg
     if valid_backup_hw_period(snap) is not None:
@@ -1157,6 +1158,52 @@ async def _capture_hw_period_backup_if_missing(app: "NibePilotApp", cfg: Dict[st
         "safety",
         f"Kompletterade backupen med VV Periodtid (47134) = {snap['hotwater_period']:g}.",
         f"Filled the pump backup snapshot with hot water period (47134) = {snap['hotwater_period']:g}.",
+    )
+    return updated
+
+
+async def _ensure_hw_period_backup_before_stop(
+    app: "NibePilotApp", cfg: Dict[str, Any], evaluation: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Before Stop may write 0 to 47134, ensure a valid (> 0) baseline is persisted on disk.
+
+    If no full backup exists yet, mark the snapshot with partial_hw_period_only=True so
+    restore_safe_defaults still restores every other pump setting to defaults while also
+    restoring hotwater_period (47134) to the saved positive value.
+    """
+    hw = evaluation.get("hotwater") or {}
+    if not hw.get("enabled") or not hw.get("block_hw"):
+        return cfg
+    if not app.ha.is_connected_to_ha:
+        return cfg
+    snap = dict(cfg.get("pump_backup_snapshot") or {})
+    if valid_backup_hw_period(snap) is not None:
+        return cfg
+    hw_period_eid = str((cfg.get("entities") or {}).get("hotwater_period") or "").strip()
+    if not hw_period_eid:
+        return cfg
+    if not SafetyValidator.entity_target_allowed(
+        "hotwater_period",
+        hw_period_eid,
+        config=cfg,
+        entity_obj=app.ha._last_states_cache.get(hw_period_eid),
+    ):
+        return cfg
+    _, st_obj, _err = await app.ha._fetch_single_entity(hw_period_eid)
+    if st_obj is None:
+        return cfg
+    val = _parse_float(st_obj.get("state"))
+    if val is None or not math.isfinite(val) or val <= 0:
+        return cfg
+    if not has_full_backup_snapshot(snap):
+        snap["partial_hw_period_only"] = True
+    snap["hotwater_period"] = round(val, 2)
+    updated = app.config_store.update({"pump_backup_snapshot": snap})
+    app.history_store.log_decision(
+        "active",
+        "safety",
+        f"Sparade ursprungligt värde för VV Periodtid (47134) = {snap['hotwater_period']:g} före Stopp.",
+        f"Saved baseline Hot water period (47134) = {snap['hotwater_period']:g} before Stop.",
     )
     return updated
 
@@ -1750,7 +1797,7 @@ async def route_request(
                     )
                     restored = await app.ha.restore_safe_defaults(updated, telemetry=app.latest_telemetry)
                     if restored:
-                        used_backup = bool(backup_value_keys(updated.get("pump_backup_snapshot")))
+                        used_backup = has_full_backup_snapshot(updated.get("pump_backup_snapshot"))
                         snapshot_note_sv = (
                             " (via senast verifierade snapshot-profilen, nuvarande profil overifierad)"
                             if via_snapshot
@@ -1843,6 +1890,7 @@ async def route_request(
         cfg_now = app.config_store.get()
         old_hp = valid_backup_hw_period(cfg_now.get("pump_backup_snapshot"))
         snap = await app.ha.capture_pump_backup_snapshot(cfg_now)
+        snap.pop("partial_hw_period_only", None)
         if valid_backup_hw_period(snap) is None and old_hp is not None:
             snap["hotwater_period"] = old_hp
         updated = app.config_store.update({"pump_backup_snapshot": snap})
@@ -1862,7 +1910,7 @@ async def route_request(
     if path == "/api/backup/restore" and method == "POST":
         async with app._get_eval_lock():
             cfg_now = app.config_store.get()
-            if not cfg_now.get("pump_backup_snapshot"):
+            if not has_full_backup_snapshot(cfg_now.get("pump_backup_snapshot")):
                 return _json_response({"ok": False, "error": "No pump backup snapshot saved yet."}, status=400)
             block = SafetyValidator.restore_write_block_reason(
                 cfg_now,

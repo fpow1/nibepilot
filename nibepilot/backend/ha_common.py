@@ -74,7 +74,7 @@ def nibe_write_context(entity_key: str, config: Dict[str, Any]) -> Iterator[None
 # connection profile at capture time, so a failsafe restore can still run
 # when the *current* profile later becomes unverified.
 _BACKUP_PROFILE_META_KEYS = frozenset({"profile_id", "connection_type", "pump_series", "model_id"})
-_BACKUP_META_KEYS = frozenset({"captured_at", "source"}) | _BACKUP_PROFILE_META_KEYS
+_BACKUP_META_KEYS = frozenset({"captured_at", "source", "partial_hw_period_only"}) | _BACKUP_PROFILE_META_KEYS
 NON_ACKABLE_ALARM_CODES = frozenset({"on", "true", "problem", "active", "aktivt larm"})
 
 # v1.9.22: one alarm model. Nibe separates alarms (red lamp, logged,
@@ -174,10 +174,18 @@ def valid_backup_hw_period(snap: Optional[Dict[str, Any]]) -> Optional[float]:
     return val
 
 
+def has_full_backup_snapshot(snap: Optional[Dict[str, Any]]) -> bool:
+    """True only when a backup snapshot represents a full baseline (not just partial hw_period)."""
+    if not isinstance(snap, dict) or snap.get("partial_hw_period_only"):
+        return False
+    return bool(backup_value_keys(snap))
+
+
 def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Keep already saved originals and fill only keys the previous read missed."""
     base = dict(existing or {})
     added = False
+    added_non_period = False
     for key, val in (fresh or {}).items():
         if key in _BACKUP_PROFILE_META_KEYS:
             # Profile meta is not a saved pump value: adopt it when the
@@ -198,7 +206,11 @@ def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Di
             continue
         base[key] = val
         added = True
-    if added and not backup_value_keys(existing):
+        if key != "hotwater_period":
+            added_non_period = True
+    if base.get("partial_hw_period_only") and added_non_period:
+        base.pop("partial_hw_period_only", None)
+    if added and not has_full_backup_snapshot(existing):
         if (fresh or {}).get("captured_at"):
             base["captured_at"] = fresh["captured_at"]
         if (fresh or {}).get("source"):
@@ -212,14 +224,16 @@ def merge_backup_snapshot(existing: Optional[Dict[str, Any]], fresh: Optional[Di
 def backup_snapshot_needs_fill(snap: Optional[Dict[str, Any]], config: Dict[str, Any]) -> bool:
     """True when a mapped entity still has no saved original value."""
     ent = config.get("entities", {})
+    saved = snap or {}
+    if isinstance(saved, dict) and saved.get("partial_hw_period_only"):
+        return True
     configured = [
         (snap_key, ent_key)
         for snap_key, ent_key, _kind in backup_read_plan(config)
         if str(ent.get(ent_key) or "").strip()
     ]
-    saved = snap or {}
     if not configured:
-        return not backup_value_keys(saved)
+        return not has_full_backup_snapshot(saved)
     for snap_key, _ent_key in configured:
         if snap_key == "hotwater_period":
             if valid_backup_hw_period(saved) is None:
