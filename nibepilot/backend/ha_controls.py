@@ -665,13 +665,15 @@ class ControlsMixin:
 
             hw_p_eid = ent.get("hotwater_period", "")
             snap_hw_period = valid_backup_hw_period(snap)
-            if (not has_backup or snap_hw_period is not None) and SafetyValidator.entity_target_allowed(
+            if (not has_backup or snap_hw_period is not None or self._hw_period_forced_off) and SafetyValidator.entity_target_allowed(
                 "hotwater_period", hw_p_eid, config=config, entity_obj=self._last_states_cache.get(hw_p_eid)
             ):
                 period_val = float(snap_hw_period if snap_hw_period is not None else 20.0)
                 if await _attempt(hw_p_eid, lambda val=period_val, target=hw_p_eid: self._set_number_if_changed(target, val), entity_key="hotwater_period"):
                     w_hp = self._cached_float(hw_p_eid)
                     actions.append({"target": hw_p_eid, "value": str(w_hp if w_hp is not None else period_val)})
+                if not any(f.get("target") == hw_p_eid for f in self.restore_failures):
+                    self._hw_period_forced_off = False
 
             hw_m_eid = ent.get("hotwater_demand_mode", "")
             if (not has_backup or "hotwater_demand_mode" in snap) and SafetyValidator.entity_target_allowed(

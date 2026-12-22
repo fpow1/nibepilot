@@ -844,6 +844,43 @@ class TestHwPeriodSave1945(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_restore_safe_defaults_restores_20_when_forced_off_and_backup_lacks_period(self) -> None:
+        async def _run() -> None:
+            for snap in (
+                {"captured_at": "2026-12-20T00:00:00+00:00", "base_offset_s1": 1.0},
+                {"captured_at": "2026-12-20T00:00:00+00:00", "base_offset_s1": 1.0, "hotwater_period": 0.0},
+            ):
+                cfg = _base_cfg("nibegw", "price_levels")
+                cfg["operation_mode"] = "active"
+                cfg["entities"]["hotwater_period"] = "number.period_hw_47134"
+                cfg["pump_backup_snapshot"] = snap
+                ha = HomeAssistantClient()
+                ha.base_url = "http://fake-ha/api"
+                ha.token = "tok"
+                ha.mode = "supervisor"
+                ha._hw_period_forced_off = True
+                calls = []
+
+                async def fake_http(method, path, payload=None, timeout=8.0):
+                    calls.append(payload or {})
+                    return {}
+
+                ha._http = fake_http  # type: ignore[method-assign]
+                ha._last_states_cache["number.period_hw_47134"] = {
+                    "entity_id": "number.period_hw_47134",
+                    "state": "0",
+                    "attributes": {"min": 0, "max": 60, "step": 1},
+                }
+                await ha.restore_safe_defaults(cfg, telemetry={"alarm_active": False, "alarm_unknown": False})
+                self.assertEqual(
+                    [(c.get("entity_id"), c.get("value")) for c in calls],
+                    [("number.period_hw_47134", 20.0)],
+                    f"Expected restore_safe_defaults to restore 20.0 when forced_off=True and snap={snap}, got {calls}",
+                )
+                self.assertFalse(ha._hw_period_forced_off)
+
+        asyncio.run(_run())
+
     def test_forms_js_visibility_matches_backend_gate(self) -> None:
         js = (ROOT / "nibepilot" / "frontend" / "js" / "forms.js").read_text(encoding="utf-8")
         line = next(x for x in js.splitlines() if '["hw", "hotwater_period"' in x)
