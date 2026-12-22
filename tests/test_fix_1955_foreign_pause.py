@@ -374,7 +374,17 @@ class TestForeignChangePauseAndNotifications(unittest.TestCase):
                 saved = json.loads(holds_path.read_text(encoding="utf-8"))
                 self.assertEqual(saved[EID]["ours"], "-1")
                 self.assertEqual(saved[EID]["to"], "-2")
+                self.assertFalse(saved[EID]["notified"])
                 self.assertAlmostEqual(saved[EID]["until_wall"], t0_wall + 0.75 * 3600.0, delta=0.5)
+
+                async def fake_create1(title: str, message: str, nid: str) -> bool:
+                    return True
+
+                app1.ha.create_notification = fake_create1  # type: ignore[method-assign]
+                app1._handle_new_foreign_changes(cfg)
+                await app1._process_foreign_change_notifications(cfg, now_ts=t0_wall)
+                saved_after_send = json.loads(holds_path.read_text(encoding="utf-8"))
+                self.assertTrue(saved_after_send[EID]["notified"])
 
                 # Restart 15 min later (30 min left, must NOT reset to 45 min).
                 t1_wall = t0_wall + 900.0
@@ -659,9 +669,16 @@ class TestForeignChangePauseAndNotifications(unittest.TestCase):
                     self.assertIn("S1", app1.ha.restore_skipped_foreign[0]["msg_en"])
                     self.assertTrue(any("Shutdown failsafe: leaving curve offset S1" in m for m in logs.output))
 
-                    # Verify pause_h persisted in foreign_holds.json.
+                    # Verify pause_h persisted in foreign_holds.json and mark notified before restart.
+                    async def fake_create1(title: str, message: str, nid: str) -> bool:
+                        return True
+
+                    app1.ha.create_notification = fake_create1  # type: ignore[method-assign]
+                    app1._handle_new_foreign_changes(cfg)
+                    await app1._process_foreign_change_notifications(cfg, now_ts=t0_wall)
                     saved = json.loads((Path(d) / "foreign_holds.json").read_text(encoding="utf-8"))
                     self.assertAlmostEqual(saved[EID]["pause_h"], 0.75, places=4)
+                    self.assertTrue(saved[EID]["notified"])
 
                     # Restart 10 min later: remaining ~35 min continues, and after
                     # FOREIGN_WRITE_GRACE_SEC there is NO new foreign change and NO new alert.
@@ -772,6 +789,58 @@ class TestForeignChangePauseAndNotifications(unittest.TestCase):
             self.assertAlmostEqual(until_mono - now_mono, 0.75 * 3600.0, delta=1.0)
             saved = json.loads(holds_path.read_text(encoding="utf-8"))
             self.assertAlmostEqual(saved[EID]["until_wall"], now_wall + 0.75 * 3600.0, delta=1.0)
+
+    def test_restart_retries_notification_when_unsent_before_restart(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as d:
+                holds_path = Path(d) / "foreign_holds.json"
+                cfg = _active_cfg(pause_h=0.75, lang="sv")
+                app1 = self._make_app(d, cfg)
+                t0_wall = time.time()
+                t0_mono = time.monotonic()
+
+                async def failing_create(title: str, message: str, nid: str) -> bool:
+                    raise RuntimeError("HA down")
+
+                app1.ha.create_notification = failing_create  # type: ignore[method-assign]
+                with (
+                    patch("backend.ha_client.time.time", return_value=t0_wall),
+                    patch("backend.ha_client.time.monotonic", return_value=t0_mono),
+                ):
+                    app1.ha.detect_foreign_changes(cfg, _st("-1"))
+                    app1.ha.detect_foreign_changes(cfg, _st("-2"))
+                app1._handle_new_foreign_changes(cfg)
+                await app1._process_foreign_change_notifications(cfg, now_ts=t0_wall)
+
+                saved = json.loads(holds_path.read_text(encoding="utf-8"))
+                self.assertFalse(saved[EID]["notified"])
+
+                # Restart before notification succeeded -> retried on first cycle, then marked notified.
+                created2: list[tuple[str, str, str]] = []
+
+                async def ok_create(title: str, message: str, nid: str) -> bool:
+                    created2.append((title, message, nid))
+                    return True
+
+                with (
+                    patch("backend.ha_client.time.time", return_value=t0_wall + 60.0),
+                    patch("backend.ha_client.time.monotonic", return_value=t0_mono + 60.0),
+                ):
+                    app2 = self._make_app(d, cfg)
+                app2.ha.create_notification = ok_create  # type: ignore[method-assign]
+                await app2._process_foreign_change_notifications(cfg, now_ts=t0_wall + 60.0)
+                self.assertEqual(len(created2), 1)
+                self.assertEqual(created2[0][2], "nibepilot_foreign_change_s1")
+                self.assertIn("S1 ändrades från -1 till -2", created2[0][1])
+                self.assertIn("45 minuterna", created2[0][1])
+                saved2 = json.loads(holds_path.read_text(encoding="utf-8"))
+                self.assertTrue(saved2[EID]["notified"])
+
+                # Next cycle sends no duplicate.
+                await app2._process_foreign_change_notifications(cfg, now_ts=t0_wall + 120.0)
+                self.assertEqual(len(created2), 1)
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":

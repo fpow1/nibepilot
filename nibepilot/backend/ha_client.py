@@ -257,6 +257,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 "until_wall": until_wall,
                 "to": str(entry["to"]),
                 "pause_h": saved_pause_h,
+                "notified": bool(entry.get("notified", True)),
             }
             self._write_fail_backoff[str(eid)] = (until_mono, 1, "foreign_change")
             self._known_values[str(eid)] = str(entry["to"])
@@ -283,6 +284,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 "to": hold["to"],
                 "until_wall": hold["until_wall"],
                 "pause_h": float(hold.get("pause_h", 0.75)),
+                "notified": bool(hold.get("notified", False)),
             }
         try:
             tmp = path.with_suffix(".tmp")
@@ -865,6 +867,16 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     FOREIGN_WATCH_KEYS = ("curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4")
     FOREIGN_WRITE_GRACE_SEC = 600.0
 
+    def mark_foreign_hold_notified(self, key: str) -> None:
+        """Persist that the HA notification for an active foreign-change hold was sent."""
+        changed = False
+        for hold in self._foreign_hold.values():
+            if hold.get("key") == key and not hold.get("notified"):
+                hold["notified"] = True
+                changed = True
+        if changed:
+            self._persist_foreign_holds()
+
     def has_active_foreign_hold(self, entity_id: str) -> bool:
         """True while ``entity_id`` has an active foreign-change pause."""
         if not entity_id:
@@ -998,6 +1010,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                     "until_wall": until_wall,
                     "to": str(val),
                     "pause_h": pause_h,
+                    "notified": False,
                 }
                 self._persist_foreign_holds()
                 tail_sv = f" NibePilot pausar sin styrning där i {pause_min} minuter. Spara inställningarna för att återuppta direkt."

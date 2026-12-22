@@ -136,22 +136,42 @@ class NibePilotApp:
             set_default_timezone(init_tz)
         self.ha.set_state_dir(resolved_data_dir)
         # v1.9.55: remember active foreign-change holds loaded from disk so
-        # returning to ours, expiry, or Save dismisses the existing HA alert
-        # without re-sending duplicates on startup.
+        # already-sent alerts are dismissed without duplicates, while alerts
+        # that never succeeded before restart are retried on the next cycle.
+        _is_en_boot = str(self.config_store.get().get("language") or "sv").strip().lower() == "en"
         for _hold in getattr(self.ha, "_foreign_hold", {}).values():
             _key = str(_hold.get("key") or "")
             if _key.startswith("curve_offset_s") and _key[-1:].isdigit():
                 _sys_idx = int(_key[-1])
                 if 1 <= _sys_idx <= 4:
-                    self._foreign_notify_state[_sys_idx] = {
-                        "notification_id": f"nibepilot_foreign_change_s{_sys_idx}",
-                        "title": "",
-                        "message": "",
-                        "sent": True,
-                        "last_attempt_ts": None,
-                        "user_notified": True,
-                        "_seq": 0,
-                    }
+                    if _hold.get("notified", True):
+                        self._foreign_notify_state[_sys_idx] = {
+                            "notification_id": f"nibepilot_foreign_change_s{_sys_idx}",
+                            "title": "",
+                            "message": "",
+                            "sent": True,
+                            "last_attempt_ts": None,
+                            "user_notified": True,
+                            "_seq": 0,
+                        }
+                    else:
+                        _title, _msg = self._format_foreign_change_notification(
+                            _sys_idx,
+                            _hold.get("ours"),
+                            _hold.get("to"),
+                            float(_hold.get("pause_h", 0.75)),
+                            _is_en_boot,
+                            ours_v=_hold.get("ours"),
+                        )
+                        self._foreign_notify_state[_sys_idx] = {
+                            "notification_id": f"nibepilot_foreign_change_s{_sys_idx}",
+                            "title": _title,
+                            "message": _msg,
+                            "sent": False,
+                            "last_attempt_ts": None,
+                            "user_notified": False,
+                            "_seq": 0,
+                        }
 
         if not self.ha.is_connected_to_ha:
             self.history_store.seed_demo_if_empty()
@@ -1307,6 +1327,8 @@ class NibePilotApp:
                     ok = False
                 if ok:
                     st["sent"] = True
+                    if hasattr(self.ha, "mark_foreign_hold_notified"):
+                        self.ha.mark_foreign_hold_notified(f"curve_offset_s{sys_idx}")
 
                 if not st.get("user_notified") and valid_target:
                     self._write_notify_sent_ts = [ts for ts in self._write_notify_sent_ts if now - ts < 3600.0]
