@@ -264,11 +264,45 @@ class ControlsMixin:
             )
 
         # 4. Hot water temporary luxury, period block (47134) & demand mode (47041)
-        if hw.get("enabled"):
-            hw_period_eid = ent.get("hotwater_period", "")
-            period_ok = SafetyValidator.entity_target_allowed(
-                "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+        hw_period_eid = ent.get("hotwater_period", "")
+        period_ok = SafetyValidator.entity_target_allowed(
+            "hotwater_period", hw_period_eid, config=config, entity_obj=self._last_states_cache.get(hw_period_eid)
+        )
+
+        def _snapshot_hw_period() -> Optional[float]:
+            snap = config.get("pump_backup_snapshot") or {}
+            raw = snap.get("hotwater_period")
+            if isinstance(raw, bool):
+                return None
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(val) or val <= 0:
+                return None
+            return val
+
+        async def _maybe_restore_hw_period() -> None:
+            if not period_ok:
+                return
+            snap_period = _snapshot_hw_period()
+            if self._hw_period_forced_off:
+                restore_period = snap_period if snap_period is not None else 20.0
+            else:
+                current_period = self._cached_float(hw_period_eid)
+                if current_period is None or abs(current_period) >= 1e-9 or snap_period is None:
+                    return
+                restore_period = snap_period
+            await _try_write(
+                hw_period_eid,
+                str(restore_period),
+                lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
+                entity_key="hotwater_period",
             )
+            if hw_period_eid not in self._write_fail_backoff:
+                self._hw_period_forced_off = False
+
+        if hw.get("enabled"):
             # v1.9.43 (#69): Stop needs the period entity (47134). Without it
             # only the demand mode is written (Economy), which used to happen
             # silently. Log it once per stop episode.
@@ -299,22 +333,8 @@ class ControlsMixin:
                 )
                 if hw_period_eid not in self._write_fail_backoff:
                     self._hw_period_forced_off = False
-            elif period_ok and self._hw_period_forced_off:
-                snap = config.get("pump_backup_snapshot") or {}
-                try:
-                    restore_period = float(snap.get("hotwater_period"))
-                except (TypeError, ValueError):
-                    restore_period = 20.0
-                if restore_period <= 0:
-                    restore_period = 20.0
-                await _try_write(
-                    hw_period_eid,
-                    str(restore_period),
-                    lambda target=hw_period_eid, val=restore_period: self._set_number_if_changed(target, val),
-                    entity_key="hotwater_period",
-                )
-                if hw_period_eid not in self._write_fail_backoff:
-                    self._hw_period_forced_off = False
+            else:
+                await _maybe_restore_hw_period()
             lux_eid = ent.get("hotwater_temp_lux", "")
             if SafetyValidator.entity_target_allowed(
                 "hotwater_temp_lux", lux_eid, config=config, entity_obj=self._last_states_cache.get(lux_eid)
@@ -346,6 +366,8 @@ class ControlsMixin:
                     lambda target=hw_mode_eid, mode=demand_mode: self._select_option_fuzzy_if_changed(target, mode),
                     entity_key="hotwater_demand_mode",
                 )
+        else:
+            await _maybe_restore_hw_period()
 
         # 5. Ventilation fan speed
         fan_eid = ent.get("fan_speed_mode", "")

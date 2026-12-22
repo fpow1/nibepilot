@@ -233,6 +233,240 @@ class TestHwPeriodSave1945(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_restart_with_period_zero_and_normal_price_restores_backup(self) -> None:
+        async def _run() -> None:
+            cfg = _base_cfg("nibegw", "price_levels")
+            cfg["operation_mode"] = "active"
+            cfg["price"]["enabled"] = True
+            cfg["hotwater"].update({
+                "enabled": True,
+                "strategy": "price_levels",
+                "hw_mode_very_expensive": "blocked",
+                "hw_mode_expensive": "blocked",
+                "hw_mode_normal": "normal",
+                "min_comfort_temp_c": 42.0,
+            })
+            cfg["entities"].update({
+                "hotwater_period": "number.period_hw_47134",
+                "hotwater_demand_mode": "select.hw_mode_47041",
+            })
+            cfg["pump_backup_snapshot"] = {"hotwater_period": 30.0}
+
+            engine = ControlEngine(seed_demo=False)
+            ha = HomeAssistantClient()
+            ha.base_url = "http://fake-ha/api"
+            ha.token = "tok"
+            ha.mode = "supervisor"
+            calls = []
+
+            async def fake_http(method, path, payload=None, timeout=8.0):
+                calls.append(payload or {})
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            ha._last_states_cache["number.period_hw_47134"] = {
+                "entity_id": "number.period_hw_47134",
+                "state": "0",
+                "attributes": {"min": 0, "max": 60, "step": 1},
+            }
+            ha._last_states_cache["select.hw_mode_47041"] = {
+                "entity_id": "select.hw_mode_47041",
+                "state": "ECONOMY",
+                "attributes": {"options": ["ECONOMY", "NORMAL", "LUXURY"]},
+            }
+
+            tel = {
+                "hotwater_top": 52.0,
+                "outdoor_temp": 4.0,
+                "degree_minutes": -50.0,
+                "alarm_active": False,
+                "alarm_unknown": False,
+            }
+            self.assertFalse(ha._hw_period_forced_off)
+            ev_norm = engine.evaluate(cfg, tel, [], _price_slots(current_expensive=False), now_ts=float(BASE_HR + 4200))
+            self.assertFalse(ev_norm["hotwater"]["block_hw"], ev_norm["hotwater"])
+            await ha.apply_controls(cfg, ev_norm)
+            self.assertTrue(
+                any(c.get("entity_id") == "number.period_hw_47134" and c.get("value") == 30.0 for c in calls),
+                f"Expected restore 47134=30.0 after restart, got {calls}",
+            )
+
+        asyncio.run(_run())
+
+    def test_hw_disabled_during_stop_restores_period_only(self) -> None:
+        async def _run() -> None:
+            for forced_off in (False, True):
+                cfg = _base_cfg("nibegw", "price_levels")
+                cfg["operation_mode"] = "active"
+                cfg["hotwater"]["enabled"] = False
+                cfg["entities"].update({
+                    "hotwater_period": "number.period_hw_47134",
+                    "hotwater_demand_mode": "select.hw_mode_47041",
+                    "hotwater_temp_lux": "select.hw_lux_48132",
+                })
+                cfg["pump_backup_snapshot"] = {"hotwater_period": 30.0}
+
+                ha = HomeAssistantClient()
+                ha.base_url = "http://fake-ha/api"
+                ha.token = "tok"
+                ha.mode = "supervisor"
+                ha._hw_period_forced_off = forced_off
+                calls = []
+
+                async def fake_http(method, path, payload=None, timeout=8.0):
+                    calls.append(payload or {})
+                    return {}
+
+                ha._http = fake_http  # type: ignore[method-assign]
+                ha._last_states_cache["number.period_hw_47134"] = {
+                    "entity_id": "number.period_hw_47134",
+                    "state": "0",
+                    "attributes": {"min": 0, "max": 60, "step": 1},
+                }
+                ha._last_states_cache["select.hw_mode_47041"] = {
+                    "entity_id": "select.hw_mode_47041",
+                    "state": "ECONOMY",
+                    "attributes": {"options": ["ECONOMY", "NORMAL", "LUXURY"]},
+                }
+                ha._last_states_cache["select.hw_lux_48132"] = {
+                    "entity_id": "select.hw_lux_48132",
+                    "state": "ONE TIME INCREASE",
+                    "attributes": {"options": ["OFF", "ONE TIME INCREASE"]},
+                }
+
+                ev = {"combined": {"auto_heating_enabled": False}, "hotwater": {"enabled": False, "demand_mode": "normal", "trigger_temp_lux": False}, "fan": {"enabled": False}}
+                await ha.apply_controls(cfg, ev)
+                self.assertEqual(
+                    [(c.get("entity_id"), c.get("value")) for c in calls],
+                    [("number.period_hw_47134", 30.0)],
+                    f"Expected ONLY 47134=30.0 when HW disabled (forced_off={forced_off}), got {calls}",
+                )
+                self.assertFalse(ha._hw_period_forced_off)
+
+        asyncio.run(_run())
+
+    def test_restart_with_zero_or_missing_backup_does_not_write(self) -> None:
+        async def _run() -> None:
+            for snap in ({"hotwater_period": 0.0}, {}):
+                cfg = _base_cfg("nibegw", "price_levels")
+                cfg["operation_mode"] = "active"
+                cfg["price"]["enabled"] = True
+                cfg["hotwater"].update({
+                    "enabled": True,
+                    "strategy": "price_levels",
+                    "hw_mode_very_expensive": "blocked",
+                    "hw_mode_expensive": "blocked",
+                    "hw_mode_normal": "normal",
+                    "min_comfort_temp_c": 42.0,
+                })
+                cfg["entities"].update({
+                    "hotwater_period": "number.period_hw_47134",
+                    "hotwater_demand_mode": "select.hw_mode_47041",
+                })
+                cfg["pump_backup_snapshot"] = snap
+
+                engine = ControlEngine(seed_demo=False)
+                ha = HomeAssistantClient()
+                ha.base_url = "http://fake-ha/api"
+                ha.token = "tok"
+                ha.mode = "supervisor"
+                calls = []
+
+                async def fake_http(method, path, payload=None, timeout=8.0):
+                    calls.append(payload or {})
+                    return {}
+
+                ha._http = fake_http  # type: ignore[method-assign]
+                ha._last_states_cache["number.period_hw_47134"] = {
+                    "entity_id": "number.period_hw_47134",
+                    "state": "0",
+                    "attributes": {"min": 0, "max": 60, "step": 1},
+                }
+                ha._last_states_cache["select.hw_mode_47041"] = {
+                    "entity_id": "select.hw_mode_47041",
+                    "state": "NORMAL",
+                    "attributes": {"options": ["ECONOMY", "NORMAL", "LUXURY"]},
+                }
+
+                tel = {
+                    "hotwater_top": 52.0,
+                    "outdoor_temp": 4.0,
+                    "degree_minutes": -50.0,
+                    "alarm_active": False,
+                    "alarm_unknown": False,
+                }
+                self.assertFalse(ha._hw_period_forced_off)
+                ev_norm = engine.evaluate(cfg, tel, [], _price_slots(current_expensive=False), now_ts=float(BASE_HR + 4200))
+                self.assertFalse(ev_norm["hotwater"]["block_hw"], ev_norm["hotwater"])
+                await ha.apply_controls(cfg, ev_norm)
+                self.assertFalse(
+                    any(c.get("entity_id") == "number.period_hw_47134" for c in calls),
+                    f"Expected no write to 47134 for backup={snap}, got {calls}",
+                )
+
+        asyncio.run(_run())
+
+    def test_ongoing_stop_stays_at_zero_after_restart(self) -> None:
+        async def _run() -> None:
+            cfg = _base_cfg("nibegw", "price_levels")
+            cfg["operation_mode"] = "active"
+            cfg["price"]["enabled"] = True
+            cfg["hotwater"].update({
+                "enabled": True,
+                "strategy": "price_levels",
+                "hw_mode_very_expensive": "blocked",
+                "hw_mode_expensive": "blocked",
+                "hw_mode_normal": "normal",
+                "min_comfort_temp_c": 42.0,
+            })
+            cfg["entities"].update({
+                "hotwater_period": "number.period_hw_47134",
+                "hotwater_demand_mode": "select.hw_mode_47041",
+            })
+            cfg["pump_backup_snapshot"] = {"hotwater_period": 30.0}
+
+            engine = ControlEngine(seed_demo=False)
+            ha = HomeAssistantClient()
+            ha.base_url = "http://fake-ha/api"
+            ha.token = "tok"
+            ha.mode = "supervisor"
+            calls = []
+
+            async def fake_http(method, path, payload=None, timeout=8.0):
+                calls.append(payload or {})
+                return {}
+
+            ha._http = fake_http  # type: ignore[method-assign]
+            ha._last_states_cache["number.period_hw_47134"] = {
+                "entity_id": "number.period_hw_47134",
+                "state": "0",
+                "attributes": {"min": 0, "max": 60, "step": 1},
+            }
+            ha._last_states_cache["select.hw_mode_47041"] = {
+                "entity_id": "select.hw_mode_47041",
+                "state": "ECONOMY",
+                "attributes": {"options": ["ECONOMY", "NORMAL", "LUXURY"]},
+            }
+
+            tel = {
+                "hotwater_top": 52.0,
+                "outdoor_temp": 4.0,
+                "degree_minutes": -50.0,
+                "alarm_active": False,
+                "alarm_unknown": False,
+            }
+            self.assertFalse(ha._hw_period_forced_off)
+            ev_stop = engine.evaluate(cfg, tel, [], _price_slots(current_expensive=True), now_ts=float(BASE_HR + 600))
+            self.assertTrue(ev_stop["hotwater"]["block_hw"], ev_stop["hotwater"])
+            await ha.apply_controls(cfg, ev_stop)
+            self.assertFalse(
+                any(c.get("entity_id") == "number.period_hw_47134" for c in calls),
+                f"Expected ongoing Stop to stay at 0 without writes, got {calls}",
+            )
+            self.assertTrue(ha._hw_period_forced_off)
+
+        asyncio.run(_run())
+
     def test_forms_js_visibility_matches_backend_gate(self) -> None:
         js = (ROOT / "nibepilot" / "frontend" / "js" / "forms.js").read_text(encoding="utf-8")
         line = next(x for x in js.splitlines() if '["hw", "hotwater_period"' in x)
