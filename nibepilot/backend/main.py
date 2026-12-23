@@ -984,6 +984,29 @@ class NibePilotApp:
         stats["energy_counter_since"] = counter_since or None
         return stats
 
+    def _period_stats(self, hours: int = 24) -> Dict[str, Any]:
+        """v1.9.57 (Del H): runtime stats for the selected chart period."""
+        cfg = self.config_store.get()
+        ents = cfg.get("entities") or {}
+        heater_mapped = bool(str(ents.get("heater_power") or "").strip())
+        raw = self.history_store.get_runtime_stats(hours)
+        heater_h = float(raw.get("heater_hours_24h") or 0.0)
+        aux_kwh = raw.get("aux_heater_kwh_24h")
+        aux_est = round(heater_h * 3.0, 1) if aux_kwh is None and heater_h > 0.0 else None
+        return {
+            "hours": int(hours),
+            "covered_hours": float(raw.get("covered_hours") or 0.0),
+            "compressor_starts": int(raw.get("compressor_starts_24h") or 0),
+            "heating_hours": float(raw.get("heating_hours_24h") or 0.0),
+            "hotwater_hours": float(raw.get("hotwater_hours_24h") or 0.0),
+            "heater_hours": heater_h,
+            "aux_heater_kwh": aux_kwh,
+            "aux_heater_kwh_estimated": aux_est,
+            "aux_heater_kwh_is_estimated": aux_kwh is None and aux_est is not None,
+            "heater_power_mapped": heater_mapped,
+            "gaps": int(raw.get("gaps_24h") or 0),
+        }
+
     def _compute_advisor(self) -> Dict[str, Any]:
         cfg = self.config_store.get()
         hist_7d = self.history_store.get_history(hours=168)
@@ -1137,6 +1160,7 @@ class NibePilotApp:
             "evaluation": self.latest_evaluation,
             "advisor": self._compute_advisor(),
             "stats_24h": self._stats_24h(),
+            "period_stats": self._period_stats(24),
             "logs": self.history_store.get_logs(limit=35),
             "write_safety": self._write_safety_state(),
         }
@@ -1557,6 +1581,7 @@ class NibePilotApp:
             "evaluation": self.latest_evaluation,
             "advisor": self._compute_advisor(),
             "stats_24h": self._stats_24h(),
+            "period_stats": self._period_stats(history_hours),
             "logs": self.history_store.get_logs(limit=35),
             "history": self.history_store.get_history(hours=history_hours),
             "write_safety": self._write_safety_state(),
@@ -2627,6 +2652,7 @@ async def route_request(
         return _json_response({
             "history": app.history_store.get_history(hours=hours),
             "stats_24h": app._stats_24h(),
+            "period_stats": app._period_stats(hours),
         })
 
     if path == "/api/history/daily" and method == "GET":

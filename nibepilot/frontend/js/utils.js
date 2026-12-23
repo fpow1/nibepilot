@@ -59,6 +59,7 @@
     telemetry: {},
     evaluation: {},
     stats24h: {},
+    periodStats: null,
     configWarnings: [],
     mappingProfile: null,
     logs: [],
@@ -298,6 +299,126 @@
   NP.nibeSupplyAtOutdoor = function nibeSupplyAtOutdoor(outdoorC, slope, offset, minSup, maxSup) {
     const raw = 20.0 + (20.0 - outdoorC) * (slope * 0.115) + offset * (slope / 10.0 + 1.0);
     return Math.max(minSup, Math.min(maxSup, raw));
+  };
+
+  NP.RECOMMENDATIONS = {
+    pump_operating_mode: {
+      recommended: "auto",
+      modes: {
+        auto: { cls: "green", sv: "Auto", en: "Auto" },
+        manual: { cls: "amber", sv: "Manuellt", en: "Manual", note_sv: "pumpen stoppar inte värmen själv", note_en: "pump does not stop heating automatically" },
+        add_heat_only: { cls: "red", sv: "Endast tillsats", en: "Aux heater only", note_sv: "elpatronen värmer hela huset", note_en: "electric heater heats the whole house" },
+      },
+    },
+    heater_guard_enabled: {
+      recommended: false,
+      modes: {
+        false: { cls: "green", sv: "Av", en: "Off" },
+        true: { cls: "amber", sv: "På", en: "On", note_sv: "kan hålla tillbaka värmen när det är kallt", note_en: "can hold back heat when it is cold" },
+      },
+    },
+    heat_stop_alert_enabled: {
+      recommended: true,
+      modes: {
+        true: { cls: "green", sv: "På", en: "On" },
+        false: { cls: "amber", sv: "Av", en: "Off", note_sv: "du får inget besked", note_en: "you will not be notified" },
+      },
+    },
+    myuplink_smart_price: {
+      recommended: false,
+      modes: {
+        false: { cls: "green", sv: "Av", en: "Off" },
+        true: { cls: "red", sv: "På", en: "On", note_sv: "två system styr samtidigt", note_en: "two systems are in control" },
+      },
+    },
+  };
+
+  NP.getRecommendation = function getRecommendation(settingKey, value, lang) {
+    const isEn = (lang || NP.state.lang) === "en";
+    const def = NP.RECOMMENDATIONS[settingKey];
+    if (!def) return { cls: "", badge: "", sub: "" };
+    const recMeta = def.modes[String(def.recommended)] || {};
+    const recLbl = isEn ? recMeta.en : recMeta.sv;
+    const mode = value === null || value === undefined || value === "" ? null : def.modes[String(value)];
+    if (!mode) {
+      return {
+        cls: "",
+        badge: "",
+        sub: isEn ? `${recLbl} is recommended` : `${recLbl} rekommenderas`,
+      };
+    }
+    const lbl = isEn ? mode.en : mode.sv;
+    if (String(value) === String(def.recommended)) {
+      return {
+        cls: "green",
+        badge: isEn ? `${lbl} · recommended` : `${lbl} · rekommenderas`,
+        sub: "",
+      };
+    }
+    if (mode.cls === "red") {
+      return {
+        cls: "red",
+        badge: isEn ? `${lbl} · not recommended` : `${lbl} · rekommenderas inte`,
+        sub: isEn ? (mode.note_en || `${recLbl} is recommended`) : (mode.note_sv || `${recLbl} rekommenderas`),
+      };
+    }
+    return {
+      cls: "amber",
+      badge: lbl,
+      sub: isEn ? `${recLbl} is recommended` : `${recLbl} rekommenderas`,
+    };
+  };
+
+  NP.getPriceTone = function getPriceTone(level, hasPrice) {
+    if (!hasPrice) return "";
+    const code = String(level || "").toUpperCase();
+    if (code === "VERY_CHEAP" || code === "CHEAP") return "green";
+    if (code === "VERY_EXPENSIVE" || code === "EXPENSIVE") return "red";
+    return "";
+  };
+
+  NP.getOffsetDisplay = function getOffsetDisplay(val, kind, lang, opts = {}) {
+    const isEn = (lang || NP.state.lang) === "en";
+    const digits = opts.digits !== undefined ? opts.digits : 2;
+    const enabled = opts.enabled !== false;
+    if (kind === "price" && !enabled) {
+      return {
+        text: "0 K",
+        cls: "",
+        sub: isEn ? "Price control off" : "Elprisstyrning av",
+      };
+    }
+    const n = Number(val);
+    if (val === null || val === undefined || !Number.isFinite(n)) {
+      return { text: "–", cls: "", sub: "" };
+    }
+    const factor = Math.pow(10, digits);
+    const rounded = Math.round(n * factor) / factor;
+    if (rounded === 0) {
+      return {
+        text: "0 K",
+        cls: "",
+        sub: isEn ? "No change" : "Ingen ändring",
+      };
+    }
+    const numTxt = `${rounded > 0 ? "+" : "\u2212"}${Math.abs(rounded).toFixed(digits)}`;
+    const text = `${isEn ? numTxt : numTxt.replace(".", ",")} K`;
+    if (kind === "price") {
+      return {
+        text,
+        cls: rounded > 0 ? "green" : "red",
+        sub: rounded > 0
+          ? (isEn ? "Heating extra" : "Värmer extra")
+          : (isEn ? "Saving at high price" : "Sparar vid dyrt pris"),
+      };
+    }
+    return {
+      text,
+      cls: "",
+      sub: rounded > 0
+        ? (isEn ? "Raising heat" : "Höjer värmen")
+        : (isEn ? "Lowering heat" : "Sänker värmen"),
+    };
   };
 
   NP.openFeatureHelp = function openFeatureHelp(helpKey, toggleState = null, savedImmediately = false) {

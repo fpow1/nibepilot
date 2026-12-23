@@ -788,8 +788,29 @@
             : `Beräknad förvärmningsstart: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h före hemkomst${startStr ? ` (${startStr})` : ""}`
         )}</div>`;
       }
+      const awayOn = awayEval.phase
+        ? Boolean(awayEval.active)
+        : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
+      const awayOpen = awayOn || Boolean(state.openAdvSections && state.openAdvSections.away_plan);
+      const savedRetLabel = retVal && !awayOn
+        ? (() => {
+            const dt = new Date(retVal);
+            const fmtStr = !Number.isNaN(dt.getTime())
+              ? dt.toLocaleString(isEn ? "en-GB" : "sv-SE", { weekday: "short", hour: "2-digit", minute: "2-digit" })
+              : retVal.replace("T", " ");
+            return isEn
+              ? `Return ${fmtStr} is saved, but Away mode is off.`
+              : `Hemkomst ${fmtStr} är sparad, men Bortaläge är av.`;
+          })()
+        : "";
+      const dropFieldHtml = c.indoor && c.indoor.enabled
+        ? sliderField("indoor.away_drop_c", "lbl_away_drop", c.indoor.away_drop_c, 0, 6, 0.5, " °C", false, "desc_away_drop")
+        : sliderField("quick_modes.away_curve_drop_k", "lbl_away_curve_drop", qm.away_curve_drop_k ?? 2.0, 0.5, 6.0, 0.5, " K");
+      const awayTitle = isEn ? "Plan away mode" : "Planera bortaläge";
       qmEl.innerHTML =
-        `<div class="slider-stack">` +
+        `<details class="adv-disclosure" data-adv-id="away_plan" ${awayOpen ? "open" : ""}>` +
+        `<summary>${escapeHtml(awayTitle)}${savedRetLabel ? `<span class="away-saved-hint">${escapeHtml(savedRetLabel)}</span>` : ""}</summary>` +
+        `<div class="slider-stack" style="margin-top: 10px;">` +
         `<div class="field">
            <label>${escapeHtml(t("lbl_away_return_at"))}</label>
            <div class="away-return-row">
@@ -800,13 +821,13 @@
            ${awayStatusPill}
          </div>` +
         toggleField("quick_modes.away_preheat_enabled", "lbl_away_preheat", qm.away_preheat_enabled !== false, false, "desc_away_preheat") +
-        sliderField("quick_modes.away_curve_drop_k", "lbl_away_curve_drop", qm.away_curve_drop_k ?? 2.0, 0.5, 6.0, 0.5, " K") +
+        dropFieldHtml +
         selectField("quick_modes.away_hw_mode", "lbl_away_hw_mode", qm.away_hw_mode || "economy", [
           ["economy", t("opt_away_hw_eco")],
           ["blocked", t("opt_away_hw_blocked")],
           ["unchanged", t("opt_away_hw_unchanged")],
         ]) +
-        `</div>`;
+        `</div></details>`;
     }
 
     // ----------------------------------------------------------------
@@ -844,7 +865,6 @@
         extTargetNote +
         sliderField("indoor.gain_s1", "lbl_gain_s1", c.indoor.gain_s1, 0.5, 5.0, 0.1, " K/°", false, "desc_gain_s1") +
         extraZoneIndoor +
-        sliderField("indoor.away_drop_c", "lbl_away_drop", c.indoor.away_drop_c, 0, 6, 0.5, " °C", false, "desc_away_drop") +
         `</div>` +
         subFeatureBox(
           "indoor.draft_guard_enabled",
@@ -1147,7 +1167,9 @@
             `<div class="slider-stack" style="margin-bottom: 12px;">` +
               sliderField("hotwater.vv_ai_learning_rate", "lbl_vvai_rate", c.hotwater.vv_ai_learning_rate ?? 10, 1, 10, 1, " %", false, "desc_vvai_rate") +
               sliderField("hotwater.vv_ai_min_drop_c", "lbl_vvai_min_drop", c.hotwater.vv_ai_min_drop_c ?? 3.0, 1, 10, 0.5, " °C") +
-              sliderField("hotwater.vv_ai_price_window_hours", "lbl_vvai_price_win", c.hotwater.vv_ai_price_window_hours ?? 7, 2, 16, 1, " h") +
+              (c.hotwater.vv_ai_use_price
+                ? sliderField("hotwater.vv_ai_price_window_hours", "lbl_vvai_price_win", c.hotwater.vv_ai_price_window_hours ?? 7, 2, 16, 1, " h")
+                : "") +
               sliderField("hotwater.vv_ai_preheat_hours", "lbl_vvai_preheat", c.hotwater.vv_ai_preheat_hours ?? 1, 1, 6, 1, " h") +
               sliderField("hotwater.vv_ai_peak_threshold_c", "lbl_vvai_peak_thr", c.hotwater.vv_ai_peak_threshold_c ?? 3.0, 1, 10, 0.5, " °C") +
               `</div>` +
@@ -1298,15 +1320,7 @@
     const modelMetaNote = badgeParts.length
       ? `<div class="helper-note" style="margin-top: 10px;">🔧 <strong>${escapeHtml(prof.model_name || modelId)}</strong>: ${escapeHtml(badgeParts.join(" · "))}</div>`
       : "";
-    const balanceTipNote =
-      modelSpec &&
-      modelSpec.recommended_heater_drop_block &&
-      modelSpec.recommended_balance_temp_c !== null &&
-      modelSpec.recommended_balance_temp_c !== undefined &&
-      // v1.9.38 (#59): hide once the guard and its price-cut pause are both on.
-      !(c.safety && c.safety.heater_guard_enabled && c.safety.heater_guard_block_price_drop !== false)
-        ? `<div class="helper-note" style="margin-top: 8px;">💡 ${escapeHtml(t("model_balance_tip").replace("{temp}", String(modelSpec.recommended_balance_temp_c)))}</div>`
-        : "";
+    const balanceTipNote = "";
 
     document.getElementById("formProfile").innerHTML =
       (ptype === "ground" ? toggleField("pump_profile.has_flm", "lbl_has_flm", prof.has_flm) : "") +

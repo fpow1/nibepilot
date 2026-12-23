@@ -187,6 +187,7 @@
     state.evaluation = boot.evaluation || {};
     state.advisor = boot.advisor || null;
     state.stats24h = boot.stats_24h || {};
+    state.periodStats = boot.period_stats || null;
     state.configWarnings = Array.isArray(boot.config_warnings) ? boot.config_warnings : [];
     state.writeSafety = boot.write_safety || null;
     state.mappingProfile = boot.mapping_profile || null;
@@ -202,8 +203,9 @@
 
   async function pollLiveSnapshot() {
     const { state, api, deepClone } = NP;
+    const reqHours = Number(state.historyHours || 24);
     try {
-      const snap = await api(`state?hours=${state.historyHours}`, "GET");
+      const snap = await api(`state?hours=${reqHours}`, "GET");
       if (snap.config && snap.config.pump_settings && state.config) {
         state.config.pump_settings = snap.config.pump_settings;
         if (!state.hasUnsavedFormEdits) {
@@ -216,12 +218,26 @@
       state.evaluation = snap.evaluation || state.evaluation;
       if (snap.advisor) state.advisor = snap.advisor;
       state.stats24h = snap.stats_24h || state.stats24h;
+      if (Number(state.historyHours || 24) === reqHours) {
+        if (snap.period_stats) state.periodStats = snap.period_stats;
+        state.history = snap.history || state.history;
+      }
       if (Array.isArray(snap.config_warnings)) state.configWarnings = snap.config_warnings;
       if (snap.write_safety) state.writeSafety = snap.write_safety;
       if (snap.mapping_profile) state.mappingProfile = snap.mapping_profile;
       state.logs = snap.logs || state.logs;
-      state.history = snap.history || state.history;
       NP.renderLiveViews();
+      // Del J: reflect external HA away_mode change in the form without losing unsaved edits.
+      if (!state.hasUnsavedFormEdits && typeof NP.renderFormsFromConfig === "function") {
+        const awayEl = document.querySelector('#formQuickModes [data-adv-id="away_plan"]');
+        const awayEval = (state.evaluation && state.evaluation.away) || {};
+        const awayNow = awayEval.phase
+          ? Boolean(awayEval.active)
+          : (Boolean(state.config && state.config.quick_modes && state.config.quick_modes.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
+        if (awayEl && awayNow && !awayEl.open) {
+          NP.renderFormsFromConfig();
+        }
+      }
     } catch (e) {
       console.warn("Snapshot poll warning:", e);
     }
@@ -229,8 +245,10 @@
 
   async function fetchDailyHistory(days) {
     const { state, api } = NP;
+    const reqDays = Number(days);
     try {
-      const res = await api(`history/daily?days=${days}`);
+      const res = await api(`history/daily?days=${reqDays}`);
+      if (Number(state.dailyHistoryDays) !== reqDays) return;
       if (res && Array.isArray(res.days)) {
         state.dailyHistory = res;
         NP.renderDailyHistorySection();
@@ -258,12 +276,14 @@
 
   async function forceRefreshNow() {
     const { state, api, deepClone } = NP;
+    const reqHours = Number(state.historyHours || 24);
+    const reqDays = Number(state.dailyHistoryDays || 90);
     try {
       const [res, entResp, hist, daily] = await Promise.all([
         api("evaluate", "POST"),
         api("entities"),
-        api(`history?hours=${state.historyHours}`),
-        api(`history/daily?days=${state.dailyHistoryDays}`),
+        api(`history?hours=${reqHours}`),
+        api(`history/daily?days=${reqDays}`),
       ]);
       if (res.config && state.config && !state.hasUnsavedFormEdits) {
         state.config = res.config;
@@ -275,8 +295,11 @@
       state.evaluation = res.evaluation || state.evaluation;
       state.stats24h = res.stats_24h || state.stats24h;
       state.logs = res.logs || state.logs;
-      state.history = hist.history || state.history;
-      if (daily && Array.isArray(daily.days)) {
+      if (Number(state.historyHours || 24) === reqHours) {
+        state.history = hist.history || state.history;
+        if (hist.period_stats) state.periodStats = hist.period_stats;
+      }
+      if (Number(state.dailyHistoryDays || 90) === reqDays && daily && Array.isArray(daily.days)) {
         state.dailyHistory = daily;
       }
       if (!state.hasUnsavedFormEdits) {
@@ -407,7 +430,10 @@
         document.querySelectorAll("#historyHoursSegmented .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
         try {
           const hist = await api(`history?hours=${hrs}`);
+          if (Number(state.historyHours) !== hrs) return;
           state.history = hist.history || state.history;
+          if (hist.period_stats) state.periodStats = hist.period_stats;
+          NP.renderLiveViews();
           NP.drawHistoryChart();
           if (NP.drawIndoorChart) NP.drawIndoorChart();
         } catch (e) {
@@ -1247,6 +1273,9 @@
     try {
       const res = await api("quick_modes", "POST", { [key]: nextVal });
       if (res.config && state.config) {
+        if (state.hasUnsavedFormEdits && typeof NP.syncDraftToStateConfig === "function") {
+          NP.syncDraftToStateConfig();
+        }
         state.config.quick_modes = res.config.quick_modes;
         if (state.savedConfigSnapshot) {
           state.savedConfigSnapshot.quick_modes = NP.deepClone(res.config.quick_modes);
@@ -1256,6 +1285,7 @@
       state.evaluation = res.evaluation || state.evaluation;
       state.stats24h = res.stats_24h || state.stats24h;
       state.logs = res.logs || state.logs;
+      if (typeof NP.renderFormsFromConfig === "function") NP.renderFormsFromConfig();
       NP.renderLiveViews();
       if (!state.muteAutoPopups) {
         openFeatureHelp(`quick_modes.${key}`, nextVal, false);
@@ -1271,24 +1301,30 @@
     const { state, t, fmt, escapeHtml } = NP;
     const qm = (state.config && state.config.quick_modes) || {};
     const awayEval = (state.evaluation && state.evaluation.away) || {};
-    // v1.9.22: summer mode is gone. This tile shows the pump's own
-    // operating mode (47137, read only) and recommends Auto.
+    // v1.9.22 / v1.9.57: separate Auto (green), Manual (amber) and Add. heat only (red).
     const pumpOpMode = state.telemetry ? state.telemetry.pump_operating_mode : null;
+    const opRec = NP.getRecommendation("pump_operating_mode", pumpOpMode, state.lang);
     const opIsAuto = pumpOpMode === "auto";
-    const opIsManual = pumpOpMode === "manual" || pumpOpMode === "add_heat_only";
+    const opIsManual = pumpOpMode === "manual";
+    const opIsAddHeat = pumpOpMode === "add_heat_only";
     const opTitle = opIsAuto
       ? t("op_mode_title_auto")
       : opIsManual
-        ? t(pumpOpMode === "manual" ? "op_mode_title_manual" : "op_mode_title_addheat")
-        : t("op_mode_title");
-    const opSub = opIsAuto ? t("op_mode_sub_auto") : opIsManual ? t("op_mode_sub_manual") : t("op_mode_sub_unknown");
-    const opPill = opIsAuto ? "✓" : opIsManual ? "!" : "?";
-    // v1.9.23: the pump's live curve offset (47011) next to its mode.
+        ? t("op_mode_title_manual")
+        : opIsAddHeat
+          ? t("op_mode_title_addheat")
+          : t("op_mode_title");
+    const opSub = opIsAuto
+      ? opRec.badge
+      : (opIsManual || opIsAddHeat)
+        ? `${opRec.badge} · ${opRec.sub}`
+        : t("op_mode_sub_unknown");
+    const opPill = opIsAuto ? "✓" : (opIsManual || opIsAddHeat) ? "!" : "?";
     const liveOff = state.telemetry ? state.telemetry.current_offset_s1 : null;
     const offTxt = liveOff !== null && liveOff !== undefined && Number.isFinite(Number(liveOff))
       ? `${t("op_mode_offset")}: ${Number(liveOff) > 0 ? "+" : ""}${fmt(liveOff, Number.isInteger(Number(liveOff)) ? 0 : 1)}\u00a0K`
       : "";
-    const opCls = opIsAuto ? "is-op-auto" : opIsManual ? "is-op-manual" : "";
+    const opCls = opIsAuto ? "is-op-auto" : opIsAddHeat ? "is-op-addheat" : opIsManual ? "is-op-manual" : "";
     const awayOn = awayEval.phase
       ? Boolean(awayEval.active)
       : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
@@ -1420,7 +1456,11 @@
 
     const guardOn = Boolean(c.safety && c.safety.heater_guard_enabled);
     const guardTriggered = Boolean(ev.combined && ev.combined.heater_guard_active);
-    setBadge("badgeSafetyLive", guardOn, guardTriggered ? t("lbl_heater_guard") : `${t("badge_active")}`);
+    const safetyBadgeEl = document.getElementById("badgeSafetyLive");
+    if (safetyBadgeEl) {
+      safetyBadgeEl.classList.toggle("is-active", guardOn);
+      safetyBadgeEl.textContent = guardOn ? (guardTriggered ? t("lbl_heater_guard") : t("badge_active")) : t("badge_heater_guard_off");
+    }
 
     const hw = ev.hotwater || {};
     const hwCtrl = NP.isHwControllable();
@@ -1462,10 +1502,11 @@
       : "";
     const draftCfgOn = Boolean(c.indoor && c.indoor.enabled && c.indoor.draft_guard_enabled);
     const draftActive = Boolean(indRes.draft_guard_active);
+    const indOffDisp = NP.getOffsetDisplay(indOff, "neutral", state.lang, { digits: 2 });
     const indoorStripItems = [
-      { label: state.lang === "en" ? "Indoor Temp S1" : "Inomhustemperatur", val: fmt(tel.indoor_temp_s1, 2, " °C"), sub: `${t("lbl_target_short")}: ${fmt(indRes.target_s1 ?? (c.indoor && c.indoor.target_s1), 1, " °C")}`, cls: "accent" },
+      { label: state.lang === "en" ? "Indoor Temp S1" : "Inomhustemperatur", val: fmt(tel.indoor_temp_s1, 2, " °C"), sub: `${t("lbl_target_short")}: ${fmt(indRes.target_s1 ?? (c.indoor && c.indoor.target_s1), 1, " °C")}` },
       { label: state.lang === "en" ? "Deviation" : "Avvikelse", val: devPct !== null && devPct !== undefined ? `${devPct >= 0 ? "+" : ""}${fmt(devPct, 1)} %` : "—", cls: devPct !== null && Math.abs(devPct) > 2 ? "amber" : "" },
-      { label: state.lang === "en" ? "Curve Offset" : "Kurvjustering", val: `${indOff >= 0 ? "+" : ""}${fmt(indOff, 2)} K`, cls: indOff > 0 ? "amber" : indOff < 0 ? "green" : "" },
+      { label: state.lang === "en" ? "Curve Offset" : "Kurvjustering", val: indOffDisp.text, sub: indOffDisp.sub, cls: indOffDisp.cls },
       { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
     ];
@@ -1510,38 +1551,41 @@
     const dmMarginVal = Number((c.safety && c.safety.heater_margin_dm) ?? 90);
     const dmFloorVal = Math.round((hgInfo && hgInfo.floor_dm !== null && hgInfo.floor_dm !== undefined) ? Number(hgInfo.floor_dm) : (dmStartVal + dmMarginVal));
     const indoorDropCfg = Number((c.safety && c.safety.heater_guard_indoor_drop_c) ?? 1.0);
+    const guardRec = NP.getRecommendation("heater_guard_enabled", guardCfgOn, state.lang);
     const guardStateTxt = !guardCfgOn
-      ? t("heater_guard_state_off")
+      ? guardRec.badge
       : guardIsActive
       ? t("heater_guard_state_active")
       : guardIsResting
       ? t("heater_guard_state_resting")
       : t("heater_guard_state_ready");
-    const guardStateCls = !guardCfgOn ? "amber" : guardIsActive ? "amber" : "green";
+    const guardStateCls = guardRec.cls;
     const guardSubTxt = guardCfgOn
       ? (guardIsResting && hgInfo && (state.lang === "en" ? hgInfo.summary_en : hgInfo.summary_sv)
-          ? (state.lang === "en" ? hgInfo.summary_en : hgInfo.summary_sv)
-          : `${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`)
+          ? `${state.lang === "en" ? hgInfo.summary_en : hgInfo.summary_sv} · ${guardRec.sub}`
+          : `${guardRec.sub} · ${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`)
       : t("heater_guard_open_sub");
     const curOffS1 =
       tel.current_offset_s1 !== null && tel.current_offset_s1 !== undefined && Number.isFinite(Number(tel.current_offset_s1))
         ? Number(tel.current_offset_s1)
         : null;
     const curOffS1Val = curOffS1 !== null ? `${curOffS1 >= 0 ? "+" : ""}${fmt(curOffS1, 1)} K` : "\u2013";
+    const auxRunning = Number(tel.heater_power || 0) > 0.1;
     renderStrip("safetyLiveStrip", [
-      { label: t("lbl_total_offset"), val: curOffS1Val, cls: "accent" },
+      { label: t("lbl_total_offset"), val: curOffS1Val },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
-      { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
+      { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: auxRunning ? "amber" : "" },
       { label: t("lbl_heater_guard_tile"), val: guardStateTxt, sub: guardSubTxt, cls: guardStateCls },
     ]);
 
     const wRes = ev.weather || {};
+    const weaOffDisp = NP.getOffsetDisplay(weaOff, "neutral", state.lang, { digits: 2 });
     renderStrip("weatherLiveStrip", [
       { label: state.lang === "en" ? "Outdoor Now" : "Ute just nu", val: fmt(tel.outdoor_temp, 1, " °C") },
-      { label: `${t("lbl_forecast_short")} (+${(c.weather && c.weather.lookahead_hours) || 6}h)`, val: fmt(wRes.forecast_temp, 1, " °C"), cls: "accent" },
+      { label: `${t("lbl_forecast_short")} (+${(c.weather && c.weather.lookahead_hours) || 6}h)`, val: fmt(wRes.forecast_temp, 1, " °C") },
       { label: state.lang === "en" ? "Wind" : "Vindstyrka", val: fmt(wRes.forecast_wind, 1, " m/s") },
       { label: state.lang === "en" ? "Solar" : "Solinstrålning", val: fmt(wRes.forecast_solar_wm2, 0, " W/m²") },
-      { label: t("lbl_weather_part"), val: `${weaOff >= 0 ? "+" : ""}${fmt(weaOff, 2)} K`, cls: weaOff !== 0 ? "amber" : "" },
+      { label: t("lbl_weather_part"), val: weaOffDisp.text, sub: weaOffDisp.sub, cls: weaOffDisp.cls },
       {
         label: state.lang === "en" ? "Weather source" : "Väderkälla",
         val: ({
@@ -1555,8 +1599,10 @@
     ]);
 
     const pRes = ev.price || {};
-    const lvlColor = (lvl) => (String(lvl).includes("CHEAP") ? "green" : String(lvl).includes("EXPENSIVE") ? "red" : "");
+    const priceOn = Boolean(c.price && c.price.enabled);
+    const hasCurPrice = priceOn && pRes.current_price !== null && pRes.current_price !== undefined && Number.isFinite(Number(pRes.current_price));
     const formatPriceLevel = (lvl) => {
+      if (!hasCurPrice) return "\u2013";
       const code = String(lvl || "NORMAL").toUpperCase();
       const isEn = state.lang === "en";
       if (code === "VERY_CHEAP") return isEn ? "Very cheap" : "Mycket billigt";
@@ -1566,29 +1612,37 @@
       if (code === "NORMAL") return isEn ? "Normal" : "Normalt";
       return code.replace(/_/g, " ");
     };
+    const priOffDisp = NP.getOffsetDisplay(priOff, "price", state.lang, { digits: 2, enabled: priceOn });
     renderStrip("priceLiveStrip", [
-      { label: t("kpi_price_now"), val: pRes.current_price !== null && pRes.current_price !== undefined ? `${fmt(pRes.current_price, 2)} kr/kWh` : "—", cls: "accent" },
-      { label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme", val: formatPriceLevel(pRes.heat_level), cls: lvlColor(pRes.heat_level) },
-      { label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV", val: formatPriceLevel(pRes.hw_level), cls: lvlColor(pRes.hw_level) },
-      { label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt", val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "—" },
-      { label: t("lbl_price_offset_k"), val: `${priOff >= 0 ? "+" : ""}${fmt(priOff, 2)} K` },
-      // v1.9.15: show which price source is really used (short); the reason
-      // another source was skipped goes in a full-width note under the strip.
       {
-        label: state.lang === "en" ? "Price source" : "Priskälla",
-        val: ({
-          tibber_api: "Tibber",
-          ha_sensor: state.lang === "en" ? "HA sensor" : "HA-sensor",
-          spot_api: "elprisetjustnu.se",
-          demo: state.lang === "en" ? "Demo prices" : "Demopriser",
-          none: state.lang === "en" ? "No prices" : "Inga priser",
-        })[pRes.source] || "—",
-        sub: pRes.source === "spot_api" ? (state.lang === "en" ? "Spot price" : "Spotpris") : "",
+        label: t("kpi_price_now"),
+        val: hasCurPrice ? `${fmt(pRes.current_price, 2)} kr/kWh` : "\u2013",
+        cls: NP.getPriceTone(pRes.heat_level, hasCurPrice),
+      },
+      {
+        label: state.lang === "en" ? "Heat Price Level" : "Elprisnivå Värme",
+        val: formatPriceLevel(pRes.heat_level),
+        cls: NP.getPriceTone(pRes.heat_level, hasCurPrice),
+      },
+      {
+        label: state.lang === "en" ? "HW Price Level" : "Elprisnivå VV",
+        val: formatPriceLevel(pRes.hw_level),
+        cls: NP.getPriceTone(pRes.hw_level, hasCurPrice),
+      },
+      {
+        label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt",
+        val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "\u2013",
+      },
+      {
+        label: t("lbl_price_offset_k"),
+        val: priOffDisp.text,
+        sub: priOffDisp.sub,
+        cls: priOffDisp.cls,
       },
       {
         label: t("lbl_heater_guard_tile"),
         val: guardStateTxt,
-        sub: t("heater_guard_open_sub"),
+        sub: guardCfgOn ? guardRec.sub : t("heater_guard_open_sub"),
         cls: guardStateCls,
         jumpSafety: true,
       },
@@ -1596,7 +1650,18 @@
     {
       const strip = document.getElementById("priceLiveStrip");
       let note = document.getElementById("priceSourceNote");
-      const noteText = (state.lang === "en" ? pRes.source_note_en : pRes.source_note_sv) || "";
+      const srcLabel = ({
+        tibber_api: "Tibber",
+        ha_sensor: state.lang === "en" ? "HA sensor" : "HA-sensor",
+        spot_api: state.lang === "en" ? "elprisetjustnu.se · Spot price" : "elprisetjustnu.se · Spotpris",
+        demo: state.lang === "en" ? "Demo prices" : "Demopriser",
+        none: state.lang === "en" ? "No prices" : "Inga priser",
+      })[pRes.source] || "";
+      const srcPrefix = srcLabel
+        ? `${state.lang === "en" ? "Price source" : "Priskälla"}: ${srcLabel}`
+        : "";
+      const extraNote = (state.lang === "en" ? pRes.source_note_en : pRes.source_note_sv) || "";
+      const noteText = [srcPrefix, extraNote].filter(Boolean).join(" · ");
       if (strip && !note) {
         note = document.createElement("div");
         note.id = "priceSourceNote";
@@ -1629,11 +1694,19 @@
       }
     }
 
+    const fanSpeedMap = {
+      low: state.lang === "en" ? "Low" : "Låg",
+      normal: "Normal",
+      high: state.lang === "en" ? "High" : "Hög",
+      boost: state.lang === "en" ? "Boost" : "Forcering",
+    };
+    const fanSpeedRaw = String(fan.target_speed || "normal").toLowerCase();
+    const fanSpeedLbl = fanSpeedMap[fanSpeedRaw] || (fan.target_speed || "Normal");
     renderStrip("fanLiveStrip", [
       { label: "CO₂", val: fmt(tel.co2_ppm, 0, " ppm") },
       { label: state.lang === "en" ? "Humidity" : "Luftfuktighet", val: fmt(tel.humidity_rh, 0, " %") },
       { label: t("kpi_outdoor"), val: fmt(tel.outdoor_temp, 1, " °C") },
-      { label: state.lang === "en" ? "Fan Mode" : "Fläktläge", val: fan.target_speed || "normal", cls: "accent" },
+      { label: state.lang === "en" ? "Fan Mode" : "Fläktläge", val: fanSpeedLbl },
     ]);
 
     // 1. Tank Live Status Card (Top-Right on Hot Water tab)
@@ -1775,60 +1848,94 @@
       // v1.9.23: while VV-AI has not learnt any draw yet, one line says
       // so instead of an empty "usual shower" row on every day card.
       const anyPeak = wk.some((s) => Number(s.profile_drop_c || 0) >= 1.5);
+      const otherWk = cycleWeeks === 2 && vvai.other_week && Array.isArray(vvai.other_week.profile_drop_c) ? vvai.other_week : null;
+      const obsCur = Array.isArray(vvai.observed_168) ? vvai.observed_168 : null;
       let cardsHtml = "";
       if (statusNotes.length) {
         cardsHtml += `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(statusNotes.join(" · "))}</div>`;
       } else if (!anyPeak) {
         cardsHtml += `<div class="vvai-learning-note" style="grid-column: 1 / -1;">${escapeHtml(t("vv_learning_note"))}</div>`;
       }
-      for (let d = 0; d < 7; d++) {
-        const slice = wk.slice(d * 24, (d + 1) * 24);
-        const totalDrop = slice.reduce((acc, s) => acc + Number(s.profile_drop_c || 0), 0);
-        const pct = Math.min(100, Math.round((totalDrop / 12.0) * 100));
+      if (otherWk) {
+        const curParWord = vvai.active_week_parity === "even" ? (isEnLang ? "even" : "jämn") : (isEnLang ? "odd" : "udda");
+        const curHead = isEnLang
+          ? `This week (${isoWk ? `W${isoWk}, ` : ""}${curParWord})`
+          : `Denna vecka (${isoWk ? `v. ${isoWk}, ` : ""}${curParWord})`;
+        cardsHtml += `<div class="vvai-week-heading">${escapeHtml(curHead)}</div>`;
+      }
+      const renderDayRow = (drops, obsArr, isCurrentWeek) => {
+        let rowHtml = "";
+        for (let d = 0; d < 7; d++) {
+          const sliceDrops = drops.slice(d * 24, (d + 1) * 24);
+          const sliceObs = obsArr ? obsArr.slice(d * 24, (d + 1) * 24) : null;
+          const allUnobs = sliceObs ? sliceObs.every((ok) => !ok) : false;
+          const totalDrop = sliceDrops.reduce((acc, v) => acc + Number(v || 0), 0);
+          const pct = Math.min(100, Math.round((totalDrop / 12.0) * 100));
 
-        let levelLbl = t("vv_day_none");
-        if (totalDrop >= 6.0) levelLbl = t("vv_usage_high");
-        else if (totalDrop >= 3.0) levelLbl = t("vv_usage_med");
-        else if (totalDrop >= 1.0) levelLbl = t("vv_usage_low");
+          let levelLbl = allUnobs ? (isEnLang ? "Not learned yet" : "Inte inlärt än") : t("vv_day_none");
+          if (!allUnobs) {
+            if (totalDrop >= 6.0) levelLbl = t("vv_usage_high");
+            else if (totalDrop >= 3.0) levelLbl = t("vv_usage_med");
+            else if (totalDrop >= 1.0) levelLbl = t("vv_usage_low");
+          }
 
-        const peakHours = slice
-          .filter((s) => Number(s.profile_drop_c || 0) >= 1.5)
-          .sort((a, b) => Number(b.profile_drop_c) - Number(a.profile_drop_c))
-          .slice(0, 2)
-          .map((s) => s.hour_of_week % 24)
-          .sort((a, b) => a - b)
-          .map((h) => `${String(h).padStart(2, "0")}:00`);
+          const peakHours = sliceDrops
+            .map((v, h) => ({ h, v: Number(v || 0) }))
+            .filter((x) => x.v >= 1.5)
+            .sort((a, b) => b.v - a.v)
+            .slice(0, 2)
+            .map((x) => x.h)
+            .sort((a, b) => a - b)
+            .map((h) => `${String(h).padStart(2, "0")}:00`);
 
-        const cheapHours = slice.filter((s) => s.cheap_selected).map((s) => s.hour_of_week % 24);
-        const planHours = slice.filter((s) => Number(s.mode || 0) > 0).map((s) => s.hour_of_week % 24);
-        const chosenHours = cheapHours.length ? cheapHours : planHours;
-        const maxPlanTemp = slice.reduce((m, s) => Math.max(m, Number(s.plan_temp_c || 0)), 0);
+          let chargeHtml = "";
+          if (isCurrentWeek) {
+            const slice = wk.slice(d * 24, (d + 1) * 24);
+            const cheapHours = slice.filter((s) => s.cheap_selected).map((s) => s.hour_of_week % 24);
+            const planHours = slice.filter((s) => Number(s.mode || 0) > 0).map((s) => s.hour_of_week % 24);
+            const chosenHours = cheapHours.length ? cheapHours : planHours;
+            const maxPlanTemp = slice.reduce((m, s) => Math.max(m, Number(s.plan_temp_c || 0)), 0);
+            let chargeText = t("vv_day_rest");
+            let isChargingDay = false;
+            if (chosenHours.length > 0 && maxPlanTemp > 0) {
+              isChargingDay = hwEnabled;
+              const rangeStr = formatContiguousHourRanges(chosenHours);
+              chargeText = `⚡ ${rangeStr} → ${maxPlanTemp.toFixed(0)}°C`;
+            }
+            chargeHtml = `<div class="vvai-charge-tag ${isChargingDay ? "" : "idle"}">${escapeHtml(chargeText)}</div>`;
+          }
 
-        let chargeText = t("vv_day_rest");
-        let isChargingDay = false;
-        if (chosenHours.length > 0 && maxPlanTemp > 0) {
-          isChargingDay = hwEnabled;
-          const rangeStr = formatContiguousHourRanges(chosenHours);
-          chargeText = `⚡ ${rangeStr} → ${maxPlanTemp.toFixed(0)}°C`;
+          const showPeaks = isCurrentWeek ? anyPeak : drops.some((v) => Number(v || 0) >= 1.5);
+          rowHtml += `
+            <div class="vvai-day-card ${isCurrentWeek && d === curDay ? "is-today" : ""}"${allUnobs ? ' style="opacity:0.65;"' : ""}>
+              <div class="vvai-day-head">
+                <span>${escapeHtml(fullDayNames[d])}</span>
+                ${isCurrentWeek && d === curDay ? `<span style="color: var(--accent); font-size: 11px;">● ${isEnLang ? "Now" : "Nu"}</span>` : ""}
+              </div>
+              <div class="vvai-usage-bar-track">
+                <div class="vvai-usage-bar-fill" style="width: ${pct}%;"></div>
+              </div>
+              <div class="vvai-day-meta">
+                <div>${escapeHtml(levelLbl)}</div>
+                ${showPeaks ? `<div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
+                  peakHours.length ? peakHours.map((h) => `<span class="nowrap">${escapeHtml(h)}</span>`).join(", ") : "—"
+                }</strong></div>` : ""}
+              </div>
+              ${chargeHtml}
+            </div>`;
         }
+        return rowHtml;
+      };
 
-        cardsHtml += `
-          <div class="vvai-day-card ${d === curDay ? "is-today" : ""}">
-            <div class="vvai-day-head">
-              <span>${escapeHtml(fullDayNames[d])}</span>
-              ${d === curDay ? `<span style="color: var(--accent); font-size: 11px;">● ${state.lang === "en" ? "Now" : "Nu"}</span>` : ""}
-            </div>
-            <div class="vvai-usage-bar-track">
-              <div class="vvai-usage-bar-fill" style="width: ${pct}%;"></div>
-            </div>
-            <div class="vvai-day-meta">
-              <div>${escapeHtml(levelLbl)}</div>
-              ${anyPeak ? `<div style="margin-top: 3px;">${escapeHtml(t("vv_day_peaks"))}: <strong>${
-                peakHours.length ? peakHours.map((h) => `<span class="nowrap">${escapeHtml(h)}</span>`).join(", ") : "—"
-              }</strong></div>` : ""}
-            </div>
-            <div class="vvai-charge-tag ${isChargingDay ? "" : "idle"}">${escapeHtml(chargeText)}</div>
-          </div>`;
+      cardsHtml += renderDayRow(wk.map((s) => Number(s.profile_drop_c || 0)), obsCur, true);
+      if (otherWk) {
+        const oPar = otherWk.parity === "even" ? (isEnLang ? "even" : "jämn") : (isEnLang ? "odd" : "udda");
+        const oParCap = otherWk.parity === "even" ? (isEnLang ? "Even" : "Jämna") : (isEnLang ? "Odd" : "Udda");
+        const oHead = otherWk.is_prev_week
+          ? (isEnLang ? `Last week (W${otherWk.iso_week}, ${oPar})` : `Förra veckan (v. ${otherWk.iso_week}, ${oPar})`)
+          : (isEnLang ? `${oParCap} weeks (most recent W${otherWk.iso_week})` : `${oParCap} veckor (senast v. ${otherWk.iso_week})`);
+        cardsHtml += `<div class="vvai-week-heading">${escapeHtml(oHead)}</div>`;
+        cardsHtml += renderDayRow(otherWk.profile_drop_c, Array.isArray(otherWk.observed) ? otherWk.observed : null, false);
       }
       dayGrid.innerHTML = cardsHtml;
     }
@@ -1944,79 +2051,103 @@
       )
       .join("");
 
+    const isEnHist = state.lang === "en";
+    const fmtH = (val, digits = 1) => {
+      const s = Number(val || 0).toFixed(digits);
+      return isEnHist ? s : s.replace(".", ",");
+    };
+    const ps = state.periodStats || {
+      hours: Number(state.historyHours || 24),
+      covered_hours: Number(st.total_hours_24h || 24),
+      compressor_starts: Number(st.compressor_starts_24h || 0),
+      heating_hours: Number(st.heating_hours_24h || 0),
+      hotwater_hours: Number(st.hotwater_hours_24h || 0),
+      heater_hours: Number(st.heater_hours_24h || 0),
+      aux_heater_kwh: st.aux_heater_kwh_24h,
+      aux_heater_kwh_estimated: st.aux_heater_kwh_24h_estimated,
+      aux_heater_kwh_is_estimated: st.aux_heater_kwh_24h === null && st.aux_heater_kwh_24h_estimated !== null,
+      heater_power_mapped: st.heater_power_mapped,
+    };
+    const pHours = Number(ps.hours || state.historyHours || 24);
+    const coveredH = Math.max(0, Number(ps.covered_hours || 0));
+    const periodLbl = pHours >= 168
+      ? (isEnHist ? "7 days" : "7 dygn")
+      : `${pHours} h`;
+    const covNote = coveredH < pHours * 0.95 && coveredH > 0
+      ? (pHours >= 48
+          ? ` (${isEnHist ? "data for" : "mätdata för"} ${fmtH(coveredH / 24, 1)} ${isEnHist ? "days" : "dygn"})`
+          : ` (${isEnHist ? "data for" : "mätdata för"} ${fmtH(coveredH, 1)} h)`)
+      : "";
     const histSub = document.getElementById("history24hSummarySub");
     if (histSub) {
-      // E3: measured aux-heater energy (kWh/24h + kWh yesterday). Never
-      // substitute the advisor's 3.0 kW rule-of-thumb for a measured value.
-      const auxKwh = st.aux_heater_kwh_24h;
-      let heaterKwhTxt = "";
-      if (auxKwh !== null && auxKwh !== undefined && !Number.isNaN(Number(auxKwh))) {
-        heaterKwhTxt = ` • ${t("heater_kwh_24h")}: ${fmt(auxKwh, 1, " kWh")}`;
-      } else if (
-        // P3-2 (review): no measured value, but the advisor's *3.0 kW
-        // fallback exists (aux_heater_kwh_24h_estimated) — show it,
-        // always marked "(uppskattat)". The old branch showed the
-        // marker only when a measured number existed, which could
-        // never happen (estimated === true ⟺ measured is null).
-        st.aux_heater_kwh_24h_estimated !== null &&
-        st.aux_heater_kwh_24h_estimated !== undefined &&
-        !Number.isNaN(Number(st.aux_heater_kwh_24h_estimated))
-      ) {
-        heaterKwhTxt = ` • ${t("heater_kwh_24h")}: ${fmt(st.aux_heater_kwh_24h_estimated, 1, " kWh")} (${t("heater_kwh_est")})`;
-      } else if (st.heater_power_mapped === false) {
-        heaterKwhTxt = ` • ${t("heater_not_mapped")}`;
+      const startsCnt = Number(ps.compressor_starts || 0);
+      const startWord = startsCnt === 1 ? "start" : (isEnHist ? "starts" : "starter");
+      const hHours = Number(ps.heater_hours || 0);
+      let heaterTxt;
+      if (hHours <= 0) {
+        heaterTxt = isEnHist ? "electric heater 0 h" : "elpatron 0 h";
+      } else if (ps.aux_heater_kwh !== null && ps.aux_heater_kwh !== undefined && Number.isFinite(Number(ps.aux_heater_kwh))) {
+        heaterTxt = `${isEnHist ? "electric heater" : "elpatron"} ${fmtH(hHours, 1)} h (${fmtH(ps.aux_heater_kwh, 1)} kWh)`;
+      } else if (ps.aux_heater_kwh_estimated !== null && ps.aux_heater_kwh_estimated !== undefined && Number.isFinite(Number(ps.aux_heater_kwh_estimated))) {
+        heaterTxt = `${isEnHist ? "electric heater" : "elpatron"} ${fmtH(hHours, 1)} h (${fmtH(ps.aux_heater_kwh_estimated, 1)} kWh ${t("heater_kwh_est")})`;
+      } else {
+        heaterTxt = `${isEnHist ? "electric heater" : "elpatron"} ${fmtH(hHours, 1)} h`;
       }
+      const headLead = `${isEnHist ? "Last" : "Senaste"} ${periodLbl}${covNote}: `;
+      const segs = [
+        `<span class="nowrap">${escapeHtml(`${startsCnt} ${startWord}`)}</span>`,
+        `<span class="nowrap">${escapeHtml(`${isEnHist ? "heating" : "värme"} ${fmtH(ps.heating_hours, 1)} h`)}</span>`,
+        `<span class="nowrap">${escapeHtml(`${isEnHist ? "hot water" : "varmvatten"} ${fmtH(ps.hotwater_hours, 1)} h`)}</span>`,
+        `<span class="nowrap">${escapeHtml(heaterTxt)}</span>`,
+      ];
+      histSub.innerHTML = `${escapeHtml(headLead)}${segs.join(" · ")}`;
+    }
+    const yEl = document.getElementById("historyYesterdayAux");
+    if (yEl) {
       const days = (state.dailyHistory && state.dailyHistory.days) || [];
-      // P3-5 (review): look yesterday up by date, not by index.
-      // days[-2] assumed the last row is today, but the demo seed
-      // ends yesterday and a real install may lack today's row early
-      // in the morning — then "yesterday" was the day before.
       const yDate = new Date();
       yDate.setDate(yDate.getDate() - 1);
       const yStr = `${yDate.getFullYear()}-${String(yDate.getMonth() + 1).padStart(2, "0")}-${String(yDate.getDate()).padStart(2, "0")}`;
       const yesterday = days.find((d) => d.day === yStr) || null;
       const yKwh = yesterday ? yesterday.heater_kwh : null;
-      let yTxt = "";
       if (yKwh !== null && yKwh !== undefined && !Number.isNaN(Number(yKwh))) {
-        // Daily heater_kwh is measured only (heater_kwh_estimated is
-        // always false by backend design) — no "(uppskattat)" marker
-        // here; see P3-2.
-        yTxt = ` • ${t("heater_kwh_yesterday")}: ${fmt(yKwh, 1, " kWh")}`;
+        const yNum = Number(yKwh);
+        const yFmt = yNum === 0 ? "0" : fmtH(yNum, 1);
+        yEl.textContent = isEnHist
+          ? `Yesterday (full day): electric heater ${yFmt} kWh`
+          : `Igår (hela dygnet): elpatron ${yFmt} kWh`;
+        yEl.hidden = false;
+      } else {
+        yEl.textContent = "";
+        yEl.hidden = true;
       }
-      histSub.textContent = `${t("kpi_starts_24h")}: ${st.compressor_starts_24h ?? 0} • ${t("kpi_runtime_24h")}: ${fmt(
-        st.heating_hours_24h,
-        1,
-        "h"
-      )} / ${fmt(st.hotwater_hours_24h, 1, "h")} • ${t("lbl_heater_24h_short")}: ${fmt(st.heater_hours_24h, 1, "h")}${heaterKwhTxt}${yTxt}`;
     }
 
     const distEl = document.getElementById("runtimeDistBar");
     if (distEl) {
-      const heatH = Math.max(0, Number(st.heating_hours_24h || 0));
-      const hwH = Math.max(0, Number(st.hotwater_hours_24h || 0));
-      const heaterH = Math.max(0, Number(st.heater_hours_24h || 0));
-      const totH = Math.max(24.0, heatH + hwH);
+      const heatH = Math.max(0, Number(ps.heating_hours || 0));
+      const hwH = Math.max(0, Number(ps.hotwater_hours || 0));
+      const heaterH = Math.max(0, Number(ps.heater_hours || 0));
+      const totH = Math.max(0.01, coveredH, heatH + hwH);
       const heatPct = Math.round((heatH / totH) * 100);
       const hwPct = Math.round((hwH / totH) * 100);
       const idlePct = Math.max(0, 100 - heatPct - hwPct);
-      // P3-19: heater is a subset of heating/HW time, so it must not be
-      // stacked into the 100% bar — it gets its own thin red track below.
-      const heaterPct = Math.round((heaterH / 24) * 100);
+      const heaterPct = Math.min(100, Math.round((heaterH / totH) * 100));
       distEl.innerHTML = `
         <div class="runtime-dist-track">
           ${heatPct > 0 ? `<div class="runtime-dist-heat" style="width: ${heatPct}%;"></div>` : ""}
           ${hwPct > 0 ? `<div class="runtime-dist-hw" style="width: ${hwPct}%;"></div>` : ""}
         </div>
         <div class="runtime-dist-labels">
-          <span><i class="legend-swatch" style="background: #ff9f0a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heat"))}: <strong>${heatPct}%</strong> (${fmt(heatH, 1, "h")})</span>
-          <span><i class="legend-swatch" style="background: #30d158; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_hw"))}: <strong>${hwPct}%</strong> (${fmt(hwH, 1, "h")})</span>
+          <span><i class="legend-swatch" style="background: #ff9f0a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heat"))}: <strong>${heatPct}%</strong> (${fmtH(heatH, 1)} h)</span>
+          <span><i class="legend-swatch" style="background: #30d158; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_hw"))}: <strong>${hwPct}%</strong> (${fmtH(hwH, 1)} h)</span>
           <span><i class="legend-swatch" style="background: rgba(142,150,168,0.4); width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_idle"))}: <strong>${idlePct}%</strong></span>
         </div>
         ${heaterH > 0.05 ? `<div class="runtime-dist-track" style="height: 6px; margin-top: 6px;">
           <div class="runtime-dist-heater" style="width: ${Math.max(1, heaterPct)}%;"></div>
         </div>
         <div class="runtime-dist-labels">
-          <span><i class="legend-swatch" style="background: #ff453a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heater"))}: <strong>${heaterPct}%</strong> (${fmt(heaterH, 1, "h")})</span>
+          <span><i class="legend-swatch" style="background: #ff453a; width: 9px; height: 9px;"></i> ${escapeHtml(t("dist_heater"))}: <strong>${heaterPct}%</strong> (${fmtH(heaterH, 1)} h)</span>
         </div>` : ""}`;
     }
     NP.renderEnergyWindows();
@@ -2226,7 +2357,7 @@
         chipsHtml += `<span class="chip chip-total">S${z}: ${escapeHtml(fmtChip(zOff, true, true))} K</span>`;
       }
     }
-    chipsHtml += `<span class="chip" style="border-color: #ff9f0a; color: #ff9f0a;">${escapeHtml(t("lbl_hw_chip"))}: ${escapeHtml(
+    chipsHtml += `<span class="chip">${escapeHtml(t("lbl_hw_chip"))}: ${escapeHtml(
       NP.isHwControllable() ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump")
     )}</span>`;
     if (comb.away_mode_active) {

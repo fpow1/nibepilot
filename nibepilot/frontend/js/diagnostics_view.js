@@ -243,6 +243,17 @@
       boreholes >= 2 &&
       days.some((d) => d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined);
     const isEn = state.lang === "en";
+    const totalDays = Number(sum.total_days || 0);
+    const selDays = Number(state.dailyHistoryDays || 90);
+    const periodFooter = selDays >= 3650
+      ? (isEn ? `All ${totalDays} days` : `Alla ${totalDays} dygn`)
+      : (totalDays >= selDays
+          ? (isEn ? `${selDays} days` : `${selDays} dygn`)
+          : (isEn ? `${totalDays} of ${selDays} selected days` : `${totalDays} av valda ${selDays} dygn`));
+    const fmtDec = (val, digits, suffix = "") => {
+      const s = fmt(val, digits, suffix);
+      return isEn ? s : s.replace(".", ",");
+    };
 
     const kpiEl = document.getElementById("dailySummaryKpis");
     if (kpiEl) {
@@ -250,40 +261,43 @@
       if (ptype === "ground") {
         const hole2Str =
           hasHole2 && sum.min_brine_in_2 !== null && sum.min_brine_in_2 !== undefined
-            ? ` · ${isEn ? "Hole 2" : "Hål 2"}: ${fmt(sum.min_brine_in_2, 1)}°`
+            ? `${isEn ? "Hole 2" : "Hål 2"}: ${fmtDec(sum.min_brine_in_2, 1)}°`
             : "";
         kpis.push({
           label: isEn ? "Borehole Min (In / Out)" : "Borrhål Min (In / Ut)",
-          val: `${fmt(sum.min_brine_in, 1)} / ${fmt(sum.min_brine_out, 1)} °C`,
-          sub: `${isEn ? "Period" : "Period"}: ${sum.total_days || 0} ${isEn ? "days" : "dygn"}${hole2Str}`,
+          val: `${fmtDec(sum.min_brine_in, 1)} / ${fmtDec(sum.min_brine_out, 1)} °C`,
+          sub: hole2Str,
+          foot: periodFooter,
         });
         kpis.push({
           label: isEn ? "Mean ΔT (Brine / Heating)" : "Snitt ΔT (KB / VB)",
-          val: `${fmt(sum.avg_kb_dt, 1)} / ${fmt(sum.avg_vb_dt, 1)} K`,
+          val: `${fmtDec(sum.avg_kb_dt, 1)} / ${fmtDec(sum.avg_vb_dt, 1)} K`,
           sub: isEn
-            ? `Outdoor avg ${fmt(sum.avg_outdoor, 1)} °C (min ${fmt(sum.min_outdoor, 1)} °C)`
-            : `Utesnitt ${fmt(sum.avg_outdoor, 1)} °C (min ${fmt(sum.min_outdoor, 1)} °C)`,
+            ? `Outdoor avg ${fmtDec(sum.avg_outdoor, 1)} °C (min ${fmtDec(sum.min_outdoor, 1)} °C)`
+            : `Utesnitt ${fmtDec(sum.avg_outdoor, 1)} °C (min ${fmtDec(sum.min_outdoor, 1)} °C)`,
+          foot: periodFooter,
         });
       } else {
         kpis.push({
           label: isEn ? "Outdoor (Avg / Min)" : "Utetemp (Snitt / Min)",
-          val: `${fmt(sum.avg_outdoor, 1)} / ${fmt(sum.min_outdoor, 1)} °C`,
-          sub: `${isEn ? "Period" : "Period"}: ${sum.total_days || 0} ${isEn ? "days" : "dygn"}`,
+          val: `${fmtDec(sum.avg_outdoor, 1)} / ${fmtDec(sum.min_outdoor, 1)} °C`,
+          sub: "",
+          foot: periodFooter,
         });
         kpis.push({
           label: isEn ? "Mean Heating ΔT" : "Snitt ΔT Värmebärare",
-          val: `${fmt(sum.avg_vb_dt, 1)} K`,
+          val: `${fmtDec(sum.avg_vb_dt, 1)} K`,
           sub: isEn ? "During heating cycles" : "Under värmedrift",
+          foot: periodFooter,
         });
       }
       kpis.push({
-        label: isEn ? "Runtime (Heat / HW / Aux)" : "Drifttid (Värme / VV / El)",
-        val: `${fmt(sum.total_heating_hours, 0)}h / ${fmt(sum.total_hotwater_hours, 0)}h`,
+        label: isEn ? "Runtime (Heat / HW)" : "Drifttid (Värme / VV)",
+        val: `${fmtDec(sum.total_heating_hours, 0)} h / ${fmtDec(sum.total_hotwater_hours, 0)} h`,
         sub: (() => {
           const base = isEn
-            ? `Aux heater: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starts`
-            : `Elpatron: ${fmt(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starter`;
-          // E3: summed measured aux-heater energy over the shown period.
+            ? `Electric heater: ${fmtDec(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starts`
+            : `Elpatron: ${fmtDec(sum.total_heater_hours, 1)} h · ${Number(sum.total_starts || 0)} starter`;
           const measured = days.filter((d) => d.heater_kwh !== null && d.heater_kwh !== undefined);
           if (!measured.length) {
             return (state.stats24h && state.stats24h.heater_power_mapped === false)
@@ -291,36 +305,45 @@
               : base;
           }
           const totalKwh = measured.reduce((acc, d) => acc + Number(d.heater_kwh || 0), 0);
-          // P3-2 (review): daily heater_kwh is measured only — the
-          // "(uppskattat)" marker could never appear here, so it is
-          // gone. Only the 24h KPI shows an estimate (marked).
-          return `${base} · ${t("heater_kwh_period")}: ${fmt(totalKwh, 1)} kWh`;
+          return `${base} · ${t("heater_kwh_period")}: ${fmtDec(totalKwh, 1)} kWh`;
         })(),
+        foot: periodFooter,
       });
       const savTxt =
         sum.price_saving_pct !== null && sum.price_saving_pct !== undefined && sum.price_saving_pct > 0
-          ? `${isEn ? "Run price" : "Körpris"} −${fmt(sum.price_saving_pct, 1)}% (${fmt(sum.avg_price_run, 2)} vs ${fmt(sum.avg_price, 2)} kr)`
-          : `${isEn ? "Avg spot" : "Snitt elpris"}: ${fmt(sum.avg_price, 2)} kr/kWh`;
+          ? `${isEn ? "Run price" : "Körpris"} \u2212${fmtDec(sum.price_saving_pct, 1)}% (${fmtDec(sum.avg_price_run, 2)} vs ${fmtDec(sum.avg_price, 2)} kr)`
+          : `${isEn ? "Avg spot" : "Snitt elpris"}: ${fmtDec(sum.avg_price, 2)} kr/kWh`;
+      const pumpMeasuredDays = days.filter((d) => d.pump_kwh !== null && d.pump_kwh !== undefined).length;
       const hasPumpKwhSum = sum.total_pump_kwh !== null && sum.total_pump_kwh !== undefined;
-      const pumpKwhLine = hasPumpKwhSum
-        ? ` · ${fmt(sum.total_pump_kwh, 0)} kWh${
-            sum.total_pump_cost_sek !== null && sum.total_pump_cost_sek !== undefined
-              ? ` (${fmt(sum.total_pump_cost_sek, 0)} kr)`
-              : ""
-          }`
-        : "";
-      kpis.push({
-        label: isEn ? "Price & Database" : "Elpris & Databas",
-        val: `${fmt(sum.db_size_kb, 1)} KB`,
-        sub: savTxt + pumpKwhLine,
-      });
+      if (hasPumpKwhSum) {
+        const costTxt = sum.total_pump_cost_sek !== null && sum.total_pump_cost_sek !== undefined
+          ? `${fmtDec(sum.total_pump_cost_sek, 0)} kr · `
+          : "";
+        const partialTxt = pumpMeasuredDays < totalDays
+          ? ` · ${isEn ? `Power metering ${pumpMeasuredDays} of ${totalDays} days` : `Elmätning ${pumpMeasuredDays} av ${totalDays} dygn`}`
+          : "";
+        kpis.push({
+          label: isEn ? "Energy & price" : "Energi & elpris",
+          val: `${fmtDec(sum.total_pump_kwh, 0)} kWh`,
+          sub: `${costTxt}${savTxt}${partialTxt}`,
+          foot: periodFooter,
+        });
+      } else {
+        kpis.push({
+          label: isEn ? "Energy & price" : "Energi & elpris",
+          val: sum.avg_price !== null && sum.avg_price !== undefined ? `${fmtDec(sum.avg_price, 2)} kr/kWh` : "\u2013",
+          sub: isEn ? "Connect the pump's power meter to see kWh." : "Koppla in pumpens elmätare för att se kWh.",
+          foot: periodFooter,
+        });
+      }
       kpiEl.innerHTML = kpis
         .map(
           (k) => `
-          <div class="kpi-box">
+          <div class="kpi-box" style="display:flex;flex-direction:column;">
             <div class="kpi-label">${escapeHtml(k.label)}</div>
             <div class="kpi-value" style="font-size: 17px;">${escapeHtml(k.val)}</div>
-            <div class="kpi-sub">${escapeHtml(k.sub)}</div>
+            ${k.sub ? `<div class="kpi-sub">${escapeHtml(k.sub)}</div>` : ""}
+            <div class="kpi-sub" style="margin-top:auto;padding-top:6px;opacity:0.8;">${escapeHtml(k.foot)}</div>
           </div>`
         )
         .join("");
@@ -331,13 +354,28 @@
       legEl.innerHTML = "";
     }
 
+    const formatHeaterVal = (rawVal, unit) => {
+      if (rawVal === null || rawVal === undefined || Number.isNaN(Number(rawVal))) {
+        return { text: "\u2013", title: isEn ? "Measurement missing" : "Mätvärde saknas" };
+      }
+      const n = Number(rawVal);
+      if (n === 0) {
+        return { text: "\u2013", title: isEn ? "Electric heater was not used" : "Elpatronen användes inte" };
+      }
+      if (n > 0 && n < 0.05) {
+        const lt = isEn ? "<0.1" : "<0,1";
+        return { text: `${lt}${unit}`, title: "" };
+      }
+      return { text: `${fmtDec(n, 1)}${unit}`, title: "" };
+    };
+
     const tblEl = document.getElementById("dailyHistoryTable");
     if (tblEl) {
       const thDay = escapeHtml(isEn ? "Date" : "Datum");
       const thOut = escapeHtml(isEn ? "Out (Avg/Min)" : "Ute (Snitt/Min)");
       const thSource = escapeHtml(ptype === "ground" ? (isEn ? "Brine (In/Out/Min)" : "KB (In/Ut/Min)") : (isEn ? "Supply Avg" : "Framledning"));
       const thDt = escapeHtml(ptype === "ground" ? "ΔT KB / VB" : "ΔT VB");
-      const thRun = escapeHtml(isEn ? "Heat / HW / Aux" : "Värme / VV / El");
+      const thRun = escapeHtml(isEn ? "Heat / HW / Electric heater" : "Värme / VV / Elpatron");
       const thStarts = escapeHtml(isEn ? "Starts" : "Starter");
       const thPrice = escapeHtml(isEn ? "Price (Avg/Run)" : "Elpris (Snitt/Drift)");
 
@@ -348,28 +386,33 @@
         .map((d) => {
           const srcCell =
             ptype === "ground"
-              ? `${fmt(d.brine_in_avg, 1)} / ${fmt(d.brine_out_avg, 1)}° (${fmt(d.brine_in_min, 1)}°)${
+              ? `${fmtDec(d.brine_in_avg, 1)} / ${fmtDec(d.brine_out_avg, 1)}° (${fmtDec(d.brine_in_min, 1)}°)${
                   hasHole2 && d.brine_in_2_avg !== null && d.brine_in_2_avg !== undefined
-                    ? ` · #2: ${fmt(d.brine_in_2_avg, 1)}°`
+                    ? ` · #2: ${fmtDec(d.brine_in_2_avg, 1)}°`
                     : ""
                 }`
-              : `${fmt(d.supply_avg, 1)} °C`;
+              : `${fmtDec(d.supply_avg, 1)} °C`;
           const dtCell =
-            ptype === "ground" ? `${fmt(d.kb_dt_avg, 1)} / ${fmt(d.vb_dt_avg, 1)} K` : `${fmt(d.vb_dt_avg, 1)} K`;
+            ptype === "ground" ? `${fmtDec(d.kb_dt_avg, 1)} / ${fmtDec(d.vb_dt_avg, 1)} K` : `${fmtDec(d.vb_dt_avg, 1)} K`;
+          const hRun = formatHeaterVal(d.heater_hours, "h");
+          const hRunHtml = hRun.title
+            ? `<span title="${escapeHtml(hRun.title)}">${escapeHtml(hRun.text)}</span>`
+            : escapeHtml(hRun.text);
           const pumpCell = hasPumpKwhCol
-            ? `<td>${d.pump_kwh !== null && d.pump_kwh !== undefined ? escapeHtml(`${fmt(d.pump_kwh, 1)} kWh`) : "–"}</td>`
+            ? `<td>${d.pump_kwh !== null && d.pump_kwh !== undefined ? escapeHtml(`${fmtDec(d.pump_kwh, 1)} kWh`) : "\u2013"}</td>`
             : "";
+          const hKwh = formatHeaterVal(d.heater_kwh, " kWh");
           const heaterCell = hasHeaterKwhCol
-            ? `<td>${d.heater_kwh !== null && d.heater_kwh !== undefined ? escapeHtml(`${fmt(d.heater_kwh, 1)} kWh`) : "–"}</td>`
+            ? `<td${hKwh.title ? ` title="${escapeHtml(hKwh.title)}"` : ""}>${escapeHtml(hKwh.text)}</td>`
             : "";
           return `<tr>
             <td style="white-space: nowrap;">${escapeHtml(d.day)}</td>
-            <td>${escapeHtml(`${fmt(d.outdoor_avg, 1)} / ${fmt(d.outdoor_min, 1)} °C`)}</td>
+            <td>${escapeHtml(`${fmtDec(d.outdoor_avg, 1)} / ${fmtDec(d.outdoor_min, 1)} °C`)}</td>
             <td>${escapeHtml(srcCell)}</td>
             <td>${escapeHtml(dtCell)}</td>
-            <td>${escapeHtml(`${fmt(d.heating_hours, 1)}h / ${fmt(d.hotwater_hours, 1)}h / ${fmt(d.heater_hours, 1)}h`)}</td>
+            <td>${escapeHtml(`${fmtDec(d.heating_hours, 1)}h / ${fmtDec(d.hotwater_hours, 1)}h / `)}${hRunHtml}</td>
             <td>${escapeHtml(String(d.compressor_starts || 0))}</td>
-            <td>${escapeHtml(`${fmt(d.price_avg, 2)} / ${fmt(d.price_run_avg, 2)} kr`)}</td>
+            <td>${escapeHtml(`${fmtDec(d.price_avg, 2)} / ${fmtDec(d.price_run_avg, 2)} kr`)}</td>
             ${pumpCell}
             ${heaterCell}
           </tr>`;
@@ -378,17 +421,23 @@
 
       tblEl.innerHTML = `
         <thead>
-          <tr><th>${thDay}</th><th>${thOut}</th><th>${thSource}</th><th>${thDt}</th><th>${thRun}</th><th>${thStarts}</th><th>${thPrice}</th>${hasPumpKwhCol ? "<th>Pump (kWh)</th>" : ""}${hasHeaterKwhCol ? `<th>${escapeHtml(isEn ? "Aux (kWh)" : "El (kWh)")}</th>` : ""}</tr>
+          <tr><th>${thDay}</th><th>${thOut}</th><th>${thSource}</th><th>${thDt}</th><th>${thRun}</th><th>${thStarts}</th><th>${thPrice}</th>${hasPumpKwhCol ? "<th>Pump (kWh)</th>" : ""}${hasHeaterKwhCol ? `<th>${escapeHtml(isEn ? "Electric heater (kWh)" : "Elpatron (kWh)")}</th>` : ""}</tr>
         </thead>
         <tbody>${rowsHtml}</tbody>`;
       const noteEl = document.getElementById("dailyTableNote");
       if (noteEl) {
-        // P3-2 (review): the "* = uppskattat" footnote is gone — daily
-        // heater_kwh is measured only, so the marker could never appear.
-        noteEl.textContent =
+        const baseNote =
           days.length > 60
             ? t("daily_table_note")
             : t("daily_table_note_all").replace("{n}", String(days.length));
+        const dashNote = isEn
+          ? "\u2013 = electric heater was not used, or measurement missing"
+          : "\u2013 = elpatronen användes inte, eller mätvärde saknas";
+        const dbKb = Number(sum.db_size_kb || 0);
+        const dbTxt = dbKb >= 1024
+          ? `${isEn ? "Database" : "Databas"} ${fmtDec(dbKb / 1024.0, 1)} MB`
+          : `${isEn ? "Database" : "Databas"} ${fmtDec(dbKb, 1)} KB`;
+        noteEl.textContent = `${baseNote} · ${dashNote} · ${dbTxt}`;
       }
     }
   }

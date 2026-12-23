@@ -1096,16 +1096,37 @@ class HistoryStore:
             }
         return out
 
-    def get_runtime_stats_24h(self) -> Dict[str, Any]:
-        cutoff = time.time() - 86400
+    @staticmethod
+    def _compute_covered_hours(timestamps: List[float], gap_sec: float = 1800.0) -> float:
+        """Sum covered time in hours, excluding gaps longer than ``gap_sec``."""
+        if not timestamps:
+            return 0.0
+        total_sec = 0.0
+        n = len(timestamps)
+        for idx, ts in enumerate(timestamps):
+            if idx + 1 < n:
+                dt_sec = float(timestamps[idx + 1]) - float(ts)
+                if 0.0 <= dt_sec <= gap_sec:
+                    total_sec += dt_sec
+            else:
+                total_sec += 60.0
+        return round(total_sec / 3600.0, 2)
+
+    def get_runtime_stats(self, hours: float = 24.0, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        """Compute runtime, start count, coverage and energy metrics for the last ``hours``."""
+        hours_f = max(1.0, min(float(hours), 8760.0))
+        ref_now = float(now_ts) if now_ts is not None else time.time()
+        cutoff = ref_now - hours_f * 3600.0
         with self._conn_ctx() as conn:
             rows = conn.execute(
-                "SELECT ts, supply_temp_s1, return_temp, brine_in, brine_out, compressor_freq, heater_power, pump_power_kw, house_power_kw, priority_mode, cpr_start FROM telemetry WHERE ts >= ? ORDER BY ts ASC",
-                (cutoff,),
+                "SELECT ts, supply_temp_s1, return_temp, brine_in, brine_out, compressor_freq, heater_power, pump_power_kw, house_power_kw, priority_mode, cpr_start FROM telemetry WHERE ts >= ? AND ts <= ? ORDER BY ts ASC",
+                (cutoff, ref_now),
             ).fetchall()
 
         if not rows:
             return {
+                "hours": hours_f,
+                "covered_hours": 0.0,
                 "total_hours_24h": 0.0,
                 "compressor_starts_24h": 0,
                 "heating_starts_24h": 0,
@@ -1160,8 +1181,7 @@ class HistoryStore:
             raw_dt = (float(rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(rows) else 60.0
             if raw_dt > 1800.0:
                 gaps_24h += 1
-            dt_sec = (float(rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(rows) else 60.0
-            dt_sec = min(max(dt_sec, 0.0), 1800.0)
+            dt_sec = min(max(raw_dt, 0.0), 1800.0)
             is_running, is_hw_prio = _is_row_running(r)
             p_kw_raw = r["pump_power_kw"]
             if p_kw_raw is not None:
@@ -1234,9 +1254,12 @@ class HistoryStore:
         sorted_vb = sorted(vb_dts)
         med_vb = round(sorted_vb[len(sorted_vb) // 2], 1) if sorted_vb else None
 
+        covered_hours = self._compute_covered_hours([float(r["ts"]) for r in rows])
         span_hours = round(max(0.0, (float(rows[-1]["ts"]) - float(rows[0]["ts"])) / 3600.0), 2) if len(rows) >= 2 else 0.0
         total_starts = max(starts, heat_starts + hw_starts)
         return {
+            "hours": hours_f,
+            "covered_hours": covered_hours,
             "total_hours_24h": span_hours,
             "compressor_starts_24h": total_starts,
             "heating_starts_24h": heat_starts,
@@ -1259,3 +1282,10 @@ class HistoryStore:
             "median_vb_dt": med_vb,
             "avg_kb_dt": round(sum(kb_dts) / len(kb_dts), 1) if kb_dts else None,
         }
+
+    def get_runtime_stats_24h(self) -> Dict[str, Any]:
+        st = self.get_runtime_stats(24.0)
+        # Preserve exact legacy 24h key set (advisor & hotwater depend on it).
+        st.pop("hours", None)
+        st.pop("covered_hours", None)
+        return st

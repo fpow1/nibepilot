@@ -65,11 +65,13 @@
     const prof = (state.config && state.config.pump_profile) || {};
     const systemsCount = Math.max(1, Math.min(4, Number(prof.climate_systems || 1)));
     const stepSize = Number((state.config.safety && state.config.safety.offset_step) || 1);
+    const isEn = state.lang === "en";
+    const s1Suffix = systemsCount > 1 ? " S1" : "";
 
     const tiles = [
       {
         key: "heat_curve_s1",
-        title: t("dial_curve_s1"),
+        title: `${t("dial_curve_s1")}${s1Suffix}`,
         val: ps.heat_curve_s1 ?? 7,
         step: 1,
         min: 1,
@@ -80,13 +82,13 @@
       },
       {
         key: "base_offset_s1",
-        title: t("dial_offset_s1"),
+        title: `${t("dial_offset_s1")}${s1Suffix}`,
         val: ps.base_offset_s1 ?? 0,
         step: stepSize,
         min: -10,
         max: 10,
         digits: stepSize < 1 ? 1 : 0,
-        unit: " K",
+        unit: "K",
         plusSign: true,
         hint: t("dial_offset_hint"),
         liveKey: "current_offset_s1",
@@ -99,7 +101,7 @@
         min: 5,
         max: 30,
         digits: 0,
-        unit: " °C",
+        unit: "°C",
         hint: t("dial_stop_heat_hint"),
       },
       {
@@ -110,29 +112,29 @@
         min: -25,
         max: 20,
         digits: 0,
-        unit: " °C",
+        unit: "°C",
         hint: t("dial_stop_add_hint"),
       },
       {
         key: "min_supply_s1_c",
-        title: t("dial_min_supply"),
+        title: `${t("dial_min_supply")}${s1Suffix}`,
         val: ps.min_supply_s1_c ?? 20,
         step: 1,
         min: 10,
         max: 50,
         digits: 0,
-        unit: " °C",
+        unit: "°C",
         hint: t("dial_min_supply_hint"),
       },
       {
         key: "max_supply_s1_c",
-        title: t("dial_max_supply"),
+        title: `${t("dial_max_supply")}${s1Suffix}`,
         val: ps.max_supply_s1_c ?? 55,
         step: 1,
         min: 25,
         max: 80,
         digits: 0,
-        unit: " °C",
+        unit: "°C",
         hint: t("dial_max_supply_hint"),
       },
     ];
@@ -158,7 +160,7 @@
           min: -10,
           max: 10,
           digits: 0,
-          unit: " K",
+          unit: "K",
           plusSign: true,
           hint: t(`dial_offset_s${z}_hint`),
           liveKey: `current_offset_s${z}`,
@@ -182,35 +184,69 @@
       else if (!isActive) item.lock = t("dial_lock_sim");
     });
 
+    // Del I: show lock explanation ONCE above the cards, never inside each card.
+    const lockNoteEl = document.getElementById("directPumpLockNote");
+    if (lockNoteEl) {
+      const pumpTiles = tiles.filter((it) => it.manualKey);
+      const lockedTiles = pumpTiles.filter((it) => it.lock);
+      if (lockedTiles.length > 0) {
+        const reasons = Array.from(new Set(lockedTiles.map((it) => it.lock))).join(" · ");
+        if (lockedTiles.length < pumpTiles.length) {
+          const names = lockedTiles.map((it) => it.title).join(", ");
+          lockNoteEl.textContent = isEn
+            ? `Locked (${names}): ${reasons}`
+            : `Låsta (${names}): ${reasons}`;
+        } else {
+          lockNoteEl.textContent = reasons;
+        }
+        lockNoteEl.hidden = false;
+      } else {
+        lockNoteEl.textContent = "";
+        lockNoteEl.hidden = true;
+      }
+    }
+
     const container = document.getElementById("directPumpControls");
     container.innerHTML = tiles
       .map((item) => {
         const num = Number(item.val);
-        const sign = item.plusSign && num > 0 ? "+" : "";
+        const sign = item.plusSign && num > 0 ? "+" : (num < 0 ? "\u2212" : "");
+        const absTxt = Math.abs(num).toFixed(item.digits);
+        const dispNum = `${sign}${isEn ? absTxt : absTxt.replace(".", ",")}`;
         const dis = item.lock ? " disabled" : "";
-        // v1.9.23: the base offset is NibePilot's starting point; the
-        // pump's live offset (47011 and siblings) can differ while
-        // NibePilot regulates, so show both.
         const tel = state.telemetry || {};
         const liveV = item.liveKey ? tel[item.liveKey] : null;
-        const liveTxt = liveV !== null && liveV !== undefined && Number.isFinite(Number(liveV))
-          ? `${t("dial_offset_live")}: ${Number(liveV) > 0 ? "+" : ""}${Number(liveV).toFixed(item.digits)}\u00a0K · `
-          : "";
-        const hint = item.lock ? item.lock : liveTxt + item.hint;
+        let footHtml;
+        if (item.manualKey) {
+          footHtml = `<span class="pump-tag">${escapeHtml(t("dial_pump_tag"))}</span>`;
+        } else {
+          const livePart =
+            liveV !== null && liveV !== undefined && Number.isFinite(Number(liveV))
+              ? (() => {
+                  const lv = Number(liveV);
+                  const lSign = lv > 0 ? "+" : (lv < 0 ? "\u2212" : "");
+                  const lAbs = Math.abs(lv).toFixed(item.digits);
+                  const lNum = `${lSign}${isEn ? lAbs : lAbs.replace(".", ",")}`;
+                  return `<span>${escapeHtml(isEn ? `In pump: ${lNum} K` : `I pumpen: ${lNum} K`)}</span>`;
+                })()
+              : "";
+          footHtml = `<span class="pump-tag">NIBEPILOT</span>${livePart}`;
+        }
         return `
         <div class="dial-tile${item.manualKey ? " dial-tile-pump" : ""}${item.lock ? " is-locked" : ""}">
           <div class="dial-tile-head">
-            <span class="dial-tile-title">${escapeHtml(item.title)}</span>
+            <span class="dial-tile-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</span>
           </div>
           <div class="dial-tile-body">
-            <span class="dial-big-value">${escapeHtml(sign + num.toFixed(item.digits) + item.unit)}</span>
+            <span class="dial-big-value">${escapeHtml(dispNum)}${item.unit ? `<small>${escapeHtml(item.unit)}</small>` : ""}</span>
             <div class="stepper-capsule">
               <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${-item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}"${dis}>−</button>
               <span class="step-divider"></span>
               <button type="button" class="step-btn" data-ps-key="${escapeHtml(item.key)}" data-ps-delta="${item.step}" data-ps-min="${item.min}" data-ps-max="${item.max}"${dis}>+</button>
             </div>
           </div>
-          <div class="dial-tile-hint">${item.manualKey ? `<span class="pump-tag">${escapeHtml(t("dial_pump_tag"))}</span> ` : ""}${escapeHtml(hint)}</div>
+          <div class="dial-tile-hint">${escapeHtml(item.hint)}</div>
+          <div class="dial-tile-foot">${footHtml}</div>
         </div>`;
       })
       .join("");
@@ -228,7 +264,7 @@
         const manualKey = MANUAL_ENTITY_FOR_PS[key];
         if (manualKey) {
           const tile = tiles.find((x) => x.key === key) || {};
-          const fmtV = (v) => `${Number(v).toFixed(tile.digits || 0)}${tile.unit || ""}`;
+          const fmtV = (v) => `${Number(v).toFixed(tile.digits || 0)}${tile.unit ? ` ${tile.unit}` : ""}`;
           const ok = await NP.confirmPumpChange(tile.title || key, fmtV(cur), fmtV(next));
           if (!ok) return;
           try {

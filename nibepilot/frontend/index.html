@@ -185,6 +185,7 @@
           <div>
             <h2 class="card-title" data-i18n="card_history_chart">Drifthistorik</h2>
             <div class="card-subtitle" id="history24hSummarySub"></div>
+            <div class="card-subtitle" id="historyYesterdayAux" hidden style="margin-top: 2px; font-size: 11.5px;"></div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
             <div class="segmented" id="historyHoursSegmented">
@@ -273,6 +274,8 @@
           </div>
           <span class="chip" data-i18n="save_direct">Sparas direkt</span>
         </div>
+        <div class="dial-lock-banner helper-note" id="directPumpLockNote" hidden style="margin-bottom: 10px;"></div>
+        <div class="curve-cq">
         <div class="grid-curve-control">
           <div class="quick-controls-grid" id="directPumpControls"></div>
           <div>
@@ -287,6 +290,7 @@
               <div class="chart-tooltip" id="curvePreviewTooltip"></div>
             </div>
           </div>
+        </div>
         </div>
       </div>
 
