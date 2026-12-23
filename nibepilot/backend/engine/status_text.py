@@ -829,7 +829,7 @@ def _extra_why(
             )
     rules = list(comb.get("guard_rules") or [])
     out_t = _num(telemetry.get("outdoor_temp"))
-    for rk in ("boost_blocked", "buffer", "indoor_held", "cut_blocked_heater", "cut_blocked_cold", "boost_damped", "watching"):
+    for rk in ("boost_blocked", "buffer", "indoor_held", "cut_blocked_heater", "cut_blocked_cold", "boost_damped", "indoor_allowed", "watching"):
         if rk in rules:
             if rk in ("boost_blocked", "buffer"):
                 return (
@@ -860,6 +860,12 @@ def _extra_why(
                     f"Det är {_fmt_num(out_t, 0, True)} °C ute, så höjningen vid billig el är mindre än vanligt."
                     if sv
                     else f"It is {_fmt_num(out_t, 0, False)} °C outside, so the cheap-price raise is smaller than usual."
+                )
+            if rk == "indoor_allowed":
+                return (
+                    "Elpatronen är nära att starta, men huset behöver värmen, så kurvan får höjas."
+                    if sv
+                    else "The electric heater is close to starting, but the house needs the heat, so the curve may be raised."
                 )
             if rk == "watching":
                 return (
