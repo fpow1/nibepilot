@@ -580,6 +580,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "target_s2": round(target_s2, 2),
             "target_s3": round(target_s3, 2),
             "target_s4": round(target_s4, 2),
+            "deadband_c": deadband,
             "deviation_pct": dev_pct,
             "offset_s1": round(offset_s1, 2),
             "offset_s2": round(offset_s2, 2),
@@ -725,6 +726,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "forecast_temp_calibrated": round(float(f_temp), 1) if f_temp is not None else None,
             "forecast_wind": round(horizon_wind, 1),
             "forecast_solar_wm2": round(avg_solar, 0),
+            "lookahead_hours": max(1, int(cfg.get("lookahead_hours", 6))),
             "reason_sv": ", ".join(notes_sv),
             "reason_en": ", ".join(notes_en),
         }
@@ -785,6 +787,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         pre_guard = {"p": p_off, "w": w_off, 1: in_s1_off, 2: in_s2_off, 3: in_s3_off, 4: in_s4_off}
         guard_sv = ""
         guard_en = ""
+        guard_rules: List[str] = []
         solar = solar_res if solar_res is not None else {}
         heater_blocks_solar = False
 
@@ -947,6 +950,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 if damped_p < p_off - 0.01:
                     guard_active = True
                     p_off = damped_p
+                    guard_rules.append("boost_damped")
                     guard_notes_sv.append(f"ute {outdoor_f:.1f} °C → dämpar prishöjning till {p_off:+.1f} K")
                     guard_notes_en.append(f"outdoor {outdoor_f:.1f} °C → damping price boost to {p_off:+.1f} K")
 
@@ -956,6 +960,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 guard_active = True
                 p_off = min(0.0, p_off)
                 w_off = min(0.0, w_off)
+                guard_rules.append("buffer")
                 guard_notes_sv.append(
                     f"GM {float(dm):.0f} i mellanzon ({dm_floor:.0f}..{dm_release:.0f}) → ingen ny pris-/väderhöjning"
                 )
@@ -968,6 +973,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 guard_active = True
                 p_off = min(0.0, p_off)
                 w_off = min(0.0, w_off)
+                guard_rules.append("boost_blocked")
                 guard_notes_sv.append(f"{near_sv} → spärrar pris-/väderhöjning")
                 guard_notes_en.append(f"{near_en} → blocking price/weather boost")
 
@@ -989,6 +995,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 if held_any:
                     indoor_guard_held = True
                     guard_active = True
+                    guard_rules.append("indoor_held")
                     if has_indoor_guard:
                         guard_notes_sv.append(
                             f"{near_sv} → håller tillbaka inne-höjning ({float(in_temp_s1):.1f} °C inom {indoor_drop_limit:.1f} °C från mål {float(target_s1):.1f} °C)"
@@ -1005,9 +1012,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 guard_active = True
                 p_off = 0.0
                 if too_cold_for_drop and not near_heater:
+                    guard_rules.append("cut_blocked_cold")
                     guard_notes_sv.append(f"ute {outdoor_f:.1f} °C ≤ {no_drop_below:.0f} °C → spärrar prissänkning")
                     guard_notes_en.append(f"outdoor {outdoor_f:.1f} °C ≤ {no_drop_below:.0f} °C → blocking price cut")
                 else:
+                    guard_rules.append("cut_blocked_heater")
                     guard_notes_sv.append(f"{near_sv} → pausar prissänkning")
                     guard_notes_en.append(f"{near_en} → pausing price cut")
 
@@ -1020,6 +1029,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             # Rule E: keep visibility active whenever the aux heater is running.
             if heater_kw > 0.1 and not guard_active:
                 guard_active = True
+                guard_rules.append("watching")
                 guard_notes_sv.append(f"{near_sv} → bevakar (extra kurvhöjning spärrad)")
                 guard_notes_en.append(f"{near_en} → guarding (extra boost blocked)")
 
@@ -1128,6 +1138,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         tz_gov = config.get("location", {}).get("time_zone")
         indoor_cfg = config.get("indoor", {}) or {}
         gov_status: Dict[str, Any] = {}
+        gov_left_min: Dict[str, Any] = {}
+        gov_waiting: Dict[str, Any] = {}
         gov_notes_sv: List[str] = []
         gov_notes_en: List[str] = []
 
@@ -1186,12 +1198,16 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 sys_idx, raw, base, cur_f, z_step, eval_now, rules, sig, safety_guard or cold_house, tz_gov
             )
             gov_status[f"s{sys_idx}"] = res["status"]
+            gov_left_min[f"s{sys_idx}"] = res.get("left_min")
+            gov_waiting[f"s{sys_idx}"] = res.get("waiting")
             if res.get("reason_sv"):
                 gov_notes_sv.append(res["reason_sv"])
                 gov_notes_en.append(res["reason_en"])
             return float(res["value"])
 
-        raw_s1 = _clamp(base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj, min_off, max_off)
+        sum_s1 = base_s1 + in_s1_off + w_off + p_off + away_curve_adj + peak_curve_adj
+        limited_s1 = "min" if sum_s1 < min_off - 1e-6 else ("max" if sum_s1 > max_off + 1e-6 else "")
+        raw_s1 = _clamp(sum_s1, min_off, max_off)
         final_s1 = _hysteresis(1, raw_s1, base_s1, in_s1_off, min_off, max_off)
 
         min_rel = float(saf.get("min_total_offset", -4.0))
@@ -1260,6 +1276,15 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "heater_guard_active": guard_active,
             "heater_guard_indoor_blocked": indoor_guard_held,
             "heater_guard": heater_guard_info,
+            "guard_rules": guard_rules,
+            "away_curve_adj": round(away_curve_adj, 2),
+            "peak_curve_adj": round(peak_curve_adj, 2),
+            "peak_limit_kw": float(pr_cfg.get("peak_limit_kw", 6.0)),
+            "price_applied": round(p_off, 2),
+            "weather_applied": round(w_off, 2),
+            "indoor_applied_s1": round(in_s1_off, 2),
+            "limited": limited_s1,
+            "systems": systems,
             "peak_shaving_active": peak_shaving_active,
             "solar_active": solar_active,
             "solar_hw_lift": solar_hw_lift,
@@ -1276,6 +1301,8 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "other_house_kw": round(max(0.0, float(house_kw) - float(pump_kw)), 2) if (house_kw is not None and pump_kw is not None) else None,
             "dm_override": dm_override_final,
             "governor_status": gov_status,
+            "governor_left_min": gov_left_min.get("s1"),
+            "governor_waiting": gov_waiting.get("s1"),
             "governor_note_sv": " • ".join(gov_notes_sv),
             "governor_note_en": " • ".join(gov_notes_en),
             "reason_sv": " • ".join(x for x in (guard_sv, " • ".join(gov_notes_sv)) if x),

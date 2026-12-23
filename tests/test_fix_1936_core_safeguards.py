@@ -216,20 +216,17 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
             blocked_reason_sv="Blockerad: kritisk utegivare är föråldrad (sensor.bt1).",
             blocked_reason_en="Blocked: critical outdoor sensor is stale (sensor.bt1).",
         )
-        self.assertIn("Skrivning blockerad", sv_blk)
-        self.assertIn("ligger kvar på +1,0 K", sv_blk)
-        self.assertIn("önskat: +4,0 K", sv_blk)
+        self.assertIn("utegivare är föråldrad", sv_blk)
+        self.assertIn("Kurvan ligger kvar på +1.", sv_blk)
         self.assertIn("sensor.bt1", sv_blk)
-        self.assertIn("Writes blocked", en_blk)
-        self.assertIn("stays at +1.0 K", en_blk)
-        self.assertIn("target: +4.0 K", en_blk)
+        self.assertIn("outdoor sensor is stale", en_blk)
+        self.assertIn("The curve stays at +1.", en_blk)
 
         # Even without explicit block (e.g. rate limit wait), if nothing was written and cur != new,
         # explain_cycle must NOT falsely claim the pump is already at +4,0 K.
         sv_wait, en_wait = explain_cycle("active", tel, ev, actions=None)
-        self.assertIn("ligger kvar på +1,0 K", sv_wait)
-        self.assertIn("inväntar skrivning till +4,0 K", sv_wait)
-        self.assertIn("stays at +1.0 K", en_wait)
+        self.assertIn("Kurvan står på +1 och ändras till +4 så snart det går.", sv_wait)
+        self.assertIn("The curve is at +1 and will change to +4 as soon as possible.", en_wait)
 
         # Full run_cycle test when writes are blocked while engine wants +4.0 K and pump sits at +1.0 K:
         # evaluation sets write_blocked=True, explain_sv reports stays at +1.0 K (target +4.0 K),
@@ -265,9 +262,8 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
                 res = await app.run_cycle()
                 self.assertTrue(res["write_blocked"])
                 self.assertEqual(res["combined"]["offset_s1"], 4.0)
-                self.assertIn("Skrivning blockerad", res["explain_sv"])
-                self.assertIn("ligger kvar på +1,0 K", res["explain_sv"])
-                self.assertIn("önskat: +4,0 K", res["explain_sv"])
+                self.assertIn("Utetemperaturen har inte uppdaterats på länge", res["explain_sv"])
+                self.assertIn("Kurvan ligger kvar på +1.", res["explain_sv"])
                 hist = app.history_store.get_history(hours=1)
                 self.assertTrue(hist)
                 self.assertEqual(hist[-1]["offset_s1"], 1.0)
@@ -309,8 +305,8 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
                 self.assertTrue(res["write_blocked"])
                 self.assertEqual(res["combined"]["offset_s1"], 2.0)
                 self.assertIn("extern ändring", res["write_block_reason_sv"])
-                self.assertIn("ligger kvar på +1,0 K", res["explain_sv"])
-                self.assertIn("önskat: +2,0 K", res["explain_sv"])
+                self.assertIn("Kurvan ändrades utanför NibePilot", res["explain_sv"])
+                self.assertIn("Kurvan ligger kvar på +1.", res["explain_sv"])
                 hist = app.history_store.get_history(hours=1)
                 self.assertTrue(hist)
                 self.assertEqual(hist[-1]["offset_s1"], 1.0)

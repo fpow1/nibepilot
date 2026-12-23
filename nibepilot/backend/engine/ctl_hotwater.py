@@ -87,6 +87,7 @@ class HotwaterMixin:
         held_for = now_ts - float(getattr(self, "_hw_mode_since", 0.0))
         if direction < 0 and not urgent and flipflop and held_for < HW_MODE_FLIPFLOP_HOLD_SEC:
             left = max(1, int(round((HW_MODE_FLIPFLOP_HOLD_SEC - held_for) / 60.0)))
+            self._hw_mode_hold_left_min = left
             return (
                 last,
                 f"VV skrivvakt: läget har växlat fram och tillbaka, håller {_HW_SV.get(last, last)} {left} min till",
@@ -136,6 +137,10 @@ class HotwaterMixin:
                 "trigger_temp_lux": False,
                 "block_hw": False,
                 "target_temp_c": None,
+                "reason_key": "off",
+                "reason_args": {},
+                "price_level_used": None,
+                "has_price": False,
                 "reason_sv": "",
                 "reason_en": "",
             }
@@ -164,6 +169,10 @@ class HotwaterMixin:
         target_temp_c: Optional[float] = None
         reason_sv = ""
         reason_en = ""
+        reason_key = ""
+        reason_args: Dict[str, Any] = {}
+        price_level_used: Optional[str] = None
+        has_price_used = False
 
         # 1. Immediate Shower Auto-Luxury / Emergency low-temp trigger (overrides everything)
         if cfg.get("auto_luxury_enabled", True) and hw_temp is not None:
@@ -175,11 +184,15 @@ class HotwaterMixin:
                 demand_mode = "luxury"
                 reason_sv = f"VV Auto-Lyx aktiverad (snabbt tapp -{drop:.1f}°C)"
                 reason_en = f"HW Auto-Luxury triggered (rapid drop -{drop:.1f}°C)"
+                reason_key = "lux_shower"
+                reason_args = {"drop_c": round(drop, 1)}
             elif self._hw_emergency_on(cur_hw, float(cfg.get("emergency_lux_below_c", 38.0))):
                 temp_lux = True
                 demand_mode = "luxury"
                 reason_sv = f"VV Auto-Lyx (låg temp {cur_hw:.1f}°C)"
                 reason_en = f"HW Auto-Luxury (low temp {cur_hw:.1f}°C)"
+                reason_key = "lux_low"
+                reason_args = {"temp_c": round(cur_hw, 1)}
         else:
             self._hw_emergency_latched = False
 
@@ -217,6 +230,8 @@ class HotwaterMixin:
 
             if fallback_hw_level is not None:
                 hw_level = fallback_hw_level
+                price_level_used = hw_level
+                has_price_used = True
                 chosen = self._hw_mode_from_price_level(cfg, hw_level)
                 if chosen == "luxury":
                     chosen = "normal"
@@ -227,6 +242,12 @@ class HotwaterMixin:
                     demand_mode = "normal"
                     block_hw = False
                     temp_lux = False
+                    reason_key = "floor"
+                    reason_args = {
+                        "floor_c": min_comfort,
+                        "release_c": min_comfort + HW_FLOOR_RELEASE_K,
+                        "hw_level": hw_level,
+                    }
                     if in_warmup:
                         reason_sv = f"VV-AI samlar in data ({obs_h}/{req_h} h) – komfortvakt behåller Normal ({floor_sv})"
                         reason_en = f"VV-AI collecting data ({obs_h}/{req_h} h) – comfort guard keeps Normal ({floor_en})"
@@ -238,6 +259,16 @@ class HotwaterMixin:
                     block_hw = chosen == "blocked"
                     temp_lux = False
                     sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                    reason_key = "ai_learning_price" if in_warmup else "ai_no_day_price"
+                    reason_args = {
+                        "hw_level": hw_level,
+                        "mode": demand_mode,
+                        "has_price": True,
+                        "warmup_ready_ts": vv_ai_res.get("warmup_ready_ts"),
+                        "learning_enabled": bool(cfg.get("vv_ai_learning_enabled", True)),
+                        "observed_hours": obs_h,
+                        "required_observed_hours": req_h,
+                    }
                     if in_warmup:
                         reason_sv = f"VV-AI samlar in data ({obs_h}/{req_h} h) – elprisstyrning: {sv_names.get(chosen, chosen)} ({hw_level})"
                         reason_en = f"VV-AI collecting data ({obs_h}/{req_h} h) – price control: {chosen.capitalize()} ({hw_level})"
@@ -252,11 +283,16 @@ class HotwaterMixin:
                 target_temp_c = vv_ai_res.get("target_temp_c")
                 reason_sv = vv_ai_res.get("reason_sv", "")
                 reason_en = vv_ai_res.get("reason_en", "")
+                reason_key = str(vv_ai_res.get("reason_key") or "")
+                reason_args = dict(vv_ai_res.get("reason_args") or {})
                 vv_plan = True
 
         # 3. NibePi 5-Level Electricity Price Mode Strategy (Economy / Normal / Luxury / Blocked)
         elif not temp_lux:
             hw_level = str(price_res.get("hw_level", "NORMAL"))
+            has_cur_price = price_res.get("current_price") is not None
+            price_level_used = hw_level if has_cur_price else None
+            has_price_used = has_cur_price
             chosen = self._hw_mode_from_price_level(cfg, hw_level)
             norm_stop = float(tel.get("hw_stop_normal") or cfg.get("stop_temp_normal_c", 52.0))
 
@@ -264,12 +300,20 @@ class HotwaterMixin:
                 demand_mode = "normal"
                 reason_sv = f"VV Komfortvakt behåller Normal ({floor_sv})"
                 reason_en = f"HW Comfort guard keeps Normal ({floor_en})"
+                reason_key = "floor"
+                reason_args = {
+                    "floor_c": min_comfort,
+                    "release_c": min_comfort + HW_FLOOR_RELEASE_K,
+                    "hw_level": hw_level if has_cur_price else None,
+                }
             elif chosen == "luxury" and hw_temp is not None and float(hw_temp) >= norm_stop:
                 demand_mode = "normal"
                 block_hw = False
                 temp_lux = False
                 reason_sv = f"VV Prisläge: Normal (tank redan {float(hw_temp):.1f}°C ≥ {norm_stop:.0f}°C – undviker onödig Lyx)"
                 reason_en = f"HW Price mode: Normal (tank already {float(hw_temp):.1f}°C ≥ {norm_stop:.0f}°C – skipping unnecessary Luxury)"
+                reason_key = "price_full"
+                reason_args = {"temp_c": round(float(hw_temp), 1), "norm_stop_c": norm_stop, "hw_level": hw_level}
             else:
                 demand_mode = chosen
                 block_hw = chosen == "blocked"
@@ -277,6 +321,12 @@ class HotwaterMixin:
                 sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
                 reason_sv = f"VV Prisläge: {sv_names.get(demand_mode, demand_mode)} ({hw_level})"
                 reason_en = f"HW Price mode: {demand_mode.capitalize()} ({hw_level})"
+                if has_cur_price:
+                    reason_key = "price"
+                    reason_args = {"hw_level": hw_level, "mode": demand_mode, "has_price": True}
+                else:
+                    reason_key = "price_no_data"
+                    reason_args = {"mode": demand_mode, "has_price": False}
 
         # One comfort step on confirmed export. Temporary lux stays untouched, so the
         # immersion heater is not pulsed. Away mode and peak shaving below still win.
@@ -288,6 +338,8 @@ class HotwaterMixin:
                 sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
                 reason_sv = f"VV solöverskott: {sv_names.get(demand_mode, demand_mode)}"
                 reason_en = f"HW solar surplus: {demand_mode.capitalize()}"
+                reason_key = "solar"
+                reason_args = {"mode": demand_mode}
 
         # Away mode HW cap (respects min_comfort_temp_c guard if tank gets cold and stops during return preheat)
         qm = config.get("quick_modes", {})
@@ -303,12 +355,16 @@ class HotwaterMixin:
                     temp_lux = False
                     reason_sv = "VV Bortaläge: Stopp/Blockerad"
                     reason_en = "HW Away mode: Blocked"
+                    reason_key = "away_stop"
+                    reason_args = {}
                 elif away_hw == "economy" and demand_mode in ("normal", "luxury"):
                     demand_mode = "economy"
                     block_hw = False
                     temp_lux = False
                     reason_sv = "VV Bortaläge: Ekonomi"
                     reason_en = "HW Away mode: Economy"
+                    reason_key = "away_eco"
+                    reason_args = {}
 
         # Peak Shaving HW pause (unless tank is in emergency low-temp)
         peak_pause = False
@@ -323,6 +379,8 @@ class HotwaterMixin:
             temp_lux = False
             reason_sv = "⚡ VV pausat av Effektvakt"
             reason_en = "⚡ HW paused by Peak Shaving"
+            reason_key = "peak"
+            reason_args = {}
             peak_pause = True
 
         # v1.9.42 (#68): hold / flip-flop guard for the mode written to the pump.
@@ -330,6 +388,8 @@ class HotwaterMixin:
         if held:
             demand_mode, reason_sv, reason_en = held
             block_hw = demand_mode == "blocked"
+            reason_key = "hold"
+            reason_args = {"mode": demand_mode, "left_min": getattr(self, "_hw_mode_hold_left_min", 1)}
 
         return {
             "enabled": True,
@@ -339,6 +399,10 @@ class HotwaterMixin:
             "trigger_temp_lux": temp_lux,
             "block_hw": block_hw,
             "target_temp_c": target_temp_c,
+            "reason_key": reason_key,
+            "reason_args": reason_args,
+            "price_level_used": price_level_used,
+            "has_price": has_price_used,
             "reason_sv": reason_sv,
             "reason_en": reason_en,
         }

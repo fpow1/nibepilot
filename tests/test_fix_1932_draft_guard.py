@@ -175,9 +175,9 @@ class TestIndoorDraftGuardV1932(unittest.TestCase):
         ev = self._eval(cfg, 19.5, 600)
         tel = {"outdoor_temp": -7.5, "supply_temp_s1": 45.0, "degree_minutes": -300, "hotwater_top": 52.0}
         sv, en = explain_cycle("active", tel, ev, [])
-        self.assertIn("Vädringsskydd aktivt", sv)
+        self.assertIn("Snabbt temperaturfall inne, troligen vädring", sv)
         self.assertIn("20,6 °C", sv)
-        self.assertIn("Draft guard active", en)
+        self.assertIn("Quick drop indoors, probably airing", en)
         self.assertIn("20.6 °C", en)
 
     def test_config_validation_for_draft_guard_fields(self) -> None:

@@ -1635,7 +1635,10 @@
     const hwPanel = document.getElementById("hwLiveSummaryPanel");
     if (hwPanel) {
       const hwCfg = c.hotwater || {};
-      const reason = hwCtrl ? (state.lang === "en" ? hw.reason_en : hw.reason_sv) : t("hw_readonly_notice");
+      const stObj = ev.status && (state.lang === "en" ? ev.status.en : ev.status.sv);
+      const reason = hwCtrl
+        ? ((stObj && stObj.hotwater) || (state.lang === "en" ? hw.reason_en : hw.reason_sv))
+        : ((stObj && stObj.hotwater) || t("hw_readonly_notice"));
       const hwModeDisplay = hwCtrl ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump");
       const hwSubDisplay = hwCtrl
         ? (hw.target_temp_c ? `${escapeHtml(t("hw_target_temp"))}: ${escapeHtml(fmt(hw.target_temp_c, 0, " °C"))}` : (hwCfg.enabled ? escapeHtml(t("hw_active_control")) : escapeHtml(t("badge_off"))))
@@ -2104,56 +2107,109 @@
     }
     const comb = ev.combined || {};
     const hw = ev.hotwater || {};
-    const pr = ev.price || {};
-    const tot = comb.offset_s1 !== undefined ? comb.offset_s1 : 0;
+    const tot = comb.offset_s1 !== undefined ? Number(comb.offset_s1) : 0;
     const isEn = state.lang === "en";
     const writeBlocked = Boolean(ev.write_blocked);
     const actualOff = tel.current_offset_s1 !== null && tel.current_offset_s1 !== undefined ? Number(tel.current_offset_s1) : null;
-    const shownCurve = writeBlocked && actualOff !== null ? actualOff : tot;
-    const blockedNote =
-      writeBlocked && actualOff !== null && Math.abs(actualOff - tot) >= 0.05
-        ? ` (${isEn ? "blocked, target" : "blockerad, önskad"} ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K)`
-        : (writeBlocked ? ` (${isEn ? "blocked" : "blockerad"})` : "");
-    const priceBit =
-      pr.current_price !== null && pr.current_price !== undefined
-        ? `${isEn ? "Price" : "Elpris"} ${fmt(pr.current_price, 2)} kr/kWh`
-        : "";
-    const shortParts = [
-      `${isEn ? "Curve" : "Kurva"} ${shownCurve >= 0 ? "+" : ""}${fmt(shownCurve, 1)} K${blockedNote}`,
-      priceBit,
-      `${t("lbl_hw_chip")} ${NP.isHwControllable() ? hwModeName(hw.demand_mode || "normal") : t("hw_controlled_by_pump")}`,
-    ].filter(Boolean);
-    document.getElementById("decisionSummaryText").textContent = shortParts.join(" · ");
-    // v1.9.17: "what is happening now" in plain language (from the backend).
+    const stLang = ev.status && (isEn ? ev.status.en : ev.status.sv);
+
+    // v1.9.56: plain-language headline + optional mode note, why/hotwater lines, and muted details row.
+    const summaryEl = document.getElementById("decisionSummaryText");
+    if (summaryEl) {
+      summaryEl.textContent = "";
+      const hlTxt = (stLang && stLang.headline) || "";
+      summaryEl.appendChild(document.createTextNode(hlTxt));
+      const modeNote = (stLang && stLang.mode_note) || "";
+      if (modeNote) {
+        const noteSpan = document.createElement("span");
+        noteSpan.className = "decision-mode-note";
+        noteSpan.textContent = modeNote;
+        summaryEl.appendChild(noteSpan);
+      }
+    }
     const nowEl = document.getElementById("decisionNowText");
     if (nowEl) {
-      const nowTxt = (isEn ? ev.explain_en : ev.explain_sv) || "";
-      nowEl.textContent = nowTxt;
-      nowEl.hidden = !nowTxt;
+      nowEl.textContent = "";
+      const whyTxt = (stLang && stLang.why) || "";
+      const hwTxt = (stLang && stLang.hotwater) || "";
+      if (whyTxt) {
+        const whyDiv = document.createElement("div");
+        whyDiv.className = "decision-why";
+        whyDiv.textContent = whyTxt;
+        nowEl.appendChild(whyDiv);
+      }
+      if (hwTxt) {
+        const hwDiv = document.createElement("div");
+        hwDiv.className = "decision-hw";
+        hwDiv.textContent = hwTxt;
+        nowEl.appendChild(hwDiv);
+      }
+      nowEl.hidden = !whyTxt && !hwTxt;
+    }
+    const detailsEl = document.getElementById("decisionDetailsText");
+    if (detailsEl) {
+      const detTxt = (stLang && stLang.details) || "";
+      detailsEl.textContent = detTxt;
+      detailsEl.hidden = !detTxt;
     }
 
-    const ind = (ev.indoor && ev.indoor.offset_s1) || 0;
-    const wea = (ev.weather && ev.weather.offset) || 0;
-    const pri = (ev.price && ev.price.offset) || 0;
+    // v1.9.56 (A6): chips use post-guard values so Base + parts always equal Calculated.
+    const fmtChip = (val, signed = true, wholeIfStep1 = false) => {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return "0";
+      const step = Number(comb.effective_offset_step_s1 || 1);
+      const isZero = Math.abs(num) < 0.05;
+      if (isZero) return "0";
+      let txt;
+      if (wholeIfStep1 && step >= 0.99 && Math.abs(num - Math.round(num)) < 0.05) {
+        const ri = Math.round(num);
+        txt = signed ? (ri > 0 ? `+${ri}` : `\u2212${Math.abs(ri)}`) : String(ri);
+      } else {
+        const fixed = Math.abs(num).toFixed(1);
+        const sign = num < 0 ? "\u2212" : (signed ? "+" : "");
+        txt = `${sign}${fixed}`;
+      }
+      return isEn ? txt : txt.replace(".", ",");
+    };
+
+    const ind = comb.indoor_applied_s1 !== undefined ? Number(comb.indoor_applied_s1) : Number((ev.indoor && ev.indoor.offset_s1) || 0);
+    const wea = comb.weather_applied !== undefined ? Number(comb.weather_applied) : Number((ev.weather && ev.weather.offset) || 0);
+    const pri = comb.price_applied !== undefined ? Number(comb.price_applied) : Number((ev.price && ev.price.offset) || 0);
+    const guardAdj = Number(comb.away_curve_adj || 0) + Number(comb.peak_curve_adj || 0);
     const baseOff =
       comb.base_offset_s1 !== undefined
-        ? comb.base_offset_s1
-        : (state.config.pump_settings && state.config.pump_settings.base_offset_s1) || 0;
+        ? Number(comb.base_offset_s1)
+        : Number((state.config.pump_settings && state.config.pump_settings.base_offset_s1) || 0);
+    const calcOff = comb.raw_s1 !== undefined ? Number(comb.raw_s1) : tot;
+    const curveNow = actualOff !== null ? actualOff : tot;
+    const calcLbl = comb.limited ? t("lbl_calculated_limit_part") : t("lbl_calculated_part");
 
     let chipsHtml = "";
-    if (Math.abs(baseOff) >= 0.1) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_base_part"))}: ${baseOff >= 0 ? "+" : ""}${fmt(baseOff, 1)}</span>`;
+    if (Math.abs(baseOff) >= 0.05) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_base_part"))} ${escapeHtml(fmtChip(baseOff))}</span>`;
     }
     if (state.config.indoor && state.config.indoor.enabled) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_indoor_part"))}: ${ind >= 0 ? "+" : ""}${fmt(ind, 1)}</span>`;
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_indoor_part"))} ${escapeHtml(fmtChip(ind))}</span>`;
     }
     if (state.config.weather && state.config.weather.enabled) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_weather_part"))}: ${wea >= 0 ? "+" : ""}${fmt(wea, 1)}</span>`;
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_weather_part"))} ${escapeHtml(fmtChip(wea))}</span>`;
     }
     if (state.config.price && state.config.price.enabled) {
-      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_price_part"))}: ${pri >= 0 ? "+" : ""}${fmt(pri, 1)}</span>`;
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_price_part"))} ${escapeHtml(fmtChip(pri))}</span>`;
     }
-    chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_total_offset"))}: ${tot >= 0 ? "+" : ""}${fmt(tot, 1)} K</span>`;
+    if (Math.abs(guardAdj) >= 0.05) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_guard_part"))} ${escapeHtml(fmtChip(guardAdj))}</span>`;
+    }
+    chipsHtml += `<span class="chip chip-total">${escapeHtml(calcLbl)} ${escapeHtml(fmtChip(calcOff))}</span>`;
+    chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_curve_now_part"))} ${escapeHtml(fmtChip(curveNow, true, true))}</span>`;
+    const govWait = comb.governor_waiting !== null && comb.governor_waiting !== undefined ? Number(comb.governor_waiting) : null;
+    const headingTarget =
+      actualOff !== null && Math.abs(actualOff - tot) >= 0.05
+        ? tot
+        : (govWait !== null && Number.isFinite(govWait) && Math.abs(govWait - curveNow) >= 0.05 ? govWait : null);
+    if (state.config.operation_mode === "active" && !writeBlocked && headingTarget !== null) {
+      chipsHtml += `<span class="chip">${escapeHtml(t("lbl_heading_to_part"))} ${escapeHtml(fmtChip(headingTarget, true, true))}</span>`;
+    }
     if (writeBlocked) {
       chipsHtml += `<span class="chip chip-guard" style="border-color: var(--red, #ff453a); color: var(--red, #ff453a);">⛔ ${escapeHtml(isEn ? "Writes blocked" : "Skrivning blockerad")}</span>`;
     }
@@ -2161,7 +2217,7 @@
     for (let z = 2; z <= systemsCount; z++) {
       const zOff = comb[`offset_s${z}`];
       if (zOff !== null && zOff !== undefined) {
-        chipsHtml += `<span class="chip chip-total">S${z}: ${zOff >= 0 ? "+" : ""}${fmt(zOff, 1)} K</span>`;
+        chipsHtml += `<span class="chip chip-total">S${z}: ${escapeHtml(fmtChip(zOff, true, true))} K</span>`;
       }
     }
     chipsHtml += `<span class="chip" style="border-color: #ff9f0a; color: #ff9f0a;">${escapeHtml(t("lbl_hw_chip"))}: ${escapeHtml(

@@ -490,6 +490,48 @@ class VvAiEngine:
                     mask[vv_wrap(cs + k)] = True
         return mask
 
+    def _compute_warmup_ready_ts(
+        self,
+        hw_cfg: Dict[str, Any],
+        now_ts: float,
+        cycle_weeks: int,
+        tz_name: Optional[str] = None,
+    ) -> Optional[float]:
+        """Step forward hour by hour to find when all missing observed hours are covered (A4).
+
+        Respects ISO week parity (including 53-week years where week 53 and week 1 are both odd).
+        Returns None when learning is off, already complete, or not reached within 35 days.
+        """
+        if not bool(hw_cfg.get("vv_ai_learning_enabled", True)):
+            return None
+        if cycle_weeks == 2:
+            missing_even = {i for i in range(168) if not self.store["observed_even"][i]}
+            missing_odd = {i for i in range(168) if not self.store["observed_odd"][i]}
+            if not missing_even and not missing_odd:
+                return None
+            ts = math.floor(float(now_ts) / 3600.0) * 3600.0
+            for _ in range(35 * 24):
+                idx = week_hour_index(ts, tz_name)
+                _, parity = iso_week_info(ts, tz_name)
+                if parity == "even":
+                    missing_even.discard(idx)
+                else:
+                    missing_odd.discard(idx)
+                if not missing_even and not missing_odd:
+                    return ts
+                ts += 3600.0
+            return None
+        missing_168 = {i for i in range(168) if not self.store["observed_168"][i]}
+        if not missing_168:
+            return None
+        ts = math.floor(float(now_ts) / 3600.0) * 3600.0
+        for _ in range(35 * 24):
+            missing_168.discard(week_hour_index(ts, tz_name))
+            if not missing_168:
+                return ts
+            ts += 3600.0
+        return None
+
     def build_plan_and_evaluate(
         self,
         hw_cfg: Dict[str, Any],
@@ -516,6 +558,10 @@ class VvAiEngine:
             observed_hours = (observed_even_cnt + observed_odd_cnt) if cycle_weeks == 2 else observed_168_cnt
             required_observed_hours = 336 if cycle_weeks == 2 else 168
             warmup_complete = observed_hours >= required_observed_hours
+            learning_enabled = bool(hw_cfg.get("vv_ai_learning_enabled", True))
+            warmup_ready_ts = (
+                None if warmup_complete else self._compute_warmup_ready_ts(hw_cfg, now_ts, cycle_weeks)
+            )
             learned_draw_hours = sum(1 for v in profile if v > 0.2)
 
             price_by_idx = self._build_hourly_price_map_168(price_slots, now_ts)
@@ -657,6 +703,8 @@ class VvAiEngine:
             active_mode_name = "blocked"  # "blocked", "economy", "normal", "luxury"
             reason_sv = ""
             reason_en = ""
+            reason_key = ""
+            reason_args: Dict[str, Any] = {}
 
             bt7_val = float(bt7) if bt7 is not None else None
 
@@ -676,6 +724,8 @@ class VvAiEngine:
                         active_mode_name = "normal"
                         reason_sv = f"VV-AI Komfortgolv aktivt (BT7 {bt7_val:.1f}°C → värmer till {target_temp:.0f}°C)"
                         reason_en = f"VV-AI Comfort floor active (BT7 {bt7_val:.1f}°C → heating to {target_temp:.0f}°C)"
+                        reason_key = "ai_floor"
+                        reason_args = {"min_temp_c": min_temp_c, "target_temp_c": target_temp}
                     else:
                         min_active = False
                         min_target = None
@@ -699,6 +749,8 @@ class VvAiEngine:
                         mode_sv = {"economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}[active_mode_name]
                         reason_sv = f"VV-AI Planerad laddning före duschtopp ({mode_sv} → {target_temp:.0f}°C)"
                         reason_en = f"VV-AI Planned pre-peak charge ({active_mode_name.capitalize()} → {target_temp:.0f}°C)"
+                        reason_key = "ai_charge"
+                        reason_args = {"target_temp_c": target_temp, "mode": active_mode_name}
                     else:
                         # Target reached: close remainder of this planned window & pause HW immediately
                         active_mode_name = "blocked"
@@ -714,22 +766,37 @@ class VvAiEngine:
                             meta["closed_until_ts"] = new_closed
                         reason_sv = f"VV-AI Måltemp uppnådd ({bt7_val:.1f}°C ≥ {target_temp:.0f}°C) – vilar till nästa peak"
                         reason_en = f"VV-AI Target reached ({bt7_val:.1f}°C ≥ {target_temp:.0f}°C) – resting until next peak"
+                        reason_key = "ai_reached"
+                        reason_args = {"target_temp_c": target_temp}
                 else:
                     active_mode_name = "blocked"
                     reason_sv = "VV-AI Fönster redan färdigladdat – vilar"
                     reason_en = "VV-AI Window already charged – resting"
+                    reason_key = "ai_closed"
+                    reason_args = {}
             elif not want_heat:
                 if not warmup_complete:
                     active_mode_name = "normal"
                     reason_sv = f"VV-AI samlar in data ({observed_hours}/{required_observed_hours} h) – kör Normalläge tills cykeln är klar"
                     reason_en = f"VV-AI collecting data ({observed_hours}/{required_observed_hours} h) – running Normal mode until full cycle learned"
+                    reason_key = "ai_learning_normal"
+                    reason_args = {
+                        "observed_hours": observed_hours,
+                        "required_observed_hours": required_observed_hours,
+                        "warmup_ready_ts": warmup_ready_ts,
+                        "learning_enabled": learning_enabled,
+                    }
                 elif not has_learned_plan:
                     active_mode_name = "normal"
                     reason_sv = "VV-AI saknar inlärd profil för denna veckodag – kör Nibes vanliga Normalläge"
                     reason_en = "VV-AI has no learned profile for this weekday yet – running Nibe Normal mode fallback"
+                    reason_key = "ai_no_day_normal"
+                    reason_args = {}
                 else:
                     reason_sv = f"VV-AI Vilar (inväntar planerat billigt fönster, golv {min_temp_c:.0f}°C)"
                     reason_en = f"VV-AI Resting (awaiting planned cheap window, floor {min_temp_c:.0f}°C)"
+                    reason_key = "ai_rest"
+                    reason_args = {"min_temp_c": min_temp_c}
 
             # Build 168h weekly chart data for frontend
             valid_prices = [float(p) for p in price_by_idx if p is not None]
@@ -767,6 +834,8 @@ class VvAiEngine:
                 "observed_even_hours": observed_even_cnt,
                 "observed_odd_hours": observed_odd_cnt,
                 "warmup_complete": warmup_complete,
+                "warmup_ready_ts": warmup_ready_ts,
+                "learning_enabled": learning_enabled,
                 "learned_draw_hours": learned_draw_hours,
                 "target_temp_c": target_temp,
                 "current_hour_of_week": cur_idx,
@@ -775,6 +844,8 @@ class VvAiEngine:
                 "cheap_mask_168": cheap_mask,
                 "profile_168": profile,
                 "weekly_chart": weekly_chart,
+                "reason_key": reason_key,
+                "reason_args": reason_args,
                 "reason_sv": reason_sv,
                 "reason_en": reason_en,
             }

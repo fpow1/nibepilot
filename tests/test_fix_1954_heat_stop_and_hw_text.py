@@ -581,18 +581,26 @@ class TestHonestReadOnlyHotWaterText(unittest.TestCase):
         # S1256 / myUplink: controllable=False
         ev_s = {**base_ev, "hotwater": {**base_ev["hotwater"], "controllable": False}}
         sv_s, en_s = explain_cycle("active", tel, ev_s, [{"target": "number.40031"}])
-        self.assertIn("Varmvatten: styrs av pumpen.", sv_s)
-        self.assertIn("Hot water: controlled by the pump.", en_s)
+        self.assertIn("Pumpen sköter varmvattnet själv. NibePilot kan inte styra det på den här anslutningen.", sv_s)
+        self.assertIn("The pump handles hot water itself. NibePilot cannot control it on this connection.", en_s)
         self.assertNotIn("v\u00e4rmer till", sv_s)
         self.assertNotIn("heating to", en_s)
         self.assertNotIn("VV-AI", sv_s)
-        self.assertIn("varmvatten 14,7 \u00b0C", sv_s)
+        self.assertIn("Varmvatten 14,7 \u00b0C.", sv_s)
 
-        # F1245 / F750 NibeGW: controllable=True -> exact previous text
-        ev_f = {**base_ev, "hotwater": {**base_ev["hotwater"], "controllable": True}}
+        # F1245 / F750 NibeGW: controllable=True -> B4 plain-language text for ai_floor
+        ev_f = {
+            **base_ev,
+            "hotwater": {
+                **base_ev["hotwater"],
+                "controllable": True,
+                "reason_key": "ai_floor",
+                "reason_args": {"min_temp_c": 42, "target_temp_c": 46},
+            },
+        }
         sv_f, en_f = explain_cycle("active", tel, ev_f, [{"target": "number.47011"}])
-        self.assertIn("Varmvatten: Normal (VV-AI Komfortgolv aktivt (BT7 14.7\u00b0C \u2192 v\u00e4rmer till 46\u00b0C)).", sv_f)
-        self.assertIn("Hot water: Normal (VV-AI Comfort floor active (BT7 14.7\u00b0C \u2192 heating to 46\u00b0C)).", en_f)
+        self.assertIn("Varmvatten 14,7 \u00b0C. Det var under 42 \u00b0C, s\u00e5 det laddas till 46 \u00b0C nu oavsett plan.", sv_f)
+        self.assertIn("Hot water 14.7 \u00b0C. It was below 42 \u00b0C, so it is charging to 46 \u00b0C now regardless of plan.", en_f)
 
     def test_frontend_hw_readonly_and_i18n_keys(self) -> None:
         i18n = (ROOT / "nibepilot/frontend/i18n.js").read_text(encoding="utf-8")

@@ -40,6 +40,7 @@ class ControlsMixin:
         self.last_apply_any_failed = False
         self.last_apply_curve_block_sv = ""
         self.last_apply_curve_block_en = ""
+        self.last_apply_curve_block_info: Optional[Dict[str, Any]] = None
         actions: List[Dict[str, str]] = []
         op_mode = config.get("operation_mode", "simulation")
         # Hard server-side lock: NEVER write to Home Assistant outside Active Control or when external controller is active
@@ -113,9 +114,25 @@ class ControlsMixin:
                 if not self._is_intentional_write_pause(backoff):
                     any_skipped = True
                     retry_eids.add(eid)
+                    if entity_key == "curve_offset_s1":
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "write_failed", "args": {}}
                 elif entity_key == "curve_offset_s1":
                     reason = str(backoff[2] or "")
                     if reason == "foreign_change":
+                        hold = getattr(self, "_foreign_hold", {}).get(eid)
+                        if hold and now_mono < float(hold.get("until", 0.0)):
+                            rem_min = max(1, int(round((float(hold["until"]) - now_mono) / 60.0)))
+                        else:
+                            try:
+                                cfg_ph = float((config.get("safety") or {}).get("foreign_change_pause_hours", 0.75))
+                            except (TypeError, ValueError):
+                                cfg_ph = 0.75
+                            rem_min = max(1, int(round(cfg_ph * 60.0)))
+                        self.last_apply_curve_block_info = {
+                            "scope": "curve",
+                            "code": "foreign",
+                            "args": {"minutes": rem_min},
+                        }
                         self.last_apply_curve_block_sv = (
                             "Pausad p.g.a. extern ändring av kurvjusteringen (spara inställningarna för att återuppta direkt)."
                         )
@@ -123,6 +140,7 @@ class ControlsMixin:
                             "Paused due to external curve offset change (save settings to resume immediately)."
                         )
                     else:
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "verify", "args": {}}
                         self.last_apply_curve_block_sv = f"Pausad efter verifieringsfel ({reason})."
                         self.last_apply_curve_block_en = f"Paused after verification failure ({reason})."
                 return False
@@ -141,6 +159,7 @@ class ControlsMixin:
                         logger.warning(msg)
                     self.last_write_error = msg
                     if entity_key == "curve_offset_s1":
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "smart_price", "args": {}}
                         self.last_apply_curve_block_sv = msg
                         self.last_apply_curve_block_en = (
                             f"myUplink beta: Smart Price Adaption is active ({sp}). Disable it in pump or myUplink."
@@ -165,6 +184,13 @@ class ControlsMixin:
                 if entity_key == "curve_offset_s1":
                     self.last_apply_curve_block_sv = fb_txt[0] if fb_txt else f"Dygnstak nått: {cap_reason}"
                     self.last_apply_curve_block_en = fb_txt[1] if fb_txt else f"Daily write cap reached: {cap_reason}"
+                    ps_base = float((config.get("pump_settings") or {}).get("base_offset_s1", 0.0))
+                    fb_val = (self._caps_today().get("fallback") or {}).get(eid)
+                    if fb_val is not None and abs(float(fb_val) - ps_base) < 0.05:
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "cap_base", "args": {"value": ps_base}}
+                    else:
+                        cur_s = fb_val if fb_val is not None else self._cached_float(eid)
+                        self.last_apply_curve_block_info = {"scope": "curve", "code": "cap_stuck", "args": {"value": cur_s if cur_s is not None else ps_base}}
                 any_policy_block = True
                 return False
             prev_num = self._cap_baseline(eid)
@@ -202,6 +228,8 @@ class ControlsMixin:
                 else:
                     self._write_backoff_conn_error.discard(eid)
                 self.last_write_error = f"Write failed ({eid} = {value_desc}): {err_str}"
+                if entity_key == "curve_offset_s1":
+                    self.last_apply_curve_block_info = {"scope": "curve", "code": "write_failed", "args": {}}
                 hint = ""
                 if "500" in err_str or "403" in err_str:
                     hint = " [Hint: check HA Core log, entity min/max, NibeGW write port, or myUplink Premium Manage]"
@@ -239,6 +267,14 @@ class ControlsMixin:
                         self.last_write_error = step_block[0]
                         if sys_idx == 1:
                             self.last_apply_curve_block_sv, self.last_apply_curve_block_en = step_block
+                            s_attrs = (self._last_states_cache.get(eid) or {}).get("attributes") or {}
+                            s_step = _parse_float(s_attrs.get("step")) or 1.0
+                            s_lim = float((config.get("safety") or {}).get("max_offset_change_per_write", 0.5) or 0.5)
+                            self.last_apply_curve_block_info = {
+                                "scope": "curve",
+                                "code": "step",
+                                "args": {"step": s_step, "limit": s_lim},
+                            }
                         any_policy_block = True
                         continue
                     if await _try_write(
@@ -958,39 +994,67 @@ class ControlsMixin:
         price = evaluation.get("price", {})
         hw = evaluation.get("hotwater", {})
         hw_ctrl = can_control_hotwater(config, mp)
-        summary_sv = str(evaluation.get("summary_sv", "") or "")
-        summary_en = str(evaluation.get("summary_en", "") or "")
-        if hw_ctrl:
-            hw_state = hw.get("demand_mode", "normal")
-            hw_temp_lux = hw.get("trigger_temp_lux", False)
+        status = evaluation.get("status")
+        if isinstance(status, dict) and isinstance(status.get("sv"), dict) and isinstance(status.get("en"), dict):
+            sv_st = status["sv"]
+            en_st = status["en"]
+            headline_sv = str(sv_st.get("headline") or "")
+            headline_en = str(en_st.get("headline") or "")
+            details_sv = str(sv_st.get("details") or "")
+            details_en = str(en_st.get("details") or "")
+            summary_sv = " ".join(x for x in (headline_sv, str(sv_st.get("why") or ""), str(sv_st.get("hotwater") or "")) if x)
+            summary_en = " ".join(x for x in (headline_en, str(en_st.get("why") or ""), str(en_st.get("hotwater") or "")) if x)
+            if hw_ctrl:
+                hw_state = hw.get("demand_mode", "normal")
+                hw_temp_lux = hw.get("trigger_temp_lux", False)
+            else:
+                hw_state = "pump_controlled"
+                hw_temp_lux = False
         else:
-            hw_state = "pump_controlled"
-            hw_temp_lux = False
-            hw_note_sv = "Varmvatten: styrs av pumpen"
-            hw_note_en = "Hot water: controlled by the pump"
-            raw_hw_sv = str(hw.get("reason_sv") or "").strip()
-            raw_hw_en = str(hw.get("reason_en") or "").strip()
-            if raw_hw_sv and raw_hw_sv in summary_sv:
-                summary_sv = summary_sv.replace(raw_hw_sv, hw_note_sv)
-            if raw_hw_en and raw_hw_en in summary_en:
-                summary_en = summary_en.replace(raw_hw_en, hw_note_en)
-            if hw.get("enabled"):
-                if hw_note_sv not in summary_sv:
-                    summary_sv = f"{summary_sv} • {hw_note_sv}" if summary_sv else hw_note_sv
-                if hw_note_en not in summary_en:
-                    summary_en = f"{summary_en} • {hw_note_en}" if summary_en else hw_note_en
+            headline_sv = ""
+            headline_en = ""
+            details_sv = ""
+            details_en = ""
+            summary_sv = str(evaluation.get("summary_sv", "") or "")
+            summary_en = str(evaluation.get("summary_en", "") or "")
+            if hw_ctrl:
+                hw_state = hw.get("demand_mode", "normal")
+                hw_temp_lux = hw.get("trigger_temp_lux", False)
+            else:
+                hw_state = "pump_controlled"
+                hw_temp_lux = False
+                hw_note_sv = "Varmvatten: styrs av pumpen"
+                hw_note_en = "Hot water: controlled by the pump"
+                raw_hw_sv = str(hw.get("reason_sv") or "").strip()
+                raw_hw_en = str(hw.get("reason_en") or "").strip()
+                if raw_hw_sv and raw_hw_sv in summary_sv:
+                    summary_sv = summary_sv.replace(raw_hw_sv, hw_note_sv)
+                if raw_hw_en and raw_hw_en in summary_en:
+                    summary_en = summary_en.replace(raw_hw_en, hw_note_en)
+                if hw.get("enabled"):
+                    if hw_note_sv not in summary_sv:
+                        summary_sv = f"{summary_sv} • {hw_note_sv}" if summary_sv else hw_note_sv
+                    if hw_note_en not in summary_en:
+                        summary_en = f"{summary_en} • {hw_note_en}" if summary_en else hw_note_en
+
+        status_attrs: Dict[str, Any] = {
+            "friendly_name": "NibePilot Status",
+            "icon": "mdi:heat-pump",
+            "summary_sv": summary_sv,
+            "summary_en": summary_en,
+            "heater_guard_active": comb.get("heater_guard_active", False),
+        }
+        if headline_sv or headline_en or details_sv or details_en:
+            status_attrs["headline_sv"] = headline_sv
+            status_attrs["headline_en"] = headline_en
+            status_attrs["details_sv"] = details_sv
+            status_attrs["details_en"] = details_en
 
         sensors = [
             (
                 f"sensor.{prefix}_status",
                 evaluation.get("mode", "simulation"),
-                {
-                    "friendly_name": "NibePilot Status",
-                    "icon": "mdi:heat-pump",
-                    "summary_sv": summary_sv,
-                    "summary_en": summary_en,
-                    "heater_guard_active": comb.get("heater_guard_active", False),
-                },
+                status_attrs,
             ),
             (
                 f"sensor.{prefix}_offset_s1",

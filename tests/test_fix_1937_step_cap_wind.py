@@ -350,8 +350,8 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertGreater(full_ramp["weather"]["wind_component"], mid_ramp["weather"]["wind_component"])
 
         sv, en = explain_cycle("simulation", tel, full_ramp)
-        self.assertIn("vind 9,0 m/s", sv)
-        self.assertIn("wind 9.0 m/s", en)
+        self.assertIn("Det blåser 9 m/s", sv)
+        self.assertIn("Wind is 9 m/s", en)
 
     def test_unavailable_vs_stale_outdoor_sensor_messages(self) -> None:
         now = datetime.now(timezone.utc)
@@ -638,8 +638,8 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertEqual(actions, [{"target": eid, "value": "3.0"}])
         self.assertEqual(ev["combined"]["offset_s1"], 3.0)
         sv, en = explain_cycle("active", {"current_offset_s1": 2.0}, ev, actions)
-        self.assertIn("+3,0 K", sv)
-        self.assertIn("+3.0 K", en)
+        self.assertIn("Ändrade kurvan från +2 till +3.", sv)
+        self.assertIn("Changed the curve from +2 to +3.", en)
 
     def test_daily_caps_persist_across_restart_and_failsafe_uses_base_offset(self) -> None:
         with tempfile.TemporaryDirectory() as d:

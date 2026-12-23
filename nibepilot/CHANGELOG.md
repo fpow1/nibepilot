@@ -1,5 +1,18 @@
 # Changelog – NibePilot
 
+## 1.9.56 (2026-12-23) — Begripliga statustexter, varmvattenrad, chips och HA-sensor i klarspråk
+
+- **Ny ren textmotor (`engine/status_text.py`):** `build_status(op_mode, telemetry, evaluation, ctx)` väljer svenska och engelska texter strikt efter nycklar och tal (aldrig genom att söka i färdiga `reason_sv`-strängar). Visar aldrig interna koder (`NORMAL`, `CHEAP`, `blocked`), `None`, `nan`, `—`, `?`, dubbla punkter eller dubbla mellanslag. Använder `_compressor_status()` (rå frekvens / verifierad kompressorstatus), aldrig `compressor_running`, så `0 Hz` med prioritet värme visas som vila. *Pumpen vilar, huset är varmt nog.* kräver aktiv inomhusreglering och aktuellt mätvärde.
+- **Tydligare orsak och stopp (`engine/ctl_hotwater.py`, `engine/vv_ai.py`, `engine/controller.py`, `engine/write_governor.py`, `ha_controls.py`):** Bara läsbara tilläggsfält (`reason_key`, `reason_args`, `warmup_ready_ts`, `guard_rules`, `price_applied`, `weather_applied`, `indoor_applied_s1`, `away_curve_adj`, `peak_curve_adj`, `limited`, `governor_left_min`, `governor_waiting`, `write_block` med `scope: "all"|"curve"`). **Inga beräkningar, villkor eller skrivregler ändras.** `warmup_ready_ts` räknar timme för timme med ISO-veckoparitet över årsskiften (inkl. 2026→2027 där v. 53 och v. 1 båda är udda).
+- **Översikt, chips, Varmvatten, beslutslogg och HA-sensor (`frontend/index.html`, `frontend/styles.css`, `frontend/app.js`, `frontend/i18n.js`, `engine/explain.py`, `main.py`, `ha_controls.py`):**
+  - Översikten visar nu en fet rubrik (vad pumpen gör nu + ev. lägestext för simulering/pausad/övervakning), två rader för varför + varmvatten, samt en dämpad detaljrad. All text sätts med `textContent`.
+  - Chipsen använder värdena **efter** vakterna (`Bas` · `Inne` · `Väder` · `Elpris` · `Skydd` · `Uträknat` / `Uträknat (gräns)` · `Kurvan nu` · ev. `På väg till`) med svensk decimalkomma och Unicode-minustecken `−`.
+  - Varmvattenfliken visar samma klarspråksrad som översikten.
+  - Beslutsloggen (`explain_cycle`) börjar med vad som gjordes (inkl. när bara varmvattnet ändrades) och ger aldrig *"Skulle ändra"* i pausat läge.
+  - HA-sensorn `sensor.<prefix>_status` behåller sina id:n och värden oförändrade, men får nya `summary_sv`/`summary_en` och attributen `headline_sv`, `headline_en`, `details_sv`, `details_en`.
+- **Oförändrat:** `SafetyValidator`, `ha_writes.py`, återläsning, dygnstak, stegtak, pauslängder, `weekly_report.py` och `tests/fixtures/f1245_week_golden.json` är orörda.
+- **Tester:** Ny `tests/test_fix_1956_status_text.py` och uppdaterade textförväntningar i berörda tester.
+
 ## 1.9.55 (2026-12-22) — Inga tomma aviseringar (#1) och kortare paus med notis vid ändring utanför NibePilot
 
 - **Inga tomma aviseringar vid bekräftad skrivning (`main.py`, #1):** `_dispatch_write_notifications` filtrerar nu bort poster där `from` och `to` är lika (numeriskt via `_states_match`, så t.ex. `-3` och `-3.0` räknas som lika, annars som sträng). Är listan tom efter filtret skickas inget och timtaket (`_write_notify_sent_ts`) rörs inte. Vid flera bekräftade skrivningar räknas och visas bara verkliga ändringar. Poster med `from=None` skickas som tidigare.

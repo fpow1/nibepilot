@@ -1,106 +1,150 @@
-"""Plain-language explanation of a control cycle (v1.9.17).
+"""Plain-language explanation of a control cycle (v1.9.17 / v1.9.56).
 
-Turns the evaluation into one readable sentence per language: what
-NibePilot changed (or would change), from what to what, and why, broken
-down by module, plus the house state it was based on. Pure function, no
-I/O, so it can be unit tested and reused by the log, the UI and HA.
+Reuses the structured status builders from ``status_text.py`` so the decision
+log uses the same plain Swedish/English wording as the overview (without the
+resting/heating headline), while keeping the exact ``explain_cycle`` signature.
 """
 
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
-_HW_MODE_SV = {"economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx", "blocked": "paus", "off": "paus"}
-_HW_MODE_EN = {"economy": "Economy", "normal": "Normal", "luxury": "Luxury", "blocked": "paused", "off": "paused"}
-_LEVEL_SV = {"cheap": "billigt", "normal": "normalt", "expensive": "dyrt", "very_cheap": "mycket billigt", "very_expensive": "mycket dyrt"}
+from backend.engine.status_text import (
+    _block_sentence,
+    _clean_text,
+    _details_line,
+    _extra_why,
+    _fmt_curve,
+    _hotwater_line,
+    _hw_mode_label,
+    _indoor_sentence,
+    _num,
+)
 
 
-def _num(v: Any) -> Optional[float]:
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return f if f == f else None
+def _action_kind(actions: Optional[List[Dict[str, Any]]]) -> Tuple[bool, bool, str]:
+    """Return (curve_written, hw_written, other_target) from an actions list."""
+    if not actions:
+        return False, False, ""
+    curve_written = False
+    hw_written = False
+    other = ""
+    for act in actions:
+        if not isinstance(act, dict):
+            continue
+        tgt = str(act.get("target") or "")
+        low = tgt.lower()
+        if "offset" in low or "47011" in low or "47010" in low or "40031" in low or tgt == "x":
+            curve_written = True
+        elif "hw" in low or "hotwater" in low or "hot_water" in low or "47041" in low or "47134" in low or "47050" in low:
+            hw_written = True
+        elif tgt and not other:
+            other = tgt
+    return curve_written, hw_written, other
 
 
-def _k(v: float, sv: bool) -> str:
-    s = f"{v:+.1f}"
-    return s.replace(".", ",") if sv else s
-
-
-def _f(v: float, nd: int, sv: bool) -> str:
-    s = f"{v:.{nd}f}"
-    return s.replace(".", ",") if sv else s
-
-
-def _parts(evaluation: Dict[str, Any], sv: bool) -> List[str]:
-    """Non-zero module contributions to the S1 curve offset."""
+def _first_sentence(
+    mode: str,
+    telemetry: Dict[str, Any],
+    evaluation: Dict[str, Any],
+    actions: Optional[List[Dict[str, Any]]],
+    blocked_reason_sv: str,
+    blocked_reason_en: str,
+    sv: bool,
+) -> Tuple[str, bool]:
+    """Build B5 first sentence for the decision log. Returns (text, curve_moved)."""
     comb = evaluation.get("combined") or {}
-    out: List[str] = []
-    base = _num(comb.get("base_offset_s1"))
-    if base:
-        out.append(f"{'grund' if sv else 'base'} {_k(base, sv)}")
-    price = evaluation.get("price") or {}
-    p_off = _num(price.get("offset"))
-    if p_off:
-        cur, avg = _num(price.get("current_price")), _num(price.get("avg_price"))
-        lvl = str(price.get("level") or "")
-        detail = ""
-        lvl_txt = _LEVEL_SV.get(lvl, lvl) if sv else lvl.replace("_", " ")
-        plan_p, plan_med = _num(price.get("plan_hour_price")), _num(price.get("plan_median"))
-        if plan_p is not None and plan_med is not None:
-            # v1.9.41: show what the hourly plan compared, not the 48 h mean
-            detail = (
-                f" ({lvl_txt}: {'timpris' if sv else 'hour price'} {_f(plan_p, 2, sv)} kr/kWh, "
-                f"median ±24 h {_f(plan_med, 2, sv)})"
-            )
-        elif cur is not None:
-            avg_txt = f", {'snitt' if sv else 'avg'} {_f(avg, 2, sv)}" if avg is not None else ""
-            detail = f" ({lvl_txt}: {_f(cur, 2, sv)} kr/kWh{avg_txt})"
-        out.append(f"{'elpris' if sv else 'price'} {_k(p_off, sv)}{detail}")
-    indoor = evaluation.get("indoor") or {}
-    i_off = _num(indoor.get("offset_s1"))
-    if i_off:
-        t_in, t_tg = _num(indoor.get("indoor_temp_s1")), _num(indoor.get("target_s1"))
-        detail = ""
-        if t_in is not None and t_tg is not None:
-            detail = f" ({_f(t_in, 1, sv)} °C, {'mål' if sv else 'target'} {_f(t_tg, 1, sv)})"
-        out.append(f"{'inne' if sv else 'indoor'} {_k(i_off, sv)}{detail}")
-    weather = evaluation.get("weather") or {}
-    w_off = _num(weather.get("offset"))
-    if w_off:
-        fc = _num(weather.get("forecast_temp"))
-        w_wind_c = _num(weather.get("wind_component"))
-        w_wind = _num(weather.get("forecast_wind"))
-        w_details: List[str] = []
-        if fc is not None:
-            w_details.append(f"{'prognos' if sv else 'forecast'} {_f(fc, 1, sv)} °C")
-        if w_wind_c is not None and w_wind_c >= 0.2 and w_wind is not None:
-            w_details.append(f"{'vind' if sv else 'wind'} {_f(w_wind, 1, sv)} m/s")
-        detail = f" ({', '.join(w_details)})" if w_details else ""
-        out.append(f"{'väder' if sv else 'weather'} {_k(w_off, sv)}{detail}")
-    solar = evaluation.get("solar") or {}
-    s_off = _num(solar.get("boost_applied"))
-    if s_off:
-        out.append(f"{'solöverskott' if sv else 'solar surplus'} {_k(s_off, sv)}")
-    return out
+    hw = evaluation.get("hotwater") or {}
+    step = _num(comb.get("effective_offset_step_s1")) or 1.0
+    cur = _num(telemetry.get("current_offset_s1"))
+    new = _num(comb.get("offset_s1"))
+    changed = new is not None and (cur is None or abs(new - cur) >= 0.05)
+    blk_info = evaluation.get("write_block") if isinstance(evaluation.get("write_block"), dict) else None
+    blk_raw = str(blocked_reason_sv if sv else blocked_reason_en or "").strip()
 
+    if mode == "paused":
+        return (
+            "NibePilot är pausad och ändrar inget i pumpen."
+            if sv
+            else "NibePilot is paused and changes nothing in the pump."
+        ), False
 
-def _state(telemetry: Dict[str, Any], sv: bool) -> str:
-    bits: List[str] = []
-    out_t = _num(telemetry.get("outdoor_temp"))
-    if out_t is not None:
-        bits.append(f"{'ute' if sv else 'outdoor'} {_f(out_t, 1, sv)} °C")
-    sup = _num(telemetry.get("supply_temp_s1"))
-    if sup is not None:
-        bits.append(f"{'framledning' if sv else 'supply'} {_f(sup, 1, sv)} °C")
-    dm = _num(telemetry.get("degree_minutes"))
-    if dm is not None and telemetry.get("degree_minutes_is_measured", True) is not False:
-        bits.append(f"{'gradminuter' if sv else 'degree minutes'} {dm:.0f}")
-    hw = _num(telemetry.get("hotwater_top"))
-    if hw is not None:
-        bits.append(f"{'varmvatten' if sv else 'hot water'} {_f(hw, 1, sv)} °C")
-    return ", ".join(bits)
+    if mode == "active":
+        if blk_raw or blk_info:
+            plain_blk = _block_sentence(blk_info, sv) if blk_info else ""
+            blk_txt = plain_blk if plain_blk else (blk_raw if blk_raw.endswith(".") else f"{blk_raw}.")
+            code = str((blk_info or {}).get("code") or "")
+            if cur is not None and code not in ("cap_base", "cap_stuck"):
+                keep = (
+                    f"Kurvan ligger kvar på {_fmt_curve(cur, sv, step)}."
+                    if sv
+                    else f"The curve stays at {_fmt_curve(cur, sv, step)}."
+                )
+                return f"{blk_txt} {keep}", False
+            return blk_txt, False
+        curve_written, hw_written, other_target = _action_kind(actions)
+        if hw_written and not curve_written:
+            m_lbl = _hw_mode_label(str(hw.get("demand_mode") or "normal"), sv)
+            return (
+                f"Ändrade varmvattnet till {m_lbl}."
+                if sv
+                else f"Changed hot water to {m_lbl}."
+            ), False
+        if (curve_written or (not hw_written and bool(actions))) and new is not None and changed:
+            if cur is not None:
+                return (
+                    f"Ändrade kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
+                    if sv
+                    else f"Changed the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
+                ), True
+            return (
+                f"Ändrade kurvan till {_fmt_curve(new, sv, step)}."
+                if sv
+                else f"Changed the curve to {_fmt_curve(new, sv, step)}."
+            ), True
+        if other_target and not curve_written and not hw_written:
+            return (
+                "Uppdaterade inställningen i pumpen."
+                if sv
+                else "Updated the setting in the pump."
+            ), False
+        if cur is not None and changed and new is not None:
+            return (
+                f"Kurvan står på {_fmt_curve(cur, sv, step)} och ändras till {_fmt_curve(new, sv, step)} så snart det går."
+                if sv
+                else f"The curve is at {_fmt_curve(cur, sv, step)} and will change to {_fmt_curve(new, sv, step)} as soon as possible."
+            ), False
+        shown = cur if cur is not None else new
+        if shown is not None:
+            return (
+                f"Kurvan ligger kvar på {_fmt_curve(shown, sv, step)}."
+                if sv
+                else f"The curve stays at {_fmt_curve(shown, sv, step)}."
+            ), False
+        return "", False
+
+    # Simulation
+    if changed and new is not None:
+        if cur is not None:
+            return (
+                f"Skulle ändra kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
+                if sv
+                else f"Would change the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
+            ), False
+        return (
+            f"Skulle ändra kurvan till {_fmt_curve(new, sv, step)}."
+            if sv
+            else f"Would change the curve to {_fmt_curve(new, sv, step)}."
+        ), False
+    shown = new if new is not None else cur
+    if shown is not None:
+        return (
+            f"Ingen ändring behövs. Kurvan är {_fmt_curve(shown, sv, step)}."
+            if sv
+            else f"No change needed. The curve is {_fmt_curve(shown, sv, step)}."
+        ), False
+    return "", False
 
 
 def explain_cycle(
@@ -114,99 +158,37 @@ def explain_cycle(
 ) -> Tuple[str, str]:
     """Return (sv, en) plain-language text for one control cycle.
 
-    mode: "active" (actions were written), "simulation" (proposal only).
+    mode: "active", "simulation", or "paused".
     """
-    comb = evaluation.get("combined") or {}
-    new = _num(comb.get("offset_s1"))
-    cur = _num(telemetry.get("current_offset_s1"))
-    hw = evaluation.get("hotwater") or {}
+    ev = evaluation if isinstance(evaluation, dict) else {}
+    if hw_controllable is not None:
+        hw_copy = dict(ev.get("hotwater") or {})
+        hw_copy["controllable"] = bool(hw_controllable)
+        ev = {**ev, "hotwater": hw_copy}
+    tel = telemetry if isinstance(telemetry, dict) else {}
+    now_ts = _num(ev.get("timestamp")) or time.time()
+    ctx = {
+        "can_write": mode == "active",
+        "block": ev.get("write_block") if isinstance(ev.get("write_block"), dict) else None,
+        "now_ts": now_ts,
+    }
     texts: Dict[bool, str] = {}
     for sv in (True, False):
         segs: List[str] = []
-        blk_reason = str(blocked_reason_sv if sv else blocked_reason_en or "").strip()
-        if new is not None:
-            changed = cur is None or abs(new - cur) >= 0.05
-            if mode == "active":
-                if blk_reason:
-                    shown_cur = _k(cur if cur is not None else new, sv)
-                    want_note = (
-                        f" ({'önskat' if sv else 'target'}: {_k(new, sv)} K)"
-                        if (cur is not None and changed)
-                        else ""
-                    )
-                    reason_dot = blk_reason if blk_reason.endswith(".") else f"{blk_reason}."
-                    segs.append(
-                        f"{'Skrivning blockerad — kurvjusteringen S1 ligger kvar på' if sv else 'Writes blocked — curve offset S1 stays at'} "
-                        f"{shown_cur} K{want_note}. {reason_dot}"
-                    )
-                elif changed and actions:
-                    frm = f" {'från' if sv else 'from'} {_k(cur, sv)}" if cur is not None else ""
-                    segs.append(
-                        f"{'Ändrade kurvjusteringen S1' if sv else 'Changed curve offset S1'}{frm} "
-                        f"{'till' if sv else 'to'} {_k(new, sv)} K."
-                    )
-                elif cur is not None and changed:
-                    segs.append(
-                        f"{'Kurvjusteringen S1 ligger kvar på' if sv else 'Curve offset S1 stays at'} "
-                        f"{_k(cur, sv)} K ({'inväntar skrivning till' if sv else 'awaiting write to'} {_k(new, sv)} K)."
-                    )
-                else:
-                    segs.append(
-                        f"{'Kurvjusteringen S1 ligger kvar på' if sv else 'Curve offset S1 stays at'} {_k(new, sv)} K."
-                    )
-            else:
-                if changed:
-                    frm = f" {'från' if sv else 'from'} {_k(cur, sv)}" if cur is not None else ""
-                    segs.append(
-                        f"{'Skulle ändra kurvjusteringen S1' if sv else 'Would change curve offset S1'}{frm} "
-                        f"{'till' if sv else 'to'} {_k(new, sv)} K."
-                    )
-                else:
-                    segs.append(
-                        f"{'Ingen ändring behövs, kurvjusteringen S1 är' if sv else 'No change needed, curve offset S1 is'} {_k(new, sv)} K."
-                    )
-        parts = _parts(evaluation, sv)
-        if parts:
-            segs.append(f"{'Varför' if sv else 'Why'}: " + ", ".join(parts) + ".")
-        indoor = evaluation.get("indoor") or {}
-        if indoor.get("draft_guard_active"):
-            frozen = _num(indoor.get("draft_guard_frozen_s1"))
-            rem = indoor.get("draft_guard_remaining_min")
-            drop = _num(indoor.get("draft_guard_drop_c"))
-            details: List[str] = []
-            if drop is not None and frozen is not None:
-                details.append(
-                    f"{'snabbt fall' if sv else 'rapid drop'} -{_f(drop, 1, sv)} °C → {'håller' if sv else 'holding'} {_f(frozen, 1, sv)} °C"
-                )
-            elif frozen is not None:
-                details.append(f"{'håller' if sv else 'holding'} {_f(frozen, 1, sv)} °C")
-            if rem is not None:
-                details.append(f"{rem} min {'kvar' if sv else 'left'}")
-            suffix = f" ({', '.join(details)})" if details else ""
-            segs.append(f"{'Vädringsskydd aktivt' if sv else 'Draft guard active'}{suffix}.")
-        if comb.get("heater_guard_active") or comb.get("peak_shaving_active") or comb.get("alarm_paused"):
-            guard_reason = str(comb.get("reason_sv" if sv else "reason_en") or "").strip()
-            if guard_reason:
-                segs.append(guard_reason if guard_reason.endswith(".") else guard_reason + ".")
-        hg = comb.get("heater_guard") if isinstance(comb.get("heater_guard"), dict) else None
-        if hg and hg.get("enabled") and hg.get("resting") and not comb.get("heater_guard_active"):
-            hg_txt = str(hg.get("summary_sv" if sv else "summary_en") or "").strip()
-            if hg_txt:
-                segs.append(hg_txt if hg_txt.endswith(".") else hg_txt + ".")
-        if hw.get("enabled"):
-            can_hw = hw.get("controllable", True) if hw_controllable is None else bool(hw_controllable)
-            if not can_hw:
-                segs.append("Varmvatten: styrs av pumpen." if sv else "Hot water: controlled by the pump.")
-            else:
-                mode_key = str(hw.get("demand_mode") or "normal")
-                name = (_HW_MODE_SV if sv else _HW_MODE_EN).get(mode_key, mode_key)
-                reason = str(hw.get("reason_sv" if sv else "reason_en") or "").strip()
-                segs.append(f"{'Varmvatten' if sv else 'Hot water'}: {name}" + (f" ({reason})" if reason else "") + ".")
-        state = _state(telemetry, sv)
-        if state:
-            segs.append(f"{'Läge' if sv else 'State'}: {state}.")
-        summary = str(evaluation.get("summary_sv" if sv else "summary_en") or "").strip()
-        if summary and not parts:
-            segs.append(summary)
-        texts[sv] = " ".join(segs)
+        lead, moved = _first_sentence(mode, tel, ev, actions, blocked_reason_sv, blocked_reason_en, sv)
+        if lead:
+            segs.append(lead)
+        ind_s = _indoor_sentence(ev, sv)
+        if ind_s:
+            segs.append(ind_s)
+        extra_s = _extra_why(tel, ev, moved, None, sv)
+        if extra_s:
+            segs.append(extra_s)
+        hw_s = _hotwater_line(mode, tel, ev, ctx, now_ts, sv)
+        if hw_s:
+            segs.append(hw_s)
+        det_s = _details_line(tel, ev, sv)
+        if det_s:
+            segs.append(det_s)
+        texts[sv] = _clean_text(" ".join(segs))
     return texts[True], texts[False]

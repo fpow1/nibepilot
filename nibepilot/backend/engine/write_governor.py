@@ -491,7 +491,15 @@ class OffsetGovernor:
             st["target"] = _round_step(float(current), step)
         self._synced.add(key)
         target = float(st["target"])
-        out: Dict[str, Any] = {"value": target, "status": "steady", "reason_sv": "", "reason_en": "", "trip": None}
+        out: Dict[str, Any] = {
+            "value": target,
+            "status": "steady",
+            "reason_sv": "",
+            "reason_en": "",
+            "trip": None,
+            "left_min": None,
+            "waiting": None,
+        }
 
         # A base offset changed by the user is a planned change of its own.
         base_changed = abs(float(st.get("base", base)) - base) > 0.05
@@ -506,6 +514,8 @@ class OffsetGovernor:
             self._last_skip.pop(key, None)
             self._save()
             out = {"value": st["frozen_value"], "status": "frozen", "trip": None,
+                   "left_min": max(1, int(round(max(0.0, (float(st["frozen_until"]) - now_ts) / 60.0)))),
+                   "waiting": cand if cand != st["frozen_value"] else None,
                    "reason_sv": f"Pendlingsvakt: S{sys_idx} följer ny grundförskjutning {st['frozen_value']:+g} K",
                    "reason_en": f"Hunting guard: S{sys_idx} follows the new base offset {st['frozen_value']:+g} K"}
             return out
@@ -518,6 +528,8 @@ class OffsetGovernor:
             fv = st.get("frozen_value")
             out.update(value=float(fv) if fv is not None else target, status="frozen")
             left = max(0.0, (float(st["frozen_until"]) - now_ts) / 60.0)
+            out["left_min"] = max(1, int(round(left)))
+            out["waiting"] = cand if cand != out["value"] else None
             out["reason_sv"] = f"Pendlingsvakt: S{sys_idx} hålls på {out['value']:+g} K i {left:.0f} min till"
             out["reason_en"] = f"Hunting guard: S{sys_idx} held at {out['value']:+g} K for {left:.0f} more min"
             if cand != out["value"]:
@@ -528,6 +540,7 @@ class OffsetGovernor:
             if cand != target:
                 self._skip(key, "deadband", cand)
                 out["status"] = "deadband"
+                out["waiting"] = cand
             return out
 
         hold_s = float(rules.get("hold_min", 60.0)) * 60.0
@@ -535,6 +548,8 @@ class OffsetGovernor:
         if not urgent and since > 0 and (now_ts - since) < hold_s:
             left = (hold_s - (now_ts - since)) / 60.0
             out["status"] = "hold"
+            out["left_min"] = max(1, int(round(left)))
+            out["waiting"] = cand
             out["reason_sv"] = f"Hålltid: nästa ändring av S{sys_idx} tidigast om {left:.0f} min ({cand:+g} K väntar)"
             out["reason_en"] = f"Hold time: next change of S{sys_idx} in {left:.0f} min at the earliest ({cand:+g} K waiting)"
             self._skip(key, "hold", cand)
@@ -592,7 +607,13 @@ class OffsetGovernor:
             self.events.append(trip)
             self._count("skipped", "hunting")
             self._save()
-            out.update(value=stable, status="hunting", trip=trip)
+            out.update(
+                value=stable,
+                status="hunting",
+                trip=trip,
+                left_min=max(1, int(round(window_s / 60.0))),
+                waiting=cand,
+            )
             out["reason_sv"] = (
                 f"Pendlingsvakt: {unexplained} riktningsbyten utan ändrat skäl på {window_s / 3600:.0f} h → "
                 f"S{sys_idx} fryst på {stable:+g} K i {window_s / 3600:.0f} h"

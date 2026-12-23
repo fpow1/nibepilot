@@ -311,10 +311,10 @@ class TestHeaterGuard1946(unittest.TestCase):
         tel = {"outdoor_temp": 3.9, "degree_minutes": -310.0, "heater_power": 0.0, "current_offset_s1": -1.0}
         ev = self.engine.evaluate(cfg, tel, [], self.slots, now_ts=BASE_TS + 60)
         sv, en = explain_cycle("active", tel, ev, [])
-        self.assertIn("Elpatronvakt", sv)
-        self.assertIn("-310", sv)
-        self.assertIn("Heater guard", en)
-        self.assertIn("-310", en)
+        self.assertIn("Elpatronen är nära att starta", sv)
+        self.assertIn("gradminuter \u2212310", sv)
+        self.assertIn("electric heater is close to starting", en)
+        self.assertIn("degree minutes \u2212310", en)
 
 
 if __name__ == "__main__":

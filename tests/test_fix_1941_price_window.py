@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
 
 from backend.config_store import DEFAULT_CONFIG  # noqa: E402
-from backend.engine.explain import _parts  # noqa: E402
+from backend.engine.explain import explain_cycle  # noqa: E402
 from backend.engine.write_governor import build_heat_plan, resolve_rules  # noqa: E402
 
 TZ = "Europe/Stockholm"
@@ -66,15 +66,17 @@ class TestLogText(unittest.TestCase):
     def test_log_shows_plan_price_and_median_not_48h_mean(self) -> None:
         ev = {"price": {"offset": 2.0, "level": "cheap", "current_price": 1.75, "avg_price": 1.65,
                         "plan_hour_price": 1.77, "plan_median": 1.745}}
-        sv = " ".join(_parts(ev, True))
-        self.assertIn("timpris 1,77 kr/kWh, median ±24 h 1,75", sv)
+        sv, en = explain_cycle("simulation", {}, ev)
+        self.assertIn("elpris 1,75 kr/kWh (median 1,75)", sv)
         self.assertNotIn("snitt", sv)
-        en = " ".join(_parts(ev, False))
-        self.assertIn("hour price 1.77", en)
+        self.assertIn("price 1.75 kr/kWh (median 1.75)", en)
 
     def test_old_text_without_plan(self) -> None:
         ev = {"price": {"offset": -1.0, "level": "expensive", "current_price": 3.2, "avg_price": 1.4}}
-        self.assertIn("snitt 1,40", " ".join(_parts(ev, True)))
+        sv, en = explain_cycle("simulation", {}, ev)
+        self.assertIn("elpris 3,20 kr/kWh", sv)
+        self.assertNotIn("median", sv)
+        self.assertIn("price 3.20 kr/kWh", en)
 
 
 if __name__ == "__main__":

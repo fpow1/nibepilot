@@ -158,8 +158,8 @@ class TestSmartHeaterGuardV1928(unittest.TestCase):
         }
         ev = self.engine.evaluate(cfg, tel, [], _cheap_slots(self.now), now_ts=self.now + 60)
         sv, en = explain_cycle("active", tel, ev, [])
-        self.assertIn("Elpatronvakt aktiv", sv)
-        self.assertIn("Heater guard active", en)
+        self.assertIn("Elpatronen är nära att starta", sv)
+        self.assertIn("electric heater is close to starting", en)
 
     def test_clear_write_backoff_clears_foreign_changes(self) -> None:
         ha = HomeAssistantClient()

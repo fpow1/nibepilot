@@ -30,6 +30,7 @@ from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle
 from backend.engine.heat_stop_watch import NOTIFICATION_ID as HEAT_STOP_NOTIFICATION_ID, HeatStopWatch
 from backend.engine.safety_validator import SafetyValidator
+from backend.engine.status_text import build_status, classify_safety_block
 from backend.entity_specs import (
     can_control_hotwater,
     export_connection_profiles_for_client,
@@ -692,6 +693,9 @@ class NibePilotApp:
             evaluation["write_blocked"] = write_blocked_hard
             evaluation["write_block_reason_sv"] = saf_sv if write_blocked_hard else ""
             evaluation["write_block_reason_en"] = saf_en if write_blocked_hard else ""
+            evaluation["write_block"] = (
+                classify_safety_block(cfg, telemetry, evaluation) if write_blocked_hard else None
+            )
 
             wrote_physically = False
             if op_mode == "active" and not approved:
@@ -720,6 +724,9 @@ class NibePilotApp:
                         )
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
+                    blk_info = getattr(self.ha, "last_apply_curve_block_info", None)
+                    if not write_blocked_hard and isinstance(blk_info, dict):
+                        evaluation["write_block"] = blk_info
                     if curve_blk_sv:
                         if not write_blocked_hard:
                             evaluation["write_blocked"] = True
@@ -827,17 +834,38 @@ class NibePilotApp:
                 recorded_offset_s1=recorded_off,
             )
 
-            # v1.9.17: plain-language "what is happening now" for the UI.
-            now_sv, now_en = explain_cycle(
-                "active" if op_mode == "active" else "simulation",
-                telemetry,
-                evaluation,
-                [{"target": "x"}] if wrote_physically else None,
-                blocked_reason_sv=evaluation["write_block_reason_sv"],
-                blocked_reason_en=evaluation["write_block_reason_en"],
+            # v1.9.56: structured plain-language status for overview, HA sensor, and diagnostics.
+            mp_cur = resolve_mapping_profile(cfg)
+            status_ctx = {
+                "can_write": bool(mp_cur.get("auto_write_keys")),
+                "control_beta": mp_cur.get("control_beta") or "",
+                "wrote_physically": wrote_physically,
+                "has_price": (evaluation.get("price") or {}).get("current_price") is not None,
+                "heat_stop_active": bool(getattr(self.heat_stop_watch, "_active", False)),
+                "block": evaluation.get("write_block"),
+                "now_ts": now,
+                "time_zone": (cfg.get("location") or {}).get("time_zone"),
+            }
+            status_obj = build_status(op_mode, telemetry, evaluation, status_ctx)
+            evaluation["status"] = status_obj
+            evaluation["explain_sv"] = " ".join(
+                x for x in (
+                    status_obj["sv"]["headline"],
+                    status_obj["sv"]["mode_note"],
+                    status_obj["sv"]["why"],
+                    status_obj["sv"]["hotwater"],
+                    status_obj["sv"]["details"],
+                ) if x
             )
-            evaluation["explain_sv"] = now_sv
-            evaluation["explain_en"] = now_en
+            evaluation["explain_en"] = " ".join(
+                x for x in (
+                    status_obj["en"]["headline"],
+                    status_obj["en"]["mode_note"],
+                    status_obj["en"]["why"],
+                    status_obj["en"]["hotwater"],
+                    status_obj["en"]["details"],
+                ) if x
+            )
 
             evaluation["simulation_comparison"] = SafetyValidator.build_simulation_comparison(
                 cfg, telemetry, evaluation, approved, saf_sv, saf_en, wrote_physically
