@@ -169,7 +169,7 @@ class TestL3L4Report(unittest.TestCase):
         )
         self.assertIn("vecka 53", txt_w53)
         self.assertIn("måndag 4 januari", txt_w53)
-        self.assertIn("1 hela dygn", txt_w53)
+        self.assertIn("1 helt dygn", txt_w53)
 
         # Year boundary: monthly in December -> sent 1 January
         cfg_m = {**cfg_sv, "report_frequency": "monthly"}
@@ -384,6 +384,148 @@ class TestL6DecisionLogAndMigration(unittest.TestCase):
             self.assertEqual(l_row["msg_sv"], "Normal (NORMAL)")
             self.assertEqual(l_row["details_sv"], "")
             self.assertIn("other_heat_power_kw", t_cols)
+
+
+class TestPr101ReviewFixes(unittest.TestCase):
+    def test_per_day_averages_use_only_full_days_and_starts_ignore_partial(self) -> None:
+        cfg = {"location": {"time_zone": TZ}, "report_frequency": "weekly", "language": "sv", "operation_mode": "active"}
+        # Previous week (2026-11-23..29): 5 full days at 12.0 kWh, outdoor 2.0; 2 partial days (3h, 1.5 kWh, outdoor -10.0)
+        prev_week = [
+            {"day": f"2026-11-{d:02d}", "covered_hours": 24.0, "outdoor_avg": 2.0,
+             "pump_kwh": 12.0, "other_heat_kwh": 6.0, "heating_hours": 8.0, "hotwater_hours": 1.0, "compressor_starts": 5}
+            for d in range(23, 28)
+        ] + [
+            {"day": f"2026-11-{d:02d}", "covered_hours": 3.0, "outdoor_avg": -10.0,
+             "pump_kwh": 1.5, "other_heat_kwh": 0.5, "heating_hours": 1.0, "hotwater_hours": 0.0, "compressor_starts": 20}
+            for d in range(28, 30)
+        ]
+        # Current week (2026-11-30..12-06): 5 full days at 12.0 kWh, 2 partial days (3h, 1.5 kWh, 25 starts each)
+        cur_week = [
+            {"day": "2026-11-30", "covered_hours": 24.0, "outdoor_avg": 0.0,
+             "pump_kwh": 12.0, "other_heat_kwh": 6.0, "heating_hours": 8.0, "hotwater_hours": 1.0, "compressor_starts": 5}
+        ] + [
+            {"day": f"2026-12-{d:02d}", "covered_hours": 24.0, "outdoor_avg": 0.0,
+             "pump_kwh": 12.0, "other_heat_kwh": 6.0, "heating_hours": 8.0, "hotwater_hours": 1.0, "compressor_starts": 5}
+            for d in range(1, 5)
+        ] + [
+            {"day": f"2026-12-{d:02d}", "covered_hours": 3.0, "outdoor_avg": -8.0,
+             "pump_kwh": 1.5, "other_heat_kwh": 0.5, "heating_hours": 1.0, "hotwater_hours": 0.0, "compressor_starts": 25}
+            for d in range(5, 7)
+        ]
+        rep = weekly_report.build_report(prev_week + cur_week, {}, cfg, _ts(2026, 12, 12, 10))
+        msg = rep["message"]
+        self.assertIn("63,0\u00a0kWh** (12,0\u00a0kWh per dygn)", msg)
+        self.assertNotIn("9,0\u00a0kWh per dygn", msg)
+        self.assertIn("31,0\u00a0kWh (6,0\u00a0kWh per dygn)", msg)
+        self.assertIn("Förra veckan 12,0\u00a0kWh per dygn vid 2,0\u00a0°C ute.", msg)
+        # Starts per day uses only full days: (5*5)/5 = 5, NOT (25+50)/5 = 15
+        self.assertIn("5 starter per dygn", msg)
+        self.assertNotIn("15 starter per dygn", msg)
+
+        # Partial pump measurement on 3 of 5 full days (+ 2 incomplete days)
+        part = [
+            {**r, "pump_kwh": r["pump_kwh"] if i < 3 or r["covered_hours"] < 20 else None}
+            for i, r in enumerate(cur_week)
+        ]
+        r_part = weekly_report.build_report(prev_week + part, {}, cfg, _ts(2026, 12, 12, 10))
+        self.assertIn("uppmätt 3 av 5 dygn, 12,0\u00a0kWh per dygn", r_part["message"])
+
+        # Only incomplete days have pump_kwh -> sum only, no per-day avg, no prev comparison
+        only_partial = [
+            {**r, "pump_kwh": None if r["covered_hours"] >= 20 else r["pump_kwh"]}
+            for r in cur_week
+        ]
+        r_only = weekly_report.build_report(prev_week + only_partial, {}, cfg, _ts(2026, 12, 12, 10))
+        self.assertIn("- **El till värmepumpen: 3,0\u00a0kWh**\n", r_only["message"])
+        self.assertNotIn("Förra veckan", r_only["message"])
+
+    def test_simulation_decision_count_and_zero_omitted(self) -> None:
+        cfg = {"location": {"time_zone": TZ}, "report_frequency": "weekly", "language": "sv", "operation_mode": "simulation"}
+        rows = [
+            {"day": f"2026-12-0{d}", "covered_hours": 24.0, "outdoor_avg": 0.0, "heating_hours": 8.0, "hotwater_hours": 1.0, "compressor_starts": 5}
+            for d in range(1, 6)
+        ]
+        r_90 = weekly_report.build_report(
+            rows, {"simulation": 90, "control": 0, "manual": 0}, cfg, _ts(2026, 12, 12, 10),
+            decision_log_earliest_ts=_ts(2026, 11, 29),
+        )
+        self.assertIn("90 simulerade beslut", r_90["message"])
+
+        r_0 = weekly_report.build_report(
+            rows, {"simulation": 0, "control": 5}, cfg, _ts(2026, 12, 12, 10),
+            decision_log_earliest_ts=_ts(2026, 11, 29),
+        )
+        self.assertNotIn("simulerade beslut", r_0["message"])
+        self.assertNotIn("0 simulerade", r_0["message"])
+
+    def test_monthly_report_on_jan_31_loads_full_november(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            app = NibePilotApp(data_dir=d)
+            app.config_store.update({"location": {"time_zone": TZ}, "report_frequency": "monthly", "language": "sv"})
+            with app.history_store._conn_ctx() as conn:
+                conn.execute("DELETE FROM daily_summary")
+                for day in range(1, 31):
+                    conn.execute(
+                        "INSERT INTO daily_summary (day, samples, covered_hours, outdoor_avg, pump_kwh) VALUES (?, 1440, 24.0, 2.0, 16.3)",
+                        (f"2026-11-{day:02d}",),
+                    )
+                for day in range(1, 32):
+                    conn.execute(
+                        "INSERT INTO daily_summary (day, samples, covered_hours, outdoor_avg, pump_kwh) VALUES (?, 1440, 24.0, -1.0, 18.0)",
+                        (f"2026-12-{day:02d}",),
+                    )
+                conn.commit()
+            # Monkeypatch time.time to 2027-01-31 so get_daily_history(days=...) cuts off from Jan 31!
+            orig_time = time.time
+            jan31 = _ts(2027, 1, 31, 12, 0)
+            try:
+                import backend.history_store as hs_mod
+                hs_mod.time.time = lambda: jan31  # type: ignore[assignment]
+                rep = app.build_weekly_report(now_ts=jan31, freq="monthly")
+            finally:
+                import backend.history_store as hs_mod
+                hs_mod.time.time = orig_time  # type: ignore[assignment]
+            self.assertIn("Förra månaden 16,3\u00a0kWh per dygn vid 2,0\u00a0°C ute.", rep["message"])
+
+    def test_always_log_on_partial_write_lux_and_restore(self) -> None:
+        main_src = (ROOT / "nibepilot/backend/main.py").read_text(encoding="utf-8")
+        for needle in (
+            '"Delvis skrivning — en eller flera skrivningar misslyckades, försöker igen nästa cykel."',
+            '"Manuell Tillfällig Lyx (Extra varmvatten) aktiverad."',
+            'f"Failsafe: återställde pumpen vid lägesbyte ({detail}){snap_note_sv}."',
+            'f"Failsafe vid omstart/uppdatering: återställde pumpen ({detail})."',
+            'app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en, always_log=True)',
+        ):
+            idx = main_src.find(needle)
+            self.assertNotEqual(idx, -1, f"Missing log site: {needle}")
+            if "always_log=True" not in needle:
+                snippet = main_src[idx:idx + 350]
+                self.assertIn("always_log=True", snippet, f"Missing always_log=True near: {needle}")
+
+    def test_singular_full_day_and_morning_next_report(self) -> None:
+        cfg_sv = {"location": {"time_zone": TZ}, "report_frequency": "weekly", "language": "sv"}
+        cfg_en = {**cfg_sv, "language": "en"}
+        rep_sv = weekly_report.build_report([{"day": "2026-12-01", "covered_hours": 24.0}], {}, cfg_sv, _ts(2026, 12, 12, 10))
+        rep_en = weekly_report.build_report([{"day": "2026-12-01", "covered_hours": 24.0}], {}, cfg_en, _ts(2026, 12, 12, 10))
+        self.assertIn("Det finns 1 helt dygn,", rep_sv["message"])
+        self.assertIn("There is 1 full day,", rep_en["message"])
+
+        # Monday 07:00 before W50 has been sent -> shows W50 due today, Monday 14 Dec at 08:00
+        w50_rows = [{"day": f"2026-12-{d:02d}", "covered_hours": 24.0} for d in range(7, 14)]
+        txt_mon_before = weekly_report.next_report_text(w50_rows, {**cfg_sv, "weekly_report_last_week": "2026-W49"}, _ts(2026, 12, 14, 7, 0), "weekly")
+        self.assertEqual(txt_mon_before, "Nästa rapport: vecka 50, skickas måndag 14 december kl. 08. Hittills 7 hela dygn.")
+        # After W50 is marked sent -> advances to W51
+        txt_mon_after = weekly_report.next_report_text(w50_rows, {**cfg_sv, "weekly_report_last_week": "2026-W50"}, _ts(2026, 12, 14, 9, 0), "weekly")
+        self.assertEqual(txt_mon_after, "Nästa rapport: vecka 51, skickas måndag 21 december kl. 08. Hittills 0 hela dygn.")
+
+        # 1st of month 07:00 before December has been sent -> shows December due today, 1 January
+        cfg_m = {**cfg_sv, "report_frequency": "monthly", "weekly_report_last_week": "2026-11"}
+        dec_rows = [{"day": f"2026-12-{d:02d}", "covered_hours": 24.0} for d in range(1, 32)]
+        txt_1st_before = weekly_report.next_report_text(dec_rows, cfg_m, _ts(2027, 1, 1, 7, 0), "monthly")
+        self.assertEqual(txt_1st_before, "Nästa rapport: december, skickas 1 januari kl. 08. Hittills 31 hela dygn.")
+        # After December is marked sent -> advances to January
+        txt_1st_after = weekly_report.next_report_text(dec_rows, {**cfg_m, "weekly_report_last_week": "2026-12"}, _ts(2027, 1, 1, 9, 0), "monthly")
+        self.assertEqual(txt_1st_after, "Nästa rapport: januari, skickas 1 februari kl. 08. Hittills 0 hela dygn.")
 
 
 if __name__ == "__main__":

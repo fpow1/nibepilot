@@ -363,7 +363,8 @@ class NibePilotApp:
         period = "monthly" if freq == "monthly" else "weekly"
         _key, first, last, start_ts, end_ts = weekly_report.previous_period(now, tz, period)
         span = 31 if period == "monthly" else 7
-        rows = self.history_store.get_daily_history(days=2 * span + 15, tz_name=tz).get("days", [])
+        history_days = max(95, 2 * span + 33) if period == "monthly" else 2 * span + 15
+        rows = self.history_store.get_daily_history(days=history_days, tz_name=tz).get("days", [])
         counts = self.history_store.count_decisions(start_ts, end_ts)
         earliest_ts = self.history_store.earliest_decision_ts()
         has_prior = self.history_store.has_any_daily_data_before(first)
@@ -739,7 +740,7 @@ class NibePilotApp:
                             if str(zk).startswith("curve_offset_s") and zeid == cap_fb.get("eid") and cap_fb.get("stands") is not None:
                                 self.engine.governor.sync(int(str(zk)[-1]), float(cap_fb["stands"]), now)
                         self.history_store.log_decision(
-                            "active", "safety", str(cap_fb["sv"]), str(cap_fb["en"])
+                            "active", "safety", str(cap_fb["sv"]), str(cap_fb["en"]), always_log=True
                         )
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
@@ -772,6 +773,7 @@ class NibePilotApp:
                             "active", "control",
                             "Sommarläget är borttaget. Tillåt värme (47371) är På igen i pumpen.",
                             "Summer mode was removed. Allow heating (47371) is On again in the pump.",
+                            always_log=True,
                         )
                     self._retry_eids = set(getattr(self.ha, "last_apply_retry_eids", set()) or set())
                     if retry_only is not None:
@@ -804,6 +806,7 @@ class NibePilotApp:
                                 "safety",
                                 "Delvis skrivning — en eller flera skrivningar misslyckades, försöker igen nästa cykel.",
                                 "Partial write — one or more writes failed, retrying next cycle.",
+                                always_log=True,
                             )
                     elif any_failed:
                         # P3-10 (review): when EVERY write fails, actions
@@ -2202,6 +2205,7 @@ async def route_request(
                                 "safety",
                                 f"Failsafe: återställde pumpen vid lägesbyte ({detail}){snap_note_sv}.",
                                 f"Failsafe: restored pump on mode change ({detail}){snap_note_en}.",
+                                always_log=True,
                             )
                 if isinstance(patch.get("pump_settings"), dict):
                     raw_ps = patch["pump_settings"]
@@ -2246,6 +2250,7 @@ async def route_request(
                     "hotwater",
                     "Manuell Tillfällig Lyx (Extra varmvatten) aktiverad.",
                     "Manual Temporary Luxury (Extra hot water) triggered.",
+                    always_log=True,
                 )
             else:
                 app.history_store.log_decision(
@@ -2335,7 +2340,7 @@ async def route_request(
                             if used_backup
                             else "Failsafe: restored pump to base curve, normal hot water & heating ON."
                         ) + snapshot_note_en
-                        app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en)
+                        app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en, always_log=True)
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=(new_mode == "active"))
         return _json_response(_with_cycle_error({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)}, cycle_error))
 
@@ -2466,6 +2471,7 @@ async def route_request(
                     "safety",
                     f"Återställningen blev ofullständig. Inte återställda: {missed}.",
                     f"Restore was incomplete. Not restored: {missed}.",
+                    always_log=True,
                 )
             else:
                 app.history_store.log_decision(
@@ -2473,6 +2479,7 @@ async def route_request(
                     "safety",
                     f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
                     f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
+                    always_log=True,
                 )
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         return _json_response(_with_cycle_error({
@@ -2928,6 +2935,7 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
                     "safety",
                     f"Failsafe vid omstart/uppdatering: återställde pumpen ({detail}).",
                     f"Failsafe on restart/update: restored pump ({detail}).",
+                    always_log=True,
                 )
             for skipped in getattr(app.ha, "restore_skipped_foreign", None) or []:
                 app.history_store.log_decision(
