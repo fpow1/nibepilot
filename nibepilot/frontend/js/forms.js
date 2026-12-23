@@ -69,7 +69,94 @@
     row.classList.toggle("hidden", same);
   };
 
-  function toggleField(path, labelKey, val, isMaster = false, descKey = "") {
+  function renderRecInline(rec, unknownLabel = "") {
+    const { escapeHtml } = NP;
+    if (!rec) return "";
+    const tone = rec.cls || "neutral";
+    const badgeText = rec.badge || unknownLabel;
+    if (!badgeText && !rec.sub) return "";
+    return `
+      <div class="rec-inline">
+        ${badgeText ? `<span class="rec-pill rec-pill-${escapeHtml(tone)}">${escapeHtml(badgeText)}</span>` : ""}
+        ${rec.sub ? `<span class="rec-sub">${escapeHtml(rec.sub)}</span>` : ""}
+      </div>`;
+  }
+
+  NP.isAwayModeActive = function isAwayModeActive() {
+    const st = NP.state || {};
+    const qm = (st.config && st.config.quick_modes) || {};
+    const awayEval = (st.evaluation && st.evaluation.away) || {};
+    return awayEval.phase
+      ? Boolean(awayEval.active)
+      : (Boolean(qm.away_mode_enabled) || Boolean(st.telemetry && st.telemetry.away_mode));
+  };
+
+  NP.hasUnsavedAwayBoxEdits = function hasUnsavedAwayBoxEdits() {
+    const st = NP.state || {};
+    if (!st.hasUnsavedFormEdits || !st.savedConfigSnapshot) return false;
+    const saved = st.savedConfigSnapshot;
+    const cur = st.config || {};
+    const box = document.getElementById("formQuickModes");
+    const readVal = (attr, path, fallback) => {
+      if (box) {
+        const el = box.querySelector(`[data-cfg-${attr}="${path}"]`);
+        if (el) return attr === "bool" ? Boolean(el.checked) : el.value;
+      }
+      const parts = path.split(".");
+      let node = cur;
+      for (let i = 0; i < parts.length; i++) {
+        if (!node || typeof node !== "object") return fallback;
+        node = node[parts[i]];
+      }
+      return node === undefined ? fallback : node;
+    };
+    const savedQm = saved.quick_modes || {};
+    const savedInd = saved.indoor || {};
+    if (String(readVal("str", "quick_modes.away_return_at", "") || "").trim() !== String(savedQm.away_return_at || "").trim()) {
+      return true;
+    }
+    if (Boolean(readVal("bool", "quick_modes.away_preheat_enabled", true)) !== (savedQm.away_preheat_enabled !== false)) {
+      return true;
+    }
+    if (String(readVal("str", "quick_modes.away_hw_mode", "economy") || "economy").trim() !== String(savedQm.away_hw_mode || "economy").trim()) {
+      return true;
+    }
+    const curDropK = Number(readVal("num", "quick_modes.away_curve_drop_k", 2.0));
+    const savedDropK = Number(savedQm.away_curve_drop_k ?? 2.0);
+    if (Number.isFinite(curDropK) && Number.isFinite(savedDropK) && Math.abs(curDropK - savedDropK) > 1e-6) {
+      return true;
+    }
+    const curDropC = Number(readVal("num", "indoor.away_drop_c", 2.0));
+    const savedDropC = Number(savedInd.away_drop_c ?? 2.0);
+    if (Number.isFinite(curDropC) && Number.isFinite(savedDropC) && Math.abs(curDropC - savedDropC) > 1e-6) {
+      return true;
+    }
+    return false;
+  };
+
+  NP.renderMyuplinkSmartPriceRec = function renderMyuplinkSmartPriceRec() {
+    const { state, t, escapeHtml } = NP;
+    const host = document.getElementById("muSmartPriceRec");
+    if (!host) return;
+    const prof = (state.config && state.config.pump_profile) || {};
+    const show = prof.connection_type === "myuplink" && Boolean(prof.myuplink_control_beta);
+    if (!show) {
+      host.innerHTML = "";
+      host.style.display = "none";
+      return;
+    }
+    const spRaw = state.writeSafety ? state.writeSafety.smart_price_adaption : null;
+    const spVal = typeof spRaw === "boolean" ? spRaw : null;
+    const spRec = NP.getRecommendation("myuplink_smart_price", spVal, state.lang);
+    host.style.display = "";
+    host.innerHTML =
+      `<div class="mu-smart-price-row">` +
+      `<span class="mu-smart-price-lbl">${escapeHtml(t("lbl_myuplink_smart_price"))}</span>` +
+      `${renderRecInline(spRec, t("lbl_status_unknown"))}` +
+      `</div>`;
+  };
+
+  function toggleField(path, labelKey, val, isMaster = false, descKey = "", recKey = "") {
     const { t, escapeHtml } = NP;
     const defVal = getDefaultForPath(path);
     let defHtml = "";
@@ -78,6 +165,9 @@
       const disp = defVal ? t("val_on") : t("val_off");
       defHtml = renderDefaultHint(path, isDiff, disp);
     }
+    const recHtml = recKey
+      ? renderRecInline(NP.getRecommendation(recKey, Boolean(val), NP.state.lang))
+      : "";
     return `
       <div class="toggle-row ${isMaster ? "master-toggle" : ""}">
         <div class="toggle-label-stack">
@@ -86,6 +176,7 @@
             <button type="button" class="help-badge" data-help-key="${escapeHtml(path)}" title="?">?</button>
           </span>
           ${descKey ? `<div class="field-desc">${escapeHtml(t(descKey))}</div>` : ""}
+          ${recHtml}
           ${defHtml}
         </div>
         <label class="switch">
@@ -788,10 +879,17 @@
             : `Beräknad förvärmningsstart: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h före hemkomst${startStr ? ` (${startStr})` : ""}`
         )}</div>`;
       }
-      const awayOn = awayEval.phase
-        ? Boolean(awayEval.active)
-        : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
-      const awayOpen = awayOn || Boolean(state.openAdvSections && state.openAdvSections.away_plan);
+      const awayOn = NP.isAwayModeActive();
+      const wasAway = state._prevAwayOn === true;
+      state._prevAwayOn = awayOn;
+      const awayDirty = NP.hasUnsavedAwayBoxEdits();
+      if (wasAway && !awayOn && !awayDirty && state.openAdvSections) {
+        state.openAdvSections.away_plan = false;
+      }
+      const awayOpen =
+        awayOn ||
+        Boolean(state.openAdvSections && state.openAdvSections.away_plan) ||
+        (wasAway && !awayOn && awayDirty);
       const savedRetLabel = retVal && !awayOn
         ? (() => {
             const dt = new Date(retVal);
@@ -1087,7 +1185,7 @@
       sliderField("safety.max_offset_kelvin_per_day", "lbl_max_kelvin_day", c.safety.max_offset_kelvin_per_day ?? 40, 8, 64, 2, " K", false, "desc_max_kelvin_day") +
       `</div>` +
       toggleField("safety.external_controller_active", "lbl_ext_ctrl_active", Boolean(c.safety.external_controller_active), false, "desc_ext_ctrl_active") +
-      toggleField("safety.heat_stop_alert_enabled", "lbl_heat_stop_alert_en", c.safety.heat_stop_alert_enabled !== false, false, "desc_heat_stop_alert") +
+      toggleField("safety.heat_stop_alert_enabled", "lbl_heat_stop_alert_en", c.safety.heat_stop_alert_enabled !== false, false, "desc_heat_stop_alert", "heat_stop_alert_enabled") +
       subFeatureBox(
         "safety.heater_guard_enabled",
         "lbl_heater_guard_en",
@@ -1405,12 +1503,14 @@
           toggleField("pump_profile.myuplink_control_beta", "lbl_mu_beta", Boolean(prof.myuplink_control_beta), false, "desc_mu_beta") +
           `<div class="helper-note s-beta-conflict">⚠️ ${escapeHtml(t("s_beta_conflict_note"))}</div>` +
           `</div>` +
+          `<div id="muSmartPriceRec"></div>` +
           `</div>`
         : "") +
       modelMetaNote +
       balanceTipNote +
       connProfileHint;
     if (connType === "myuplink" && NP.refreshMyuplinkCheck) NP.refreshMyuplinkCheck(effSeries);
+    if (connType === "myuplink" && NP.renderMyuplinkSmartPriceRec) NP.renderMyuplinkSmartPriceRec();
 
     // ----------------------------------------------------------------
     // 8. CATEGORIZED ENTITY MAPPING WITH LIVE STATUS PILLS
@@ -1420,6 +1520,7 @@
     // Track <details> open/close state across dynamic re-renders
     document.querySelectorAll("details.adv-disclosure[data-adv-id]").forEach((det) => {
       det.addEventListener("toggle", () => {
+        if (det.dataset.advId === "away_plan" && NP.isAwayModeActive()) return;
         state.openAdvSections[det.dataset.advId] = det.open;
       });
     });

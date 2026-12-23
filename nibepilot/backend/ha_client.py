@@ -783,6 +783,24 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
                 return eid
         return None
 
+    def smart_price_adaption_status(self) -> Optional[bool]:
+        """Read-only smart price adaption state: True (on), False (off), or None (unknown/unreadable)."""
+        if not self.is_connected_to_ha or not self._last_states_cache:
+            return None
+        found_off = False
+        for eid, st in (self._last_states_cache or {}).items():
+            if eid.split(".", 1)[0] not in ("switch", "binary_sensor", "select", "sensor"):
+                continue
+            name = f"{eid} {(st.get('attributes') or {}).get('friendly_name', '')}"
+            if not self.SMART_PRICE_RE.search(name):
+                continue
+            state = str(st.get("state", "")).strip().lower()
+            if state in ("on", "true", "1", "active", "aktiv", "på"):
+                return True
+            if state in ("off", "false", "0", "inactive", "inaktiv", "av"):
+                found_off = True
+        return False if found_off else None
+
     async def refresh_smart_price_state(self, config: Dict[str, Any]) -> None:
         """Re-read all HA states now and then while the myUplink beta is on,
         so the Smart price adaption guard sees entities NibePilot does not map."""

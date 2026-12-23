@@ -1553,6 +1553,7 @@ class NibePilotApp:
             "daily_caps": ha.daily_caps_summary() if hasattr(ha, "daily_caps_summary") else None,
             "foreign_changes": list(getattr(ha, "foreign_changes", []))[-5:],
             "control_mode": self._control_mode(),
+            "smart_price_adaption": ha.smart_price_adaption_status() if hasattr(ha, "smart_price_adaption_status") else None,
         }
 
     async def get_live_state_readonly(self, history_hours: int = 24) -> Dict[str, Any]:

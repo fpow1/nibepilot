@@ -228,14 +228,27 @@
       state.logs = snap.logs || state.logs;
       NP.renderLiveViews();
       // Del J: reflect external HA away_mode change in the form without losing unsaved edits.
-      if (!state.hasUnsavedFormEdits && typeof NP.renderFormsFromConfig === "function") {
+      if (typeof NP.isAwayModeActive === "function") {
         const awayEl = document.querySelector('#formQuickModes [data-adv-id="away_plan"]');
-        const awayEval = (state.evaluation && state.evaluation.away) || {};
-        const awayNow = awayEval.phase
-          ? Boolean(awayEval.active)
-          : (Boolean(state.config && state.config.quick_modes && state.config.quick_modes.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
-        if (awayEl && awayNow && !awayEl.open) {
-          NP.renderFormsFromConfig();
+        const awayNow = NP.isAwayModeActive();
+        const wasAway = state._prevAwayOn === true;
+        if (!state.hasUnsavedFormEdits && typeof NP.renderFormsFromConfig === "function") {
+          if (awayEl && ((awayNow && !awayEl.open) || (wasAway && !awayNow))) {
+            NP.renderFormsFromConfig();
+          } else if (state._prevAwayOn === undefined) {
+            state._prevAwayOn = awayNow;
+          }
+        } else if (state.hasUnsavedFormEdits && awayEl) {
+          if (wasAway && !awayNow && (!NP.hasUnsavedAwayBoxEdits || !NP.hasUnsavedAwayBoxEdits())) {
+            if (state.openAdvSections) state.openAdvSections.away_plan = false;
+            awayEl.open = false;
+            state._prevAwayOn = false;
+          } else if (!wasAway && awayNow) {
+            awayEl.open = true;
+            state._prevAwayOn = true;
+          } else if (wasAway && !awayNow) {
+            state._prevAwayOn = false;
+          }
         }
       }
     } catch (e) {
@@ -1273,10 +1286,18 @@
     try {
       const res = await api("quick_modes", "POST", { [key]: nextVal });
       if (res.config && state.config) {
-        if (state.hasUnsavedFormEdits && typeof NP.syncDraftToStateConfig === "function") {
-          NP.syncDraftToStateConfig();
+        if (state.hasUnsavedFormEdits) {
+          if (typeof NP.syncDraftToStateConfig === "function") {
+            NP.syncDraftToStateConfig();
+          }
+          state.config.quick_modes = state.config.quick_modes || {};
+          state.config.quick_modes[key] =
+            res.config.quick_modes && Object.prototype.hasOwnProperty.call(res.config.quick_modes, key)
+              ? res.config.quick_modes[key]
+              : nextVal;
+        } else {
+          state.config.quick_modes = res.config.quick_modes;
         }
-        state.config.quick_modes = res.config.quick_modes;
         if (state.savedConfigSnapshot) {
           state.savedConfigSnapshot.quick_modes = NP.deepClone(res.config.quick_modes);
         }
@@ -1325,9 +1346,11 @@
       ? `${t("op_mode_offset")}: ${Number(liveOff) > 0 ? "+" : ""}${fmt(liveOff, Number.isInteger(Number(liveOff)) ? 0 : 1)}\u00a0K`
       : "";
     const opCls = opIsAuto ? "is-op-auto" : opIsAddHeat ? "is-op-addheat" : opIsManual ? "is-op-manual" : "";
-    const awayOn = awayEval.phase
-      ? Boolean(awayEval.active)
-      : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode));
+    const awayOn = typeof NP.isAwayModeActive === "function"
+      ? NP.isAwayModeActive()
+      : (awayEval.phase
+          ? Boolean(awayEval.active)
+          : (Boolean(qm.away_mode_enabled) || Boolean(state.telemetry && state.telemetry.away_mode)));
 
     let awaySubText = awayOn ? t("qm_away_sub_on") : t("qm_away_sub_off");
     if (awayOn && qm.away_return_at) {
@@ -1631,7 +1654,14 @@
       },
       {
         label: state.lang === "en" ? "Spread / Avg" : "Spridning / Snitt",
-        val: pRes.spread !== undefined ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}` : "\u2013",
+        val:
+          hasCurPrice &&
+          pRes.spread !== null &&
+          pRes.spread !== undefined &&
+          pRes.avg_price !== null &&
+          pRes.avg_price !== undefined
+            ? `${fmt(pRes.spread, 2)} / ${fmt(pRes.avg_price, 2)}`
+            : "\u2013",
       },
       {
         label: t("lbl_price_offset_k"),
@@ -2378,6 +2408,7 @@
     renderAutoProfileBanner();
     renderQuickModesUI();
     renderOverviewModuleStripAndDots();
+    if (NP.renderMyuplinkSmartPriceRec) NP.renderMyuplinkSmartPriceRec();
     NP.renderDirectPumpControls();
     renderPumpBackupSummary();
 

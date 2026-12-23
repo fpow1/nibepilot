@@ -247,5 +247,105 @@ class TestDelIJKUiAndRecommendations(unittest.TestCase):
         self.assertNotIn("model_balance_tip", forms_js)
 
 
+class TestPr100ReviewFixes(unittest.TestCase):
+    def test_smart_price_adaption_status_tri_state(self) -> None:
+        from backend.ha_client import HomeAssistantClient
+
+        ha = HomeAssistantClient()
+        # Disconnected or empty cache -> None (unknown)
+        ha.token = ""
+        ha.base_url = ""
+        ha._last_states_cache = {"switch.smart_price_adaption": {"state": "off", "attributes": {}}}
+        self.assertIsNone(ha.smart_price_adaption_status())
+
+        ha.token = "tok"
+        ha.base_url = "http://ha.local/api"
+        ha._last_states_cache = {}
+        self.assertIsNone(ha.smart_price_adaption_status())
+
+        # Numeric price sensor only -> None
+        ha._last_states_cache = {
+            "sensor.smart_price_now": {"state": "1.25", "attributes": {"friendly_name": "Smart price"}},
+        }
+        self.assertIsNone(ha.smart_price_adaption_status())
+
+        # Unavailable -> None
+        ha._last_states_cache = {
+            "switch.nibe_smart_price_adaption": {"state": "unavailable", "attributes": {}},
+        }
+        self.assertIsNone(ha.smart_price_adaption_status())
+
+        # Explicit off / av -> False
+        for off_val in ("off", "false", "0", "inactive", "inaktiv", "av"):
+            ha._last_states_cache = {
+                "switch.nibe_smart_price_adaption": {"state": off_val, "attributes": {"friendly_name": "Smart Price Adaption"}},
+            }
+            self.assertIs(ha.smart_price_adaption_status(), False, off_val)
+
+        # Explicit on / på / active -> True (even when another matching entity is off)
+        for on_val in ("on", "true", "1", "active", "aktiv", "på"):
+            ha._last_states_cache = {
+                "switch.smart_price_a": {"state": "off", "attributes": {}},
+                "binary_sensor.smart_pris_aktiv": {"state": on_val, "attributes": {"friendly_name": "Smart prisanpassning"}},
+            }
+            self.assertIs(ha.smart_price_adaption_status(), True, on_val)
+
+    def test_write_safety_state_exposes_smart_price_adaption(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            app = NibePilotApp(data_dir=d)
+            app.ha.token = "tok"
+            app.ha.base_url = "http://ha.local/api"
+            app.ha._last_states_cache = {
+                "switch.smart_price_adaption": {"state": "on", "attributes": {}},
+            }
+            ws = app._write_safety_state()
+            self.assertIs(ws["smart_price_adaption"], True)
+
+            app.ha._last_states_cache = {
+                "switch.smart_price_adaption": {"state": "off", "attributes": {}},
+            }
+            ws_off = app._write_safety_state()
+            self.assertIs(ws_off["smart_price_adaption"], False)
+
+            app.ha.token = ""
+            app.ha.base_url = ""
+            ws_unk = app._write_safety_state()
+            self.assertIsNone(ws_unk["smart_price_adaption"])
+
+    def test_pr100_frontend_wiring_for_all_four_fixes(self) -> None:
+        app_js = (ROOT / "nibepilot/frontend/app.js").read_text(encoding="utf-8")
+        forms_js = (ROOT / "nibepilot/frontend/js/forms.js").read_text(encoding="utf-8")
+        i18n_js = (ROOT / "nibepilot/frontend/i18n.js").read_text(encoding="utf-8")
+        css = (ROOT / "nibepilot/frontend/styles.css").read_text(encoding="utf-8")
+
+        # 1. toggleQuickMode preserves unsaved quick_modes draft fields
+        self.assertIn("state.config.quick_modes[key] =", app_js)
+        self.assertIn("state.savedConfigSnapshot.quick_modes = NP.deepClone(res.config.quick_modes);", app_js)
+
+        # 2. away_plan auto-collapses on ON -> OFF and avoids polluting openAdvSections when active
+        self.assertIn("NP.isAwayModeActive = function isAwayModeActive()", forms_js)
+        self.assertIn("NP.hasUnsavedAwayBoxEdits = function hasUnsavedAwayBoxEdits()", forms_js)
+        self.assertIn('if (det.dataset.advId === "away_plan" && NP.isAwayModeActive()) return;', forms_js)
+        self.assertIn("state.openAdvSections.away_plan = false;", forms_js)
+        self.assertIn("wasAway && !awayNow", app_js)
+
+        # 3. Missing Del J recommendation pills wired for heat_stop_alert_enabled & myuplink_smart_price
+        self.assertIn('"heat_stop_alert_enabled"', forms_js)
+        self.assertIn("NP.renderMyuplinkSmartPriceRec = function renderMyuplinkSmartPriceRec()", forms_js)
+        self.assertIn('id="muSmartPriceRec"', forms_js)
+        self.assertIn('NP.getRecommendation("myuplink_smart_price", spVal, state.lang)', forms_js)
+        self.assertIn("if (NP.renderMyuplinkSmartPriceRec) NP.renderMyuplinkSmartPriceRec();", app_js)
+        self.assertIn('lbl_myuplink_smart_price: "Smart prisanpassning (myUplink)"', i18n_js)
+        self.assertIn('lbl_myuplink_smart_price: "Smart Price Adaption (myUplink)"', i18n_js)
+        self.assertIn(".rec-pill-green", css)
+        self.assertIn(".rec-pill-amber", css)
+        self.assertIn(".rec-pill-red", css)
+        self.assertIn(".rec-pill-neutral", css)
+
+        # 4. Spread / Avg gated on hasCurPrice and non-null avg_price
+        self.assertIn("hasCurPrice &&", app_js)
+        self.assertIn("pRes.avg_price !== null &&", app_js)
+
+
 if __name__ == "__main__":
     unittest.main()
