@@ -2057,7 +2057,7 @@
   };
 
   NP.renderLiveViews = function renderLiveViews() {
-    const { state, t, fmt, hwModeName, escapeHtml } = NP;
+    const { state, t, hwModeName, escapeHtml } = NP;
     if (!state.config) return;
     const prof = state.config.pump_profile || {};
     document.getElementById("headerModelTitle").textContent = `NibePilot • ${prof.model_name || "Nibe"}`;
