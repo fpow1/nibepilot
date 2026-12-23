@@ -749,11 +749,15 @@
     if (!canvas || canvas.offsetParent === null) return;
     const vvai = (state.evaluation && state.evaluation.vv_ai) || {};
     const wk = vvai.weekly_chart || [];
+    const obsCur = Array.isArray(vvai.observed_168) ? vvai.observed_168 : null;
+    const otherWk = Number(vvai.cycle_weeks || 1) === 2 && vvai.other_week && Array.isArray(vvai.other_week.profile_drop_c)
+      ? vvai.other_week
+      : null;
     const isEn = state.lang === "en";
     const col = NP.chartColors();
     const num = finiteOrNull;
     NP.paintLegendKeys(canvas.closest(".card"));
-    canvas.parentElement.style.height = "300px";
+    canvas.parentElement.style.height = otherWk ? "430px" : "300px";
     if (!wk.length) {
       clearChartPointer(canvas, "vvAiTooltip");
       const { ctx, w, h } = prepareCanvas(canvas);
@@ -768,6 +772,88 @@
       if (pt.cheap_selected) bands.push({ t0: tsOf(i), t1: tsOf(i + 1), fill: col.cheapBand });
     });
     const curHow = Number(vvai.current_hour_of_week ?? -1);
+    const activeParity = vvai.active_week_parity === "even" ? (isEn ? "even" : "jämn") : (isEn ? "odd" : "udda");
+    const activeWkLbl = vvai.active_iso_week ? `${isEn ? "W" : "v. "}${vvai.active_iso_week}, ${activeParity}` : activeParity;
+
+    // Shared Y-scale across both weeks when cycle_weeks === 2 so heights are directly comparable.
+    let sharedFixed = null;
+    if (otherWk) {
+      let hi = 0;
+      wk.forEach((pt) => {
+        const v = num(pt.profile_drop_c);
+        if (v !== null && v > hi) hi = v;
+      });
+      otherWk.profile_drop_c.forEach((rawV) => {
+        const v = num(rawV);
+        if (v !== null && v > hi) hi = v;
+      });
+      const maxSpan = Math.max(2, hi);
+      sharedFixed = { min: 0, max: Math.ceil(maxSpan * 1.15 * 2) / 2 };
+    }
+
+    const obsPts = (arr, obsArr) =>
+      arr.map((v, i) => [tsOf(i) + 1800, obsArr && obsArr[i] === false ? null : num(v)]);
+    const unobsPts = (obsArr) =>
+      obsArr ? obsArr.map((ok, i) => [tsOf(i), ok ? null : 0.25]) : [];
+
+    const panels = [
+      {
+        weight: 1.35,
+        title: otherWk
+          ? (isEn ? `Learned hot-water use — this week (${activeWkLbl}) °C` : `Inlärd förbrukning — denna vecka (${activeWkLbl}) °C`)
+          : (isEn ? "Learned hot-water use (BT6 drop) °C" : "Inlärd varmvattenförbrukning (BT6-fall) °C"),
+        unit: "°",
+        minSpan: 2,
+        includeZero: true,
+        fixed: sharedFixed || undefined,
+        series: [
+          ...(obsCur && obsCur.some((x) => !x)
+            ? [{ label: isEn ? "Not learned" : "Inte inlärt", type: "bars", slot: 3600, barColor: () => (state.theme === "light" ? "rgba(100,116,139,0.22)" : "rgba(148,163,184,0.20)"), points: unobsPts(obsCur), endLabel: false }]
+            : []),
+          { label: isEn ? "Drop" : "Fall", color: col.ret, width: 2, points: obsPts(wk.map((pt) => pt.profile_drop_c), obsCur), endLabel: false },
+        ],
+      },
+    ];
+
+    if (otherWk) {
+      const oPar = otherWk.parity === "even" ? (isEn ? "even" : "jämn") : (isEn ? "odd" : "udda");
+      const oParCap = otherWk.parity === "even" ? (isEn ? "Even" : "Jämna") : (isEn ? "Odd" : "Udda");
+      const oTitle = otherWk.is_prev_week
+        ? (isEn ? `Learned hot-water use — last week (W${otherWk.iso_week}, ${oPar}) °C` : `Inlärd förbrukning — förra veckan (v. ${otherWk.iso_week}, ${oPar}) °C`)
+        : (isEn ? `Learned hot-water use — ${oParCap} weeks (most recent W${otherWk.iso_week}) °C` : `Inlärd förbrukning — ${oParCap} veckor (senast v. ${otherWk.iso_week}) °C`);
+      const oObs = Array.isArray(otherWk.observed) ? otherWk.observed : null;
+      panels.push({
+        weight: 1.35,
+        title: oTitle,
+        unit: "°",
+        minSpan: 2,
+        includeZero: true,
+        fixed: sharedFixed,
+        series: [
+          ...(oObs && oObs.some((x) => !x)
+            ? [{ label: isEn ? "Not learned" : "Inte inlärt", type: "bars", slot: 3600, barColor: () => (state.theme === "light" ? "rgba(100,116,139,0.22)" : "rgba(148,163,184,0.20)"), points: unobsPts(oObs), endLabel: false }]
+            : []),
+          { label: isEn ? "Drop" : "Fall", color: col.ret, width: 2, points: obsPts(otherWk.profile_drop_c, oObs), endLabel: false },
+        ],
+      });
+    }
+
+    panels.push({
+      weight: 1,
+      title: isEn ? "Planned charge temperature (this week) °C" : "Planerad laddtemperatur (denna vecka) °C",
+      unit: "°",
+      minSpan: 10,
+      series: [
+        {
+          label: isEn ? "Plan" : "Plan",
+          type: "bars",
+          slot: 3600,
+          barColor: (i) => (wk[i].cheap_selected ? col.cheap : col.normal),
+          points: wk.map((pt, i) => [tsOf(i), Number(pt.plan_temp_c || 0) > 0 ? Number(pt.plan_temp_c) : null]),
+        },
+      ],
+    });
+
     NP.drawPanels(canvas, {
       t0: monday,
       t1: tsOf(wk.length),
@@ -775,31 +861,7 @@
       pastTint: false,
       nowTs: curHow >= 0 ? tsOf(curHow) + 1800 : null,
       bands,
-      panels: [
-        {
-          weight: 1.4,
-          title: isEn ? "Learned hot-water use (BT6 drop) °C" : "Inlärd varmvattenförbrukning (BT6-fall) °C",
-          unit: "°",
-          minSpan: 2,
-          includeZero: true,
-          series: [{ label: isEn ? "Drop" : "Fall", color: col.ret, width: 2, points: wk.map((pt, i) => [tsOf(i) + 1800, num(pt.profile_drop_c)]), endLabel: false }],
-        },
-        {
-          weight: 1,
-          title: isEn ? "Planned charge temperature °C" : "Planerad laddtemperatur °C",
-          unit: "°",
-          minSpan: 10,
-          series: [
-            {
-              label: isEn ? "Plan" : "Plan",
-              type: "bars",
-              slot: 3600,
-              barColor: (i) => (wk[i].cheap_selected ? col.cheap : col.normal),
-              points: wk.map((pt, i) => [tsOf(i), Number(pt.plan_temp_c || 0) > 0 ? Number(pt.plan_temp_c) : null]),
-            },
-          ],
-        },
-      ],
+      panels,
       tooltipEl: document.getElementById("vvAiTooltip"),
       tooltip: (ts) => {
         const idx = Math.max(0, Math.min(wk.length - 1, Math.floor((ts - monday) / 3600)));
@@ -807,9 +869,23 @@
         if (!pt) return null;
         const d = new Date(tsOf(idx) * 1000);
         const head = `${d.toLocaleDateString(isEn ? "en-GB" : "sv-SE", { weekday: "short" })} ${String(idx % 24).padStart(2, "0")}:00`;
-        const drop = num(pt.profile_drop_c);
+        const notLearnedTxt = isEn ? "Not learned yet" : "Inte inlärt än";
         let html = `<strong>${NP.escapeHtml(head)}</strong>`;
-        html += NP.tipRow(col.ret, isEn ? "Learned use (BT6 drop)" : "Inlärd förbrukning (BT6-fall)", drop === null ? "—" : `${drop.toFixed(1)} °C`);
+        if (obsCur && obsCur[idx] === false) {
+          html += NP.tipRow(col.normal, isEn ? "This week" : "Denna vecka", notLearnedTxt);
+        } else {
+          const drop = num(pt.profile_drop_c);
+          html += NP.tipRow(col.ret, otherWk ? (isEn ? "This week (BT6)" : "Denna vecka (BT6)") : (isEn ? "Learned use (BT6 drop)" : "Inlärd förbrukning (BT6-fall)"), drop === null ? "—" : `${drop.toFixed(1)} °C`);
+        }
+        if (otherWk) {
+          const oObs = Array.isArray(otherWk.observed) ? otherWk.observed : null;
+          if (oObs && oObs[idx] === false) {
+            html += NP.tipRow(col.normal, otherWk.is_prev_week ? (isEn ? "Last week" : "Förra veckan") : (isEn ? "Other week" : "Andra veckan"), notLearnedTxt);
+          } else {
+            const oDrop = num(otherWk.profile_drop_c[idx]);
+            html += NP.tipRow(col.ret, otherWk.is_prev_week ? (isEn ? "Last week (BT6)" : "Förra veckan (BT6)") : (isEn ? "Other week (BT6)" : "Andra veckan (BT6)"), oDrop === null ? "—" : `${oDrop.toFixed(1)} °C`);
+          }
+        }
         html += NP.tipRow(pt.cheap_selected ? col.cheap : col.normal, isEn ? "Hot water mode" : "Varmvattenläge", `${hwModeName(pt.mode)}${pt.plan_temp_c > 0 ? ` (${fmt(pt.plan_temp_c, 0)} °C)` : ""}`);
         if (pt.cheap_selected) html += NP.tipRow(col.cheap, isEn ? "Charge hour" : "Laddtimme", isEn ? "cheapest chosen" : "vald billigast");
         const pr = num(pt.price);

@@ -478,8 +478,8 @@ def evaluate_advisor(
             "aux_kwh_estimated": aux_kwh_estimated,
             "title_sv": f"Elpatronen har gått ({aux_kwh_24h:.1f} kWh senaste 24 h)",
             "title_en": f"Auxiliary heater ran ({aux_kwh_24h:.1f} kWh in 24h)",
-            "body_sv": "Elpatronen användes trots relativt milt väder. Slå på Smart Elpatronvakt under Värmekurva & Läge och sänk Stopp tillsats (47376)." + aux_note_sv,
-            "body_en": "Backup electric heater ran despite mild weather. Enable Smart Auxiliary Heater Guard and lower Stop Additive (47376)." + aux_note_en,
+            "body_sv": "Elpatronen användes trots relativt milt väder. Kontrollera Stopp tillsats (47376). Är den högre än huset behöver kan du sänka den." + aux_note_sv,
+            "body_en": "Backup electric heater ran despite mild weather. Check Stop Additive (47376). If it is higher than the house needs, you can lower it." + aux_note_en,
         })
 
     # v1.9.17: borehole health (ground source only), from daily history.

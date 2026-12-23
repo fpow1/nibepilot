@@ -821,7 +821,27 @@ class VvAiEngine:
                     "rel_price": rel_p,
                 })
 
-            return {
+            active_obs_key = f"observed_{active_parity}" if cycle_weeks == 2 else "observed_168"
+            active_observed = [bool(x) for x in self.store[active_obs_key]]
+            other_week: Optional[Dict[str, Any]] = None
+            if cycle_weeks == 2:
+                other_parity = "odd" if active_parity == "even" else "even"
+                prev_wk, prev_parity = iso_week_info(now_ts - 7 * 86400.0)
+                if prev_parity == other_parity:
+                    other_iso_week = prev_wk
+                    is_prev_week = True
+                else:
+                    other_iso_week, _ = iso_week_info(now_ts - 14 * 86400.0)
+                    is_prev_week = False
+                other_week = {
+                    "parity": other_parity,
+                    "iso_week": other_iso_week,
+                    "is_prev_week": is_prev_week,
+                    "profile_drop_c": [round(max(0.0, float(v)), 2) for v in self.store[f"profile_{other_parity}"]],
+                    "observed": [bool(x) for x in self.store[f"observed_{other_parity}"]],
+                }
+
+            out: Dict[str, Any] = {
                 "want_heat": want_heat,
                 "demand_mode": active_mode_name,
                 "has_learned_plan": has_learned_plan,
@@ -833,6 +853,7 @@ class VvAiEngine:
                 "required_observed_hours": required_observed_hours,
                 "observed_even_hours": observed_even_cnt,
                 "observed_odd_hours": observed_odd_cnt,
+                "observed_168": active_observed,
                 "warmup_complete": warmup_complete,
                 "warmup_ready_ts": warmup_ready_ts,
                 "learning_enabled": learning_enabled,
@@ -849,3 +870,6 @@ class VvAiEngine:
                 "reason_sv": reason_sv,
                 "reason_en": reason_en,
             }
+            if other_week is not None:
+                out["other_week"] = other_week
+            return out
