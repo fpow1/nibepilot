@@ -40,9 +40,10 @@ _DRAFT_SPIKE_JUMP_C = 1.5
 _DRAFT_RECOVERY_MARGIN_C = 0.2
 _DRAFT_EMERGENCY_BELOW_TARGET_C = 3.0
 _DRAFT_EMERGENCY_ABS_FLOOR_C = 10.0
-# v1.9.46 (#85): hysteresis and outdoor stop margin for the heater guard.
+# v1.9.46 (#85) / v1.9.59 (Del M): hysteresis and outdoor margins for the heater guard.
 HEATER_GUARD_HYSTERESIS_DM = 50.0
 HEATER_GUARD_STOP_MARGIN_C = 1.0
+HEATER_GUARD_OUTDOOR_HYSTERESIS_C = 1.0
 
 
 def _finite_float(raw: Any) -> Optional[float]:
@@ -90,9 +91,10 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._solar_active = False
         self._solar_above_since: Optional[float] = None
         self._solar_below_since: Optional[float] = None
-        # v1.9.46 (#85): heater guard hysteresis latch & ongoing boost memory.
+        # v1.9.46 (#85) / v1.9.59 (Del M): heater guard hysteresis latches & ongoing boost memory.
         self._heater_guard_latched: bool = False
         self._heater_guard_prev_boost: bool = False
+        self._heater_guard_outdoor_allow_latched: bool = False
         # P3-12 (review, v1.9.13) + v1.9.29: a ControlEngine without data_dir
         # and without NIBEPILOT_DATA_DIR isolates VV-AI into a fresh temp dir
         # so independent test runs never share /tmp/nibepilot_demo. When
@@ -139,6 +141,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             self.governor.resync()
             self._heater_guard_latched = False
             self._heater_guard_prev_boost = False
+            self._heater_guard_outdoor_allow_latched = False
             self._gov_mode = op_mode
         starts_sig = telemetry.get("_compressor_starts") if isinstance(telemetry.get("_compressor_starts"), dict) else {}
         self._damping_active = self.governor.update_damping(starts_sig, rules, now)
@@ -811,6 +814,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         if not saf.get("heater_guard_enabled", False):
             self._heater_guard_latched = False
             self._heater_guard_prev_boost = False
+            self._heater_guard_outdoor_allow_latched = False
         else:
             dm = _measured_degree_minutes(tel)
             heater_kw = float(tel.get("heater_power") or 0.0)
@@ -927,8 +931,17 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             has_indoor_guard = bool(indoor_res.get("enabled")) and in_temp_s1 is not None and target_s1 is not None
             indoor_drop_c = (float(target_s1) - float(in_temp_s1)) if has_indoor_guard else None
             indoor_needs_heater = indoor_drop_c is not None and indoor_drop_c >= indoor_drop_limit - 1e-6
-            outdoor_allows_heater = (not has_indoor_guard) and (outdoor_f is not None and outdoor_f <= allow_below)
+            # v1.9.59 (Del M): outdoor limit applies with an indoor sensor too (Rule C only),
+            # with 1 °C hysteresis so the curve does not hunt around allow_heater_below_outdoor_c.
+            if outdoor_f is None:
+                self._heater_guard_outdoor_allow_latched = False
+            elif outdoor_f <= allow_below + 1e-6:
+                self._heater_guard_outdoor_allow_latched = True
+            elif outdoor_f > allow_below + HEATER_GUARD_OUTDOOR_HYSTERESIS_C + 1e-6:
+                self._heater_guard_outdoor_allow_latched = False
+            outdoor_allows_heater = self._heater_guard_outdoor_allow_latched
             allow_indoor_near_heater = indoor_needs_heater or outdoor_allows_heater
+            heater_guard_info["outdoor_allows_heater"] = bool(outdoor_allows_heater)
 
             if heater_kw > 0.1 and dm is not None and float(dm) <= dm_floor:
                 near_sv = f"elpatron {heater_kw:.1f} kW, GM {float(dm):.0f} ≤ {dm_floor:.0f}"
@@ -977,35 +990,40 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 guard_notes_sv.append(f"{near_sv} → spärrar pris-/väderhöjning")
                 guard_notes_en.append(f"{near_en} → blocking price/weather boost")
 
-            # Rule C: hold back small indoor boosts near aux heater while inside allowed indoor drop.
-            if near_heater and not allow_indoor_near_heater:
-                held_any = False
-                if in_s1_off > 0:
-                    in_s1_off = 0.0
-                    held_any = True
-                if in_s2_off > 0:
-                    in_s2_off = 0.0
-                    held_any = True
-                if in_s3_off > 0:
-                    in_s3_off = 0.0
-                    held_any = True
-                if in_s4_off > 0:
-                    in_s4_off = 0.0
-                    held_any = True
-                if held_any:
-                    indoor_guard_held = True
-                    guard_active = True
-                    guard_rules.append("indoor_held")
-                    if has_indoor_guard:
-                        guard_notes_sv.append(
-                            f"{near_sv} → håller tillbaka inne-höjning ({float(in_temp_s1):.1f} °C inom {indoor_drop_limit:.1f} °C från mål {float(target_s1):.1f} °C)"
-                        )
-                        guard_notes_en.append(
-                            f"{near_en} → holding indoor boost ({float(in_temp_s1):.1f} °C within {indoor_drop_limit:.1f} °C of target {float(target_s1):.1f} °C)"
-                        )
-                    else:
-                        guard_notes_sv.append(f"{near_sv} → håller tillbaka inne-höjning")
-                        guard_notes_en.append(f"{near_en} → holding indoor boost")
+            # Rule C: hold back small indoor boosts near aux heater while inside allowed indoor drop
+            # and above the outdoor limit (with 1 °C hysteresis).
+            if near_heater:
+                has_pos_indoor = any(v > 0 for v in (in_s1_off, in_s2_off, in_s3_off, in_s4_off))
+                if not allow_indoor_near_heater:
+                    held_any = False
+                    if in_s1_off > 0:
+                        in_s1_off = 0.0
+                        held_any = True
+                    if in_s2_off > 0:
+                        in_s2_off = 0.0
+                        held_any = True
+                    if in_s3_off > 0:
+                        in_s3_off = 0.0
+                        held_any = True
+                    if in_s4_off > 0:
+                        in_s4_off = 0.0
+                        held_any = True
+                    if held_any:
+                        indoor_guard_held = True
+                        guard_active = True
+                        guard_rules.append("indoor_held")
+                        if has_indoor_guard:
+                            guard_notes_sv.append(
+                                f"{near_sv} → håller tillbaka inne-höjning ({float(in_temp_s1):.1f} °C inom {indoor_drop_limit:.1f} °C från mål {float(target_s1):.1f} °C)"
+                            )
+                            guard_notes_en.append(
+                                f"{near_en} → holding indoor boost ({float(in_temp_s1):.1f} °C within {indoor_drop_limit:.1f} °C of target {float(target_s1):.1f} °C)"
+                            )
+                        else:
+                            guard_notes_sv.append(f"{near_sv} → håller tillbaka inne-höjning")
+                            guard_notes_en.append(f"{near_en} → holding indoor boost")
+                elif has_pos_indoor:
+                    guard_rules.append("indoor_allowed")
 
             # Rule D: block price cuts when cold or near aux heater (never from buffer zone alone).
             if block_drop and (near_heater or too_cold_for_drop) and p_off < 0:

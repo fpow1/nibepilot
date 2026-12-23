@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.59 (2026-12-23) — Elpatronvaktens utegräns gäller även med innegivare (Del M)
+
+- **Ändrat styrvillkor (gäller bara när elpatronvakten är PÅ, `engine/controller.py`):** `allow_heater_below_outdoor_c` (standard `−20 °C`, oförändrad) gäller nu **även när inomhusgivare är aktiv** — det räcker att **antingen** huset ligger `heater_guard_indoor_drop_c` under målet **eller** utetemperaturen är `≤ allow_heater_below_outdoor_c` (med **1 °C hysteres**: släpper fram vid `ute ≤ gräns`, spärrar igen först vid `ute > gräns + 1`; nollställs när vakten är av, vid lägesbyte eller när utetemp saknas).
+- **Bara regel C (innehöjning):** Höjningar för elpris och väder är fortfarande spärrade nära elpatronstart (regel B), även i sträng kyla. Regel A, regel D och mellanzonen är oförändrade. Rekommendationen för elpatronvakten förblir **Av**.
+- **Tydligare statustext (`engine/controller.py`, `engine/status_text.py`, `frontend/i18n.js`):** Ny regel `indoor_allowed` i `guard_rules` när en positiv innehöjning släpps fram nära elpatronstart (visas före `watching`: *"Elpatronen är nära att starta, men huset behöver värmen, så kurvan får höjas."*). Uppdaterad etikett och hjälptext för `lbl_allow_heater_c` / `desc_allow_heater_c` (sv/en).
+- **Oförändrat:** När elpatronvakten är **av** är alla styrbeslut identiska med `1.9.58`. `SafetyValidator`, `ha_writes.py`, `ha_controls.py`, `ctl_hotwater.py`, `write_governor.py`, `config_store.py` (standardvärde `−20 °C` och sparade värden) och `tests/fixtures/f1245_week_golden.json` är orörda.
+
 ## 1.9.58 (2026-12-23) — Tydligare rapport i Home Assistant, rätt antal starter, separat mätare för annan värmepump och utfällbar beslutslogg (Del L)
 
 - **Rätt antal kompressorstarter och hela dygn (`history_store.py`):** `rollup_daily_summaries` tar nu med sista mätningen före `cutoff` och för vidare kompressorns läge över dygnsgränsen (även över sommartidsbyte). En körning 23.00–01.00 räknas som exakt **1** start på första dygnet. Saknas mätning inom 30 minuter före räknas första mätningen inte som en start (samma regel efter ett glapp >30 min), och `max(flag_starts, trans_starts)` tas bort. Ny kolumn `covered_hours` i `daily_summary` (samma 30-minutersregel som `period_stats`); ett helt dygn kräver minst 20 timmar. **Observera:** befintliga dygn räknas om så långt rådata finns (7 dygn). Äldre kompressorstarter än 7 dygn går inte att rätta i efterhand.
