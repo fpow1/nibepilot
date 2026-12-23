@@ -208,6 +208,12 @@
       return true;
     });
 
+    const cleanLegacyLogText = (raw) =>
+      String(raw || "")
+        .replace(/^\[(Simulering|Simulation|Skrivvakt|Write governor|Säkerhetsmotor|Safety Validator)\]\s*/, "")
+        .replace(/\s*\((?:VERY_CHEAP|CHEAP|NORMAL|EXPENSIVE|VERY_EXPENSIVE)\)/g, "")
+        .trim();
+    const openLogs = (state.openLogIds = state.openLogIds || {});
     const tbody = document.getElementById("decisionLogBody");
     tbody.innerHTML = filteredLogs
       .map((row) => {
@@ -218,13 +224,26 @@
         });
         // 1.9.22: 24-hour clock in both languages, and the mode as words.
         const timeStr = dObj.toLocaleTimeString(state.lang === "en" ? "en-GB" : "sv-SE", { hour: "2-digit", minute: "2-digit", hour12: false });
-        // The mode chip already says simulation; drop the repeated prefix.
-        const msg = String((state.lang === "en" ? row.msg_en : row.msg_sv) || "").replace(/^\[(Simulering|Simulation)\]\s*/, "");
+        const msg = cleanLegacyLogText(state.lang === "en" ? row.msg_en : row.msg_sv);
+        const det = cleanLegacyLogText(state.lang === "en" ? row.details_en : row.details_sv);
+        const logId = String(row.id ?? `${row.ts}_${row.category || ""}`);
+        const isOpen = Boolean(openLogs[logId]);
+        const detHtml = det
+          ? `<details class="log-details" data-log-id="${escapeHtml(logId)}"${isOpen ? " open" : ""}>` +
+            `<summary>${escapeHtml(t("log_show_details"))}</summary>` +
+            `<div class="log-details-body">${escapeHtml(det)}</div>` +
+            `</details>`
+          : "";
         const modeKey = `mode_${row.mode}`;
         const modeLbl = t(modeKey) !== modeKey ? t(modeKey) : row.mode;
-        return `<tr><td style="white-space: nowrap;">${escapeHtml(dateStr + " " + timeStr)}</td><td><span class="chip nowrap">${escapeHtml(modeLbl)}</span></td><td class="log-msg">${escapeHtml(msg)}</td></tr>`;
+        return `<tr><td style="white-space: nowrap;">${escapeHtml(dateStr + " " + timeStr)}</td><td><span class="chip nowrap">${escapeHtml(modeLbl)}</span></td><td class="log-msg"><div>${escapeHtml(msg)}</div>${detHtml}</td></tr>`;
       })
       .join("");
+    tbody.querySelectorAll("details.log-details[data-log-id]").forEach((el) => {
+      el.addEventListener("toggle", () => {
+        openLogs[el.dataset.logId] = el.open;
+      });
+    });
     const logNoteEl = document.getElementById("decisionLogNote");
     if (logNoteEl) logNoteEl.textContent = t("log_limit_note");
     renderDailyHistorySection();

@@ -27,7 +27,7 @@ if str(_APP_ROOT) not in sys.path:
 from backend.config_store import ConfigStore, export_config_defaults_for_client
 from backend.engine.advisor import evaluate_advisor
 from backend.engine.controller import ControlEngine, parse_local_return_ts
-from backend.engine.explain import explain_cycle
+from backend.engine.explain import explain_cycle_split
 from backend.engine.heat_stop_watch import NOTIFICATION_ID as HEAT_STOP_NOTIFICATION_ID, HeatStopWatch
 from backend.engine.safety_validator import SafetyValidator
 from backend.engine.status_text import build_status, classify_safety_block
@@ -353,7 +353,8 @@ class NibePilotApp:
     def build_weekly_report(self, now_ts: Optional[float] = None, freq: Optional[str] = None) -> Dict[str, Any]:
         """Summary of the previous full week or month (see weekly_report.py).
         v1.9.22 weekly; v1.9.23 follows report_frequency (preview uses
-        weekly when the report is off)."""
+        weekly when the report is off); v1.9.58 adds full-day thresholds,
+        previous-period comparison, and decision-log coverage checks."""
         cfg = self.config_store.get()
         now = time.time() if now_ts is None else float(now_ts)
         tz = (cfg.get("location") or {}).get("time_zone")
@@ -362,8 +363,11 @@ class NibePilotApp:
         period = "monthly" if freq == "monthly" else "weekly"
         _key, first, last, start_ts, end_ts = weekly_report.previous_period(now, tz, period)
         span = 31 if period == "monthly" else 7
-        rows = self.history_store.get_daily_history(days=2 * span + 10, tz_name=tz).get("days", [])
+        history_days = max(95, 2 * span + 33) if period == "monthly" else 2 * span + 15
+        rows = self.history_store.get_daily_history(days=history_days, tz_name=tz).get("days", [])
         counts = self.history_store.count_decisions(start_ts, end_ts)
+        earliest_ts = self.history_store.earliest_decision_ts()
+        has_prior = self.history_store.has_any_daily_data_before(first)
         comp = None
         try:
             comp_days = self.history_store.compressor_days(2 * span + 10)
@@ -372,12 +376,23 @@ class NibePilotApp:
             comp = {"this": compressor_health.week_summary(this_p), "prev": compressor_health.week_summary(prev_p)}
         except Exception:
             comp = None
-        rep = weekly_report.build_report(rows, counts, cfg, now, compressor=comp, freq=period)
+        rep = weekly_report.build_report(
+            rows,
+            counts,
+            cfg,
+            now,
+            compressor=comp,
+            freq=period,
+            decision_log_earliest_ts=earliest_ts,
+            has_prior_data=has_prior,
+        )
         rep["frequency"] = freq
         return rep
 
     async def send_weekly_report(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
         rep = self.build_weekly_report(now_ts)
+        if rep.get("insufficient_data"):
+            return {**rep, "sent": False}
         sent = await self.ha.create_notification(rep["title"], rep["message"], weekly_report.NOTIFICATION_ID)
         rep["sent"] = bool(sent)
         if sent:
@@ -393,6 +408,11 @@ class NibePilotApp:
         tz = (cfg.get("location") or {}).get("time_zone")
         if weekly_report.is_due_period(now, tz, str(cfg.get("weekly_report_last_week") or ""), freq) is None:
             return None
+        rep = self.build_weekly_report(now)
+        if rep.get("insufficient_data"):
+            # Mark period done so it is not retried every cycle (v1.9.58 L3).
+            self.config_store.update({"weekly_report_last_week": rep["week"]})
+            return {**rep, "sent": False, "skipped": True}
         return await self.send_weekly_report(now)
 
     async def _dispatch_write_notifications(self, cfg: Dict[str, Any], now_ts: Optional[float] = None) -> int:
@@ -720,7 +740,7 @@ class NibePilotApp:
                             if str(zk).startswith("curve_offset_s") and zeid == cap_fb.get("eid") and cap_fb.get("stands") is not None:
                                 self.engine.governor.sync(int(str(zk)[-1]), float(cap_fb["stands"]), now)
                         self.history_store.log_decision(
-                            "active", "safety", f"[Säkerhetsmotor] {cap_fb['sv']}", f"[Safety Validator] {cap_fb['en']}"
+                            "active", "safety", str(cap_fb["sv"]), str(cap_fb["en"]), always_log=True
                         )
                     curve_blk_sv = str(getattr(self.ha, "last_apply_curve_block_sv", "") or "")
                     curve_blk_en = str(getattr(self.ha, "last_apply_curve_block_en", "") or "")
@@ -737,8 +757,8 @@ class NibePilotApp:
                             self.history_store.log_decision(
                                 "active",
                                 "safety",
-                                f"[Säkerhetsmotor] {curve_blk_sv}",
-                                f"[Safety Validator] {curve_blk_en or curve_blk_sv}",
+                                curve_blk_sv,
+                                curve_blk_en or curve_blk_sv,
                             )
                     else:
                         self._last_curve_block_sig = ""
@@ -753,6 +773,7 @@ class NibePilotApp:
                             "active", "control",
                             "Sommarläget är borttaget. Tillåt värme (47371) är På igen i pumpen.",
                             "Summer mode was removed. Allow heating (47371) is On again in the pump.",
+                            always_log=True,
                         )
                     self._retry_eids = set(getattr(self.ha, "last_apply_retry_eids", set()) or set())
                     if retry_only is not None:
@@ -769,14 +790,23 @@ class NibePilotApp:
                     if actions:
                         wrote_physically = True
                         if not any_failed:
-                            exp_sv, exp_en = explain_cycle("active", telemetry, evaluation, actions)
-                            self.history_store.log_decision("active", "control", exp_sv, exp_en)
+                            msg_sv, msg_en, det_sv, det_en = explain_cycle_split("active", telemetry, evaluation, actions)
+                            self.history_store.log_decision(
+                                "active",
+                                "control",
+                                msg_sv,
+                                msg_en,
+                                details_sv=det_sv,
+                                details_en=det_en,
+                                always_log=True,
+                            )
                         else:
                             self.history_store.log_decision(
                                 "active",
                                 "safety",
                                 "Delvis skrivning — en eller flera skrivningar misslyckades, försöker igen nästa cykel.",
                                 "Partial write — one or more writes failed, retrying next cycle.",
+                                always_log=True,
                             )
                     elif any_failed:
                         # P3-10 (review): when EVERY write fails, actions
@@ -796,8 +826,8 @@ class NibePilotApp:
                     self.history_store.log_decision(
                         "active",
                         "safety",
-                        f"[Säkerhetsmotor] {saf_sv}",
-                        f"[Safety Validator] {saf_en}",
+                        saf_sv,
+                        saf_en,
                     )
                 elif (
                     "föråldrad" in saf_sv.lower()
@@ -810,18 +840,20 @@ class NibePilotApp:
                         self.history_store.log_decision(
                             "active",
                             "safety",
-                            f"[Säkerhetsmotor] {saf_sv}",
-                            f"[Safety Validator] {saf_en}",
+                            saf_sv,
+                            saf_en,
                         )
                 else:
                     self._last_stale_block_sig = ""
             elif op_mode == "simulation":
-                exp_sv, exp_en = explain_cycle("simulation", telemetry, evaluation)
+                msg_sv, msg_en, det_sv, det_en = explain_cycle_split("simulation", telemetry, evaluation)
                 self.history_store.log_decision(
                     "simulation",
                     "simulation",
-                    f"[Simulering] {exp_sv}",
-                    f"[Simulation] {exp_en}",
+                    msg_sv,
+                    msg_en,
+                    details_sv=det_sv,
+                    details_en=det_en,
                 )
 
             recorded_off = comb.get("offset_s1")
@@ -1114,7 +1146,7 @@ class NibePilotApp:
                 f"{float(trip['value']):+g} K, your base offset, until {until}. Safety guards "
                 "(aux heater, peak power, cold house) still apply. See the decision log for the changes that hunted."
             )
-            self.history_store.log_decision(mode, "safety", f"[Skrivvakt] {sv}", f"[Write governor] {en}")
+            self.history_store.log_decision(mode, "safety", sv, en)
             if mode == "active":
                 try:
                     await self.ha.create_notification(
@@ -2173,6 +2205,7 @@ async def route_request(
                                 "safety",
                                 f"Failsafe: återställde pumpen vid lägesbyte ({detail}){snap_note_sv}.",
                                 f"Failsafe: restored pump on mode change ({detail}){snap_note_en}.",
+                                always_log=True,
                             )
                 if isinstance(patch.get("pump_settings"), dict):
                     raw_ps = patch["pump_settings"]
@@ -2217,6 +2250,7 @@ async def route_request(
                     "hotwater",
                     "Manuell Tillfällig Lyx (Extra varmvatten) aktiverad.",
                     "Manual Temporary Luxury (Extra hot water) triggered.",
+                    always_log=True,
                 )
             else:
                 app.history_store.log_decision(
@@ -2306,7 +2340,7 @@ async def route_request(
                             if used_backup
                             else "Failsafe: restored pump to base curve, normal hot water & heating ON."
                         ) + snapshot_note_en
-                        app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en)
+                        app.history_store.log_decision(new_mode, "safety", msg_sv, msg_en, always_log=True)
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=(new_mode == "active"))
         return _json_response(_with_cycle_error({"config": _sanitize_config_for_client(updated), "evaluation": eval_res, "logs": app.history_store.get_logs(35)}, cycle_error))
 
@@ -2437,6 +2471,7 @@ async def route_request(
                     "safety",
                     f"Återställningen blev ofullständig. Inte återställda: {missed}.",
                     f"Restore was incomplete. Not restored: {missed}.",
+                    always_log=True,
                 )
             else:
                 app.history_store.log_decision(
@@ -2444,6 +2479,7 @@ async def route_request(
                     "safety",
                     f"Återställde värmepumpen till sparad backup ({len(restored)} värden) och växlade till Simuleringsläge.",
                     f"Restored heat pump to saved backup snapshot ({len(restored)} values) and switched to Simulation Mode.",
+                    always_log=True,
                 )
         eval_res, cycle_error = await _safe_run_cycle(app, force_write=False)
         return _json_response(_with_cycle_error({
@@ -2539,7 +2575,10 @@ async def route_request(
         if not app.ha.is_connected_to_ha:
             return _json_response({"error": "Not connected to Home Assistant (demo)."}, status=409)
         try:
-            return _json_response(await app.send_weekly_report())
+            rep = await app.send_weekly_report()
+            if rep.get("insufficient_data"):
+                return _json_response(rep, status=409)
+            return _json_response(rep)
         except Exception as exc:
             return _json_response({"error": str(exc)}, status=502)
 
@@ -2679,7 +2718,7 @@ async def route_request(
             res = await app.ha.apply_manual_pump_setting(cfg, key, req.get("value"), app.latest_telemetry)
             mode = cfg.get("operation_mode", "simulation")
             if res.get("ok") and res.get("changed"):
-                app.history_store.log_decision(mode, "manual", res["message_sv"], res["message_en"])
+                app.history_store.log_decision(mode, "manual", res["message_sv"], res["message_en"], always_log=True)
                 ps_key = _MANUAL_PS_KEYS.get(key)
                 if ps_key and res.get("to") is not None:
                     cfg = app.config_store.update({"pump_settings": {ps_key: float(res["to"])}})
@@ -2896,6 +2935,7 @@ async def serve(host: Optional[str] = None, port: int = 8099, data_dir: Optional
                     "safety",
                     f"Failsafe vid omstart/uppdatering: återställde pumpen ({detail}).",
                     f"Failsafe on restart/update: restored pump ({detail}).",
+                    always_log=True,
                 )
             for skipped in getattr(app.ha, "restore_skipped_foreign", None) or []:
                 app.history_store.log_decision(

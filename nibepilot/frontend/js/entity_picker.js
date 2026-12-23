@@ -6,7 +6,7 @@
 
   const MAX_ITEMS = 80;
 
-  const POWER_KEYS = new Set(["pump_power_sensor", "pump_power_sensor_2", "house_power_sensor"]);
+  const POWER_KEYS = new Set(["pump_power_sensor", "pump_power_sensor_2", "other_heat_power_sensor", "house_power_sensor"]);
   const ROOM_TEMP_KEYS = new Set([
     "indoor_temp_s1",
     "indoor_temp_s2",

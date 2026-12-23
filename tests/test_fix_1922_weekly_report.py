@@ -32,23 +32,26 @@ class TestWeeklyReport(unittest.TestCase):
 
     def test_report_text_sv_en_and_empty(self):
         rows = [
-            {"day": f"2026-12-0{d}", "outdoor_avg": -2.0, "outdoor_min": -6.0, "heating_hours": 12.0,
+            {"day": f"2026-12-0{d}", "samples": 1440, "covered_hours": 24.0, "outdoor_avg": -2.0, "outdoor_min": -6.0, "heating_hours": 12.0,
              "hotwater_hours": 2.0, "compressor_starts": 10, "pump_kwh": 20.0, "pump_cost_sek": 30.0,
              "price_avg": 1.0, "price_run_avg": 0.8, "brine_in_min": 1.5, "heater_hours": 0.0}
             for d in range(1, 7)
-        ] + [{"day": "2026-11-30", "outdoor_avg": -1.0}, {"day": "2026-12-07", "outdoor_avg": 9.0}]
+        ] + [{"day": "2026-11-30", "samples": 1440, "covered_hours": 24.0, "outdoor_avg": -1.0}, {"day": "2026-12-07", "outdoor_avg": 9.0}]
         cfg = {"location": {"time_zone": TZ}, "operation_mode": "active", "language": "sv"}
-        rep = weekly_report.build_report(rows, {"control": 5, "safety": 1}, cfg, ts(2026, 12, 12))
+        rep = weekly_report.build_report(
+            rows, {"control": 5, "safety": 1}, cfg, ts(2026, 12, 12),
+            decision_log_earliest_ts=ts(2026, 11, 29),
+        )
         self.assertEqual(rep["days"], 7)  # 2026-12-07 belongs to next week
         self.assertEqual(rep["title"], "NibePilot vecka 49")
-        self.assertIn("120,0\u00a0kWh", rep["message"])
+        self.assertIn("120\u00a0kWh", rep["message"])
         self.assertIn("20\u00a0% lägre", rep["message"])
-        self.assertIn("5 beslut, 1 säkerhetshändelser", rep["message"])
-        self.assertNotIn("Elpatron", rep["message"])
-        en = weekly_report.build_report(rows, {}, {**cfg, "language": "en", "operation_mode": "simulation"}, ts(2026, 12, 12))
-        self.assertIn("in simulation", en["message"])
-        self.assertIn("120.0\u00a0kWh", en["message"])
-        empty = weekly_report.build_report([], {}, cfg, ts(2026, 12, 12))
+        self.assertIn("5 gånger, 1 säkerhetshändelser", rep["message"])
+        self.assertIn("Elpatronen: 0\u00a0h", rep["message"])
+        en = weekly_report.build_report(rows, {"simulation": 3}, {**cfg, "language": "en", "operation_mode": "simulation"}, ts(2026, 12, 12), decision_log_earliest_ts=ts(2026, 11, 29))
+        self.assertIn("Simulation mode: 3 simulated decisions", en["message"])
+        self.assertIn("120\u00a0kWh", en["message"])
+        empty = weekly_report.build_report([], {}, cfg, ts(2026, 12, 12), has_prior_data=True)
         self.assertEqual(empty["days"], 0)
         self.assertIn("Ingen mätdata", empty["message"])
 
@@ -64,6 +67,15 @@ class TestWeeklyReport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             app = NibePilotApp(data_dir=d)
             app.config_store.update({"location": {"time_zone": TZ}})
+            # Seed 7 full days in ISO week 2026-W50 (Dec 7-13) so the report meets the L3 threshold.
+            with app.history_store._conn_ctx() as conn:
+                for day in range(7, 14):
+                    conn.execute(
+                        "INSERT OR REPLACE INTO daily_summary (day, samples, covered_hours, outdoor_avg, heating_hours, hotwater_hours, compressor_starts) "
+                        "VALUES (?, 1440, 24.0, 1.0, 8.0, 1.0, 10)",
+                        (f"2026-12-{day:02d}",),
+                    )
+                conn.commit()
             real_ha = app.ha
             fake = FakeHA()
             app.ha = fake

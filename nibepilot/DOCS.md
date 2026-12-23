@@ -115,7 +115,7 @@ Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/
 - **Kontroll, skrivvakt och tak.** Varje skrivning jämförs med pumpens värde efteråt. Tar pumpen inte värdet pausas skrivningar dit i 30 minuter. Elpriset följer en timplan där bara tydliga toppar och dalar flyttar kurvjusteringen, och ett nytt mål godtas först efter hålltiden (45/60/75 min efter *Styrningens tempo*; Auto väljer efter pumptyp). Vänder kurvjusteringen fram och tillbaka utan planerat skäl ställer pendlingsvakten den på grundförskjutningen i 6 h och skickar en notis. Nödtaket är 48 skrivningar eller 40 K per dygn (myUplink-betan 6 K); når det ställs kurvjusteringen en gång tillbaka till grundförskjutningen, en notis visas i Home Assistant och sedan ändras inget mer förrän kl. 00:00.
 - **Vakthund.** Är det mer än 1,5 °C kallare inne än målet sänks kurvan aldrig för att spara pengar.
 - **Hälsokoll.** Med kompressorloggen kopplad (F-serien via NibeGW) visar Rådgivning starter per dag, minuter per start och hetgastrenden. Bara läsning.
-- **Rapport.** Varje måndag kl. 08 (eller den 1:a i månaden) kommer en avisering i Home Assistant med periodens siffror. *Av*, *Varje vecka*, *Varje månad* och *Skicka nu* under *Diagnostik och logg*.
+- **Rapport.** Varje måndag kl. 08 (eller den 1:a i månaden) kommer en avisering i Home Assistant med mätt energi först och periodens siffror (minst 5 hela dygn för vecka, 7 för månad). *Av*, *Varje vecka*, *Varje månad*, förhandsgranskning, nästa rapport och *Skicka nu* under *Diagnostik och logg*, där beslutsloggen sparas i 35 dygn med utfällbara detaljer.
 - **Diagnostik.** *Ladda ner diagnostik* under *Diagnostik och logg* ger en fil att bifoga på GitHub, utan token och exakt position.
 
 ---

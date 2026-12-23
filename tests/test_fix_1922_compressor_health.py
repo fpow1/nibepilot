@@ -92,18 +92,22 @@ class TestCompressorHealth(unittest.TestCase):
     def test_weekly_report_compressor_lines(self):
         comp = {"this": compressor_health.week_summary(_days(7, 18, 17.0, 2.0, hot=88.0)),
                 "prev": compressor_health.week_summary(_days(7, 20, 16.0, 2.0, hot=84.0))}
-        rows = [{"day": "2026-12-01", "outdoor_avg": 1.0}]
+        rows = [
+            {"day": f"2026-12-0{d}", "samples": 1440, "covered_hours": 24.0, "outdoor_avg": 1.0,
+             "heating_hours": 1.0, "hotwater_hours": 1.0, "compressor_starts": 99}
+            for d in range(1, 7)
+        ]
         cfg = {"location": {"time_zone": "Europe/Stockholm"}, "language": "sv"}
         from datetime import datetime
         from zoneinfo import ZoneInfo
         now = datetime(2026, 12, 12, 12, tzinfo=ZoneInfo("Europe/Stockholm")).timestamp()
         msg = weekly_report.build_report(rows, {}, cfg, now, compressor=comp)["message"]
-        self.assertIn("Kompressorloggen: 126 starter (förra veckan 140)", msg)
-        self.assertNotIn("0 starter (0 per dag)", msg)  # pump's own log replaces NibePilot's count
-        self.assertIn("Hetgas BT14, högst: 88", msg)
-        self.assertIn("förra veckan 84", msg)
+        self.assertIn("Kompressorn gick 119\u00a0h: 105\u00a0h värme och 14\u00a0h varmvatten, 18 starter per dygn", msg)
+        self.assertNotIn("99 starter per dygn", msg)  # pump's own log replaces NibePilot's count
+        self.assertIn("Hetgas BT14, högst: 88\u00a0°C", msg)
         plain = weekly_report.build_report(rows, {}, cfg, now)["message"]
-        self.assertNotIn("Kompressorloggen", plain)
+        self.assertNotIn("Hetgas BT14", plain)
+        self.assertIn("12\u00a0h: 6\u00a0h värme och 6\u00a0h varmvatten", plain)
 
 
 if __name__ == "__main__":
