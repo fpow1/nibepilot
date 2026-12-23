@@ -635,7 +635,7 @@ class TestStepCapWindV1937(unittest.TestCase):
         actions = asyncio.run(ha.apply_controls(cfg, ev))
         self.assertEqual(len(posted), 1)
         self.assertEqual(posted[0]["value"], 3.0)
-        self.assertEqual(actions, [{"target": eid, "value": "3.0"}])
+        self.assertEqual(actions, [{"target": eid, "value": "3.0", "key": "curve_offset_s1"}])
         self.assertEqual(ev["combined"]["offset_s1"], 3.0)
         sv, en = explain_cycle("active", {"current_offset_s1": 2.0}, ev, actions)
         self.assertIn("Ändrade kurvan från +2 till +3.", sv)

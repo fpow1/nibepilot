@@ -406,7 +406,7 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
 
             # 1) First entity fails with HTTP 500 -> second entity STILL writes, and last_write_error captures entity + body
             actions = await ha.apply_controls(cfg, ev)
-            self.assertEqual(actions, [{"target": "number.offset_s2", "value": "3.0"}])
+            self.assertEqual(actions, [{"target": "number.offset_s2", "value": "3.0", "key": "curve_offset_s2"}])
             self.assertIsNotNone(ha.last_write_error)
             self.assertIn("number.offset_s1", ha.last_write_error or "")
             self.assertIn("bad register write", ha.last_write_error or "")
@@ -418,7 +418,7 @@ class NibePilotServerIntegrationTests2(unittest.TestCase):
             # pending; age that hold out so this step tests the backoff only.
             ha._pending_verify["number.offset_s2"]["sent_at"] -= ha.REWRITE_HOLD_SEC + 1
             actions2 = await ha.apply_controls(cfg, ev)
-            self.assertEqual(actions2, [{"target": "number.offset_s2", "value": "3.0"}])
+            self.assertEqual(actions2, [{"target": "number.offset_s2", "value": "3.0", "key": "curve_offset_s2"}])
             self.assertFalse(any((c[2] or {}).get("entity_id") == "number.offset_s1" for c in calls))
 
             # 3) clear_write_backoff() allows retrying number.offset_s1 on next call

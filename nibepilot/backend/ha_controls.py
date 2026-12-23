@@ -69,19 +69,19 @@ class ControlsMixin:
             blocked_zones = {int(z) for z in (comb.get("curve_blocked_zones") or [])}
             if auto_heat and 1 not in blocked_zones and target_s1 is not None and abs(self._sim_offset_s1 - float(target_s1)) >= 0.05:
                 self._sim_offset_s1 = float(target_s1)
-                actions.append({"target": "curve_offset_s1", "value": str(target_s1)})
+                actions.append({"target": "curve_offset_s1", "value": str(target_s1), "key": "curve_offset_s1"})
             if auto_heat and 2 not in blocked_zones and target_s2 is not None and abs(self._sim_offset_s2 - float(target_s2)) >= 0.05:
                 self._sim_offset_s2 = float(target_s2)
-                actions.append({"target": "curve_offset_s2", "value": str(target_s2)})
+                actions.append({"target": "curve_offset_s2", "value": str(target_s2), "key": "curve_offset_s2"})
             if auto_heat and 3 not in blocked_zones and target_s3 is not None and abs(self._sim_offset_s3 - float(target_s3)) >= 0.05:
                 self._sim_offset_s3 = float(target_s3)
-                actions.append({"target": "curve_offset_s3", "value": str(target_s3)})
+                actions.append({"target": "curve_offset_s3", "value": str(target_s3), "key": "curve_offset_s3"})
             if auto_heat and 4 not in blocked_zones and target_s4 is not None and abs(self._sim_offset_s4 - float(target_s4)) >= 0.05:
                 self._sim_offset_s4 = float(target_s4)
-                actions.append({"target": "curve_offset_s4", "value": str(target_s4)})
+                actions.append({"target": "curve_offset_s4", "value": str(target_s4), "key": "curve_offset_s4"})
             if dm_override is not None and abs(self._sim_dm - float(dm_override)) >= 0.5:
                 self._sim_dm = float(dm_override)
-                actions.append({"target": "degree_minutes", "value": str(dm_override)})
+                actions.append({"target": "degree_minutes", "value": str(dm_override), "key": "degree_minutes_write"})
             if hw.get("enabled"):
                 self._sim_hw_mode = hw.get("demand_mode", "normal")
                 self._sim_temp_lux = bool(hw.get("trigger_temp_lux", False))
@@ -210,7 +210,10 @@ class ControlsMixin:
                         self._known_values[eid] = str(cached)
                 if changed and record_action:
                     logged_val = str(written_num) if (written_num is not None and new_num is not None) else value_desc
-                    actions.append({"target": eid, "value": logged_val})
+                    act: Dict[str, str] = {"target": eid, "value": logged_val}
+                    if entity_key:
+                        act["key"] = entity_key
+                    actions.append(act)
                 return changed
             except Exception as exc:
                 any_failed = True

@@ -395,5 +395,260 @@ class TestStatusTextExactAndMatrix(unittest.TestCase):
         self.assertIn("Ute 3,9 °C", st_post["attributes"]["details_sv"])
 
 
+class TestPr99ReviewFixes(unittest.TestCase):
+    def test_direction_vs_cause_matrix_never_contradicts(self) -> None:
+        # (cause_name, expected_pull_dir (+1 up, -1 down), ev_override, tel_override)
+        causes = [
+            ("very_cheap", 1, {"price": {"heat_level": "VERY_CHEAP", "offset": 2.0}}, {}),
+            ("cheap", 1, {"price": {"heat_level": "CHEAP", "offset": 1.0}}, {}),
+            ("expensive", -1, {"price": {"heat_level": "EXPENSIVE", "offset": -1.0}}, {}),
+            ("very_expensive", -1, {"price": {"heat_level": "VERY_EXPENSIVE", "offset": -2.0}}, {}),
+            ("spike", -1, {"price": {"heat_level": "VERY_EXPENSIVE", "offset": -2.0, "spike": True}}, {}),
+            (
+                "cold_damp",
+                -1,
+                {"price": {"heat_level": "EXPENSIVE", "offset": -0.5, "cold_damp_factor": 0.5}},
+                {},
+            ),
+            (
+                "weather_colder",
+                1,
+                {
+                    "price": {"enabled": False},
+                    "weather": {"enabled": True, "offset": 1.0, "temp_component": 1.0, "forecast_temp": -5.0, "lookahead_hours": 6},
+                    "combined": {"weather_applied": 1.0},
+                },
+                {},
+            ),
+            (
+                "weather_warmer",
+                -1,
+                {
+                    "price": {"enabled": False},
+                    "weather": {"enabled": True, "offset": -1.0, "temp_component": -1.0, "forecast_temp": 8.0, "lookahead_hours": 6},
+                    "combined": {"weather_applied": -1.0},
+                },
+                {},
+            ),
+            (
+                "weather_wind",
+                1,
+                {
+                    "price": {"enabled": False},
+                    "weather": {"enabled": True, "offset": 1.0, "wind_component": 1.0, "forecast_wind": 10.0},
+                    "combined": {"weather_applied": 1.0},
+                },
+                {},
+            ),
+            (
+                "weather_sun",
+                -1,
+                {
+                    "price": {"enabled": False},
+                    "weather": {"enabled": True, "offset": -1.0, "sun_component": -1.0},
+                    "combined": {"weather_applied": -1.0},
+                },
+                {},
+            ),
+            (
+                "solar_export",
+                1,
+                {
+                    "price": {"enabled": False},
+                    "solar": {"enabled": True, "active": True, "export_w": 2500, "boost_applied": 1.0},
+                },
+                {},
+            ),
+            (
+                "peak_shaving",
+                -1,
+                {
+                    "price": {"enabled": False},
+                    "combined": {"peak_shaving_active": True, "peak_limit_kw": 8.0},
+                },
+                {"house_power_kw": 10.2},
+            ),
+        ]
+        # Scenarios: (label, op_mode, can_write, wrote, cur, new, block, expected_curve_dir)
+        scenarios = [
+            ("active_up", "active", True, True, 0.0, 1.0, None, 1),
+            ("active_down", "active", True, True, 0.0, -1.0, None, -1),
+            ("active_steady", "active", True, False, 0.0, 0.0, None, 0),
+            ("simulation", "simulation", True, False, 0.0, 1.0, None, 0),
+            ("paused", "paused", True, False, 0.0, -1.0, None, 0),
+            ("monitor", "active", False, False, 0.0, 1.0, None, 0),
+            ("blocked", "active", True, False, 0.0, -1.0, {"scope": "curve", "code": "foreign", "args": {"minutes": 45}}, 0),
+        ]
+        raise_claims_sv = ("så kurvan höjs", "höjs i förväg")
+        lower_claims_sv = ("så kurvan sänks", "sänks i förväg", "Kurvan sänks för att hålla nere")
+        raise_claims_en = ("so the curve is raised", "raised in advance")
+        lower_claims_en = ("so the curve is lowered", "lowered in advance", "The curve is lowered to keep power down")
+
+        for c_name, pull_dir, ev_ov, tel_ov in causes:
+            for s_name, op_mode, can_write, wrote, cur, new, blk, curve_dir in scenarios:
+                with self.subTest(cause=c_name, scenario=s_name):
+                    ev = _base_ev(**ev_ov)
+                    comb = dict(ev["combined"])
+                    comb["offset_s1"] = new
+                    if "price" in ev_ov and "offset" in ev_ov["price"]:
+                        comb["price_applied"] = ev_ov["price"]["offset"]
+                    if blk is not None:
+                        ev["write_block"] = blk
+                    ev["combined"] = comb
+                    tel = _base_tel(current_offset_s1=cur, **tel_ov)
+                    ctx = _ctx(can_write=can_write, wrote_physically=wrote, block=blk)
+                    st = build_status(op_mode, tel, ev, ctx)
+                    acts = [{"target": "number.offset_47011", "value": str(new), "key": "curve_offset_s1"}] if (wrote and op_mode == "active" and can_write) else None
+                    log_sv, log_en = explain_cycle(op_mode if can_write else "simulation", tel, ev, acts)
+
+                    # Strip the curve-change lead when checking cause wording claims.
+                    for txt_sv in (st["sv"]["why"], log_sv):
+                        if curve_dir <= 0:
+                            for bad in raise_claims_sv:
+                                self.assertNotIn(bad, txt_sv, f"Contradiction SV ({c_name}/{s_name}): {txt_sv}")
+                        if curve_dir >= 0:
+                            for bad in lower_claims_sv:
+                                self.assertNotIn(bad, txt_sv, f"Contradiction SV ({c_name}/{s_name}): {txt_sv}")
+                        if curve_dir == pull_dir and c_name == "cold_damp":
+                            self.assertIn("så kurvan sänks mindre än vanligt.", txt_sv)
+                        if curve_dir != pull_dir and c_name == "cold_damp":
+                            self.assertIn("så priset drar ner kurvan mindre än vanligt.", txt_sv)
+                    for txt_en in (st["en"]["why"], log_en):
+                        if curve_dir <= 0:
+                            for bad in raise_claims_en:
+                                self.assertNotIn(bad, txt_en, f"Contradiction EN ({c_name}/{s_name}): {txt_en}")
+                        if curve_dir >= 0:
+                            for bad in lower_claims_en:
+                                self.assertNotIn(bad, txt_en, f"Contradiction EN ({c_name}/{s_name}): {txt_en}")
+                        if curve_dir == pull_dir and c_name == "cold_damp":
+                            self.assertIn("so the curve is lowered less than usual.", txt_en)
+                        if curve_dir != pull_dir and c_name == "cold_damp":
+                            self.assertIn("so the price pulls the curve down less than usual.", txt_en)
+
+        # Explicit counter-examples from review
+        ev_ex1 = _base_ev(
+            price={"heat_level": "VERY_EXPENSIVE", "offset": -2.0},
+            combined={"offset_s1": -1.0, "raw_s1": -1.0, "price_applied": -2.0},
+        )
+        st_ex1 = build_status("active", _base_tel(current_offset_s1=-2.0), ev_ex1, _ctx(wrote_physically=True))
+        self.assertIn("Kurvan ändrades från \u22122 till \u22121.", st_ex1["sv"]["why"])
+        self.assertIn("Elen är mycket dyr nu, vilket drar kurvan nedåt.", st_ex1["sv"]["why"])
+
+        ev_ex2 = _base_ev(
+            price={"enabled": False},
+            weather={"enabled": True, "offset": 1.0, "temp_component": 1.0, "forecast_temp": -4.0, "lookahead_hours": 6},
+            combined={"offset_s1": -1.0, "raw_s1": -1.0, "weather_applied": 1.0},
+        )
+        st_ex2 = build_status("active", _base_tel(current_offset_s1=0.0), ev_ex2, _ctx(wrote_physically=True))
+        self.assertIn("Kurvan ändrades från 0 till \u22121.", st_ex2["sv"]["why"])
+        self.assertIn("Det blir kallare (\u22124 °C om 6 h), vilket drar kurvan uppåt.", st_ex2["sv"]["why"])
+
+    def test_explain_cycle_action_keys_and_hw_precedence(self) -> None:
+        ev = _base_ev(
+            combined={"offset_s1": 2.0, "base_offset_s1": 1.0},
+            hotwater={"enabled": True, "demand_mode": "economy", "reason_key": "price", "reason_args": {"hw_level": "EXPENSIVE", "mode": "economy"}},
+        )
+        tel = _base_tel(current_offset_s1=1.0)
+
+        # 1. Swedish entity name with key AND without key (even though cur != new!)
+        for act in (
+            {"target": "select.nibe_varmvattenlage", "value": "economy", "key": "hotwater_demand_mode"},
+            {"target": "select.nibe_varmvattenlage", "value": "economy"},
+        ):
+            sv, en = explain_cycle("active", tel, ev, actions=[act])
+            self.assertTrue(sv.startswith("Ändrade varmvattnet till Ekonomi."), sv)
+            self.assertTrue(en.startswith("Changed hot water to Economy."), en)
+            self.assertNotIn("Ändrade kurvan", sv)
+            self.assertNotIn("Uppdaterade inställningen", sv)
+
+        # 2. Temporary luxury with key AND without key
+        for act in (
+            {"target": "switch.temporary_lux_48132", "value": "on", "key": "hotwater_temp_lux"},
+            {"target": "switch.temporary_lux_48132", "value": "on"},
+        ):
+            sv, en = explain_cycle("active", tel, ev, actions=[act])
+            self.assertTrue(sv.startswith("Ändrade varmvattnet till tillfällig lyx."), sv)
+            self.assertTrue(en.startswith("Changed hot water to temporary luxury."), en)
+
+        # 3. Curve blocked (foreign change) + HW written -> HW leads AND curve block mentioned
+        ev_blk = {**ev, "write_block": {"scope": "curve", "code": "foreign", "args": {"minutes": 45}}}
+        sv_blk, en_blk = explain_cycle(
+            "active",
+            tel,
+            ev_blk,
+            actions=[{"target": "select.nibe_varmvattenlage", "value": "economy", "key": "hotwater_demand_mode"}],
+        )
+        self.assertTrue(sv_blk.startswith("Ändrade varmvattnet till Ekonomi."), sv_blk)
+        self.assertIn("Kurvan ändrades utanför NibePilot", sv_blk)
+        self.assertTrue(en_blk.startswith("Changed hot water to Economy."), en_blk)
+        self.assertIn("The curve was changed outside NibePilot", en_blk)
+
+        # 4. Curve + HW written together -> mentions both
+        sv_both, en_both = explain_cycle(
+            "active",
+            tel,
+            ev,
+            actions=[
+                {"target": "number.offset_47011", "value": "2.0", "key": "curve_offset_s1"},
+                {"target": "select.nibe_varmvattenlage", "value": "economy", "key": "hotwater_demand_mode"},
+            ],
+        )
+        self.assertIn("Ändrade kurvan från +1 till +2.", sv_both)
+        self.assertIn("Ändrade varmvattnet till Ekonomi.", sv_both)
+        self.assertIn("Changed the curve from +1 to +2.", en_both)
+        self.assertIn("Changed hot water to Economy.", en_both)
+
+        # 5. Other action has descriptive name
+        sv_dm, en_dm = explain_cycle(
+            "active",
+            tel,
+            ev,
+            actions=[{"target": "number.reg_43005", "value": "-100", "key": "degree_minutes_write"}],
+        )
+        self.assertTrue(sv_dm.startswith("Uppdaterade gradminuterna i pumpen."), sv_dm)
+        self.assertTrue(en_dm.startswith("Updated degree minutes in the pump."), en_dm)
+
+    def test_apply_controls_and_cap_fallback_emit_action_keys(self) -> None:
+        from backend.ha_common import nibe_write_context
+
+        ha = HomeAssistantClient()
+        ha.token, ha.base_url, ha.mode = "tok", "http://mock/api", "supervisor"
+        eid = "number.offset_47011"
+        ha._last_states_cache[eid] = {"entity_id": eid, "state": "1", "attributes": {"min": -10, "max": 10, "step": 1}}
+
+        async def fake_http(method, path, payload=None):
+            return {}
+
+        ha._http = fake_http  # type: ignore[method-assign]
+        cfg = {
+            "operation_mode": "active",
+            "location": {"time_zone": TZ},
+            "pump_profile": {"model_id": "f1245", "pump_series": "f_series", "connection_type": "nibegw", "climate_systems": 1},
+            "pump_settings": {"base_offset_s1": 0.0},
+            "entities": {"curve_offset_s1": eid},
+        }
+        ev = {"combined": {"auto_heating_enabled": True, "offset_s1": 2.0}, "hotwater": {}, "fan": {}}
+        actions = asyncio.run(ha.apply_controls(cfg, ev))
+        self.assertEqual(actions, [{"target": eid, "value": "2.0", "key": "curve_offset_s1"}])
+
+        ha._last_states_cache[eid]["state"] = "2"
+        with nibe_write_context("curve_offset_s1", cfg):
+            fb = asyncio.run(ha.cap_fallback_to_base(eid, "curve_offset_s1", cfg, "cap"))
+        self.assertEqual(fb, {"target": eid, "value": "0.0", "key": "curve_offset_s1"})
+
+    def test_frontend_curve_now_reads_telemetry_not_target(self) -> None:
+        app_js = (Path(__file__).resolve().parent.parent / "nibepilot/frontend/app.js").read_text(encoding="utf-8")
+        # safetyLiveStrip "Kurvan nu" must read tel.current_offset_s1 with "–" fallback, never combRes.offset_s1
+        self.assertIn("const curOffS1 =", app_js)
+        self.assertIn("tel.current_offset_s1", app_js)
+        strip_idx = app_js.index('renderStrip("safetyLiveStrip"')
+        strip_block = app_js[strip_idx : strip_idx + 220]
+        self.assertIn("lbl_total_offset", strip_block)
+        self.assertIn("curOffS1Val", strip_block)
+        self.assertNotIn("combRes.offset_s1", strip_block)
+        # Overview "Kurvan nu" chip must also use tel.current_offset_s1 with "–" fallback when missing
+        self.assertIn('const curveNowTxt = hasActualOff ? fmtChip(actualOff, true, true) : "\\u2013";', app_js)
+
+
 if __name__ == "__main__":
     unittest.main()

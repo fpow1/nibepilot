@@ -1523,8 +1523,13 @@
           ? (state.lang === "en" ? hgInfo.summary_en : hgInfo.summary_sv)
           : `${state.lang === "en" ? "DM floor" : "GM-gräns"} ${dmFloorVal} · ${state.lang === "en" ? "Drop" : "Sänkning"} ${fmt(indoorDropCfg, 1)} °C`)
       : t("heater_guard_open_sub");
+    const curOffS1 =
+      tel.current_offset_s1 !== null && tel.current_offset_s1 !== undefined && Number.isFinite(Number(tel.current_offset_s1))
+        ? Number(tel.current_offset_s1)
+        : null;
+    const curOffS1Val = curOffS1 !== null ? `${curOffS1 >= 0 ? "+" : ""}${fmt(curOffS1, 1)} K` : "\u2013";
     renderStrip("safetyLiveStrip", [
-      { label: t("lbl_total_offset"), val: `${Number(combRes.offset_s1 || 0) >= 0 ? "+" : ""}${fmt(combRes.offset_s1, 1)} K`, cls: "accent" },
+      { label: t("lbl_total_offset"), val: curOffS1Val, cls: "accent" },
       { label: t("kpi_degree_min"), val: dmDisplayVal, sub: dmUnmeasuredSub, cls: dmUnmeasured ? "amber" : "" },
       { label: state.lang === "en" ? "Aux Heater" : "Elpatron just nu", val: fmt(tel.heater_power, 1, " kW"), cls: Number(tel.heater_power || 0) > 0.1 ? "red" : "green" },
       { label: t("lbl_heater_guard_tile"), val: guardStateTxt, sub: guardSubTxt, cls: guardStateCls },
@@ -2181,7 +2186,8 @@
         ? Number(comb.base_offset_s1)
         : Number((state.config.pump_settings && state.config.pump_settings.base_offset_s1) || 0);
     const calcOff = comb.raw_s1 !== undefined ? Number(comb.raw_s1) : tot;
-    const curveNow = actualOff !== null ? actualOff : tot;
+    const hasActualOff = actualOff !== null && Number.isFinite(actualOff);
+    const curveNowTxt = hasActualOff ? fmtChip(actualOff, true, true) : "\u2013";
     const calcLbl = comb.limited ? t("lbl_calculated_limit_part") : t("lbl_calculated_part");
 
     let chipsHtml = "";
@@ -2201,12 +2207,12 @@
       chipsHtml += `<span class="chip">${escapeHtml(t("lbl_guard_part"))} ${escapeHtml(fmtChip(guardAdj))}</span>`;
     }
     chipsHtml += `<span class="chip chip-total">${escapeHtml(calcLbl)} ${escapeHtml(fmtChip(calcOff))}</span>`;
-    chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_curve_now_part"))} ${escapeHtml(fmtChip(curveNow, true, true))}</span>`;
+    chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_curve_now_part"))} ${escapeHtml(curveNowTxt)}</span>`;
     const govWait = comb.governor_waiting !== null && comb.governor_waiting !== undefined ? Number(comb.governor_waiting) : null;
     const headingTarget =
-      actualOff !== null && Math.abs(actualOff - tot) >= 0.05
+      hasActualOff && Math.abs(actualOff - tot) >= 0.05
         ? tot
-        : (govWait !== null && Number.isFinite(govWait) && Math.abs(govWait - curveNow) >= 0.05 ? govWait : null);
+        : (hasActualOff && govWait !== null && Number.isFinite(govWait) && Math.abs(govWait - actualOff) >= 0.05 ? govWait : null);
     if (state.config.operation_mode === "active" && !writeBlocked && headingTarget !== null) {
       chipsHtml += `<span class="chip">${escapeHtml(t("lbl_heading_to_part"))} ${escapeHtml(fmtChip(headingTarget, true, true))}</span>`;
     }

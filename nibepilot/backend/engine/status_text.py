@@ -457,8 +457,8 @@ def _curve_sentence(
     evaluation: Dict[str, Any],
     ctx: Dict[str, Any],
     sv: bool,
-) -> Tuple[str, bool]:
-    """Return (sentence, curve_moved_this_cycle)."""
+) -> Tuple[str, int]:
+    """Return (sentence, curve_dir) where curve_dir is +1 raised, -1 lowered, or 0."""
     comb = evaluation.get("combined") or {}
     can_write = bool(ctx.get("can_write", True))
     wrote = bool(ctx.get("wrote_physically", False))
@@ -484,8 +484,8 @@ def _curve_sentence(
                     if sv
                     else f"{noun_en} stays at {_fmt_curve(cur, sv, step)}."
                 )
-                return f"{bs} {keep}", False
-            return bs, False
+                return f"{bs} {keep}", 0
+            return bs, 0
 
     if 1 in blocked_zones:
         return (
@@ -494,7 +494,7 @@ def _curve_sentence(
                 if sv
                 else "The pump's own room sensor controls S1, so NibePilot does not change the curve there."
             ),
-            False,
+            0,
         )
 
     if not bool(comb.get("auto_heating_enabled")):
@@ -505,12 +505,12 @@ def _curve_sentence(
                     if sv
                     else f"{noun_en} is {_fmt_curve(cur, sv, step)}. No automatic control is on."
                 ),
-                False,
+                0,
             )
-        return ("Pumpens kurva går inte att läsa just nu." if sv else "The pump's curve cannot be read right now."), False
+        return ("Pumpens kurva går inte att läsa just nu." if sv else "The pump's curve cannot be read right now."), 0
 
     if cur is None and op_mode == "active" and can_write:
-        return ("Pumpens kurva går inte att läsa just nu." if sv else "The pump's curve cannot be read right now."), False
+        return ("Pumpens kurva går inte att läsa just nu." if sv else "The pump's curve cannot be read right now."), 0
 
     if op_mode in ("simulation", "paused") or not can_write:
         if cur is not None and new is not None:
@@ -521,7 +521,7 @@ def _curve_sentence(
                         if sv
                         else f"{noun_en} is {_fmt_curve(cur, sv, step)}. NibePilot would choose {_fmt_curve(new, sv, step)}."
                     ),
-                    False,
+                    0,
                 )
             return (
                 (
@@ -529,7 +529,7 @@ def _curve_sentence(
                     if sv
                     else f"{noun_en} is {_fmt_curve(cur, sv, step)}, and NibePilot would choose the same."
                 ),
-                False,
+                0,
             )
         if new is not None:
             return (
@@ -538,9 +538,9 @@ def _curve_sentence(
                     if sv
                     else f"NibePilot would choose {_fmt_curve(new, sv, step)}."
                 ),
-                False,
+                0,
             )
-        return "", False
+        return "", 0
 
     # Active and able to write
     gov_st = (comb.get("governor_status") or {}).get("s1")
@@ -548,6 +548,7 @@ def _curve_sentence(
     gov_wait = _num(comb.get("governor_waiting"))
 
     if new is not None and cur is not None and wrote and abs(new - cur) >= 0.05:
+        c_dir = 1 if new > cur else -1
         if raw is not None and abs(raw - new) >= 0.95 and (
             (new > cur and raw > new) or (new < cur and raw < new)
         ):
@@ -557,7 +558,7 @@ def _curve_sentence(
                     if sv
                     else f"{noun_en} is {'raised' if raw > new else 'lowered'} step by step to {_fmt_curve(raw, sv, step)}, now {_fmt_curve(new, sv, step)}."
                 ),
-                True,
+                c_dir,
             )
         return (
             (
@@ -565,7 +566,7 @@ def _curve_sentence(
                 if sv
                 else f"{noun_en} was changed from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
             ),
-            True,
+            c_dir,
         )
 
     if new is not None and cur is not None and abs(new - cur) >= 0.05:
@@ -576,7 +577,7 @@ def _curve_sentence(
                     if sv
                     else f"{noun_en} is {'raised' if new > cur else 'lowered'} step by step to {_fmt_curve(new, sv, step)}, now {_fmt_curve(cur, sv, step)}."
                 ),
-                False,
+                0,
             )
         return (
             (
@@ -584,12 +585,12 @@ def _curve_sentence(
                 if sv
                 else f"{noun_en} is at {_fmt_curve(cur, sv, step)} and will change to {_fmt_curve(new, sv, step)} as soon as possible."
             ),
-            False,
+            0,
         )
 
     shown = new if new is not None else cur
     if shown is None:
-        return "", False
+        return "", 0
 
     if gov_st in ("frozen", "hunting") and gov_left is not None:
         dur = _fmt_duration(gov_left, sv)
@@ -599,7 +600,7 @@ def _curve_sentence(
                 if sv
                 else f"{noun_en} has gone back and forth too often. It is held at {_fmt_curve(shown, sv, step)} for {dur} more."
             ),
-            False,
+            0,
         )
 
     if gov_st == "hold" and gov_left is not None and gov_wait is not None:
@@ -610,7 +611,7 @@ def _curve_sentence(
                 if sv
                 else f"{noun_en} is {_fmt_curve(shown, sv, step)}. It changes to {_fmt_curve(gov_wait, sv, step)} in {mins} min at the earliest, so the pump can work steadily."
             ),
-            False,
+            0,
         )
 
     if limited in ("min", "max"):
@@ -622,7 +623,7 @@ def _curve_sentence(
                 if sv
                 else f"{noun_en} is {_fmt_curve(shown, sv, step)}, the {word_en} you allow."
             ),
-            False,
+            0,
         )
 
     if raw is not None and abs(raw - shown) >= 0.1:
@@ -632,7 +633,7 @@ def _curve_sentence(
                 if sv
                 else f"{noun_en} stays at {_fmt_curve(shown, sv, step)}. The calculation gives {_fmt_num(raw, 1, sv, signed=True)}, but the difference is too small to change."
             ),
-            False,
+            0,
         )
 
     if base is not None and raw is not None and abs(raw - base) < 0.05:
@@ -642,7 +643,7 @@ def _curve_sentence(
                 if sv
                 else f"{noun_en} is at your base setting {_fmt_curve(shown, sv, step)}."
             ),
-            False,
+            0,
         )
 
     return (
@@ -651,11 +652,11 @@ def _curve_sentence(
             if sv
             else f"{noun_en} stays at {_fmt_curve(shown, sv, step)}."
         ),
-        False,
+        0,
     )
 
 
-def _price_sentence(evaluation: Dict[str, Any], curve_moved: bool, sv: bool) -> str:
+def _price_sentence(evaluation: Dict[str, Any], curve_dir: int, sv: bool) -> str:
     pr = evaluation.get("price") or {}
     if not bool(pr.get("enabled")):
         return ""
@@ -689,22 +690,24 @@ def _price_sentence(evaluation: Dict[str, Any], curve_moved: bool, sv: bool) -> 
         p_app = _num(pr.get("offset")) or 0.0
     hl = str(pr.get("heat_level") or "NORMAL").upper()
     cold_damp = _num(pr.get("cold_damp_factor"))
+    moved_up = curve_dir > 0
+    moved_down = curve_dir < 0
     if cold_damp is not None and cold_damp < 0.99 and p_app < 0:
+        if moved_down:
+            return (
+                "Elen är dyr, men det är kallt ute, så kurvan sänks mindre än vanligt."
+                if sv
+                else "Electricity is expensive, but it is cold outside, so the curve is lowered less than usual."
+            )
         return (
-            "Elen är dyr, men det är kallt ute, så kurvan sänks mindre än vanligt."
+            "Elen är dyr, men det är kallt ute, så priset drar ner kurvan mindre än vanligt."
             if sv
-            else "Electricity is expensive, but it is cold outside, so the curve is lowered less than usual."
+            else "Electricity is expensive, but it is cold outside, so the price pulls the curve down less than usual."
         )
     if bool(pr.get("spike")) and p_app < 0:
-        return (
-            "Ovanligt hög pristopp nu, så kurvan sänks."
-            if (sv and curve_moved)
-            else (
-                "Ovanligt hög pristopp nu, vilket drar kurvan nedåt."
-                if sv
-                else ("Unusually high price peak now, so the curve is lowered." if curve_moved else "Unusually high price peak now, which pulls the curve down.")
-            )
-        )
+        if sv:
+            return "Ovanligt hög pristopp nu, så kurvan sänks." if moved_down else "Ovanligt hög pristopp nu, vilket drar kurvan nedåt."
+        return "Unusually high price peak now, so the curve is lowered." if moved_down else "Unusually high price peak now, which pulls the curve down."
     if hl == "NORMAL":
         return (
             "Elpriset är normalt, så ingen prisjustering nu."
@@ -721,24 +724,24 @@ def _price_sentence(evaluation: Dict[str, Any], curve_moved: bool, sv: bool) -> 
         )
     if hl == "VERY_CHEAP":
         if sv:
-            return "Elen är mycket billig nu, så kurvan höjs." if curve_moved else "Elen är mycket billig nu, vilket drar kurvan uppåt."
-        return "Electricity is very cheap now, so the curve is raised." if curve_moved else "Electricity is very cheap now, which pulls the curve up."
+            return "Elen är mycket billig nu, så kurvan höjs." if moved_up else "Elen är mycket billig nu, vilket drar kurvan uppåt."
+        return "Electricity is very cheap now, so the curve is raised." if moved_up else "Electricity is very cheap now, which pulls the curve up."
     if hl == "CHEAP":
         if sv:
-            return "Elen är billig nu, så kurvan höjs lite." if curve_moved else "Elen är billig nu, vilket drar kurvan uppåt."
-        return "Electricity is cheap now, so the curve is raised a little." if curve_moved else "Electricity is cheap now, which pulls the curve up."
+            return "Elen är billig nu, så kurvan höjs lite." if moved_up else "Elen är billig nu, vilket drar kurvan uppåt."
+        return "Electricity is cheap now, so the curve is raised a little." if moved_up else "Electricity is cheap now, which pulls the curve up."
     if hl == "EXPENSIVE":
         if sv:
-            return "Elen är dyr nu, så kurvan sänks lite." if curve_moved else "Elen är dyr nu, vilket drar kurvan nedåt."
-        return "Electricity is expensive now, so the curve is lowered a little." if curve_moved else "Electricity is expensive now, which pulls the curve down."
+            return "Elen är dyr nu, så kurvan sänks lite." if moved_down else "Elen är dyr nu, vilket drar kurvan nedåt."
+        return "Electricity is expensive now, so the curve is lowered a little." if moved_down else "Electricity is expensive now, which pulls the curve down."
     if hl == "VERY_EXPENSIVE":
         if sv:
-            return "Elen är mycket dyr nu, så kurvan sänks." if curve_moved else "Elen är mycket dyr nu, vilket drar kurvan nedåt."
-        return "Electricity is very expensive now, so the curve is lowered." if curve_moved else "Electricity is very expensive now, which pulls the curve down."
+            return "Elen är mycket dyr nu, så kurvan sänks." if moved_down else "Elen är mycket dyr nu, vilket drar kurvan nedåt."
+        return "Electricity is very expensive now, so the curve is lowered." if moved_down else "Electricity is very expensive now, which pulls the curve down."
     return ""
 
 
-def _weather_sentence(evaluation: Dict[str, Any], curve_moved: bool, sv: bool) -> str:
+def _weather_sentence(evaluation: Dict[str, Any], curve_dir: int, sv: bool) -> str:
     wea = evaluation.get("weather") or {}
     comb = evaluation.get("combined") or {}
     if not bool(wea.get("enabled")):
@@ -754,26 +757,43 @@ def _weather_sentence(evaluation: Dict[str, Any], curve_moved: bool, sv: bool) -
     fc = _num(wea.get("forecast_temp"))
     lh = int(_num(wea.get("lookahead_hours")) or 6)
     wind = _num(wea.get("forecast_wind"))
+    moved_up = curve_dir > 0
+    moved_down = curve_dir < 0
     if abs(t_comp) >= 0.05 and fc is not None:
         colder = t_comp > 0
+        same_dir = moved_up if colder else moved_down
         if sv:
             dir_w = "kallare" if colder else "varmare"
-            act = ("höjs" if colder else "sänks") + " i förväg" if curve_moved else ("drar kurvan uppåt" if colder else "drar kurvan nedåt")
-            return f"Det blir {dir_w} ({_fmt_num(fc, 0, True)} °C om {lh} h), så kurvan {act}." if curve_moved else f"Det blir {dir_w} ({_fmt_num(fc, 0, True)} °C om {lh} h), vilket {act}."
+            if same_dir:
+                act = ("höjs" if colder else "sänks") + " i förväg"
+                return f"Det blir {dir_w} ({_fmt_num(fc, 0, True)} °C om {lh} h), så kurvan {act}."
+            act = "drar kurvan uppåt" if colder else "drar kurvan nedåt"
+            return f"Det blir {dir_w} ({_fmt_num(fc, 0, True)} °C om {lh} h), vilket {act}."
         dir_w = "colder" if colder else "warmer"
-        act = f"is {'raised' if colder else 'lowered'} in advance" if curve_moved else f"pulls the curve {'up' if colder else 'down'}"
-        return f"It is getting {dir_w} ({_fmt_num(fc, 0, False)} °C in {lh} h), {'so the curve' if curve_moved else 'which'} {act}."
+        if same_dir:
+            act = f"is {'raised' if colder else 'lowered'} in advance"
+            return f"It is getting {dir_w} ({_fmt_num(fc, 0, False)} °C in {lh} h), so the curve {act}."
+        act = f"pulls the curve {'up' if colder else 'down'}"
+        return f"It is getting {dir_w} ({_fmt_num(fc, 0, False)} °C in {lh} h), which {act}."
     if wind_comp >= 0.05 and wind is not None:
+        if sv:
+            return (
+                f"Det blåser {_fmt_num(wind, 0, True)} m/s, så kurvan höjs lite."
+                if moved_up
+                else f"Det blåser {_fmt_num(wind, 0, True)} m/s, vilket drar kurvan uppåt."
+            )
         return (
-            f"Det blåser {_fmt_num(wind, 0, True)} m/s, så kurvan höjs lite."
-            if sv
-            else f"Wind is {_fmt_num(wind, 0, False)} m/s, so the curve is raised a little."
+            f"Wind is {_fmt_num(wind, 0, False)} m/s, so the curve is raised a little."
+            if moved_up
+            else f"Wind is {_fmt_num(wind, 0, False)} m/s, which pulls the curve up."
         )
     if sun_comp <= -0.05:
+        if sv:
+            return "Solen värmer huset, så kurvan sänks lite." if moved_down else "Solen värmer huset, vilket drar kurvan nedåt."
         return (
-            "Solen värmer huset, så kurvan sänks lite."
-            if sv
-            else "The sun is warming the house, so the curve is lowered a little."
+            "The sun is warming the house, so the curve is lowered a little."
+            if moved_down
+            else "The sun is warming the house, which pulls the curve down."
         )
     return ""
 
@@ -781,7 +801,7 @@ def _weather_sentence(evaluation: Dict[str, Any], curve_moved: bool, sv: bool) -
 def _extra_why(
     telemetry: Dict[str, Any],
     evaluation: Dict[str, Any],
-    curve_moved: bool,
+    curve_dir: int,
     tz_name: Optional[str],
     sv: bool,
 ) -> str:
@@ -796,10 +816,16 @@ def _extra_why(
         h_kw = _num(telemetry.get("house_power_kw"))
         lim_kw = _num(comb.get("peak_limit_kw"))
         if h_kw is not None and lim_kw is not None:
+            if curve_dir < 0:
+                return (
+                    f"Huset drar {_fmt_num(h_kw, 1, True)} kW och din gräns är {_fmt_num(lim_kw, 1, True)}. Kurvan sänks för att hålla nere effekten."
+                    if sv
+                    else f"The house is using {_fmt_num(h_kw, 1, False)} kW and your limit is {_fmt_num(lim_kw, 1, False)}. The curve is lowered to keep power down."
+                )
             return (
-                f"Huset drar {_fmt_num(h_kw, 1, True)} kW och din gräns är {_fmt_num(lim_kw, 1, True)}. Kurvan sänks för att hålla nere effekten."
+                f"Huset drar {_fmt_num(h_kw, 1, True)} kW och din gräns är {_fmt_num(lim_kw, 1, True)}, vilket drar kurvan nedåt för att hålla nere effekten."
                 if sv
-                else f"The house is using {_fmt_num(h_kw, 1, False)} kW and your limit is {_fmt_num(lim_kw, 1, False)}. The curve is lowered to keep power down."
+                else f"The house is using {_fmt_num(h_kw, 1, False)} kW and your limit is {_fmt_num(lim_kw, 1, False)}, which pulls the curve down to keep power down."
             )
     rules = list(comb.get("guard_rules") or [])
     out_t = _num(telemetry.get("outdoor_temp"))
@@ -866,16 +892,22 @@ def _extra_why(
             )
         if exp_w is not None and applied > 0.0:
             step_txt = _fmt_curve(applied, sv, signed=False)
+            if curve_dir > 0:
+                return (
+                    f"Solelen räcker över ({_fmt_num(exp_w, 0, True)} W), så kurvan höjs {step_txt} steg."
+                    if sv
+                    else f"There is spare solar power ({_fmt_num(exp_w, 0, False)} W), so the curve is raised {step_txt} step."
+                )
             return (
-                f"Solelen räcker över ({_fmt_num(exp_w, 0, True)} W), så kurvan höjs {step_txt} steg."
+                f"Solelen räcker över ({_fmt_num(exp_w, 0, True)} W), vilket drar kurvan uppåt {step_txt} steg."
                 if sv
-                else f"There is spare solar power ({_fmt_num(exp_w, 0, False)} W), so the curve is raised {step_txt} step."
+                else f"There is spare solar power ({_fmt_num(exp_w, 0, False)} W), which pulls the curve up {step_txt} step."
             )
     bits: List[str] = []
-    ps = _price_sentence(evaluation, curve_moved, sv)
+    ps = _price_sentence(evaluation, curve_dir, sv)
     if ps:
         bits.append(ps)
-    ws = _weather_sentence(evaluation, curve_moved, sv)
+    ws = _weather_sentence(evaluation, curve_dir, sv)
     if ws:
         bits.append(ws)
     return " ".join(bits)
@@ -1202,8 +1234,8 @@ def build_status(
                 details = _details_line(tel, ev, sv)
             else:
                 ind_s = _indoor_sentence(ev, sv)
-                cur_s, moved = _curve_sentence(mode, tel, ev, c, sv)
-                extra_s = _extra_why(tel, ev, moved, tz_name, sv)
+                cur_s, curve_dir = _curve_sentence(mode, tel, ev, c, sv)
+                extra_s = _extra_why(tel, ev, curve_dir, tz_name, sv)
                 why = _clean_text(" ".join(x for x in (ind_s, cur_s, extra_s) if x))
                 hw_line = _hotwater_line(mode, tel, ev, c, now_ts, sv)
                 details = _details_line(tel, ev, sv)

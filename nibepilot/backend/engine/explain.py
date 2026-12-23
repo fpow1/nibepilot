@@ -23,25 +23,104 @@ from backend.engine.status_text import (
 )
 
 
-def _action_kind(actions: Optional[List[Dict[str, Any]]]) -> Tuple[bool, bool, str]:
-    """Return (curve_written, hw_written, other_target) from an actions list."""
+CURVE_KEYS = {"curve_offset_s1", "curve_offset_s2", "curve_offset_s3", "curve_offset_s4"}
+HW_KEYS = {"hotwater_demand_mode", "hotwater_period", "hotwater_temp_lux"}
+OTHER_KEY_LABELS: Dict[str, Tuple[str, str]] = {
+    "degree_minutes_write": ("gradminuterna", "degree minutes"),
+    "degree_minutes": ("gradminuterna", "degree minutes"),
+    "fan_speed_mode": ("fläkthastigheten", "fan speed"),
+    "allow_heating_switch": ("värmetillåtelsen", "heating allow setting"),
+    "away_mode_entity": ("bortaläget", "away mode"),
+}
+
+
+def _action_kind(actions: Optional[List[Dict[str, Any]]]) -> Tuple[List[str], List[str], List[str]]:
+    """Return (curve_keys, hw_keys, other_keys) from an actions list.
+
+    Prefers the structured ``key`` field set by ``ha_controls.py`` and
+    ``cap_fallback_to_base``; falls back to target-name matching only when
+    ``key`` is missing or empty.
+    """
     if not actions:
-        return False, False, ""
-    curve_written = False
-    hw_written = False
-    other = ""
+        return [], [], []
+    curve_keys: List[str] = []
+    hw_keys: List[str] = []
+    other_keys: List[str] = []
+
+    def _add(dst: List[str], k: str) -> None:
+        if k not in dst:
+            dst.append(k)
+
     for act in actions:
         if not isinstance(act, dict):
             continue
-        tgt = str(act.get("target") or "")
+        raw_key = str(act.get("key") or "").strip()
+        if raw_key:
+            if raw_key in CURVE_KEYS:
+                _add(curve_keys, raw_key)
+            elif raw_key in HW_KEYS:
+                _add(hw_keys, raw_key)
+            else:
+                _add(other_keys, raw_key)
+            continue
+        tgt = str(act.get("target") or "").strip()
+        if not tgt:
+            continue
         low = tgt.lower()
-        if "offset" in low or "47011" in low or "47010" in low or "40031" in low or tgt == "x":
-            curve_written = True
-        elif "hw" in low or "hotwater" in low or "hot_water" in low or "47041" in low or "47134" in low or "47050" in low:
-            hw_written = True
-        elif tgt and not other:
-            other = tgt
-    return curve_written, hw_written, other
+        if "offset" in low or "47011" in low or "47010" in low or "40031" in low or "kurv" in low or tgt in ("x", "number.x"):
+            _add(curve_keys, "curve_offset_s1")
+        elif (
+            "hw" in low
+            or "hotwater" in low
+            or "hot_water" in low
+            or "varmvatten" in low
+            or "lux" in low
+            or "47041" in low
+            or "47134" in low
+            or "47050" in low
+            or "48132" in low
+            or "40057" in low
+            or "40698" in low
+        ):
+            if "lux" in low or "48132" in low or "47050" in low or "40698" in low:
+                _add(hw_keys, "hotwater_temp_lux")
+            else:
+                _add(hw_keys, "hotwater_demand_mode")
+        elif "degree_min" in low or "gradmin" in low or "43005" in low:
+            _add(other_keys, "degree_minutes_write")
+        elif "fan" in low or "flakt" in low or "fläkt" in low or "47260" in low:
+            _add(other_keys, "fan_speed_mode")
+        elif "allow_heat" in low or "47371" in low:
+            _add(other_keys, "allow_heating_switch")
+        else:
+            _add(other_keys, "other")
+    return curve_keys, hw_keys, other_keys
+
+
+def _other_sentence(other_keys: List[str], sv: bool) -> str:
+    labels: List[str] = []
+    for k in other_keys:
+        pair = OTHER_KEY_LABELS.get(k)
+        if pair is None:
+            continue
+        lbl = pair[0] if sv else pair[1]
+        if lbl not in labels:
+            labels.append(lbl)
+    if not labels:
+        return "Uppdaterade inställningen i pumpen." if sv else "Updated the setting in the pump."
+    joined = ", ".join(labels[:-1]) + (f" och {labels[-1]}" if sv else f" and {labels[-1]}") if len(labels) > 1 else labels[0]
+    return f"Uppdaterade {joined} i pumpen." if sv else f"Updated {joined} in the pump."
+
+
+def _hw_action_sentence(hw_keys: List[str], hw: Dict[str, Any], sv: bool) -> str:
+    if hw_keys == ["hotwater_temp_lux"]:
+        return (
+            "Ändrade varmvattnet till tillfällig lyx."
+            if sv
+            else "Changed hot water to temporary luxury."
+        )
+    m_lbl = _hw_mode_label(str(hw.get("demand_mode") or "normal"), sv)
+    return f"Ändrade varmvattnet till {m_lbl}." if sv else f"Changed hot water to {m_lbl}."
 
 
 def _first_sentence(
@@ -52,8 +131,8 @@ def _first_sentence(
     blocked_reason_sv: str,
     blocked_reason_en: str,
     sv: bool,
-) -> Tuple[str, bool]:
-    """Build B5 first sentence for the decision log. Returns (text, curve_moved)."""
+) -> Tuple[str, int]:
+    """Build B5 first sentence for the decision log. Returns (text, curve_dir)."""
     comb = evaluation.get("combined") or {}
     hw = evaluation.get("hotwater") or {}
     step = _num(comb.get("effective_offset_step_s1")) or 1.0
@@ -68,9 +147,10 @@ def _first_sentence(
             "NibePilot är pausad och ändrar inget i pumpen."
             if sv
             else "NibePilot is paused and changes nothing in the pump."
-        ), False
+        ), 0
 
     if mode == "active":
+        blk_part = ""
         if blk_raw or blk_info:
             plain_blk = _block_sentence(blk_info, sv) if blk_info else ""
             blk_txt = plain_blk if plain_blk else (blk_raw if blk_raw.endswith(".") else f"{blk_raw}.")
@@ -81,48 +161,65 @@ def _first_sentence(
                     if sv
                     else f"The curve stays at {_fmt_curve(cur, sv, step)}."
                 )
-                return f"{blk_txt} {keep}", False
-            return blk_txt, False
-        curve_written, hw_written, other_target = _action_kind(actions)
-        if hw_written and not curve_written:
-            m_lbl = _hw_mode_label(str(hw.get("demand_mode") or "normal"), sv)
-            return (
-                f"Ändrade varmvattnet till {m_lbl}."
-                if sv
-                else f"Changed hot water to {m_lbl}."
-            ), False
-        if (curve_written or (not hw_written and bool(actions))) and new is not None and changed:
-            if cur is not None:
-                return (
-                    f"Ändrade kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
+                blk_part = f"{blk_txt} {keep}"
+            else:
+                blk_part = blk_txt
+
+        curve_keys, hw_keys, other_keys = _action_kind(actions)
+        curve_part = ""
+        c_dir = 0
+        if curve_keys:
+            if "curve_offset_s1" in curve_keys and new is not None:
+                if cur is not None and abs(new - cur) >= 0.05:
+                    c_dir = 1 if new > cur else -1
+                    curve_part = (
+                        f"Ändrade kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
+                        if sv
+                        else f"Changed the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
+                    )
+                else:
+                    curve_part = (
+                        f"Ändrade kurvan till {_fmt_curve(new, sv, step)}."
+                        if sv
+                        else f"Changed the curve to {_fmt_curve(new, sv, step)}."
+                    )
+            else:
+                zones = [k[-1] for k in curve_keys if k[-1:].isdigit()]
+                z_txt = ", ".join(f"S{z}" for z in zones) if zones else "S1"
+                curve_part = (
+                    f"Ändrade kurvan för {z_txt}."
                     if sv
-                    else f"Changed the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
-                ), True
-            return (
-                f"Ändrade kurvan till {_fmt_curve(new, sv, step)}."
-                if sv
-                else f"Changed the curve to {_fmt_curve(new, sv, step)}."
-            ), True
-        if other_target and not curve_written and not hw_written:
-            return (
-                "Uppdaterade inställningen i pumpen."
-                if sv
-                else "Updated the setting in the pump."
-            ), False
+                    else f"Changed the curve for {z_txt}."
+                )
+        hw_part = _hw_action_sentence(hw_keys, hw, sv) if hw_keys else ""
+        other_part = _other_sentence(other_keys, sv) if other_keys else ""
+
+        if hw_keys and not curve_keys and blk_part:
+            return " ".join(p for p in (hw_part, blk_part, other_part) if p), 0
+        if curve_keys and hw_keys:
+            return " ".join(p for p in (curve_part, hw_part, other_part) if p), c_dir
+        if blk_part:
+            return blk_part, 0
+        if curve_keys:
+            return " ".join(p for p in (curve_part, other_part) if p), c_dir
+        if hw_keys:
+            return " ".join(p for p in (hw_part, other_part) if p), 0
+        if other_keys:
+            return other_part, 0
         if cur is not None and changed and new is not None:
             return (
                 f"Kurvan står på {_fmt_curve(cur, sv, step)} och ändras till {_fmt_curve(new, sv, step)} så snart det går."
                 if sv
                 else f"The curve is at {_fmt_curve(cur, sv, step)} and will change to {_fmt_curve(new, sv, step)} as soon as possible."
-            ), False
+            ), 0
         shown = cur if cur is not None else new
         if shown is not None:
             return (
                 f"Kurvan ligger kvar på {_fmt_curve(shown, sv, step)}."
                 if sv
                 else f"The curve stays at {_fmt_curve(shown, sv, step)}."
-            ), False
-        return "", False
+            ), 0
+        return "", 0
 
     # Simulation
     if changed and new is not None:
@@ -131,20 +228,20 @@ def _first_sentence(
                 f"Skulle ändra kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
                 if sv
                 else f"Would change the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
-            ), False
+            ), 0
         return (
             f"Skulle ändra kurvan till {_fmt_curve(new, sv, step)}."
             if sv
             else f"Would change the curve to {_fmt_curve(new, sv, step)}."
-        ), False
+        ), 0
     shown = new if new is not None else cur
     if shown is not None:
         return (
             f"Ingen ändring behövs. Kurvan är {_fmt_curve(shown, sv, step)}."
             if sv
             else f"No change needed. The curve is {_fmt_curve(shown, sv, step)}."
-        ), False
-    return "", False
+        ), 0
+    return "", 0
 
 
 def explain_cycle(
@@ -175,13 +272,13 @@ def explain_cycle(
     texts: Dict[bool, str] = {}
     for sv in (True, False):
         segs: List[str] = []
-        lead, moved = _first_sentence(mode, tel, ev, actions, blocked_reason_sv, blocked_reason_en, sv)
+        lead, curve_dir = _first_sentence(mode, tel, ev, actions, blocked_reason_sv, blocked_reason_en, sv)
         if lead:
             segs.append(lead)
         ind_s = _indoor_sentence(ev, sv)
         if ind_s:
             segs.append(ind_s)
-        extra_s = _extra_why(tel, ev, moved, None, sv)
+        extra_s = _extra_why(tel, ev, curve_dir, None, sv)
         if extra_s:
             segs.append(extra_s)
         hw_s = _hotwater_line(mode, tel, ev, ctx, now_ts, sv)

@@ -325,7 +325,7 @@ class TestCapFallbackToBaseV1938(unittest.TestCase):
         ha, cfg, posted = self._setup(base=1.0)
         actions = asyncio.run(ha.apply_controls(cfg, _ev(-1.0)))
         self.assertEqual(self._sets(posted), [("/services/number/set_value", {"entity_id": EID, "value": 1.0})])
-        self.assertEqual(actions, [{"target": EID, "value": "1.0"}])
+        self.assertEqual(actions, [{"target": EID, "value": "1.0", "key": "curve_offset_s1"}])
         notes = self._notes(posted)
         self.assertEqual(len(notes), 1)
         self.assertEqual(notes[0][1]["notification_id"], "nibepilot_write_guard")

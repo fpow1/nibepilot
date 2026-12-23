@@ -551,7 +551,7 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             if changed:
                 self._record_daily_write(eid, entity_key, before, now_val)
                 self._queue_verify(eid, entity_key)
-                written = {"target": eid, "value": str(now_val)}
+                written = {"target": eid, "value": str(now_val), "key": entity_key}
             stands = now_val
         except Exception as exc:
             error = str(exc)
