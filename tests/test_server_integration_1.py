@@ -1033,7 +1033,9 @@ class NibePilotServerIntegrationTests1(unittest.TestCase):
                 self.assertEqual(old_day["kb_dt_avg"], 3.2)
                 self.assertEqual(old_day["vb_dt_avg"], 6.0)
                 self.assertGreater(old_day["heating_hours"], 0.4)
-                self.assertEqual(old_day["compressor_starts"], 1)
+                # v1.9.58 (L2): first sample of old_day has no prior off-sample within 30 min,
+                # so it must NOT be counted as a fake compressor start even with cpr_start=1.
+                self.assertEqual(old_day["compressor_starts"], 0)
                 self.assertEqual(old_day["price_run_avg"], 0.5)
 
                 # Verify HTTP routes for daily JSON + daily CSV + telemetry CSV

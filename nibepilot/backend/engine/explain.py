@@ -244,7 +244,7 @@ def _first_sentence(
     return "", 0
 
 
-def explain_cycle(
+def explain_cycle_split(
     mode: str,
     telemetry: Dict[str, Any],
     evaluation: Dict[str, Any],
@@ -252,10 +252,12 @@ def explain_cycle(
     blocked_reason_sv: str = "",
     blocked_reason_en: str = "",
     hw_controllable: Optional[bool] = None,
-) -> Tuple[str, str]:
-    """Return (sv, en) plain-language text for one control cycle.
+) -> Tuple[str, str, str, str]:
+    """Return (msg_sv, msg_en, details_sv, details_en) for one control cycle (v1.9.58 L6).
 
-    mode: "active", "simulation", or "paused".
+    ``msg_*`` contains only what happened and why (plus hot water only when hot
+    water itself was changed). ``details_*`` holds the remaining context
+    (hot water otherwise, outdoor, supply, degree minutes, components).
     """
     ev = evaluation if isinstance(evaluation, dict) else {}
     if hw_controllable is not None:
@@ -269,23 +271,49 @@ def explain_cycle(
         "block": ev.get("write_block") if isinstance(ev.get("write_block"), dict) else None,
         "now_ts": now_ts,
     }
-    texts: Dict[bool, str] = {}
+    _, hw_keys, _ = _action_kind(actions)
+    hw_changed = bool(hw_keys)
+    msgs: Dict[bool, str] = {}
+    dets: Dict[bool, str] = {}
     for sv in (True, False):
-        segs: List[str] = []
+        main_segs: List[str] = []
+        det_segs: List[str] = []
         lead, curve_dir = _first_sentence(mode, tel, ev, actions, blocked_reason_sv, blocked_reason_en, sv)
         if lead:
-            segs.append(lead)
+            main_segs.append(lead)
         ind_s = _indoor_sentence(ev, sv)
         if ind_s:
-            segs.append(ind_s)
+            main_segs.append(ind_s)
         extra_s = _extra_why(tel, ev, curve_dir, None, sv)
         if extra_s:
-            segs.append(extra_s)
+            main_segs.append(extra_s)
         hw_s = _hotwater_line(mode, tel, ev, ctx, now_ts, sv)
         if hw_s:
-            segs.append(hw_s)
+            if hw_changed:
+                main_segs.append(hw_s)
+            else:
+                det_segs.append(hw_s)
         det_s = _details_line(tel, ev, sv)
         if det_s:
-            segs.append(det_s)
-        texts[sv] = _clean_text(" ".join(segs))
-    return texts[True], texts[False]
+            det_segs.append(det_s)
+        msgs[sv] = _clean_text(" ".join(main_segs))
+        dets[sv] = _clean_text(" · ".join(det_segs))
+    return msgs[True], msgs[False], dets[True], dets[False]
+
+
+def explain_cycle(
+    mode: str,
+    telemetry: Dict[str, Any],
+    evaluation: Dict[str, Any],
+    actions: Optional[List[Dict[str, Any]]] = None,
+    blocked_reason_sv: str = "",
+    blocked_reason_en: str = "",
+    hw_controllable: Optional[bool] = None,
+) -> Tuple[str, str]:
+    """Return (sv, en) plain-language text for one control cycle (combined message + details)."""
+    msg_sv, msg_en, det_sv, det_en = explain_cycle_split(
+        mode, telemetry, evaluation, actions, blocked_reason_sv, blocked_reason_en, hw_controllable
+    )
+    full_sv = _clean_text(" ".join(p for p in (msg_sv, det_sv) if p))
+    full_en = _clean_text(" ".join(p for p in (msg_en, det_en) if p))
+    return full_sv, full_en

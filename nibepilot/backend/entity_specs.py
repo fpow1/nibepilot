@@ -599,6 +599,18 @@ ENTITY_SPECS: Dict[str, Dict[str, Any]] = {
         value_range=(0.0, 60.0),
         exclude_pattern=_NON_TOTAL_POWER_PATTERN,
     ),
+    "other_heat_power_sensor": _spec(
+        access="read",
+        domains=("sensor",),
+        semantic_kind="power_total",
+        profile_scoped=False,
+        expected_units=POWER_UNITS,
+        forbidden_units=NON_POWER_UNITS,
+        expected_device_classes=("power",),
+        forbidden_device_classes=("temperature", "frequency", "energy", "humidity", "carbon_dioxide", "monetary", "apparent_power", "reactive_power", "power_factor"),
+        value_range=(0.0, 60.0),
+        exclude_pattern=_NON_TOTAL_POWER_PATTERN,
+    ),
     "weather_entity": _spec(
         access="read",
         domains=("weather",),
@@ -804,6 +816,7 @@ OPTIONAL_ENTITY_KEYS: FrozenSet[str] = frozenset({
     "house_power_sensor",     # extern elmätare, additiv
     "pump_power_sensor",      # extern elmätare, additiv
     "pump_power_sensor_2",    # valfri
+    "other_heat_power_sensor",  # v1.9.58 (L5): valfri separat värmepump (summeras aldrig in i NIBE-pumpen)
     "weather_entity",         # valfri
     "extra_room_1", "extra_room_2",
     "away_mode_entity",

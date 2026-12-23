@@ -52,6 +52,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # v1.9.23: "off", "weekly" or "monthly" (replaces weekly_report_enabled).
     "report_frequency": "weekly",
     "weekly_report_last_week": "",
+    "other_heat_name": "",
     "pump_backup_snapshot": {},  # Auto-captured original pump values before first Active Control write
     "pump_profile": {
         "model_id": "f1245",
@@ -160,6 +161,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "house_power_sensor": "",
         "pump_power_sensor": "",
         "pump_power_sensor_2": "",
+        "other_heat_power_sensor": "",
         "weather_entity": "",
         "co2_sensor": "",
         "humidity_sensor": "",
@@ -750,6 +752,10 @@ def validate_config_patch(
         raise ValueError(
             f"Invalid safety.write_notify_target: {notify_target!r} (expected 'notify.<service>' or 'script.<name>')"
         )
+
+    other_name = str(merged_cfg.get("other_heat_name") or "").strip()
+    if len(other_name) > 60:
+        raise ValueError("Invalid other_heat_name: maximum 60 characters")
 
     # P3-4 (v1.9.13): an invalid time_zone used to fall back to the system
     # timezone silently, shifting daily history boundaries without warning.

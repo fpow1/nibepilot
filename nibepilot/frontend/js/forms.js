@@ -608,6 +608,12 @@
         ptype === "air_water" ? t("ent_pump_power_2_air") : t("ent_pump_power_2"),
         ptype === "air_water" || Boolean(((c.entities && c.entities.pump_power_sensor_2) || "").trim()),
       ],
+      [
+        "home",
+        "other_heat_power_sensor",
+        t("ent_other_heat_power"),
+        true,
+      ],
       ["home", "weather_entity", t("ent_weather"), true],
       ["home", "co2_sensor", t("ent_co2"), hasVent || mapped("co2_sensor")],
       ["home", "humidity_sensor", t("ent_humidity"), hasVent || mapped("humidity_sensor")],
@@ -679,6 +685,13 @@
             ${items
               .map(([_, ek, label]) => {
                 const curVal = c.entities[ek] || "";
+                const extraOtherHtml =
+                  ek === "other_heat_power_sensor"
+                    ? `<div class="field-desc">${escapeHtml(t("desc_other_heat_power"))}</div>` +
+                      (curVal.trim()
+                        ? `<input type="text" class="ent-extra-input" maxlength="60" data-cfg-str="other_heat_name" value="${escapeHtml(c.other_heat_name || "")}" placeholder="${escapeHtml(t("ph_other_heat_name"))}" aria-label="${escapeHtml(t("lbl_other_heat_name"))}" />`
+                        : "")
+                    : "";
                 return `
                   <div class="field" id="ent-field-${escapeHtml(ek)}">
                     <div class="field-label-row">
@@ -690,6 +703,7 @@
                       <button type="button" class="ent-picker-clear" aria-label="Rensa" title="Rensa" style="${curVal ? "" : "display:none;"}">×</button>
                       <button type="button" class="ent-picker-toggle" aria-label="Visa entiteter" title="Visa entiteter">▾</button>
                     </div>
+                    ${extraOtherHtml}
                   </div>`;
               })
               .join("")}

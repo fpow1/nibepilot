@@ -25,7 +25,7 @@ class TestCompressorText1943(unittest.TestCase):
 
 class TestWeeklyPriceWording1943(unittest.TestCase):
     def _rep(self, lang, p_avg, p_run):
-        rows = [{"day": f"2026-12-0{d}", "outdoor_avg": 0.0, "price_avg": p_avg, "price_run_avg": p_run} for d in range(1, 7)]
+        rows = [{"day": f"2026-12-0{d}", "samples": 1440, "covered_hours": 24.0, "outdoor_avg": 0.0, "price_avg": p_avg, "price_run_avg": p_run} for d in range(1, 7)]
         cfg = {"location": {"time_zone": TZ}, "operation_mode": "active", "language": lang}
         now = datetime(2026, 12, 12, 12, tzinfo=ZoneInfo(TZ)).timestamp()
         return weekly_report.build_report(rows, {}, cfg, now)["message"]

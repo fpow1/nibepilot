@@ -598,6 +598,11 @@ class TelemetryMixin:
             tel["pump_power_kw"] = p2_kw
         else:
             tel["pump_power_kw"] = None
+        # v1.9.58 (L5): optional separate heat pump meter — NEVER summed into pump_power_kw.
+        other_eid = str(ent_map.get("other_heat_power_sensor", "") or "").strip()
+        tel["other_heat_power_kw"] = (
+            _read_power_kw("other_heat_power_sensor", other_eid, non_negative=True) if other_eid else None
+        )
 
         # Nibe Alarm status (F-series 45001, S-series 1975/31976, or myUplink binary_sensor.*_alarm)
         alarm_eid = ent_map.get("alarm_number", "")

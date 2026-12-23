@@ -36,6 +36,9 @@ _KWH_WINDOW_COST_COLUMNS = {
     "pump_kwh": "pump_cost_sek",
 }
 _KWH_WINDOWS: Tuple[Tuple[str, int], ...] = (("7d", 7), ("30d", 30), ("180d", 180), ("365d", 365))
+_DECISION_RETENTION_DAYS = 35
+_DECISION_RETENTION_MAX_ROWS = 5000
+_START_GAP_SEC = 1800.0
 
 
 def _is_row_running(row: sqlite3.Row) -> Tuple[bool, bool]:
@@ -147,6 +150,7 @@ class HistoryStore:
                     compressor_freq REAL,
                     heater_power REAL,
                     pump_power_kw REAL,
+                    other_heat_power_kw REAL,
                     house_power_kw REAL,
                     priority_mode TEXT,
                     offset_s1 REAL,
@@ -181,10 +185,13 @@ class HistoryStore:
                     price_run_avg REAL,
                     pump_kwh REAL,
                     pump_cost_sek REAL,
+                    other_heat_kwh REAL,
+                    other_heat_cost_sek REAL,
                     heater_kwh REAL,
                     heater_cost_sek REAL,
                     house_kwh REAL,
                     house_cost_sek REAL,
+                    covered_hours REAL,
                     has_gaps INTEGER DEFAULT 0,
                     updated_ts REAL
                 );
@@ -195,7 +202,9 @@ class HistoryStore:
                     mode TEXT NOT NULL,
                     category TEXT NOT NULL,
                     msg_sv TEXT NOT NULL,
-                    msg_en TEXT NOT NULL
+                    msg_en TEXT NOT NULL,
+                    details_sv TEXT DEFAULT '',
+                    details_en TEXT DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_decision_ts ON decision_log(ts DESC);
                 CREATE TABLE IF NOT EXISTS compressor_daily (
@@ -208,15 +217,19 @@ class HistoryStore:
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(telemetry)").fetchall()}
-            for col_name in ("calc_supply_s1", "brine_in_2", "brine_out_2", "pump_power_kw", "house_power_kw"):
+            for col_name in ("calc_supply_s1", "brine_in_2", "brine_out_2", "pump_power_kw", "other_heat_power_kw", "house_power_kw"):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE telemetry ADD COLUMN {col_name} REAL")
             d_cols = {r["name"] for r in conn.execute("PRAGMA table_info(daily_summary)").fetchall()}
-            for col_name in ("pump_kwh", "pump_cost_sek", "heater_kwh", "heater_cost_sek", "house_kwh", "house_cost_sek"):
+            for col_name in ("pump_kwh", "pump_cost_sek", "other_heat_kwh", "other_heat_cost_sek", "heater_kwh", "heater_cost_sek", "house_kwh", "house_cost_sek", "covered_hours"):
                 if col_name not in d_cols:
                     conn.execute(f"ALTER TABLE daily_summary ADD COLUMN {col_name} REAL")
             if "has_gaps" not in d_cols:
                 conn.execute("ALTER TABLE daily_summary ADD COLUMN has_gaps INTEGER DEFAULT 0")
+            l_cols = {r["name"] for r in conn.execute("PRAGMA table_info(decision_log)").fetchall()}
+            for col_name in ("details_sv", "details_en"):
+                if col_name not in l_cols:
+                    conn.execute(f"ALTER TABLE decision_log ADD COLUMN {col_name} TEXT DEFAULT ''")
             has_telemetry = conn.execute("SELECT COUNT(*) AS c FROM telemetry").fetchone()["c"] > 0
 
         if has_telemetry:
@@ -275,26 +288,32 @@ class HistoryStore:
                         now - 7200,
                         "simulation",
                         "price",
-                        "Pristopp 1.62 kr/kWh – beräknad kurvjustering S1: -2.0 (Simuleringsläge)",
-                        "Price peak 1.62 SEK/kWh – calculated S1 offset: -2.0 (Simulation mode)",
+                        "Skulle ändra kurvan från 0 till −2. Elen är dyr just nu, så priset drar ner kurvan.",
+                        "Would change the curve from 0 to −2. Electricity is expensive right now, so the price pulls the curve down.",
+                        "Ute −2,4 °C · framledning 35,2 °C · gradminuter −140 · varmvatten 50,1 °C · elpris 1,62 kr/kWh",
+                        "Outdoor −2.4 °C · supply 35.2 °C · degree minutes −140 · hot water 50.1 °C · price 1.62 SEK/kWh",
                     ),
                     (
                         now - 3600,
                         "simulation",
                         "weather",
-                        "Kallfront i prognos (-5.1°C om 6h) – förvärmning +1.0",
-                        "Cold front in forecast (-5.1°C in 6h) – pre-heating +1.0",
+                        "Skulle ändra kurvan från 0 till +1. Det blir kallare i prognosen, så kurvan höjs i förväg.",
+                        "Would change the curve from 0 to +1. Colder weather is in the forecast, so the curve is raised in advance.",
+                        "Ute −1,8 °C · prognos −5,1 °C om 6 h · gradminuter −120",
+                        "Outdoor −1.8 °C · forecast −5.1 °C in 6 h · degree minutes −120",
                     ),
                     (
                         now - 900,
                         "simulation",
                         "hotwater",
-                        "Varmvatten i komfortzon (51.2°C), väntar på lägsta nattpris för boost",
-                        "Hot water in comfort range (51.2°C), awaiting cheapest night slot for boost",
+                        "Ingen ändring behövs. Varmvattnet väntar på lägre elpris före nästa laddning.",
+                        "No change needed. Hot water is waiting for a lower electricity price before the next charge.",
+                        "Varmvatten 51,2 °C · elpris 0,94 kr/kWh",
+                        "Hot water 51.2 °C · price 0.94 SEK/kWh",
                     ),
                 ]
                 conn.executemany(
-                    "INSERT INTO decision_log (ts, mode, category, msg_sv, msg_en) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO decision_log (ts, mode, category, msg_sv, msg_en, details_sv, details_en) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     demo_logs,
                 )
 
@@ -327,7 +346,7 @@ class HistoryStore:
                         None, None, None, None,
                         3.3, 5.8, sup_avg,
                         heat_h, hw_h, aux_h, starts,
-                        p_avg, p_run, None, None, None, None, None, None, now,
+                        p_avg, p_run, None, None, None, None, None, None, None, None, 24.0, now,
                     ))
                 conn.executemany(
                     """
@@ -338,8 +357,9 @@ class HistoryStore:
                         kb_dt_avg, vb_dt_avg, supply_avg,
                         heating_hours, hotwater_hours, heater_hours, compressor_starts,
                         price_avg, price_run_avg, pump_kwh, pump_cost_sek,
-                        heater_kwh, heater_cost_sek, house_kwh, house_cost_sek, updated_ts
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        other_heat_kwh, other_heat_cost_sek,
+                        heater_kwh, heater_cost_sek, house_kwh, house_cost_sek, covered_hours, updated_ts
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     daily_rows,
                 )
@@ -350,11 +370,15 @@ class HistoryStore:
         """Aggregate 1-minute telemetry rows into persistent multi-year `daily_summary` rows."""
         now = time.time()
         with self._conn_ctx() as conn:
+            prev_row = None
             if days_back > 0:
                 cutoff = now - days_back * 86400.0
                 rows = conn.execute(
                     "SELECT * FROM telemetry WHERE ts >= ? ORDER BY ts ASC", (cutoff,)
                 ).fetchall()
+                prev_row = conn.execute(
+                    "SELECT * FROM telemetry WHERE ts < ? ORDER BY ts DESC LIMIT 1", (cutoff,)
+                ).fetchone()
             else:
                 rows = conn.execute("SELECT * FROM telemetry ORDER BY ts ASC").fetchall()
 
@@ -377,9 +401,23 @@ class HistoryStore:
                 ).fetchall():
                     existing_samples[str(er["day"])] = int(er["samples"] or 0)
 
+            # Carry compressor running state and timestamp across day boundaries
+            # (v1.9.58 L2) so a run from 23:00-01:00 counts as exactly 1 start
+            # on the first day, and neither first-of-day nor post-gap samples
+            # invent fake starts.
+            if prev_row is not None:
+                prev_running: Optional[bool] = _is_row_running(prev_row)[0]
+                prev_ts: Optional[float] = float(prev_row["ts"])
+            else:
+                prev_running = None
+                prev_ts = None
+
             upserts: List[Tuple[Any, ...]] = []
             for day_key, day_rows in sorted(by_day.items()):
                 if day_key < today_key and existing_samples.get(day_key, 0) > len(day_rows):
+                    last_r = day_rows[-1]
+                    prev_running = _is_row_running(last_r)[0]
+                    prev_ts = float(last_r["ts"])
                     continue
                 out_vals: List[float] = []
                 in_vals: List[float] = []
@@ -400,13 +438,15 @@ class HistoryStore:
                 heat_sec = 0.0
                 hw_sec = 0.0
                 add_sec = 0.0
-                flag_starts = 0
                 trans_starts = 0
-                prev_running = False
                 has_pump_pwr = False
                 has_pump_price = False
                 pump_kwh = 0.0
                 pump_cost_sek = 0.0
+                has_other_pwr = False
+                has_other_price = False
+                other_heat_kwh = 0.0
+                other_heat_cost_sek = 0.0
                 kwh_price_num = 0.0
                 kwh_price_den = 0.0
                 # E3 (v1.9.13): measured aux-heater energy — integrate
@@ -435,16 +475,22 @@ class HistoryStore:
                 gap_count = 0
 
                 for idx, r in enumerate(day_rows):
-                    raw_dt = (float(day_rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(day_rows) else 60.0
-                    if raw_dt > 1800.0:
+                    r_ts = float(r["ts"])
+                    raw_dt = (float(day_rows[idx + 1]["ts"]) - r_ts) if idx + 1 < len(day_rows) else 60.0
+                    if raw_dt > _START_GAP_SEC:
                         gap_count += 1
-                    dt_sec = (float(day_rows[idx + 1]["ts"]) - float(r["ts"])) if idx + 1 < len(day_rows) else 60.0
-                    dt_sec = min(max(dt_sec, 0.0), 1800.0)
+                    dt_sec = min(max(raw_dt, 0.0), _START_GAP_SEC)
                     is_running, is_hw_prio = _is_row_running(r)
-                    flag_starts += int(r["cpr_start"] or 0)
-                    if is_running and not prev_running:
+                    gap_from_prev = (r_ts - prev_ts) if prev_ts is not None else None
+                    if (
+                        is_running
+                        and prev_running is False
+                        and gap_from_prev is not None
+                        and 0.0 <= gap_from_prev <= _START_GAP_SEC
+                    ):
                         trans_starts += 1
                     prev_running = is_running
+                    prev_ts = r_ts
 
                     if r["outdoor_temp"] is not None:
                         out_vals.append(float(r["outdoor_temp"]))
@@ -518,6 +564,14 @@ class HistoryStore:
                             kwh_price_num += step_kwh * p_row
                             kwh_price_den += step_kwh
 
+                    if "other_heat_power_kw" in r.keys() and r["other_heat_power_kw"] is not None:
+                        has_other_pwr = True
+                        step_other = max(0.0, float(r["other_heat_power_kw"])) * (dt_sec / 3600.0)
+                        other_heat_kwh += step_other
+                        if r["price"] is not None:
+                            has_other_price = True
+                            other_heat_cost_sek += step_other * float(r["price"])
+
                     if r["price"] is not None:
                         pf = float(r["price"])
                         price_all.append(pf)
@@ -529,6 +583,7 @@ class HistoryStore:
                 bi2 = br_in2_run or br_in2_all
                 bo2 = br_out2_run or br_out2_all
                 run_price_final = round(kwh_price_num / kwh_price_den, 3) if kwh_price_den > 0.05 else _safe_avg(price_run, 3)
+                covered_h = self._compute_covered_hours([float(r["ts"]) for r in day_rows], gap_sec=_START_GAP_SEC)
 
                 upserts.append((
                     day_key,
@@ -551,15 +606,18 @@ class HistoryStore:
                     round(heat_sec / 3600.0, 2),
                     round(hw_sec / 3600.0, 2),
                     round(add_sec / 3600.0, 2),
-                    max(flag_starts, trans_starts),
+                    trans_starts,
                     _safe_avg(price_all, 3),
                     run_price_final,
                     round(pump_kwh, 2) if has_pump_pwr else None,
                     round(pump_cost_sek, 1) if (has_pump_pwr and has_pump_price) else None,
+                    round(other_heat_kwh, 2) if has_other_pwr else None,
+                    round(other_heat_cost_sek, 1) if (has_other_pwr and has_other_price) else None,
                     round(heater_kwh, 2) if has_heater_pwr else None,
                     round(heater_cost_sek, 1) if (has_heater_pwr and has_heater_price) else None,
                     round(house_kwh, 2) if has_house_pwr else None,
                     round(house_cost_sek, 1) if (has_house_pwr and has_house_price) else None,
+                    covered_h,
                     1 if gap_count > 0 else 0,
                     now,
                 ))
@@ -574,8 +632,9 @@ class HistoryStore:
                     kb_dt_avg, vb_dt_avg, supply_avg,
                     heating_hours, hotwater_hours, heater_hours, compressor_starts,
                     price_avg, price_run_avg, pump_kwh, pump_cost_sek,
-                    heater_kwh, heater_cost_sek, house_kwh, house_cost_sek, has_gaps, updated_ts
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    other_heat_kwh, other_heat_cost_sek,
+                    heater_kwh, heater_cost_sek, house_kwh, house_cost_sek, covered_hours, has_gaps, updated_ts
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(day) DO UPDATE SET
                     samples=excluded.samples,
                     outdoor_avg=excluded.outdoor_avg,
@@ -601,10 +660,13 @@ class HistoryStore:
                     price_run_avg=excluded.price_run_avg,
                     pump_kwh=excluded.pump_kwh,
                     pump_cost_sek=excluded.pump_cost_sek,
+                    other_heat_kwh=excluded.other_heat_kwh,
+                    other_heat_cost_sek=excluded.other_heat_cost_sek,
                     heater_kwh=excluded.heater_kwh,
                     heater_cost_sek=excluded.heater_cost_sek,
                     house_kwh=excluded.house_kwh,
                     house_cost_sek=excluded.house_cost_sek,
+                    covered_hours=excluded.covered_hours,
                     has_gaps=excluded.has_gaps,
                     updated_ts=excluded.updated_ts
                 """,
@@ -650,6 +712,7 @@ class HistoryStore:
                     "heater",
                     f"Elpatronen startade ({float(heater_now):.1f} kW).",
                     f"Auxiliary heater started ({float(heater_now):.1f} kW).",
+                    always_log=True,
                 )
             elif self._last_heater_on is True and not heater_on:
                 mode_now = str((evaluation or {}).get("mode") or "simulation")
@@ -658,6 +721,7 @@ class HistoryStore:
                     "heater",
                     "Elpatronen stannade.",
                     "Auxiliary heater stopped.",
+                    always_log=True,
                 )
             self._last_heater_on = heater_on
 
@@ -676,8 +740,8 @@ class HistoryStore:
                 INSERT OR REPLACE INTO telemetry (
                     ts, outdoor_temp, indoor_temp_s1, supply_temp_s1, calc_supply_s1, return_temp,
                     brine_in, brine_out, brine_in_2, brine_out_2, hotwater_top, degree_minutes, compressor_freq,
-                    heater_power, pump_power_kw, house_power_kw, priority_mode, offset_s1, price, cpr_start
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    heater_power, pump_power_kw, other_heat_power_kw, house_power_kw, priority_mode, offset_s1, price, cpr_start
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -695,6 +759,7 @@ class HistoryStore:
                     effective_cpr_val,
                     telemetry.get("heater_power"),
                     telemetry.get("pump_power_kw"),
+                    telemetry.get("other_heat_power_kw"),
                     telemetry.get("house_power_kw"),
                     str(telemetry.get("priority_mode", "heating")),
                     recorded_offset_s1 if recorded_offset_s1 is not None else evaluation.get("combined", {}).get("offset_s1"),
@@ -714,21 +779,46 @@ class HistoryStore:
         with self._conn_ctx() as conn:
             conn.execute("DELETE FROM telemetry WHERE ts < ?", (prune_cutoff,))
 
-    def log_decision(self, mode: str, category: str, msg_sv: str, msg_en: str) -> None:
+    def log_decision(
+        self,
+        mode: str,
+        category: str,
+        msg_sv: str,
+        msg_en: str,
+        details_sv: str = "",
+        details_en: str = "",
+        always_log: bool = False,
+    ) -> None:
         now = time.time()
+        age_cutoff = now - _DECISION_RETENTION_DAYS * 86400.0
         with self._conn_ctx() as conn:
-            last = conn.execute(
-                "SELECT msg_sv, mode FROM decision_log ORDER BY id DESC LIMIT 1"
-            ).fetchone()
-            if last and last["msg_sv"] == msg_sv and last["mode"] == mode:
-                return
+            if not always_log:
+                last = conn.execute(
+                    "SELECT msg_sv, mode FROM decision_log ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                if last and last["msg_sv"] == msg_sv and last["mode"] == mode:
+                    return
             conn.execute(
-                "INSERT INTO decision_log (ts, mode, category, msg_sv, msg_en) VALUES (?, ?, ?, ?, ?)",
-                (now, mode, category, msg_sv, msg_en),
+                "INSERT INTO decision_log (ts, mode, category, msg_sv, msg_en, details_sv, details_en) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (now, mode, category, msg_sv, msg_en, details_sv or "", details_en or ""),
             )
+            conn.execute("DELETE FROM decision_log WHERE ts < ?", (age_cutoff,))
             conn.execute(
-                "DELETE FROM decision_log WHERE id NOT IN (SELECT id FROM decision_log ORDER BY id DESC LIMIT 300)"
+                "DELETE FROM decision_log WHERE id NOT IN (SELECT id FROM decision_log ORDER BY id DESC LIMIT ?)",
+                (_DECISION_RETENTION_MAX_ROWS,),
             )
+
+    def earliest_decision_ts(self) -> Optional[float]:
+        """Oldest timestamp currently stored in decision_log, or None if empty."""
+        with self._conn_ctx() as conn:
+            row = conn.execute("SELECT MIN(ts) AS m FROM decision_log").fetchone()
+        return float(row["m"]) if row and row["m"] is not None else None
+
+    def has_any_daily_data_before(self, day_str: str) -> bool:
+        """True if daily_summary holds at least one day strictly before day_str."""
+        with self._conn_ctx() as conn:
+            row = conn.execute("SELECT 1 FROM daily_summary WHERE day < ? LIMIT 1", (day_str,)).fetchone()
+        return row is not None
 
     def _record_compressor(self, tel: Dict[str, Any], now: float, tz_name: Optional[str]) -> None:
         """v1.9.22: per-day min/max of the pump's own compressor counters
@@ -910,7 +1000,8 @@ class HistoryStore:
             "kb_dt_avg", "vb_dt_avg",
             "heating_hours", "hotwater_hours", "heater_hours", "compressor_starts",
             "price_avg", "price_run_avg", "pump_kwh", "pump_cost_sek",
-            "heater_kwh", "heater_cost_sek", "house_kwh", "house_cost_sek", "has_gaps",
+            "other_heat_kwh", "other_heat_cost_sek",
+            "heater_kwh", "heater_cost_sek", "house_kwh", "house_cost_sek", "covered_hours", "has_gaps",
         ]
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -947,10 +1038,10 @@ class HistoryStore:
         cutoff = time.time() - hours_clamped * 3600.0
         with self._conn_ctx() as conn:
             rows = conn.execute(
-                "SELECT ts, mode, category, msg_sv, msg_en FROM decision_log WHERE ts >= ? ORDER BY ts ASC, id ASC",
+                "SELECT ts, mode, category, msg_sv, msg_en, details_sv, details_en FROM decision_log WHERE ts >= ? ORDER BY ts ASC, id ASC",
                 (cutoff,),
             ).fetchall()
-        cols = ["time_local", "time_utc", "mode", "category", "msg_sv", "msg_en"]
+        cols = ["time_local", "time_utc", "mode", "category", "msg_sv", "msg_en", "details_sv", "details_en"]
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(cols)
@@ -965,6 +1056,8 @@ class HistoryStore:
                 _csv_safe_cell(_scrub_decision_text(r["category"], redact_secrets)),
                 _csv_safe_cell(_scrub_decision_text(r["msg_sv"], redact_secrets)),
                 _csv_safe_cell(_scrub_decision_text(r["msg_en"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["details_sv"], redact_secrets)),
+                _csv_safe_cell(_scrub_decision_text(r["details_en"], redact_secrets)),
             ])
         return "\ufeff" + buf.getvalue()
 

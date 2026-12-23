@@ -3,18 +3,20 @@
   "use strict";
 
   const NP = (window.NibePilot = window.NibePilot || {});
+  let lastReport = null;
 
   // The report is Markdown for Home Assistant; here it is shown as plain
   // text lines (bold markers stripped), never as HTML.
   function renderPreview(rep) {
+    lastReport = rep || null;
     const box = document.getElementById("weeklyReportPreview");
     if (!box) return;
     box.textContent = "";
     const title = document.createElement("div");
     title.className = "weekly-title";
-    title.textContent = rep.title || "";
+    title.textContent = (rep && rep.title) || "";
     box.appendChild(title);
-    String(rep.message || "")
+    String((rep && rep.message) || "")
       .split("\n")
       .filter((l) => l.trim())
       .forEach((line) => {
@@ -24,6 +26,16 @@
         row.textContent = (bullet ? line.slice(2) : line).replace(/\*\*/g, "");
         box.appendChild(row);
       });
+    const nextText = (rep && rep.next_report_text) || "";
+    const sel = document.getElementById("reportFrequency");
+    const isOff = sel && sel.value === "off";
+    if (nextText && !isOff) {
+      const nextEl = document.createElement("div");
+      nextEl.className = "weekly-next-note";
+      nextEl.textContent = nextText;
+      box.appendChild(nextEl);
+    }
+    syncToggle();
   }
 
   function syncToggle() {
@@ -36,7 +48,11 @@
     }
     const btn = document.getElementById("btnWeeklySend");
     const off = sel && sel.value === "off";
-    if (btn) btn.disabled = off || !(NP.state && NP.state.haInfo && NP.state.haInfo.connected);
+    const insufficient = Boolean(lastReport && lastReport.insufficient_data);
+    if (btn) {
+      btn.disabled = off || insufficient || !(NP.state && NP.state.haInfo && NP.state.haInfo.connected);
+      btn.title = insufficient && lastReport && lastReport.message ? lastReport.message : "";
+    }
   }
 
   NP.refreshWeeklyReport = async function refreshWeeklyReport() {

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "nibepilot"))
 from backend.main import NibePilotApp, route_request  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXPECTED_HEADER = ["time_local", "time_utc", "mode", "category", "msg_sv", "msg_en"]
+EXPECTED_HEADER = ["time_local", "time_utc", "mode", "category", "msg_sv", "msg_en", "details_sv", "details_en"]
 
 
 def _split_resp(raw: bytes) -> Tuple[bytes, bytes]:
@@ -112,7 +112,7 @@ class TestDecisionsCsvExport(unittest.TestCase):
             self.assertIn(b"200 OK", hdr)
             parsed = _parse_csv(body)
             self.assertEqual(len(parsed), 2)
-            self.assertEqual(len(parsed[1]), 6)
+            self.assertEqual(len(parsed[1]), 8)
             self.assertEqual(parsed[1][4], sv)
             self.assertEqual(parsed[1][5], en)
 

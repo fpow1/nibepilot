@@ -339,6 +339,7 @@
     "house_power_sensor",
     "pump_power_sensor",
     "pump_power_sensor_2",
+    "other_heat_power_sensor",
     "weather_entity",
     "co2_sensor",
     "humidity_sensor",
