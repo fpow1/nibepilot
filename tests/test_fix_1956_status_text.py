@@ -135,8 +135,8 @@ class TestStatusTextExactAndMatrix(unittest.TestCase):
         self.assertEqual(st["sv"]["mode_note"], "")
         self.assertEqual(
             st["sv"]["why"],
-            "Inne 21,3 °C, mål 21,0 °C. Kurvan ligger kvar på +1. "
-            "Uträkningen ger +0,5, men skillnaden är för liten för att ändra. "
+            "Inne 21,3 °C, 0,3 °C över målet 21,0 °C. Kurvan ligger kvar på ditt grundläge +1. "
+            "Skillnaden är för liten för att sänka den. "
             "Elpriset är normalt, så ingen prisjustering nu.",
         )
         self.assertEqual(
@@ -146,11 +146,11 @@ class TestStatusTextExactAndMatrix(unittest.TestCase):
         )
         self.assertEqual(
             st["sv"]["details"],
-            "Ute 3,9 °C · framledning 31,7 °C · gradminuter \u221266 · elpris 1,40 kr/kWh · bas +1,0 · inne \u22120,5 · duschinlärning 210/336 h",
+            "Ute 3,9 °C · framledning 31,7 °C · gradminuter \u221266 · elpris 1,40 kr/kWh · bas +1,0 · inne \u22120,5 · duschinlärning 210/336 h · uträknat +0,5 (för nära +1 för en ny ändring)",
         )
         self.assertEqual(st["en"]["headline"], "The pump is resting, the house is warm enough.")
-        self.assertIn("Indoor 21.3 °C, target 21.0 °C.", st["en"]["why"])
-        self.assertIn("The calculation gives +0.5, but the difference is too small to change.", st["en"]["why"])
+        self.assertIn("Indoor 21.3 °C, 0.3 °C above the target 21.0 °C.", st["en"]["why"])
+        self.assertIn("The curve stays at your base setting +1. The difference is too small to lower it.", st["en"]["why"])
         self.assertIn("about 5 days", st["en"]["hotwater"])
         self.assertIn("Outdoor 3.9 °C · supply 31.7 °C", st["en"]["details"])
 
@@ -270,9 +270,12 @@ class TestStatusTextExactAndMatrix(unittest.TestCase):
         for cur in (1.0, 0.0):
             ev = _base_ev(combined={**_base_ev()["combined"], "raw_s1": 0.5, "offset_s1": cur})
             st = build_status("active", _base_tel(current_offset_s1=cur), ev, _ctx())
-            exp_sv = "+1" if cur == 1.0 else "0"
-            self.assertIn(f"Kurvan ligger kvar på {exp_sv}.", st["sv"]["why"])
-            self.assertIn("Uträkningen ger +0,5, men skillnaden är för liten för att ändra.", st["sv"]["why"])
+            exp_sv = (
+                "Kurvan ligger kvar på ditt grundläge +1. Skillnaden är för liten för att sänka den."
+                if cur == 1.0
+                else "Därför är kurvan sänkt från ditt grundläge +1 till 0."
+            )
+            self.assertIn(exp_sv, st["sv"]["why"])
             self.assertNotIn("avrundas", st["sv"]["why"].lower())
             self.assertNotIn("rounded", st["en"]["why"].lower())
 
@@ -531,7 +534,7 @@ class TestPr99ReviewFixes(unittest.TestCase):
             combined={"offset_s1": -1.0, "raw_s1": -1.0, "price_applied": -2.0},
         )
         st_ex1 = build_status("active", _base_tel(current_offset_s1=-2.0), ev_ex1, _ctx(wrote_physically=True))
-        self.assertIn("Kurvan ändrades från \u22122 till \u22121.", st_ex1["sv"]["why"])
+        self.assertIn("Kurvan höjdes från \u22122 till \u22121, men är fortfarande under ditt grundläge +1.", st_ex1["sv"]["why"])
         self.assertIn("Elen är mycket dyr nu, vilket drar kurvan nedåt.", st_ex1["sv"]["why"])
 
         ev_ex2 = _base_ev(
@@ -540,7 +543,7 @@ class TestPr99ReviewFixes(unittest.TestCase):
             combined={"offset_s1": -1.0, "raw_s1": -1.0, "weather_applied": 1.0},
         )
         st_ex2 = build_status("active", _base_tel(current_offset_s1=0.0), ev_ex2, _ctx(wrote_physically=True))
-        self.assertIn("Kurvan ändrades från 0 till \u22121.", st_ex2["sv"]["why"])
+        self.assertIn("Kurvan sänktes från 0 till \u22121.", st_ex2["sv"]["why"])
         self.assertIn("Det blir kallare (\u22124 °C om 6 h), vilket drar kurvan uppåt.", st_ex2["sv"]["why"])
 
     def test_explain_cycle_action_keys_and_hw_precedence(self) -> None:
