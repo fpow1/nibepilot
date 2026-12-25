@@ -16,7 +16,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.entity_specs import (
     MYUPLINK_BETA_MAX_KELVIN_PER_DAY,
+    MYUPLINK_BETA_MAX_KELVIN_PER_WINDOW,
     MYUPLINK_BETA_MAX_WRITES_PER_DAY,
+    MYUPLINK_BETA_MAX_WRITES_PER_WINDOW,
+    MYUPLINK_BETA_WINDOW_SEC,
     resolve_mapping_profile,
 )
 from backend.tz_util import local_dt, set_default_timezone
@@ -152,7 +155,15 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         self._confirmed_writes_queue: List[Dict[str, Any]] = []
         self._late_confirm_meta: Dict[str, Tuple[str, Optional[str]]] = {}
         # v1.9.17: daily write caps (per local day, in memory).
-        self._daily_caps: Dict[str, Any] = {"day": "", "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
+        self._daily_caps: Dict[str, Any] = {
+            "day": "",
+            "writes": {},
+            "kelvin": 0.0,
+            "logged": set(),
+            "window_logged": set(),
+            "fallback": {},
+            "window_writes": [],
+        }
         self._daily_caps_path: Optional[Path] = None
         # v1.9.17: foreign-change detection. Last curve offset value that
         # NibePilot wrote or accepted, per entity id. A different value on
@@ -338,6 +349,29 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         except Exception as exc:  # never let bookkeeping break a write
             logger.debug("Could not save own write for %s: %s", entity_id, exc)
 
+    @staticmethod
+    def _clean_window_writes(raw_list: Any, now_ts: Optional[float] = None) -> List[Dict[str, Any]]:
+        if not isinstance(raw_list, list):
+            return []
+        now = time.time() if now_ts is None else float(now_ts)
+        cutoff = now - MYUPLINK_BETA_WINDOW_SEC
+        cleaned: List[Dict[str, Any]] = []
+        for item in raw_list:
+            if not isinstance(item, dict):
+                continue
+            ts = _parse_float(item.get("ts"))
+            k = _parse_float(item.get("k"))
+            eid = item.get("eid")
+            if ts is None or not math.isfinite(ts) or ts <= cutoff:
+                continue
+            if k is None or not math.isfinite(k) or k < 0.0:
+                k = 0.0
+            if not isinstance(eid, str) or not eid:
+                continue
+            cleaned.append({"ts": float(ts), "k": round(float(k), 4), "eid": eid})
+        cleaned.sort(key=lambda w: w["ts"])
+        return cleaned
+
     def _load_daily_caps(self, tz_name: Optional[str] = None) -> None:
         if not self._daily_caps_path or not self._daily_caps_path.is_file():
             return
@@ -347,8 +381,20 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             return
         if not isinstance(raw, dict):
             return
-        today = local_dt(time.time(), tz_name).strftime("%Y-%m-%d")
+        now = time.time()
+        window_writes = self._clean_window_writes(raw.get("window_writes"), now)
+        today = local_dt(now, tz_name).strftime("%Y-%m-%d")
         if str(raw.get("day") or "") != today:
+            # Midnight rollover still preserves recent rolling 6 h window writes.
+            self._daily_caps = {
+                "day": today,
+                "writes": {},
+                "kelvin": 0.0,
+                "logged": set(),
+                "window_logged": set(),
+                "fallback": {},
+                "window_writes": window_writes,
+            }
             return
         writes_raw = raw.get("writes") if isinstance(raw.get("writes"), dict) else {}
         writes: Dict[str, int] = {}
@@ -365,16 +411,27 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
         fallback: Dict[str, Optional[float]] = {}
         for k, v in fallback_raw.items():
             fallback[str(k)] = _parse_float(v)
-        self._daily_caps = {"day": today, "writes": writes, "kelvin": kelvin, "logged": set(), "fallback": fallback}
+        self._daily_caps = {
+            "day": today,
+            "writes": writes,
+            "kelvin": kelvin,
+            "logged": set(),
+            "window_logged": set(),
+            "fallback": fallback,
+            "window_writes": window_writes,
+        }
 
     def _save_daily_caps(self) -> None:
         if not self._daily_caps_path:
             return
+        window_writes = self._clean_window_writes(self._daily_caps.get("window_writes"))
+        self._daily_caps["window_writes"] = window_writes
         payload = {
             "day": str(self._daily_caps.get("day") or ""),
             "writes": dict(self._daily_caps.get("writes") or {}),
             "kelvin": round(float(self._daily_caps.get("kelvin") or 0.0), 3),
             "fallback": dict(self._daily_caps.get("fallback") or {}),
+            "window_writes": window_writes,
         }
         try:
             self._daily_caps_path.parent.mkdir(parents=True, exist_ok=True)
@@ -385,17 +442,30 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             logger.debug("Could not persist daily caps: %s", exc)
 
     def _caps_today(self, tz_name: Optional[str] = None) -> Dict[str, Any]:
-        day = local_dt(time.time(), tz_name).strftime("%Y-%m-%d")
+        now = time.time()
+        day = local_dt(now, tz_name).strftime("%Y-%m-%d")
         old_day = self._daily_caps.get("day")
         if old_day != day:
-            self._daily_caps = {"day": day, "writes": {}, "kelvin": 0.0, "logged": set(), "fallback": {}}
+            window_writes = self._clean_window_writes(self._daily_caps.get("window_writes"), now)
+            self._daily_caps = {
+                "day": day,
+                "writes": {},
+                "kelvin": 0.0,
+                "logged": set(),
+                "window_logged": set(),
+                "fallback": {},
+                "window_writes": window_writes,
+            }
             self._cap_fallback_attempts = {}
             if old_day:
                 self._save_daily_caps()
+        else:
+            self._daily_caps.setdefault("window_writes", [])
+            self._daily_caps.setdefault("window_logged", set())
         return self._daily_caps
 
-    def daily_cap_block_reason(self, eid: str, entity_key: Optional[str], new_value: Optional[float], config: Dict[str, Any]) -> Optional[str]:
-        """Return why a write is over today's cap, or None when it may go."""
+    def daily_cap_only_block_reason(self, eid: str, entity_key: Optional[str], new_value: Optional[float], config: Dict[str, Any]) -> Optional[str]:
+        """Return why a write is over today's calendar-day cap, or None when it may go."""
         if not entity_key:
             return None
         safety = config.get("safety", {}) if isinstance(config, dict) else {}
@@ -409,13 +479,13 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             max_writes = min(max_writes, 48)
             max_kelvin = min(max_kelvin, 40.0)
         elif beta == "myuplink":
-            # v1.9.21 myUplink beta: cloud writes stay tightly capped for cloud API limits.
+            # v1.9.60 (#98): myUplink beta calendar-day cap raised to 24 / 20 K,
+            # paired with a rolling 6 h window cap (8 writes / 8 K).
             max_writes = min(max_writes, MYUPLINK_BETA_MAX_WRITES_PER_DAY)
             max_kelvin = min(max_kelvin, MYUPLINK_BETA_MAX_KELVIN_PER_DAY)
         caps = self._caps_today(tz_name)
         # v1.9.38: keep one write of today's budget for the fallback to the
-        # base offset, so that write also stays inside the cap (incl. the
-        # myUplink beta's 12 writes per day).
+        # base offset, so that write also stays inside the cap.
         reserve = 1 if entity_key.startswith("curve_offset_s") and eid not in (caps.get("fallback") or {}) else 0
         if int(caps["writes"].get(eid, 0)) >= max_writes - reserve:
             return f"{eid}: dagens tak på {max_writes} skrivningar är nått"
@@ -424,6 +494,94 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
             delta = abs(float(new_value) - prev) if prev is not None else 0.0
             if caps["kelvin"] + delta > max_kelvin + 1e-9:
                 return f"{eid}: dagens tak på {max_kelvin:g} K kurvändring är nått"
+        return None
+
+    def myuplink_window_block_info(
+        self,
+        eid: str,
+        entity_key: Optional[str],
+        new_value: Optional[float],
+        config: Dict[str, Any],
+        now_ts: Optional[float] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Return rolling 6 h block details for myUplink beta, or None when allowed."""
+        if not entity_key or resolve_mapping_profile(config).get("control_beta") != "myuplink":
+            return None
+        safety = config.get("safety", {}) if isinstance(config, dict) else {}
+        tz_name = (config.get("location") or {}).get("time_zone") if isinstance(config, dict) else None
+        user_max_w = int(safety.get("max_writes_per_entity_per_day") or 48)
+        user_max_k = float(safety.get("max_offset_kelvin_per_day") or 40.0)
+        max_w = min(user_max_w, MYUPLINK_BETA_MAX_WRITES_PER_DAY, MYUPLINK_BETA_MAX_WRITES_PER_WINDOW)
+        max_k = min(user_max_k, MYUPLINK_BETA_MAX_KELVIN_PER_DAY, MYUPLINK_BETA_MAX_KELVIN_PER_WINDOW)
+        now = time.time() if now_ts is None else float(now_ts)
+        caps = self._caps_today(tz_name)
+        recent = self._clean_window_writes(caps.get("window_writes"), now)
+        caps["window_writes"] = recent
+        eid_recent = [w for w in recent if w.get("eid") == eid]
+        win_k = sum(float(w.get("k", 0.0)) for w in recent)
+        delta = 0.0
+        if entity_key.startswith("curve_offset_s") and new_value is not None:
+            prev = self._cap_baseline(eid)
+            delta = abs(float(new_value) - prev) if prev is not None else 0.0
+        writes_blocked = len(eid_recent) >= max_w
+        kelvin_blocked = (
+            entity_key.startswith("curve_offset_s")
+            and new_value is not None
+            and (win_k + delta > max_k + 1e-6)
+        )
+        if not writes_blocked and not kelvin_blocked:
+            return None
+        release_ts = now
+        if writes_blocked:
+            idx = max(0, len(eid_recent) - max_w)
+            release_ts = max(release_ts, float(eid_recent[idx]["ts"]) + MYUPLINK_BETA_WINDOW_SEC)
+        if kelvin_blocked:
+            k_entries = [w for w in recent if float(w.get("k", 0.0)) > 0.0]
+            freed = 0.0
+            t_k: Optional[float] = None
+            for w in k_entries:
+                freed += float(w["k"])
+                if win_k - freed + delta <= max_k + 1e-6:
+                    t_k = float(w["ts"]) + MYUPLINK_BETA_WINDOW_SEC
+                    break
+            if t_k is None:
+                t_k = (float(k_entries[-1]["ts"]) if k_entries else now) + MYUPLINK_BETA_WINDOW_SEC
+            release_ts = max(release_ts, t_k)
+        next_hm = local_dt(release_ts, tz_name).strftime("%H:%M")
+        if writes_blocked and kelvin_blocked:
+            cause_sv = f"{max_w} skrivningar och {max_k:g} K per 6 h"
+            cause_en = f"{max_w} writes and {max_k:g} K per 6 h"
+        elif writes_blocked:
+            cause_sv = f"{max_w} skrivningar per 6 h"
+            cause_en = f"{max_w} writes per 6 h"
+        else:
+            cause_sv = f"{max_k:g} K per 6 h"
+            cause_en = f"{max_k:g} K per 6 h"
+        return {
+            "next_ts": release_ts,
+            "next_hm": next_hm,
+            "writes": len(eid_recent),
+            "max_writes": max_w,
+            "kelvin": round(win_k, 2),
+            "max_kelvin": max_k,
+            "reason_sv": (
+                f"myUplink 6-timmarstak nått ({cause_sv}) för {eid}. "
+                f"Kurvan står kvar. Nästa ändring tillåts kl {next_hm}."
+            ),
+            "reason_en": (
+                f"myUplink 6-hour cap reached ({cause_en}) for {eid}. "
+                f"The curve stays in place. Next change allowed at {next_hm}."
+            ),
+        }
+
+    def daily_cap_block_reason(self, eid: str, entity_key: Optional[str], new_value: Optional[float], config: Dict[str, Any]) -> Optional[str]:
+        """Return why a write is over today's cap or rolling 6 h window, or None when it may go."""
+        daily = self.daily_cap_only_block_reason(eid, entity_key, new_value, config)
+        if daily:
+            return daily
+        win = self.myuplink_window_block_info(eid, entity_key, new_value, config)
+        if win:
+            return str(win["reason_sv"])
         return None
 
     def _cap_baseline(self, eid: str) -> Optional[float]:
@@ -508,16 +666,22 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
     def _record_daily_write(self, eid: str, entity_key: Optional[str], prev: Optional[float], new: Optional[float]) -> None:
         if not entity_key:
             return
+        now = time.time()
         caps = self._caps_today()
         caps["writes"][eid] = int(caps["writes"].get(eid, 0)) + 1
+        delta_k = 0.0
         if entity_key.startswith("curve_offset_s") and prev is not None and new is not None:
-            caps["kelvin"] = float(caps["kelvin"]) + abs(float(new) - float(prev))
-            if abs(float(new) - float(prev)) >= 0.05 and entity_key[-1].isdigit():
+            delta_k = abs(float(new) - float(prev))
+            caps["kelvin"] = float(caps["kelvin"]) + delta_k
+            if delta_k >= 0.05 and entity_key[-1].isdigit():
                 self._last_curve_write[int(entity_key[-1])] = (
-                    time.time(),
+                    now,
                     1 if float(new) > float(prev) else -1,
                     float(new),
                 )
+        win_writes = self._clean_window_writes(caps.get("window_writes"), now)
+        win_writes.append({"ts": now, "k": round(delta_k, 4), "eid": eid})
+        caps["window_writes"] = win_writes
         self._save_daily_caps()
 
     # v1.9.38: when the daily cap stops a curve offset, NibePilot makes ONE
@@ -625,7 +789,20 @@ class HomeAssistantClient(DiscoveryMixin, TelemetryMixin, ControlsMixin, WritePr
 
     def daily_caps_summary(self) -> Dict[str, Any]:
         caps = self._caps_today()
-        return {"day": caps["day"], "writes": dict(caps["writes"]), "kelvin": round(float(caps["kelvin"]), 2)}
+        recent = self._clean_window_writes(caps.get("window_writes"))
+        win_writes: Dict[str, int] = {}
+        win_kelvin = 0.0
+        for w in recent:
+            eid = str(w.get("eid") or "")
+            win_writes[eid] = win_writes.get(eid, 0) + 1
+            win_kelvin += float(w.get("k") or 0.0)
+        return {
+            "day": caps["day"],
+            "writes": dict(caps["writes"]),
+            "kelvin": round(float(caps["kelvin"]), 2),
+            "window_writes_6h": win_writes,
+            "window_kelvin_6h": round(win_kelvin, 2),
+        }
 
     # --- v1.9.22: alarm model ---------------------------------------------
     def _optional_bool(self, key: str, ent_map: Dict[str, str], by_id: Dict[str, Dict[str, Any]], unverified: Any) -> Optional[bool]:

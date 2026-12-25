@@ -16,8 +16,8 @@ from backend.engine.heat_stop_watch import _compressor_status
 from backend.tz_util import local_dt
 
 _MINUS = "\u2212"
-_HW_MODE_SV = {"economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx", "blocked": "paus", "off": "paus"}
-_HW_MODE_EN = {"economy": "Economy", "normal": "Normal", "luxury": "Luxury", "blocked": "paused", "off": "paused"}
+_HW_MODE_SV = {"economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx", "blocked": "Minimera (period 0)", "off": "Minimera (period 0)"}
+_HW_MODE_EN = {"economy": "Economy", "normal": "Normal", "luxury": "Luxury", "blocked": "Minimise (period 0)", "off": "Minimise (period 0)"}
 _WEEKDAY_SV = ("mån", "tis", "ons", "tor", "fre", "lör", "sön")
 _WEEKDAY_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -390,6 +390,19 @@ def _block_sentence(block: Optional[Dict[str, Any]], sv: bool) -> str:
             if sv
             else f"Today's limit for curve changes is reached. The curve stays at {v_txt} until midnight."
         )
+    if code == "myuplink_window":
+        nt = str(args.get("next_time") or "").strip()
+        if nt:
+            return (
+                f"6-timmarsgränsen för myUplink är nådd. Kurvan står kvar som den är. Nästa ändring tillåts kl {nt}."
+                if sv
+                else f"The 6-hour myUplink limit is reached. The curve stays where it is. Next change allowed at {nt}."
+            )
+        return (
+            "6-timmarsgränsen för myUplink är nådd. Kurvan står kvar som den är."
+            if sv
+            else "The 6-hour myUplink limit is reached. The curve stays where it is."
+        )
     if code == "smart_price":
         return (
             "Smart prisanpassning är på i pumpen eller myUplink. Stäng av den, annars styr två system samtidigt."
@@ -478,7 +491,7 @@ def _curve_sentence(
         bs = _block_sentence(block, sv)
         if bs:
             code = str(block.get("code") or "")
-            if cur is not None and code not in ("cap_base", "cap_stuck"):
+            if cur is not None and code not in ("cap_base", "cap_stuck", "myuplink_window"):
                 keep = (
                     f"{noun_sv} ligger kvar på {_fmt_curve(cur, sv, step)}."
                     if sv
@@ -941,12 +954,12 @@ def _hw_price_sentence(level: str, mode: str, sv: bool) -> str:
     m_lbl = _hw_mode_label(m, sv)
     if m == "blocked":
         if lvl == "VERY_EXPENSIVE":
-            return "Elen är mycket dyr nu, så laddningen är pausad." if sv else "Electricity is very expensive now, so charging is paused."
+            return f"Elen är mycket dyr nu, så läget är {m_lbl}." if sv else f"Electricity is very expensive now, so the mode is {m_lbl}."
         if lvl == "EXPENSIVE":
-            return "Elen är dyr nu, så laddningen är pausad." if sv else "Electricity is expensive now, so charging is paused."
+            return f"Elen är dyr nu, så läget är {m_lbl}." if sv else f"Electricity is expensive now, so the mode is {m_lbl}."
         if lvl == "NORMAL":
-            return "Priset är normalt, så laddningen är pausad." if sv else "The price is normal, so charging is paused."
-        return "Elen är billig nu, så laddningen är pausad." if sv else "Electricity is cheap now, so charging is paused."
+            return f"Priset är normalt, så läget är {m_lbl}." if sv else f"The price is normal, so the mode is {m_lbl}."
+        return f"Elen är billig nu, så läget är {m_lbl}." if sv else f"Electricity is cheap now, so the mode is {m_lbl}."
     if lvl == "VERY_CHEAP":
         return f"Elen är mycket billig nu, så läget är {m_lbl}." if sv else f"Electricity is very cheap now, so the mode is {m_lbl}."
     if lvl == "CHEAP":
@@ -1133,12 +1146,12 @@ def _hotwater_line(
     elif r_key == "away_eco":
         body = "Bortaläge: varmvattnet hålls på Ekonomi." if sv else "Away mode: hot water is kept on Economy."
     elif r_key == "away_stop":
-        body = "Bortaläge: varmvattnet är pausat." if sv else "Away mode: hot water is paused."
+        body = "Bortaläge: varmvattnet står på Minimera (period 0)." if sv else "Away mode: hot water is set to Minimise (period 0)."
     elif r_key == "peak":
         body = (
-            "Pausat en stund eftersom huset drar mycket el."
+            "Varmvattnet står på Minimera (period 0) eftersom huset drar mycket el."
             if sv
-            else "Paused for a while because the house is using a lot of power."
+            else "Hot water is set to Minimise (period 0) because the house is using a lot of power."
         )
     elif r_key == "hold":
         m_lbl = _hw_mode_label(mode, sv)

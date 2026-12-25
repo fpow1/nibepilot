@@ -1741,8 +1741,11 @@ def _s_beta_on(conn_type: str, eff_series: str, prof: Any) -> bool:
 # automatic switch-off on the first failed read-back.
 MYUPLINK_BETA_WRITE_KEYS: Tuple[str, ...] = ("curve_offset_s1",)
 MYUPLINK_BETA_VERIFY_GIVE_UP_SEC = 600.0
-MYUPLINK_BETA_MAX_WRITES_PER_DAY = 12
-MYUPLINK_BETA_MAX_KELVIN_PER_DAY = 6.0
+MYUPLINK_BETA_MAX_WRITES_PER_DAY = 24
+MYUPLINK_BETA_MAX_KELVIN_PER_DAY = 20.0
+MYUPLINK_BETA_WINDOW_SEC = 6 * 3600
+MYUPLINK_BETA_MAX_WRITES_PER_WINDOW = 8
+MYUPLINK_BETA_MAX_KELVIN_PER_WINDOW = 8.0
 
 
 def _myuplink_beta_on(conn_type: str, prof: Any) -> bool:

@@ -581,7 +581,7 @@
       ["hw", "hotwater_charging", withHint("hotwater_charging", "BT6 Varmvatten Laddning", extHwNote), true],
       ["hw", "hotwater_demand_mode", withHint("hotwater_demand_mode", "Varmvattenläge"), true],
       ["hw", "hotwater_temp_lux", withHint("hotwater_temp_lux", "Tillfällig Lyx / Extra VV"), true],
-      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("NibeGW; behövs för VV-läge Stopp", "NibeGW; needed for hot water mode Stop")), connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim())],
+      ["hw", "hotwater_period", withHint("hotwater_period", "VV Periodtid / Blockering", req("NibeGW; behövs för VV-läge Minimera", "NibeGW; needed for hot water mode Minimise")), connType === "nibegw" || Boolean((c.entities && c.entities.hotwater_period || "").trim())],
       ["hw", "hw_stop_eco", withHint("hw_stop_eco", "VV Stopptemp Ekonomi", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_eco")],
       ["hw", "hw_stop_normal", withHint("hw_stop_normal", "VV Stopptemp Normal", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_normal")],
       ["hw", "hw_stop_lux", withHint("hw_stop_lux", "VV Stopptemp Lyx", req("kräver VV-AI", "requires VV-AI")), hwStrategy === "vv_ai" || mapped("hw_stop_lux")],
@@ -1302,6 +1302,7 @@
           selectField("hotwater.hw_mode_expensive", "lbl_hw_lvl_exp", c.hotwater.hw_mode_expensive || "economy", hwModeOptions) +
           selectField("hotwater.hw_mode_very_expensive", "lbl_hw_lvl_vexp", c.hotwater.hw_mode_very_expensive || "blocked", hwModeOptions) +
           `</div>` +
+          `<div class="field-desc" style="margin: -4px 0 10px;">${escapeHtml(t("desc_hw_minimise"))}</div>` +
           `<div class="slider-stack">` +
           sliderField("hotwater.min_comfort_temp_c", "lbl_min_comfort", c.hotwater.min_comfort_temp_c ?? 42.0, 35, 50, 1, " °C", false, "desc_min_comfort") +
           `</div>` +

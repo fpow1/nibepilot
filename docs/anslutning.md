@@ -86,7 +86,7 @@ NibePilot ändrar aldrig värmekurva, min eller max framledning via myUplink. Pu
 **Styrning via myUplink (beta, från 1.9.21).** Betan är avstängd från början och visar en varning innan den slås på. Då får NibePilot ändra **bara kurvjusteringen S1**, på F- och S-serien:
 
 - bara om Home Assistant visar kurvjusteringen som ett reglage (`number`) med intervallet −10 till +10. Vissa pumpar tar emot ändringar utan abonnemang, andra kräver myUplink Premium;
-- högst 1 K per ändring, högst 12 ändringar och 6 K per dygn;
+- högst 1 K per ändring, högst 8 ändringar och 8 K per rullande 6 h (kurvan står kvar tills fönstret släpper), och högst 24 ändringar och 20 K per dygn (vid dygnstak återgång till grunden);
 - varje ändring kontrolleras inom 10 minuter. Tar pumpen inte värdet stängs betan av automatiskt och det loggas;
 - är *Smart prisanpassning* på i pumpen eller myUplink skriver NibePilot ingenting;
 - ändras kurvjusteringen utanför NibePilot pausar den i 45 minuter (eller tills värdet är tillbaka) och skickar en avisering i Home Assistant.
