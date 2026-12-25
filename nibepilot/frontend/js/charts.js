@@ -230,7 +230,7 @@
       geo.forEach((g) => ctx.fillRect(x0, g.top, x1 - x0, g.h));
     });
     const nowTs = finiteOrNull(opts.nowTs);
-    const xNow = nowTs !== null && nowTs > t0 && nowTs < t1 ? xForTs(nowTs) : null;
+    const xNow = nowTs !== null && nowTs > t0 && nowTs <= t1 ? xForTs(nowTs) : null;
     if (xNow !== null && opts.pastTint !== false) {
       ctx.fillStyle = col.past;
       geo.forEach((g) => ctx.fillRect(pad.l, g.top, xNow - pad.l, g.h));
@@ -859,7 +859,7 @@
       t1: tsOf(wk.length),
       xMode: "weekdayOnly",
       pastTint: false,
-      nowTs: curHow >= 0 ? tsOf(curHow) + 1800 : null,
+      nowTs: curHow >= 0 ? tsOf(curHow) + ((Date.now() / 1000) % 3600) : null,
       bands,
       panels,
       tooltipEl: document.getElementById("vvAiTooltip"),
@@ -921,6 +921,13 @@
   const signedK = (v, dec = 1) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(dec)} K`);
   const degC = (v, dec = 1) => (v === null ? "—" : `${v.toFixed(dec)} °C`);
 
+  // History charts end at the present moment, not at the last sample, so the
+  // "Now" line is true and a gap shows when samples have stopped coming in.
+  const historyEnd = (hist) => {
+    const nowTs = Date.now() / 1000;
+    return { nowTs, endTs: Math.max(Number(hist[hist.length - 1].ts), nowTs) };
+  };
+
   NP.drawHistoryChart = function drawHistoryChart() {
     const { state } = NP;
     const canvas = document.getElementById("historyCanvas");
@@ -942,6 +949,7 @@
     }
     const pts = (key) => hist.map((p) => [Number(p.ts), num(p[key])]);
     const slot = NP.slotSeconds(hist);
+    const { nowTs, endTs } = historyEnd(hist);
     const main = [];
     if (vis.supply_temp_s1) main.push({ label: isEn ? "Supply" : "Fram", color: col.supply, width: 2.2, points: pts("supply_temp_s1") });
     if (vis.calc_supply_s1) main.push({ label: isEn ? "Target" : "Börv", color: col.target, width: 1.6, dash: [5, 4], points: pts("calc_supply_s1") });
@@ -1012,7 +1020,9 @@
 
     NP.drawPanels(canvas, {
       t0: Number(hist[0].ts),
-      t1: Number(hist[hist.length - 1].ts),
+      t1: endTs,
+      nowTs,
+      pastTint: false,
       xMode: Number(state.historyHours || 24) > 24 ? "weekday" : "time",
       panels,
       marks,
@@ -1069,10 +1079,13 @@
         21.0
     );
     const slot = NP.slotSeconds(hist);
+    const { nowTs, endTs } = historyEnd(hist);
     const pts = (key) => hist.map((p) => [Number(p.ts), num(p[key])]);
     NP.drawPanels(canvas, {
       t0: Number(hist[0].ts),
-      t1: Number(hist[hist.length - 1].ts),
+      t1: endTs,
+      nowTs,
+      pastTint: false,
       xMode: Number(state.historyHours || 24) > 24 ? "weekday" : "time",
       panels: [
         {
@@ -1081,7 +1094,7 @@
           unit: "°",
           minSpan: 2,
           series: [
-            { label: isEn ? "Target" : "Mål", color: col.target, width: 1.6, dash: [5, 4], points: [[Number(hist[0].ts), target], [Number(hist[hist.length - 1].ts), target]], valueFmt: (v) => `${v.toFixed(1)}°` },
+            { label: isEn ? "Target" : "Mål", color: col.target, width: 1.6, dash: [5, 4], points: [[Number(hist[0].ts), target], [endTs, target]], valueFmt: (v) => `${v.toFixed(1)}°` },
             { label: isEn ? "Indoor" : "Inne", color: col.supply, width: 2.4, points: pts("indoor_temp_s1"), valueFmt: (v) => `${v.toFixed(1)}°` },
           ],
         },
@@ -1335,6 +1348,8 @@
       t0: dayStart[0],
       t1: dayStart[dayStart.length - 1] + DAY,
       xMode: "date",
+      nowTs: Date.now() / 1000,
+      pastTint: false,
       panels: [
         { weight: 2, title: isEn ? "Daily average °C" : "Dygnsmedel °C", unit: "°", minSpan: 6, series: tempSeries },
         {
