@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.62 (2026-12-25) — Graferna visar var du är just nu
+
+- **Nu-linje i alla tidsgrafer (`frontend/js/charts.js`):** *Drifthistorik*, innetemperaturen och långtidshistoriken får en streckad linje med *"Nu"* och klockslag, samma som redan finns i graferna för elpris, väder och varmvatten. I långtidshistoriken står den i dagens stapel, som alltså inte är färdig än. Förklaras i bildtexten (sv/en).
+- **Rätt klockslag i varmvattnets veckograf:** Nu-linjen stod alltid på halvtimmen (t.ex. *"Nu 19:30"* när klockan var 19:19). Nu visas rätt minut.
+- **Tidsaxeln slutar vid nu i *Drifthistorik* och innetemperaturen:** Tidigare slutade den vid senaste mätvärdet. Har mätvärden slutat komma in syns det nu som ett tomrum före linjen.
+- **Oförändrat:** Bara visning. Styrningen och skrivningar till pumpen är orörda.
+
 ## 1.9.61 (2026-12-25) — Översikten säger om kurvan är höjd eller sänkt, och varför
 
 - **Kurvan jämförs med ditt grundläge (`engine/status_text.py`):** *"Kurvan ligger kvar på 0. Uträkningen ger +0,4, men skillnaden är för liten för att ändra."* lät som att värmen borde höjas fast huset var för varmt. Nu står det *"Därför är kurvan sänkt från ditt grundläge +1 till 0."* *"Därför"* skrivs bara när innetemperaturen är den största orsaken; annars står elpris, väder eller annat skäl i meningen efter.

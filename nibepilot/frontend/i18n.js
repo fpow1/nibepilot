@@ -297,7 +297,7 @@ window.NIBEPILOT_I18N = {
 
     cap_schedule_chart: "Visar hur NibePilot planerar kommande dygn: värmer lite extra på gröna billiga timmar och vilar på röda pristoppar. Peka eller tryck på grafen för exakta siffror.",
     cap_vvai_chart: "Överst när hushållet brukar tappa varmvatten under veckan. Under: planerad laddtemperatur per timme; gröna timmar är de billigaste som valts före förbrukningstopparna.",
-    cap_history_chart: "Överst framledning, börvärde och retur. Avståndet mellan fram och retur är värmebärarens ΔT. Under: NibePilots kurvjustering och utetemperatur. Grön/röd bakgrund = periodens billigaste/dyraste fjärdedel av timmarna, röd remsa = elpatronen gick.",
+    cap_history_chart: "Överst framledning, börvärde och retur. Avståndet mellan fram och retur är värmebärarens ΔT. Under: NibePilots kurvjustering och utetemperatur. Grön/röd bakgrund = periodens billigaste/dyraste fjärdedel av timmarna, röd remsa = elpatronen gick. Den streckade linjen längst till höger är just nu.",
 
     lbl_mute_autopopup: "Visa bara när jag klickar på ?-knappen",
     btn_got_it: "Jag förstår",
@@ -1106,7 +1106,7 @@ window.NIBEPILOT_I18N = {
 
     cap_schedule_chart: "Shows how NibePilot plans the upcoming 36 hours: pre-heating during cheap green hours and saving during expensive red peaks. Hover or tap the chart for details.",
     cap_vvai_chart: "Top: when the household usually draws hot water during the week. Below: planned charge temperature per hour; green hours are the cheapest ones chosen before the usage peaks.",
-    cap_history_chart: "Top: supply, target and return. The gap between supply and return is the heating ΔT. Below: NibePilot's curve offset and outdoor temperature. Green/red background = cheapest/dearest quarter of the hours in the window, red strip = aux heater ran.",
+    cap_history_chart: "Top: supply, target and return. The gap between supply and return is the heating ΔT. Below: NibePilot's curve offset and outdoor temperature. Green/red background = cheapest/dearest quarter of the hours in the window, red strip = aux heater ran. The dashed line at the far right is right now.",
 
     lbl_mute_autopopup: "Only show when I click the ? button",
     btn_got_it: "Got it",
