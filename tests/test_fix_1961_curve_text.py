@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nibepilot"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from backend.engine.explain import explain_cycle_split  # noqa: E402
 from backend.engine.status_text import build_status  # noqa: E402
 from backend.engine.write_governor import OffsetGovernor  # noqa: E402
 from test_fix_1956_status_text import _base_ev, _base_tel, _ctx  # noqa: E402
@@ -129,6 +130,72 @@ class TestCurveVersusBase(unittest.TestCase):
             if "Därför är kurvan höjd" in sv:
                 self.assertIn("under målet", sv, msg)
         self.assertGreater(checked, 50)
+
+
+class TestOtherTexts(unittest.TestCase):
+    def test_partial_move_toward_base_while_waiting(self) -> None:
+        st = _why(cur=-2.0, new=-1.0, raw=-1.0)
+        self.assertIn(f"höjs till {M}1 så snart det går, men är fortfarande under ditt grundläge +1.", st["sv"]["why"])
+
+        hold = {"governor_status": {"s1": "hold"}, "governor_left_min": 40, "governor_waiting": 0.0}
+        st = _why(cur=-1.0, raw=0.0, comb=hold)
+        self.assertIn(f"Kurvan är {M}1, under ditt grundläge +1. Den höjs till 0 tidigast om 40 min", st["sv"]["why"])
+
+    def test_watchdog_never_says_a_small_difference_or_a_coming_cut(self) -> None:
+        for gov in ({"governor_status": {"s1": "steady"}},
+                    {"governor_status": {"s1": "hold"}, "governor_left_min": 40, "governor_waiting": -1.0}):
+            st = _why(cur=1.0, raw=-1.0, t_in=19.0, comb={"watchdog_active": True, **gov})
+            self.assertIn("Kurvan ligger på ditt grundläge +1. Huset är för kallt", st["sv"]["why"])
+            self.assertNotIn("uträknat", st["sv"]["details"])
+
+    def test_frozen_names_base(self) -> None:
+        st = _why(cur=1.0, raw=2.0, comb={"governor_status": {"s1": "frozen"}, "governor_left_min": 120})
+        self.assertIn("Den hålls på ditt grundläge +1 i 2 h till.", st["sv"]["why"])
+
+    def test_blocked_gives_no_reason_for_a_change(self) -> None:
+        price = {"heat_level": "VERY_CHEAP", "offset": 2.0}
+        blk = {"scope": "all", "code": "outdoor_stale", "args": {}}
+        st = _why(cur=0.0, raw=3.0, price=price, comb={"price_applied": 2.0}, ctx={"block": blk})
+        self.assertIn("Kurvan ligger kvar på 0, under ditt grundläge +1.", st["sv"]["why"])
+        self.assertNotIn("drar kurvan", st["sv"]["why"])
+
+    def test_away_draft_and_singular_hour(self) -> None:
+        st = _why(cur=-1.0, raw=-1.0, t_in=20.0, indoor={"target_s1": 19.0}, away={"active": True})
+        self.assertIn("1,0 °C över målet 19,0 °C. Därför är kurvan sänkt", st["sv"]["why"])
+        self.assertIn("Bortaläge: huset hålls svalare.", st["sv"]["why"])
+        st = _why(away={"active": True, "preheat_active": True, "hours_until_return": 1.2})
+        self.assertIn("hemkomst om 1 timme.", st["sv"]["why"])
+        st = _why(indoor={"draft_guard_active": True, "draft_guard_frozen_s1": 20.6, "draft_guard_remaining_min": 30})
+        self.assertIn("räknar med 20,6 °C (mål 21,0 °C) i 30 min till.", st["sv"]["why"])
+
+    def _hw(self, key, charging, mode="normal", **args):
+        ev = _base_ev(hotwater={"enabled": True, "controllable": True, "demand_mode": mode, "reason_key": key, "reason_args": args})
+        tel = _base_tel(compressor_freq=50.0, priority_mode="hot water" if charging else "heating")
+        st = build_status("active", tel, ev, _ctx())
+        return st["sv"]["hotwater"], st["en"]["hotwater"]
+
+    def test_hot_water_text_matches_what_the_pump_does(self) -> None:
+        for key in ("ai_rest", "ai_reached", "ai_closed"):
+            self.assertIn("Pumpen laddar ändå just nu.", self._hw(key, True, "blocked")[0])
+            self.assertNotIn("laddar ändå", self._hw(key, False, "blocked")[0])
+        for key in ("ai_charge", "ai_floor", "lux_shower", "lux_low"):
+            on, off = self._hw(key, True, target_temp_c=50), self._hw(key, False, target_temp_c=50)
+            self.assertNotIn("ska laddas", on[0].lower())
+            self.assertIn("ska laddas", off[0].lower())
+            self.assertIn("will be charged", off[1].lower())
+
+    def test_hot_water_floor_blames_price_only_when_expensive(self) -> None:
+        self.assertIn("Elen är dyr, men vattnet", self._hw("floor", False, hw_level="EXPENSIVE")[0])
+        self.assertIn("Vattnet är för svalt", self._hw("floor", False, hw_level="NORMAL")[0])
+
+    def test_decision_log_says_direction_and_base(self) -> None:
+        ev = _base_ev(combined={"base_offset_s1": 1.0, "offset_s1": 0.0, "raw_s1": 0.0})
+        act = [{"target": "number.x", "key": "curve_offset_s1"}]
+        sv, en, _, _ = explain_cycle_split("active", _base_tel(current_offset_s1=-1.0), ev, act)
+        self.assertIn(f"Höjde kurvan från {M}1 till 0, men är fortfarande under ditt grundläge +1.", sv.replace("den är", "är"))
+        self.assertIn(f"Raised the curve from {M}1 to 0", en)
+        sv, _, _, _ = explain_cycle_split("simulation", _base_tel(current_offset_s1=1.0), ev)
+        self.assertIn("Skulle sänka kurvan från +1 till 0.", sv)
 
 
 if __name__ == "__main__":

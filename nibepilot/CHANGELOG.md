@@ -7,6 +7,10 @@
 - **Riktning i alla ändringar:** *"höjs/sänks till"* i stället för *"ändras till"*, och *"men är fortfarande under ditt grundläge"* när en höjning inte når hela vägen. *"Det lägsta/högsta du tillåter"* visas bara när kurvan verkligen står på gränsen.
 - **Uträkningen flyttad till detaljraden:** *"uträknat +0,4 (för nära 0 för en ny ändring)"*.
 - **Innetemp-golv och -tak:** *"så priset får inte sänka/höja kurvan"*, eftersom kurvan kan vara sänkt eller höjd av andra skäl.
+- **Varmvatten säger vad pumpen gör:** *"Ska laddas"* tills pumpen verkligen gör varmvatten, då *"Laddas"*. Laddar pumpen fast läget är Minimera eller planen väntar står det *"Pumpen laddar ändå just nu. Det bestämmer den själv."* Komfortvakten skyller bara på dyr el när elen är dyr.
+- **Blockerad, fryst och vakthund:** När NibePilot inte får ändra kurvan visas inte längre skäl som *"drar kurvan uppåt"*. En fryst kurva på grundläget kallas *"ditt grundläge"*. När huset är för kallt utlovas ingen sänkning.
+- **Beslutsloggen (`engine/explain.py`):** *"Höjde/Sänkte kurvan från … till …"* i stället för *"Ändrade"*, med *"men den är fortfarande under ditt grundläge"* när det behövs. Simulering säger *"Skulle höja/sänka"*.
+- **Rutan *På väg till* (`frontend/app.js`):** Visas bara när en ändring verkligen väntar, inte när skillnaden är för liten eller kurvan är fryst.
 - **Oförändrat:** Bara texter (sv/en) ändras. Alla beräkningar, gränser och skrivningar till pumpen är orörda.
 
 ## 1.9.60 (2026-12-25) — Bortalägets tak/golv och återgång, ärlig VV-Minimera och rullande tak för myUplink

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from backend.engine.status_text import (
     _block_sentence,
+    _curve_is_blocked,
     _clean_text,
     _details_line,
     _extra_why,
@@ -20,6 +21,8 @@ from backend.engine.status_text import (
     _hw_mode_label,
     _indoor_sentence,
     _num,
+    _off_base,
+    _still_off_base,
 )
 
 
@@ -138,6 +141,7 @@ def _first_sentence(
     step = _num(comb.get("effective_offset_step_s1")) or 1.0
     cur = _num(telemetry.get("current_offset_s1"))
     new = _num(comb.get("offset_s1"))
+    base = _num(comb.get("base_offset_s1"))
     changed = new is not None and (cur is None or abs(new - cur) >= 0.05)
     blk_info = evaluation.get("write_block") if isinstance(evaluation.get("write_block"), dict) else None
     blk_raw = str(blocked_reason_sv if sv else blocked_reason_en or "").strip()
@@ -157,9 +161,9 @@ def _first_sentence(
             code = str((blk_info or {}).get("code") or "")
             if cur is not None and code not in ("cap_base", "cap_stuck", "myuplink_window"):
                 keep = (
-                    f"Kurvan ligger kvar på {_fmt_curve(cur, sv, step)}."
+                    f"Kurvan ligger kvar på {_fmt_curve(cur, sv, step)}{_off_base(cur, base, step, sv)}."
                     if sv
-                    else f"The curve stays at {_fmt_curve(cur, sv, step)}."
+                    else f"The curve stays at {_fmt_curve(cur, sv, step)}{_off_base(cur, base, step, sv)}."
                 )
                 blk_part = f"{blk_txt} {keep}"
             else:
@@ -172,10 +176,11 @@ def _first_sentence(
             if "curve_offset_s1" in curve_keys and new is not None:
                 if cur is not None and abs(new - cur) >= 0.05:
                     c_dir = 1 if new > cur else -1
+                    toward = _still_off_base(cur, new, base, step, sv).replace("men är", "men den är").replace("but is", "but it is")
                     curve_part = (
-                        f"Ändrade kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
+                        f"{'Höjde' if c_dir > 0 else 'Sänkte'} kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}{toward}."
                         if sv
-                        else f"Changed the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
+                        else f"{'Raised' if c_dir > 0 else 'Lowered'} the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}{toward}."
                     )
                 else:
                     curve_part = (
@@ -208,16 +213,16 @@ def _first_sentence(
             return other_part, 0
         if cur is not None and changed and new is not None:
             return (
-                f"Kurvan står på {_fmt_curve(cur, sv, step)} och ändras till {_fmt_curve(new, sv, step)} så snart det går."
+                f"Kurvan står på {_fmt_curve(cur, sv, step)} och {'höjs' if new > cur else 'sänks'} till {_fmt_curve(new, sv, step)} så snart det går."
                 if sv
-                else f"The curve is at {_fmt_curve(cur, sv, step)} and will change to {_fmt_curve(new, sv, step)} as soon as possible."
+                else f"The curve is at {_fmt_curve(cur, sv, step)} and will be {'raised' if new > cur else 'lowered'} to {_fmt_curve(new, sv, step)} as soon as possible."
             ), 0
         shown = cur if cur is not None else new
         if shown is not None:
             return (
-                f"Kurvan ligger kvar på {_fmt_curve(shown, sv, step)}."
+                f"Kurvan ligger kvar på {_fmt_curve(shown, sv, step)}{_off_base(shown, base, step, sv)}."
                 if sv
-                else f"The curve stays at {_fmt_curve(shown, sv, step)}."
+                else f"The curve stays at {_fmt_curve(shown, sv, step)}{_off_base(shown, base, step, sv)}."
             ), 0
         return "", 0
 
@@ -225,9 +230,9 @@ def _first_sentence(
     if changed and new is not None:
         if cur is not None:
             return (
-                f"Skulle ändra kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
+                f"Skulle {'höja' if new > cur else 'sänka'} kurvan från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
                 if sv
-                else f"Would change the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
+                else f"Would {'raise' if new > cur else 'lower'} the curve from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
             ), 0
         return (
             f"Skulle ändra kurvan till {_fmt_curve(new, sv, step)}."
@@ -284,7 +289,9 @@ def explain_cycle_split(
         ind_s = _indoor_sentence(ev, sv)
         if ind_s:
             main_segs.append(ind_s)
-        extra_s = _extra_why(tel, ev, curve_dir, None, sv)
+        # A curve that was written this cycle was not blocked, whatever else was.
+        blocked = curve_dir == 0 and _curve_is_blocked(mode, ev, ctx)
+        extra_s = "" if blocked else _extra_why(tel, ev, curve_dir, None, sv)
         if extra_s:
             main_segs.append(extra_s)
         hw_s = _hotwater_line(mode, tel, ev, ctx, now_ts, sv)

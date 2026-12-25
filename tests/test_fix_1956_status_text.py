@@ -514,7 +514,7 @@ class TestPr99ReviewFixes(unittest.TestCase):
                                 self.assertNotIn(bad, txt_sv, f"Contradiction SV ({c_name}/{s_name}): {txt_sv}")
                         if curve_dir == pull_dir and c_name == "cold_damp":
                             self.assertIn("så kurvan sänks mindre än vanligt.", txt_sv)
-                        if curve_dir != pull_dir and c_name == "cold_damp":
+                        if curve_dir != pull_dir and c_name == "cold_damp" and s_name != "blocked":
                             self.assertIn("så priset drar ner kurvan mindre än vanligt.", txt_sv)
                     for txt_en in (st["en"]["why"], log_en):
                         if curve_dir <= 0:
@@ -525,7 +525,7 @@ class TestPr99ReviewFixes(unittest.TestCase):
                                 self.assertNotIn(bad, txt_en, f"Contradiction EN ({c_name}/{s_name}): {txt_en}")
                         if curve_dir == pull_dir and c_name == "cold_damp":
                             self.assertIn("so the curve is lowered less than usual.", txt_en)
-                        if curve_dir != pull_dir and c_name == "cold_damp":
+                        if curve_dir != pull_dir and c_name == "cold_damp" and s_name != "blocked":
                             self.assertIn("so the price pulls the curve down less than usual.", txt_en)
 
         # Explicit counter-examples from review
@@ -561,7 +561,7 @@ class TestPr99ReviewFixes(unittest.TestCase):
             sv, en = explain_cycle("active", tel, ev, actions=[act])
             self.assertTrue(sv.startswith("Ändrade varmvattnet till Ekonomi."), sv)
             self.assertTrue(en.startswith("Changed hot water to Economy."), en)
-            self.assertNotIn("Ändrade kurvan", sv)
+            self.assertNotIn("Höjde kurvan", sv)
             self.assertNotIn("Uppdaterade inställningen", sv)
 
         # 2. Temporary luxury with key AND without key
@@ -596,9 +596,9 @@ class TestPr99ReviewFixes(unittest.TestCase):
                 {"target": "select.nibe_varmvattenlage", "value": "economy", "key": "hotwater_demand_mode"},
             ],
         )
-        self.assertIn("Ändrade kurvan från +1 till +2.", sv_both)
+        self.assertIn("Höjde kurvan från +1 till +2.", sv_both)
         self.assertIn("Ändrade varmvattnet till Ekonomi.", sv_both)
-        self.assertIn("Changed the curve from +1 to +2.", en_both)
+        self.assertIn("Raised the curve from +1 to +2.", en_both)
         self.assertIn("Changed hot water to Economy.", en_both)
 
         # 5. Other action has descriptive name

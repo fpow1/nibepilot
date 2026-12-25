@@ -225,8 +225,8 @@ class TestCoreSafeguardsV1936(unittest.TestCase):
         # Even without explicit block (e.g. rate limit wait), if nothing was written and cur != new,
         # explain_cycle must NOT falsely claim the pump is already at +4,0 K.
         sv_wait, en_wait = explain_cycle("active", tel, ev, actions=None)
-        self.assertIn("Kurvan står på +1 och ändras till +4 så snart det går.", sv_wait)
-        self.assertIn("The curve is at +1 and will change to +4 as soon as possible.", en_wait)
+        self.assertIn("Kurvan står på +1 och höjs till +4 så snart det går.", sv_wait)
+        self.assertIn("The curve is at +1 and will be raised to +4 as soon as possible.", en_wait)
 
         # Full run_cycle test when writes are blocked while engine wants +4.0 K and pump sits at +1.0 K:
         # evaluation sets write_blocked=True, explain_sv reports stays at +1.0 K (target +4.0 K),
