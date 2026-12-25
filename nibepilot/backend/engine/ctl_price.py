@@ -156,6 +156,8 @@ class PriceSolarMixin:
                 "is_cheapest_hw_slot": False,
                 "is_peak_slot": False,
                 "indoor_floor_blocked": False,
+                "indoor_ceiling_blocked": False,
+                "ceiling_limit_c": None,
                 "cold_damp_factor": 1.0,
                 "dm_override": None,
                 "reason_sv": "",
@@ -188,6 +190,8 @@ class PriceSolarMixin:
                     "is_cheapest_hw_slot": False,
                     "is_peak_slot": False,
                     "indoor_floor_blocked": False,
+                    "indoor_ceiling_blocked": False,
+                    "ceiling_limit_c": None,
                     "cold_damp_factor": 1.0,
                     "dm_override": None,
                     "reason_sv": "Utgångna elpriser — återgår säkert till grundkurva (0.0)",
@@ -233,6 +237,7 @@ class PriceSolarMixin:
 
         indoor_floor_blocked = False
         indoor_ceiling_blocked = False
+        ceiling_limit_c: Optional[float] = None
         dm_override: Optional[float] = None
         extra_notes_sv: List[str] = []
         extra_notes_en: List[str] = []
@@ -248,7 +253,8 @@ class PriceSolarMixin:
             # 1. NibePi indoor comfort floor guard during expensive electricity (lib/price.js lines 114 & 225)
             if cfg.get("min_indoor_guard_enabled", False) and heat_level in ("EXPENSIVE", "VERY_EXPENSIVE") and offset < 0:
                 in_s1 = self._smooth_indoor(1, tel.get("indoor_temp_s1"), now_ts)
-                target_s1 = float(config.get("indoor", {}).get("target_s1", 21.0))
+                eff_tg = getattr(self, "_eff_target_s1", None)
+                target_s1 = float(eff_tg) if eff_tg is not None else float(config.get("indoor", {}).get("target_s1", 21.0))
                 floor_c = target_s1 + float(cfg.get("min_indoor_offset_c", -0.5))
                 if in_s1 is not None and float(in_s1) <= floor_c:
                     offset = 0.0
@@ -271,7 +277,10 @@ class PriceSolarMixin:
                 in_s1 = getattr(self, "_eff_indoor_s1", None)
                 if in_s1 is None:
                     in_s1 = self._smooth_indoor(1, tel.get("indoor_temp_s1"), now_ts)
-                limit_c = float(ind_cfg.get("target_s1", 21.0)) + ceil_c
+                eff_tg = getattr(self, "_eff_target_s1", None)
+                target_s1_ceil = float(eff_tg) if eff_tg is not None else float(ind_cfg.get("target_s1", 21.0))
+                limit_c = round(target_s1_ceil + ceil_c, 2)
+                ceiling_limit_c = limit_c
                 if in_s1 is None:
                     self._price_ceiling_latched = False
                 elif float(in_s1) >= limit_c:
@@ -284,11 +293,14 @@ class PriceSolarMixin:
                 offset = 0.0
                 indoor_ceiling_blocked = True
                 rel_c = limit_c - CEILING_RELEASE_C
+                away_on = bool(getattr(self, "_eff_away_heating", False))
+                tgt_sv = f"bortaläge {target_s1_ceil:.1f} + {ceil_c:.1f}" if away_on else f"mål {target_s1_ceil:.1f} + {ceil_c:.1f}"
+                tgt_en = f"away {target_s1_ceil:.1f} + {ceil_c:.1f}" if away_on else f"target {target_s1_ceil:.1f} + {ceil_c:.1f}"
                 extra_notes_sv.append(
-                    f"innetemp {float(in_s1):.1f}°C, tak {limit_c:.1f}°C (släpper under {rel_c:.1f}°C) → spärrar prishöjning"
+                    f"innetemp {float(in_s1):.1f}°C, tak {limit_c:.1f}°C ({tgt_sv}, släpper under {rel_c:.1f}°C) → spärrar prishöjning"
                 )
                 extra_notes_en.append(
-                    f"indoor {float(in_s1):.1f}°C, ceiling {limit_c:.1f}°C (releases below {rel_c:.1f}°C) → boost blocked"
+                    f"indoor {float(in_s1):.1f}°C, ceiling {limit_c:.1f}°C ({tgt_en}, releases below {rel_c:.1f}°C) → boost blocked"
                 )
 
             # P1-5 (v1.9.13): COP/outdoor weighting of price cuts. A heat
@@ -376,6 +388,7 @@ class PriceSolarMixin:
             "is_peak_slot": hw_level in ("EXPENSIVE", "VERY_EXPENSIVE"),
             "indoor_floor_blocked": indoor_floor_blocked,
             "indoor_ceiling_blocked": indoor_ceiling_blocked,
+            "ceiling_limit_c": ceiling_limit_c,
             "cold_damp_factor": round(cold_damp_factor, 2),
             "dm_override": dm_override,
             "hourly_plan": planned,

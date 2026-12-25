@@ -155,7 +155,7 @@ def _first_sentence(
             plain_blk = _block_sentence(blk_info, sv) if blk_info else ""
             blk_txt = plain_blk if plain_blk else (blk_raw if blk_raw.endswith(".") else f"{blk_raw}.")
             code = str((blk_info or {}).get("code") or "")
-            if cur is not None and code not in ("cap_base", "cap_stuck"):
+            if cur is not None and code not in ("cap_base", "cap_stuck", "myuplink_window"):
                 keep = (
                     f"Kurvan ligger kvar på {_fmt_curve(cur, sv, step)}."
                     if sv

@@ -84,19 +84,28 @@ class TestMyuplinkBetaGate(unittest.TestCase):
 
 class TestMyuplinkBetaLimits(unittest.TestCase):
     def test_twelve_writes_per_day(self):
+        # v1.9.60 (#98): myUplink beta allows 8 writes / 8 K per rolling 6 h and
+        # 24 writes / 20 K per calendar day (with 1 write reserved for fallback).
         ha = HomeAssistantClient()
         cfg = _cfg(True)
         ha._last_states_cache[OFFSET] = _offset_obj()
-        for _ in range(10):
+        for _ in range(7):
             ha._record_daily_write(OFFSET, "curve_offset_s1", 0.0, 0.0)
         self.assertIsNone(ha.daily_cap_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
         ha._record_daily_write(OFFSET, "curve_offset_s1", 0.0, 0.0)
-        # v1.9.38: the 12th write is kept for the fallback to the base offset.
+        self.assertIsNotNone(ha.myuplink_window_block_info(OFFSET, "curve_offset_s1", 0.0, cfg))
         self.assertIsNotNone(ha.daily_cap_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
-        ha._caps_today()["fallback"][OFFSET] = 0.0  # fallback done
-        ha._record_daily_write(OFFSET, "curve_offset_s1", 0.0, 0.0)
-        self.assertEqual(ha.daily_caps_summary()["writes"][OFFSET], 12)
-        self.assertIsNotNone(ha.daily_cap_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
+        # Calendar-day cap with older writes outside the 6 h window: 24th write reserved for fallback.
+        caps = ha._caps_today()
+        caps["writes"][OFFSET] = 22
+        caps["window_writes"] = []
+        self.assertIsNone(ha.daily_cap_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
+        caps["writes"][OFFSET] = 23
+        self.assertIsNotNone(ha.daily_cap_only_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
+        caps["fallback"][OFFSET] = 0.0  # fallback done
+        caps["writes"][OFFSET] = 24
+        self.assertEqual(ha.daily_caps_summary()["writes"][OFFSET], 24)
+        self.assertIsNotNone(ha.daily_cap_only_block_reason(OFFSET, "curve_offset_s1", 0.0, cfg))
 
     def test_ten_minute_read_back_window(self):
         ha = HomeAssistantClient()

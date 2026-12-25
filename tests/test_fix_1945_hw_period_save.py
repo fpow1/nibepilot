@@ -614,9 +614,9 @@ class TestHwPeriodSave1945(unittest.TestCase):
                 await ha.apply_controls(cfg, ev_norm)
             hits = [m for m in cm.output if "47134" in m and "backup" in m]
             self.assertEqual(len(hits), 1, f"Expected exactly 1 warning, got {cm.output}")
-            self.assertIn("blockerat", hits[0])
+            self.assertIn("minimerat", hits[0])
             self.assertIn("Period varmvatten", hits[0])
-            self.assertIn("blocked", hits[0])
+            self.assertIn("minimised", hits[0])
             self.assertIn("Hot water period", hits[0])
             self.assertFalse(
                 any(c.get("entity_id") == "number.period_hw_47134" for c in calls),

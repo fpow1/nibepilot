@@ -231,11 +231,12 @@ class TestWriteSafetyFixes(unittest.TestCase):
         self.assertIsNotNone(ha.last_write_error)
         self.assertIn("Smart prisanpassning", ha.last_write_error or "")
 
-        # Now disable SPA and exhaust daily cap -> Dygnstak remains in last_write_error
+        # Now disable SPA and exhaust daily cap (24 writes spread outside 6 h window) -> Dygnstak remains in last_write_error
         states["switch.f2120_smart_price_adaption"]["state"] = "off"
         ha._last_states_cache = dict(states)
-        for _ in range(12):
-            ha._record_daily_write(eid, "curve_offset_s1", 0.0, 0.0)
+        caps = ha._caps_today()
+        caps["writes"][eid] = 24
+        caps["window_writes"] = []
         asyncio.run(
             ha.apply_controls(
                 cfg,

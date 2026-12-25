@@ -10,6 +10,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from backend.engine.safety_validator import SafetyValidator
+from backend.engine.status_text import _hw_mode_label
 from backend.entity_specs import (
     MYUPLINK_BETA_VERIFY_GIVE_UP_SEC,
     MANUAL_WRITE_KEYS,
@@ -166,7 +167,7 @@ class ControlsMixin:
                         )
                     any_policy_block = True
                     return False
-            cap_reason = self.daily_cap_block_reason(eid, entity_key, new_num, config)
+            cap_reason = self.daily_cap_only_block_reason(eid, entity_key, new_num, config)
             if cap_reason:
                 caps = self._caps_today()
                 if eid not in caps["logged"]:
@@ -191,6 +192,27 @@ class ControlsMixin:
                     else:
                         cur_s = fb_val if fb_val is not None else self._cached_float(eid)
                         self.last_apply_curve_block_info = {"scope": "curve", "code": "cap_stuck", "args": {"value": cur_s if cur_s is not None else ps_base}}
+                any_policy_block = True
+                return False
+            # v1.9.60 (#98): myUplink rolling 6 h window holds the curve in
+            # place without falling back to base.
+            win_blk = self.myuplink_window_block_info(eid, entity_key, new_num, config)
+            if win_blk:
+                caps = self._caps_today()
+                win_logged = caps.setdefault("window_logged", set())
+                log_key = (eid, win_blk["next_hm"])
+                if log_key not in win_logged:
+                    win_logged.add(log_key)
+                    logger.warning("%s / %s", win_blk["reason_sv"], win_blk["reason_en"])
+                self.last_write_error = win_blk["reason_sv"]
+                if entity_key == "curve_offset_s1":
+                    self.last_apply_curve_block_sv = win_blk["reason_sv"]
+                    self.last_apply_curve_block_en = win_blk["reason_en"]
+                    self.last_apply_curve_block_info = {
+                        "scope": "curve",
+                        "code": "myuplink_window",
+                        "args": {"next_time": win_blk["next_hm"], "value": self._cached_float(eid)},
+                    }
                 any_policy_block = True
                 return False
             prev_num = self._cap_baseline(eid)
@@ -325,10 +347,10 @@ class ControlsMixin:
                 if snap_period is None:
                     if not getattr(self, "_hw_period_zero_no_backup_logged", False):
                         logger.warning(
-                            "VV Periodtid (47134) står på 0 utanför Stopp utan giltigt backupvärde — "
-                            "varmvattnet kan vara blockerat, sätt Period varmvatten i pumpen / "
-                            "Hot water period (47134) is 0 outside Stop with no valid backup value — "
-                            "hot water may be blocked, set Hot water period in the pump"
+                            "VV Periodtid (47134) står på 0 utanför Minimera utan giltigt backupvärde — "
+                            "varmvattnet kan vara minimerat, sätt Period varmvatten i pumpen / "
+                            "Hot water period (47134) is 0 outside Minimise with no valid backup value — "
+                            "hot water may be minimised, set Hot water period in the pump"
                         )
                         self._hw_period_zero_no_backup_logged = True
                     return
@@ -353,16 +375,16 @@ class ControlsMixin:
             if hw.get("block_hw") and not period_ok:
                 if not getattr(self, "_hw_stop_unmapped_logged", False):
                     logger.warning(
-                        "VV Stopp: VV Periodtid/Blockering (47134) är inte mappad eller tillåten, så bara Ekonomi skrivs. "
-                        "Mappa den under System & Entiteter / Hot water Stop: period time (47134) not mapped, only Economy is written"
+                        "VV Minimera (period 0): VV Periodtid/Blockering (47134) är inte mappad eller tillåten, så bara Ekonomi skrivs. "
+                        "Mappa den under System & Entiteter / Hot water Minimise (period 0): period time (47134) not mapped, only Economy is written"
                     )
                     self._hw_stop_unmapped_logged = True
                 self._hw_stop_no_backup_logged = False
             elif hw.get("block_hw") and not has_valid_period_backup:
                 if not getattr(self, "_hw_stop_no_backup_logged", False):
                     logger.warning(
-                        "VV Stopp: giltigt sparat ursprungsvärde (> 0) för VV Periodtid (47134) saknas — "
-                        "skriver inte 0, kör bara Ekonomi / Hot water Stop: no valid saved baseline (> 0) "
+                        "VV Minimera (period 0): giltigt sparat ursprungsvärde (> 0) för VV Periodtid (47134) saknas — "
+                        "skriver inte 0, kör bara Ekonomi / Hot water Minimise (period 0): no valid saved baseline (> 0) "
                         "for Hot water period (47134) — not writing 0, falling back to Economy"
                     )
                     self._hw_stop_no_backup_logged = True
@@ -1008,10 +1030,15 @@ class ControlsMixin:
             summary_sv = " ".join(x for x in (headline_sv, str(sv_st.get("why") or ""), str(sv_st.get("hotwater") or "")) if x)
             summary_en = " ".join(x for x in (headline_en, str(en_st.get("why") or ""), str(en_st.get("hotwater") or "")) if x)
             if hw_ctrl:
-                hw_state = hw.get("demand_mode", "normal")
+                raw_hw_mode = str(hw.get("demand_mode", "normal"))
+                hw_state = "minimise" if raw_hw_mode == "blocked" else raw_hw_mode
+                hw_label_sv = _hw_mode_label(raw_hw_mode, True)
+                hw_label_en = _hw_mode_label(raw_hw_mode, False)
                 hw_temp_lux = hw.get("trigger_temp_lux", False)
             else:
                 hw_state = "pump_controlled"
+                hw_label_sv = "Styrs av pumpen"
+                hw_label_en = "Controlled by the pump"
                 hw_temp_lux = False
         else:
             headline_sv = ""
@@ -1021,10 +1048,15 @@ class ControlsMixin:
             summary_sv = str(evaluation.get("summary_sv", "") or "")
             summary_en = str(evaluation.get("summary_en", "") or "")
             if hw_ctrl:
-                hw_state = hw.get("demand_mode", "normal")
+                raw_hw_mode = str(hw.get("demand_mode", "normal"))
+                hw_state = "minimise" if raw_hw_mode == "blocked" else raw_hw_mode
+                hw_label_sv = _hw_mode_label(raw_hw_mode, True)
+                hw_label_en = _hw_mode_label(raw_hw_mode, False)
                 hw_temp_lux = hw.get("trigger_temp_lux", False)
             else:
                 hw_state = "pump_controlled"
+                hw_label_sv = "Styrs av pumpen"
+                hw_label_en = "Controlled by the pump"
                 hw_temp_lux = False
                 hw_note_sv = "Varmvatten: styrs av pumpen"
                 hw_note_en = "Hot water: controlled by the pump"
@@ -1078,6 +1110,8 @@ class ControlsMixin:
                     "friendly_name": "NibePilot Varmvattenläge",
                     "icon": "mdi:water-boiler",
                     "temp_lux": hw_temp_lux,
+                    "label_sv": hw_label_sv,
+                    "label_en": hw_label_en,
                 },
             ),
         ]

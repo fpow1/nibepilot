@@ -30,7 +30,7 @@ from backend.engine.controller import ControlEngine, parse_local_return_ts
 from backend.engine.explain import explain_cycle_split
 from backend.engine.heat_stop_watch import NOTIFICATION_ID as HEAT_STOP_NOTIFICATION_ID, HeatStopWatch
 from backend.engine.safety_validator import SafetyValidator
-from backend.engine.status_text import build_status, classify_safety_block
+from backend.engine.status_text import _priority_kind, build_status, classify_safety_block
 from backend.entity_specs import (
     can_control_hotwater,
     export_connection_profiles_for_client,
@@ -126,6 +126,9 @@ class NibePilotApp:
         # v1.9.55: foreign-change persistent notification state per zone (1..4).
         self._foreign_notify_state: Dict[int, Dict[str, Any]] = {}
         self._foreign_seen_seq: int = 0
+        # v1.9.60: transition trackers for away-off log (#97) and HW charging under Minimise.
+        self._prev_away_active: Optional[bool] = None
+        self._hw_charge_during_minimise: bool = False
         # Created lazily by _get_eval_lock(): asyncio.Lock() binds the
         # running event loop at creation on Python 3.9, and __init__ runs
         # without one (tests construct the app synchronously). Creating
@@ -635,6 +638,36 @@ class NibePilotApp:
             telemetry["_outdoor_avg_24h"] = self._outdoor_avg_24h()
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
             evaluation.setdefault("hotwater", {})["controllable"] = can_control_hotwater(cfg)
+            cur_away_active = bool((evaluation.get("away") or {}).get("effective_away_heating", False))
+            if self._prev_away_active is True and not cur_away_active:
+                self.history_store.log_decision(
+                    cfg.get("operation_mode", "simulation"),
+                    "control",
+                    "Bortaläget stängdes av: kurvjusteringen går tillbaka mot normalt mål utan hålltid.",
+                    "Away mode was turned off: the curve offset returns toward the normal target without hold time.",
+                    always_log=True,
+                )
+            self._prev_away_active = cur_away_active
+            hw_ev_log = evaluation.get("hotwater") or {}
+            minimise_active = bool(
+                hw_ev_log.get("enabled")
+                and hw_ev_log.get("controllable", True)
+                and hw_ev_log.get("block_hw")
+            )
+            if minimise_active and _priority_kind(telemetry) == "hw":
+                if not self._hw_charge_during_minimise:
+                    bt6_val = telemetry.get("hotwater_charging")
+                    bt6_txt = f" (BT6 {float(bt6_val):.1f} °C)" if bt6_val is not None else ""
+                    self.history_store.log_decision(
+                        cfg.get("operation_mode", "simulation"),
+                        "hotwater",
+                        f"Pumpen laddar varmvatten trots Minimera: tanken var under starttemperaturen{bt6_txt}.",
+                        f"The pump is charging hot water despite Minimise: the tank dropped below its start temperature{bt6_txt}.",
+                        always_log=True,
+                    )
+                    self._hw_charge_during_minimise = True
+            else:
+                self._hw_charge_during_minimise = False
             indoor_ev = evaluation.get("indoor") or {}
             if indoor_ev.get("target_s1_source") == "config_fallback":
                 if not self._ext_target_fallback_logged:

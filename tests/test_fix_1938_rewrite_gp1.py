@@ -363,14 +363,16 @@ class TestCapFallbackToBaseV1938(unittest.TestCase):
                                "climate_systems": 1, "myuplink_control_beta": True}
         cfg["entities"]["curve_offset_s1"] = eid
         cfg["pump_settings"]["base_offset_s1"] = 1.0
-        for _ in range(11):
-            ha._record_daily_write(eid, "curve_offset_s1", 0.0, 0.0)
-        # The 12th write is kept for the fallback: a normal write is refused.
-        self.assertIsNotNone(ha.daily_cap_block_reason(eid, "curve_offset_s1", 0.0, cfg))
+        # v1.9.60 (#98): daily cap for myUplink beta is 24 writes (8/6 h rolling).
+        caps = ha._caps_today()
+        caps["writes"][eid] = 23
+        caps["window_writes"] = []
+        # The 24th write is kept for the fallback: a normal write is refused.
+        self.assertIsNotNone(ha.daily_cap_only_block_reason(eid, "curve_offset_s1", 0.0, cfg))
         asyncio.run(ha.apply_controls(cfg, {"combined": {"auto_heating_enabled": True, "offset_s1": -1.0},
                                             "hotwater": {}, "fan": {}, "rmu40": {}}))
         self.assertEqual(self._sets(posted), [("/services/number/set_value", {"entity_id": eid, "value": 1.0})])
-        self.assertEqual(ha.daily_caps_summary()["writes"][eid], 12)
+        self.assertEqual(ha.daily_caps_summary()["writes"][eid], 24)
 
     def test_failed_fallback_is_retried_then_notified_once(self) -> None:
         ha, cfg, posted = self._setup(base=1.0)

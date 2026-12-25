@@ -481,9 +481,19 @@ class OffsetGovernor:
         key = f"s{sys_idx}"
         st = self.systems.get(key)
         cand = _round_step(raw, step)
+        away_active = bool(signature.get("away_active", False))
         if st is None:
             start = _round_step(float(current), step) if current is not None else cand
-            st = {"target": start, "since": 0.0, "sig": signature, "history": [], "frozen_until": 0.0, "frozen_value": None}
+            st = {
+                "target": start,
+                "since": 0.0,
+                "sig": signature,
+                "frozen_until": 0.0,
+                "frozen_value": None,
+                "history": [],
+                "base": base,
+                "away_active": away_active,
+            }
             self.systems[key] = st
         elif key not in self._synced and current is not None:
             # First decision in this process (restart, mode change): the
@@ -503,9 +513,18 @@ class OffsetGovernor:
 
         # A base offset changed by the user is a planned change of its own.
         base_changed = abs(float(st.get("base", base)) - base) > 0.05
+        safety_urgent = bool(urgent)
         if base_changed:
             urgent = True
+            safety_urgent = True
         st["base"] = base
+        # v1.9.60 (#97): toggling away mode on/off skips the hold time just
+        # like a changed base offset, without weakening hunting-guard freezes.
+        prev_away = st.get("away_active")
+        away_changed = isinstance(prev_away, bool) and (prev_away != away_active)
+        if away_changed:
+            urgent = True
+        st["away_active"] = away_active
         frozen = now_ts < float(st.get("frozen_until") or 0.0)
         if frozen and base_changed:
             # The freeze holds the base offset: follow the new base, keep the freeze.
@@ -519,12 +538,12 @@ class OffsetGovernor:
                    "reason_sv": f"Pendlingsvakt: S{sys_idx} följer ny grundförskjutning {st['frozen_value']:+g} K",
                    "reason_en": f"Hunting guard: S{sys_idx} follows the new base offset {st['frozen_value']:+g} K"}
             return out
-        if frozen and urgent:
+        if frozen and safety_urgent:
             # A safety guard takes over: end the freeze so the next cycle does
             # not undo the guard's value. Hold time applies again from here.
             st.update(frozen_until=0.0, frozen_value=None)
 
-        if now_ts < float(st.get("frozen_until") or 0.0) and not urgent:
+        if now_ts < float(st.get("frozen_until") or 0.0) and not safety_urgent:
             fv = st.get("frozen_value")
             out.update(value=float(fv) if fv is not None else target, status="frozen")
             left = max(0.0, (float(st["frozen_until"]) - now_ts) / 60.0)
@@ -532,11 +551,15 @@ class OffsetGovernor:
             out["waiting"] = cand if cand != out["value"] else None
             out["reason_sv"] = f"Pendlingsvakt: S{sys_idx} hålls på {out['value']:+g} K i {left:.0f} min till"
             out["reason_en"] = f"Hunting guard: S{sys_idx} held at {out['value']:+g} K for {left:.0f} more min"
+            if away_changed:
+                self._save()
             if cand != out["value"]:
                 self._skip(key, "frozen", cand)
             return out
 
         if abs(raw - target) <= float(rules.get("deadband_factor", 0.55)) * step + 1e-9 or cand == target:
+            if away_changed:
+                self._save()
             if cand != target:
                 self._skip(key, "deadband", cand)
                 out["status"] = "deadband"
@@ -677,7 +700,7 @@ def _clean_sig(v: Any) -> Dict[str, Any]:
         f = _num(v.get(k), None)
         if f is not None:
             out[k] = f
-    for k in ("solar", "guard"):
+    for k in ("solar", "guard", "away_active"):
         if isinstance(v.get(k), bool):
             out[k] = v[k]
     if isinstance(v.get("reason"), str):
@@ -710,6 +733,8 @@ def _clean_history_entry(h: Any) -> Optional[Dict[str, Any]]:
         if k in raw_sig and _num(raw_sig.get(k), None) is None:
             return None
     if "guard" in raw_sig and not isinstance(raw_sig.get("guard"), bool):
+        return None
+    if "away_active" in raw_sig and not isinstance(raw_sig.get("away_active"), bool):
         return None
     if "reason" in raw_sig and not isinstance(raw_sig.get("reason"), str):
         return None
@@ -744,6 +769,8 @@ def _clean_system(v: Any) -> Optional[Dict[str, Any]]:
     base = _num(v.get("base"), None)
     if base is not None:
         out["base"] = base
+    if isinstance(v.get("away_active"), bool):
+        out["away_active"] = v["away_active"]
     hist = v.get("history")
     if isinstance(hist, list):
         for h in hist:
@@ -766,6 +793,8 @@ def _change_reason(prev: Dict[str, Any], sig: Dict[str, Any], urgent: bool) -> s
     for k in ("base", "price", "away", "peak"):
         if deltas[k] > 0.05:
             return k
+        if k == "base" and bool(sig.get("away_active", False)) != bool(prev.get("away_active", False)):
+            return "away"
     if deltas["indoor"] >= deltas["weather"] and deltas["indoor"] > 0.0:
         return "indoor"
     if deltas["weather"] > 0.0:
@@ -782,4 +811,5 @@ def _planned_inputs(sig: Dict[str, Any]) -> Tuple[Any, ...]:
         round(float(sig.get("peak") or 0.0), 2),
         bool(sig.get("solar")),
         round(float(sig.get("base") or 0.0), 2),
+        bool(sig.get("away_active", False)),
     )

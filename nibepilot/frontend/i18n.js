@@ -85,7 +85,7 @@ window.NIBEPILOT_I18N = {
     qm_away_preheat_sub: "Förvärmer inför hemkomst",
     lbl_opt_nibe_not_temp: "valfri Nibe-spärrkontroll, ej termometer",
     opt_away_hw_eco: "Ekonomi (sparsam varmvattentemp)",
-    opt_away_hw_blocked: "Stopp / Blockerad (behåller komfortgolv)",
+    opt_away_hw_blocked: "Minimera (period 0, behåller komfortgolv)",
     opt_away_hw_unchanged: "Oförändrat (följ ordinarie schema)",
 
     card_indoor_chart: "Innetemperatur och kurvjustering",
@@ -236,7 +236,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_chip: "VV",
     lbl_heater_guard: "Elpatronvakt aktiv",
 
-    hw_mode_blocked: "Stopp / Vila",
+    hw_mode_blocked: "Minimera (period 0)",
     hw_mode_economy: "Ekonomi",
     hw_mode_normal: "Normal",
     hw_mode_luxury: "Lyx",
@@ -393,7 +393,7 @@ window.NIBEPILOT_I18N = {
     lbl_write_int: "Minsta skrivintervall (minuter)",
     lbl_max_step_write: "Max kurvförändring per skrivning",
     lbl_max_kelvin_day: "Dygnstak kurvjustering (säkerhetssäkring)",
-    desc_max_kelvin_day: "Nödbroms mot buggar (nollställs kl. 00:00). Ska aldrig nås i normal drift. Standard 40 K och 48 skrivningar för F och S-betan, myUplink-betan högst 6 K. Når den ställs kurvjusteringen en gång tillbaka till grunden och du får en notis.",
+    desc_max_kelvin_day: "Nödbroms mot buggar (nollställs kl. 00:00). Ska aldrig nås i normal drift. Standard 40 K och 48 skrivningar för F och S-betan, myUplink-betan högst 8 skrivningar och 8 K per 6 h samt 24 skrivningar och 20 K per dygn. Når dygnstaket ställs kurvjusteringen en gång tillbaka till grunden och du får en notis.",
     report_bug_text: "Hittat ett fel? Rapportera det på GitHub med pumpmodell och anslutning, och bifoga diagnostikfilen. Den innehåller inga lösenord eller din exakta position.",
     report_bug_link: "Rapportera ett fel",
     btn_download_diag: "Ladda ner diagnostik (bifoga i ärendet)",
@@ -437,7 +437,7 @@ window.NIBEPILOT_I18N = {
     beta_rule_nibegw: "Styrning via NibeGW är fullt stödd. Simulering visar bara vad NibePilot skulle göra, Skarp drift ändrar kurvjusteringen i pumpen.",
     beta_rule_modbus_tcp: "Simulering fungerar direkt. För att styra: slå på S-betan nedan och välj Skarp drift.",
     beta_rule_myuplink: "Simulering fungerar direkt. NibePilot kollar nedan om myUplink låter den styra din pump. Går det: slå på betan och välj Skarp drift. Annars rekommenderas en lokal anslutning.",
-    cap_myuplink_beta: "myUplink-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1, högst 1 K per skrivning, högst 6 K och 12 skrivningar per dygn. Varje skrivning kontrolleras inom 10 minuter. Tar pumpen inte värdet stängs betan av automatiskt.",
+    cap_myuplink_beta: "myUplink-styrning (beta) är på: NibePilot får bara ändra kurvjustering S1, högst 1 K per skrivning, högst 8 skrivningar och 8 K per rullande 6 h samt högst 24 skrivningar och 20 K per dygn. Varje skrivning kontrolleras inom 10 minuter. Tar pumpen inte värdet stängs betan av automatiskt.",
     lbl_mu_beta: "Testa styrning via myUplink (beta)",
     desc_mu_beta: "Låter NibePilot ändra kurvjusteringen S1 via myUplink. Inget annat skrivs. Vissa pumpar kräver myUplink Premium för ändringar. Otestad beta: håll koll på loggen de första dygnen.",
     control_badge_controls_mu_beta: "NibePilot styr (myUplink-beta)",
@@ -445,7 +445,7 @@ window.NIBEPILOT_I18N = {
     mu_beta_warn_body: "Det här är en beta som inte är testad på din pump. NibePilot ändrar då kurvjusteringen S1 via molnet.",
     mu_beta_warn_1: "Kontrollera först Max och Min framledning S1 i pumpen eller myUplink, så att de är rätt.",
     mu_beta_warn_2: "Stäng av Smart prisanpassning och värmescheman i pumpen och myUplink. Är Smart prisanpassning på skriver NibePilot ingenting.",
-    mu_beta_warn_3: "Högst 12 ändringar och 6 K per dygn. Tar pumpen inte värdet inom 10 minuter stängs betan av automatiskt.",
+    mu_beta_warn_3: "Högst 8 ändringar och 8 K per rullande 6 h, och högst 24 ändringar och 20 K per dygn. Tar pumpen inte värdet inom 10 minuter stängs betan av automatiskt.",
     mu_beta_warn_4: "Kör en stund i Simulering och läs loggen. Ser något konstigt ut: ladda ner diagnostik och rapportera på GitHub.",
     mu_beta_warn_yes: "Jag förstår, slå på",
     mu_check_loading: "Kollar om myUplink låter NibePilot styra din pump …",
@@ -577,6 +577,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_lvl_normal: "VV-läge vid NORMALT elpris",
     lbl_hw_lvl_exp: "VV-läge vid DYRT elpris",
     lbl_hw_lvl_vexp: "VV-läge vid MYCKET DYRT elpris",
+    desc_hw_minimise: "Minimera (period 0): Sätter VV-periodtiden till 0 så att pumpen lägger så lite tid som möjligt på varmvatten. Pumpen laddar ändå om tanken går under sin starttemperatur, så det är inget garanterat stopp. Vill du undvika laddning under dyra timmar: sänk starttemperaturen i pumpen.",
     btn_reset_vvai: "Nollställ inlärd VV-AI-profil",
     vvai_reset_toast: "VV-AI-profilen är nollställd!",
 
@@ -893,7 +894,7 @@ window.NIBEPILOT_I18N = {
     qm_away_preheat_sub: "Pre-heating for return",
     lbl_opt_nibe_not_temp: "optional Nibe lock check, not thermometer",
     opt_away_hw_eco: "Economy (energy-saving HW temp)",
-    opt_away_hw_blocked: "Blocked (keeps comfort floor guard)",
+    opt_away_hw_blocked: "Minimise (period 0, keeps comfort floor guard)",
     opt_away_hw_unchanged: "Unchanged (follow normal schedule)",
 
     card_indoor_chart: "Indoor temperature and curve offset",
@@ -1044,7 +1045,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_chip: "HW",
     lbl_heater_guard: "Heater Guard Active",
 
-    hw_mode_blocked: "Stop / Rest",
+    hw_mode_blocked: "Minimise (period 0)",
     hw_mode_economy: "Economy",
     hw_mode_normal: "Normal",
     hw_mode_luxury: "Luxury",
@@ -1201,7 +1202,7 @@ window.NIBEPILOT_I18N = {
     lbl_write_int: "Minimum write interval (minutes)",
     lbl_max_step_write: "Max curve change per write",
     lbl_max_kelvin_day: "Daily curve offset cap (safety fuse)",
-    desc_max_kelvin_day: "Emergency brake against bugs (resets at 00:00). Never reached in normal use. Default 40 K and 48 writes for F and the S beta, myUplink beta at most 6 K. When reached, the curve offset goes back to base once and you get a notice.",
+    desc_max_kelvin_day: "Emergency brake against bugs (resets at 00:00). Never reached in normal use. Default 40 K and 48 writes for F and the S beta, myUplink beta at most 8 writes and 8 K per rolling 6 h and 24 writes and 20 K per day. When the daily cap is reached, the curve offset goes back to base once and you get a notice.",
     report_bug_text: "Found a bug? Report it on GitHub with pump model and connection, and attach the diagnostics file. It contains no passwords or your exact location.",
     report_bug_link: "Report a bug",
     btn_download_diag: "Download diagnostics (attach to the issue)",
@@ -1245,7 +1246,7 @@ window.NIBEPILOT_I18N = {
     beta_rule_nibegw: "Control via NibeGW is fully supported. Simulation only shows what NibePilot would do, Active control changes the curve offset in the pump.",
     beta_rule_modbus_tcp: "Simulation works right away. To control: switch on the S beta below and choose Active control.",
     beta_rule_myuplink: "Simulation works right away. Below, NibePilot checks whether myUplink lets it control your pump. If so: switch on the beta and choose Active control. Otherwise a local connection is recommended.",
-    cap_myuplink_beta: "myUplink control (beta) is on: NibePilot may only change curve offset S1, at most 1 K per write, at most 6 K and 12 writes per day. Every write is checked within 10 minutes; if the pump does not take the value, the beta switches itself off.",
+    cap_myuplink_beta: "myUplink control (beta) is on: NibePilot may only change curve offset S1, at most 1 K per write, at most 8 writes and 8 K per rolling 6 h and at most 24 writes and 20 K per day. Every write is checked within 10 minutes; if the pump does not take the value, the beta switches itself off.",
     lbl_mu_beta: "Test control via myUplink (beta)",
     desc_mu_beta: "Lets NibePilot change curve offset S1 through myUplink. Nothing else is written. Some pumps need myUplink Premium for changes. Untested beta: watch the log the first days.",
     control_badge_controls_mu_beta: "NibePilot controls (myUplink beta)",
@@ -1253,7 +1254,7 @@ window.NIBEPILOT_I18N = {
     mu_beta_warn_body: "This beta is not tested on your pump. NibePilot will change curve offset S1 through the cloud.",
     mu_beta_warn_1: "First check Max and Min supply S1 in the pump or myUplink, so they are right.",
     mu_beta_warn_2: "Switch off Smart price adaption and heating schedules in the pump and myUplink. While Smart price adaption is on, NibePilot writes nothing.",
-    mu_beta_warn_3: "At most 12 changes and 6 K per day. If the pump does not take the value within 10 minutes, the beta switches itself off.",
+    mu_beta_warn_3: "At most 8 changes and 8 K per rolling 6 h, and at most 24 changes and 20 K per day. If the pump does not take the value within 10 minutes, the beta switches itself off.",
     mu_beta_warn_4: "Run in Simulation for a while and read the log. If anything looks wrong: download diagnostics and report on GitHub.",
     mu_beta_warn_yes: "I understand, switch on",
     mu_check_loading: "Checking whether myUplink lets NibePilot control your pump …",
@@ -1385,6 +1386,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_lvl_normal: "HW mode when NORMAL",
     lbl_hw_lvl_exp: "HW mode when EXPENSIVE",
     lbl_hw_lvl_vexp: "HW mode when VERY EXPENSIVE",
+    desc_hw_minimise: "Minimise (period 0): Sets the hot-water period time to 0 so the pump spends as little time as possible on hot water. The pump still charges if the tank drops below its start temperature, so it is not a guaranteed stop. To avoid charging during expensive hours, lower the start temperature in the pump.",
     btn_reset_vvai: "Reset Learned VV-AI Profile",
     vvai_reset_toast: "VV-AI profile has been reset!",
 
@@ -1835,7 +1837,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.myuplink_control_beta": {
       title: "Testa styrning via myUplink (beta)",
       what: "Låter NibePilot ändra kurvjusteringen S1 via myUplink-integrationen i Home Assistant. Bara om Home Assistant visar kurvjusteringen som ett reglage.",
-      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning, 6 K och 12 skrivningar per dygn. Varje skrivning kontrolleras inom 10 minuter, och betan stängs av automatiskt om pumpen inte tar värdet.",
+      on: "NibePilot får ändra kurvjusteringen S1, högst 1 K per skrivning, 8 skrivningar och 8 K per rullande 6 h samt högst 24 skrivningar och 20 K per dygn. Varje skrivning kontrolleras inom 10 minuter, och betan stängs av automatiskt om pumpen inte tar värdet.",
       off: "Bara övervakning. NibePilot skriver ingenting till pumpen.",
       tip: "Kontrollera Max/Min framledning S1 och stäng av Smart prisanpassning först. Rapportera resultatet på GitHub med en diagnostikfil."
     },
@@ -1856,7 +1858,7 @@ window.NIBEPILOT_HELP = {
     "quick_modes.away_mode_enabled": {
       title: "Bortaläge / Semester",
       what: "Sänker inomhuskomfort och varmvatten när ingen är hemma under ett dygn eller en resa.",
-      on: "Sänker måltemp/värmekurva med inställd sänkning och sätter varmvatten på Ekonomi eller Stopp (med komfortgolv).",
+      on: "Sänker måltemp/värmekurva med inställd sänkning och sätter varmvatten på Ekonomi eller Minimera (period 0, med komfortgolv).",
       off: "Återställer normal temperatur och varmvattenplan.",
       tip: "Tips: Kan även kopplas automatiskt till en Home Assistant-knapp under Entiteter."
     }
@@ -2075,7 +2077,7 @@ window.NIBEPILOT_HELP = {
     "pump_profile.myuplink_control_beta": {
       title: "Test control via myUplink (beta)",
       what: "Lets NibePilot change curve offset S1 through Home Assistant's myUplink integration, only when Home Assistant shows the curve offset as a control.",
-      on: "NibePilot may change curve offset S1, at most 1 K per write, 6 K and 12 writes per day. Every write is checked within 10 minutes and the beta switches itself off if the pump does not take the value.",
+      on: "NibePilot may change curve offset S1, at most 1 K per write, 8 writes and 8 K per rolling 6 h and at most 24 writes and 20 K per day. Every write is checked within 10 minutes and the beta switches itself off if the pump does not take the value.",
       off: "Monitoring only. NibePilot writes nothing to the pump.",
       tip: "Check Max/Min supply S1 and switch off Smart price adaption first. Report the result on GitHub with a diagnostics file."
     },
@@ -2095,7 +2097,7 @@ window.NIBEPILOT_HELP = {
     },
     "quick_modes.away_mode_enabled": {
       title: "Away / Vacation Mode",
-      what: "Lowers indoor target/heating curve and switches hot water to Economy or Blocked while away.",
+      what: "Lowers indoor target/heating curve and switches hot water to Economy or Minimise (period 0) while away.",
       on: "Applies your away setback and keeps the tank safe above the minimum comfort floor.",
       off: "Restores normal indoor comfort and hot water scheduling.",
       tip: "Tip: Can also mirror a Home Assistant away_mode entity under Entities."

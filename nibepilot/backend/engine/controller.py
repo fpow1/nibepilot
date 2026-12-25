@@ -118,6 +118,9 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         self._last_guard_delta: Dict[int, float] = {}
         self._gov_mode: Optional[str] = None
         self._last_heat_plan: List[Dict[str, Any]] = []
+        # v1.9.60 (#103): effective target S1 (incl. HA target & away drop) for price guards.
+        self._eff_target_s1: Optional[float] = None
+        self._eff_away_heating: bool = False
 
     def evaluate(
         self,
@@ -160,6 +163,16 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         # v1.9.44: the price ceiling reads the same indoor value the indoor
         # control used (averaged, held by the airing guard).
         self._eff_indoor_s1 = indoor_res.get("effective_indoor_temp_s1")
+        # v1.9.60 (#103): price ceiling and floor read the same effective target
+        # S1 as the indoor term (including HA target and away drop).
+        eff_tg = indoor_res.get("target_s1")
+        if eff_tg is None:
+            ind_c = eval_cfg.get("indoor") or {}
+            raw_tg = float(ind_c.get("target_s1", 21.0))
+            away_drop = float(ind_c.get("away_drop_c", 2.0)) if away_state.get("effective_away_heating") else 0.0
+            eff_tg = round(raw_tg - away_drop, 2)
+        self._eff_target_s1 = float(eff_tg)
+        self._eff_away_heating = bool(away_state.get("effective_away_heating", False))
         weather_res = self._eval_weather(eval_cfg, telemetry, weather_forecast, now)
         price_res = self._eval_price(eval_cfg, telemetry, prepared_slots, now)
         solar_res = self._eval_solar(eval_cfg, telemetry, now)
@@ -1207,6 +1220,7 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 "weather": round(w_off, 2),
                 "indoor": round(indoor_off, 2),
                 "away": round(away_curve_adj, 2),
+                "away_active": bool(away_state.get("effective_away_heating", False)),
                 "peak": round(peak_curve_adj, 2),
                 "solar": bool(solar_active),
                 "base": round(base, 2),

@@ -26,7 +26,8 @@ HW_MODE_FLIPFLOP_HOLD_SEC = 3600.0
 HW_MODE_FLIPFLOP_WINDOW_SEC = 7200.0
 HW_MODE_FLIPFLOP_REVERSALS = 3
 _HW_RANK = {"blocked": 0, "economy": 1, "normal": 2}
-_HW_SV = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+_HW_SV = {"blocked": "Minimera (period 0)", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+_HW_EN = {"blocked": "Minimise (period 0)", "economy": "Economy", "normal": "Normal", "luxury": "Luxury"}
 
 
 class HotwaterMixin:
@@ -91,7 +92,7 @@ class HotwaterMixin:
             return (
                 last,
                 f"VV skrivvakt: läget har växlat fram och tillbaka, håller {_HW_SV.get(last, last)} {left} min till",
-                f"HW write guard: mode went back and forth, holding {last.capitalize()} {left} more min",
+                f"HW write guard: mode went back and forth, holding {_HW_EN.get(last, last.capitalize())} {left} more min",
             )
         last_dir = int(getattr(self, "_hw_mode_last_dir", 0))
         if last_dir and direction != last_dir:
@@ -258,7 +259,7 @@ class HotwaterMixin:
                     demand_mode = chosen
                     block_hw = chosen == "blocked"
                     temp_lux = False
-                    sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                    sv_names = _HW_SV
                     reason_key = "ai_learning_price" if in_warmup else "ai_no_day_price"
                     reason_args = {
                         "hw_level": hw_level,
@@ -271,10 +272,10 @@ class HotwaterMixin:
                     }
                     if in_warmup:
                         reason_sv = f"VV-AI samlar in data ({obs_h}/{req_h} h) – elprisstyrning: {sv_names.get(chosen, chosen)} ({hw_level})"
-                        reason_en = f"VV-AI collecting data ({obs_h}/{req_h} h) – price control: {chosen.capitalize()} ({hw_level})"
+                        reason_en = f"VV-AI collecting data ({obs_h}/{req_h} h) – price control: {_HW_EN.get(chosen, chosen.capitalize())} ({hw_level})"
                     else:
                         reason_sv = f"VV-AI saknar profil för dagen – prisstyrd fallback: {sv_names.get(chosen, chosen)} ({hw_level})"
-                        reason_en = f"VV-AI unlearned weekday – price-aware fallback: {chosen.capitalize()} ({hw_level})"
+                        reason_en = f"VV-AI unlearned weekday – price-aware fallback: {_HW_EN.get(chosen, chosen.capitalize())} ({hw_level})"
             else:
                 demand_mode = vv_ai_res.get("demand_mode", "blocked")
                 vv_want_heat = bool(vv_ai_res.get("want_heat", False))
@@ -318,9 +319,9 @@ class HotwaterMixin:
                 demand_mode = chosen
                 block_hw = chosen == "blocked"
                 temp_lux = chosen == "luxury"
-                sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                sv_names = _HW_SV
                 reason_sv = f"VV Prisläge: {sv_names.get(demand_mode, demand_mode)} ({hw_level})"
-                reason_en = f"HW Price mode: {demand_mode.capitalize()} ({hw_level})"
+                reason_en = f"HW Price mode: {_HW_EN.get(demand_mode, demand_mode.capitalize())} ({hw_level})"
                 if has_cur_price:
                     reason_key = "price"
                     reason_args = {"hw_level": hw_level, "mode": demand_mode, "has_price": True}
@@ -335,9 +336,9 @@ class HotwaterMixin:
             if lifted and lifted != demand_mode:
                 demand_mode = lifted
                 block_hw = False
-                sv_names = {"blocked": "Stopp/Blockerad", "economy": "Ekonomi", "normal": "Normal", "luxury": "Lyx"}
+                sv_names = _HW_SV
                 reason_sv = f"VV solöverskott: {sv_names.get(demand_mode, demand_mode)}"
-                reason_en = f"HW solar surplus: {demand_mode.capitalize()}"
+                reason_en = f"HW solar surplus: {_HW_EN.get(demand_mode, demand_mode.capitalize())}"
                 reason_key = "solar"
                 reason_args = {"mode": demand_mode}
 
@@ -353,8 +354,8 @@ class HotwaterMixin:
                     demand_mode = "blocked"
                     block_hw = True
                     temp_lux = False
-                    reason_sv = "VV Bortaläge: Stopp/Blockerad"
-                    reason_en = "HW Away mode: Blocked"
+                    reason_sv = "VV Bortaläge: Minimera (period 0)"
+                    reason_en = "HW Away mode: Minimise (period 0)"
                     reason_key = "away_stop"
                     reason_args = {}
                 elif away_hw == "economy" and demand_mode in ("normal", "luxury"):
@@ -377,8 +378,8 @@ class HotwaterMixin:
             demand_mode = "blocked"
             block_hw = True
             temp_lux = False
-            reason_sv = "⚡ VV pausat av Effektvakt"
-            reason_en = "⚡ HW paused by Peak Shaving"
+            reason_sv = "⚡ VV minimerat av Effektvakt (period 0)"
+            reason_en = "⚡ HW minimised by Peak Shaving (period 0)"
             reason_key = "peak"
             reason_args = {}
             peak_pause = True
