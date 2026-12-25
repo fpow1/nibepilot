@@ -1,5 +1,18 @@
 # Changelog – NibePilot
 
+## 1.9.61 (2026-12-25) — Översikten säger om kurvan är höjd eller sänkt, och varför
+
+- **Kurvan jämförs med ditt grundläge (`engine/status_text.py`):** *"Kurvan ligger kvar på 0. Uträkningen ger +0,4, men skillnaden är för liten för att ändra."* lät som att värmen borde höjas fast huset var för varmt. Nu står det *"Därför är kurvan sänkt från ditt grundläge +1 till 0."* *"Därför"* skrivs bara när innetemperaturen är den största orsaken; annars står elpris, väder eller annat skäl i meningen efter.
+- **Innetemperaturen visar avståndet till målet:** *"0,3 °C över målet 21,0 °C"*. Styrningen räknar på ett medelvärde. När givaren visar något annat just nu skrivs båda: *"Inne 21,3 °C i snitt (21,4 °C just nu)"*.
+- **Riktning i alla ändringar:** *"höjs/sänks till"* i stället för *"ändras till"*, och *"men är fortfarande under ditt grundläge"* när en höjning inte når hela vägen. *"Det lägsta/högsta du tillåter"* visas bara när kurvan verkligen står på gränsen.
+- **Uträkningen flyttad till detaljraden:** *"uträknat +0,4 (för nära 0 för en ny ändring)"*.
+- **Innetemp-golv och -tak:** *"så priset får inte sänka/höja kurvan"*, eftersom kurvan kan vara sänkt eller höjd av andra skäl.
+- **Varmvatten säger vad pumpen gör:** *"Ska laddas"* tills pumpen verkligen gör varmvatten, då *"Laddas"*. Laddar pumpen fast läget är Minimera eller planen väntar står det *"Pumpen laddar ändå just nu. Det bestämmer den själv."* Komfortvakten skyller bara på dyr el när elen är dyr.
+- **Blockerad, fryst och vakthund:** När NibePilot inte får ändra kurvan visas inte längre skäl som *"drar kurvan uppåt"*. En fryst kurva på grundläget kallas *"ditt grundläge"*. När huset är för kallt utlovas ingen sänkning.
+- **Beslutsloggen (`engine/explain.py`):** *"Höjde/Sänkte kurvan från … till …"* i stället för *"Ändrade"*, med *"men den är fortfarande under ditt grundläge"* när det behövs. Simulering säger *"Skulle höja/sänka"*.
+- **Rutan *På väg till* (`frontend/app.js`):** Visas bara när en ändring verkligen väntar, inte när skillnaden är för liten eller kurvan är fryst.
+- **Oförändrat:** Bara texter (sv/en) ändras. Alla beräkningar, gränser och skrivningar till pumpen är orörda.
+
 ## 1.9.60 (2026-12-25) — Bortalägets tak/golv och återgång, ärlig VV-Minimera och rullande tak för myUplink
 
 - **Del A — Innetemp-tak och -golv följer bortaläget (#103, `engine/controller.py`, `engine/ctl_price.py`):** Prisets innetemp-tak och -golv använder nu samma effektiva mål S1 som inne-termen (inklusive HA-mål från #76 och bortalägets sänkning, hämtat från `away_state`). Nytt fält `ceiling_limit_c` i prisresultatet (`/api/state`) och tydligare not med mål/bortaläge (t.ex. *"innetemp 20,1°C, tak 19,5°C (bortaläge 19,0 + 0,5, släpper under 19,2°C)"*). Hysteresen (`CEILING_RELEASE_C`) och latchen fungerar likadant mot det nya målet.

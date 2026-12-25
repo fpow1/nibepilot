@@ -2370,7 +2370,9 @@
     }
     chipsHtml += `<span class="chip chip-total">${escapeHtml(calcLbl)} ${escapeHtml(fmtChip(calcOff))}</span>`;
     chipsHtml += `<span class="chip chip-total">${escapeHtml(t("lbl_curve_now_part"))} ${escapeHtml(curveNowTxt)}</span>`;
-    const govWait = comb.governor_waiting !== null && comb.governor_waiting !== undefined ? Number(comb.governor_waiting) : null;
+    // Only the hold time leads to a change. In the dead band or a freeze the curve stays put.
+    const govHolds = Boolean(comb.governor_status && comb.governor_status.s1 === "hold") && !comb.watchdog_active;
+    const govWait = govHolds && comb.governor_waiting !== null && comb.governor_waiting !== undefined ? Number(comb.governor_waiting) : null;
     const headingTarget =
       hasActualOff && Math.abs(actualOff - tot) >= 0.05
         ? tot

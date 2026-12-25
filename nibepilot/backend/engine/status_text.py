@@ -422,6 +422,152 @@ def _block_sentence(block: Optional[Dict[str, Any]], sv: bool) -> str:
     return ""
 
 
+def _indoor_vs_target(ind: Dict[str, Any], t_in: float, t_tg: float, sv: bool) -> str:
+    """Indoor temperature and how far it is from the target.
+
+    The control uses an averaged temperature. When the sensor shows another
+    value right now, both are written so the text matches the dashboard.
+    """
+    in_txt = _fmt_num(t_in, 1, sv)
+    tg_txt = _fmt_num(t_tg, 1, sv)
+    lead = f"{'Inne' if sv else 'Indoor'} {in_txt} °C"
+    now_t = _num(ind.get("indoor_temp_s1"))
+    if now_t is not None and _fmt_num(now_t, 1, sv) != in_txt:
+        now_txt = _fmt_num(now_t, 1, sv)
+        lead += f" i snitt ({now_txt} °C just nu)" if sv else f" on average ({now_txt} °C right now)"
+    # Difference between the shown values, so the numbers always add up.
+    diff = round(t_in, 1) - round(t_tg, 1)
+    if abs(diff) < 0.05:
+        return f"{lead}, precis på målet." if sv else f"{lead}, right on target."
+    diff_txt = _fmt_num(abs(diff), 1, sv)
+    if sv:
+        return f"{lead}, {diff_txt} °C {'över' if diff > 0 else 'under'} målet {tg_txt} °C."
+    return f"{lead}, {diff_txt} °C {'above' if diff > 0 else 'below'} the target {tg_txt} °C."
+
+
+def _base_side(value: float, base: Optional[float], step: float) -> Optional[int]:
+    """+1 when the curve is raised from the user's base, -1 lowered, 0 at base.
+
+    A base between two pump steps (e.g. +0.5 on a whole-step pump) counts as
+    "at base" on the nearest step. None when the base is unknown.
+    """
+    if base is None:
+        return None
+    diff = value - base
+    if abs(diff) < max(0.05, 0.95 * step):
+        return 0
+    return 1 if diff > 0 else -1
+
+
+def _indoor_drives(evaluation: Dict[str, Any], side: int) -> bool:
+    """True when indoor temperature is the main reason the curve is on this side of base."""
+    ind = evaluation.get("indoor") or {}
+    comb = evaluation.get("combined") or {}
+    if (
+        not bool(ind.get("enabled"))
+        or ind.get("draft_guard_active")
+        or ind.get("target_s1_source") == "config_fallback"
+    ):
+        return False
+
+    def _pull(key: str) -> float:
+        return (_num(comb.get(key)) or 0.0) * side
+
+    indoor = _pull("indoor_applied_s1")
+    others = [_pull(k) for k in ("price_applied", "weather_applied", "away_curve_adj", "peak_curve_adj")]
+    return indoor >= 0.05 and indoor >= max(others)
+
+
+def _steady_curve_sentence(
+    noun: str,
+    evaluation: Dict[str, Any],
+    shown: float,
+    raw: Optional[float],
+    base: Optional[float],
+    step: float,
+    limit: str,
+    sv: bool,
+) -> str:
+    """Where the curve is compared with the user's base, when nothing is about to change."""
+    side = _base_side(shown, base, step)
+    now_txt = _fmt_curve(shown, sv, step)
+    limit_txt = ""
+    if limit:
+        if sv:
+            limit_txt = f", det {'lägsta' if limit == 'min' else 'högsta'} du tillåter"
+        else:
+            limit_txt = f", the {'lowest' if limit == 'min' else 'highest'} you allow"
+    if side is None:
+        if limit_txt:
+            return f"{noun} är {now_txt}{limit_txt}." if sv else f"{noun} is {now_txt}{limit_txt}."
+        return f"{noun} ligger kvar på {now_txt}." if sv else f"{noun} stays at {now_txt}."
+    base_txt = _fmt_curve(base if base is not None else shown, sv, step)
+    if side != 0:
+        because = _indoor_drives(evaluation, side)
+        if sv:
+            verb = "höjd" if side > 0 else "sänkt"
+            head = f"Därför är {noun[0].lower()}{noun[1:]}" if because else f"{noun} är"
+            return f"{head} {verb} från ditt grundläge {base_txt} till {now_txt}{limit_txt}."
+        verb = "raised" if side > 0 else "lowered"
+        head = f"That is why {noun[0].lower()}{noun[1:]} is" if because else f"{noun} is"
+        return f"{head} {verb} from your base setting {base_txt} to {now_txt}{limit_txt}."
+
+    at_base = base is not None and abs(shown - base) < 0.05
+    if at_base:
+        place = f"ditt grundläge {now_txt}" if sv else f"your base setting {now_txt}"
+    elif sv:
+        place = f"{now_txt}, pumpens närmaste steg till ditt grundläge {base_txt}"
+    else:
+        place = f"{now_txt}, the pump's nearest step to your base setting {base_txt}"
+    if limit_txt:
+        return f"{noun} ligger på {place}{limit_txt}." if sv else f"{noun} is at {place}{limit_txt}."
+    if at_base and raw is not None and abs(raw - shown) >= 0.1:
+        if sv:
+            verb = "höja" if raw > shown else "sänka"
+            return f"{noun} ligger kvar på {place}. Skillnaden är för liten för att {verb} den."
+        verb = "raise" if raw > shown else "lower"
+        return f"{noun} stays at {place}. The difference is too small to {verb} it."
+    return f"{noun} ligger på {place}." if sv else f"{noun} is at {place}."
+
+
+def _still_off_base(cur: float, new: float, base: Optional[float], step: float, sv: bool) -> str:
+    """Suffix for a move toward base that stops short: raised but still below, or the reverse.
+
+    Without it "raised" reads backwards when the house is too warm.
+    """
+    up = new > cur
+    if base is None or _base_side(new, base, step) != (-1 if up else 1):
+        return ""
+    base_txt = _fmt_curve(base, sv, step)
+    if sv:
+        return f", men är fortfarande {'under' if up else 'över'} ditt grundläge {base_txt}"
+    return f", but is still {'below' if up else 'above'} your base setting {base_txt}"
+
+
+def _off_base(value: float, base: Optional[float], step: float, sv: bool) -> str:
+    """Suffix ", under ditt grundläge +1" when the curve is not at base."""
+    side = _base_side(value, base, step)
+    if not side:
+        return ""
+    base_txt = _fmt_curve(base if base is not None else value, sv, step)
+    if sv:
+        return f", {'över' if side > 0 else 'under'} ditt grundläge {base_txt}"
+    return f", {'above' if side > 0 else 'below'} your base setting {base_txt}"
+
+
+def _changed_curve_sentence(noun: str, cur: float, new: float, base: Optional[float], step: float, sv: bool) -> str:
+    """A change that was just made, with its place relative to base when that is not obvious."""
+    up = new > cur
+    from_txt, to_txt = _fmt_curve(cur, sv, step), _fmt_curve(new, sv, step)
+    if base is not None and abs(new - base) < 0.05:
+        to_txt = f"ditt grundläge {to_txt}" if sv else f"your base setting {to_txt}"
+    if sv:
+        txt = f"{noun} {'höjdes' if up else 'sänktes'} från {from_txt} till {to_txt}"
+    else:
+        txt = f"{noun} was {'raised' if up else 'lowered'} from {from_txt} to {to_txt}"
+    return txt + _still_off_base(cur, new, base, step, sv) + "."
+
+
 def _indoor_sentence(evaluation: Dict[str, Any], sv: bool) -> str:
     ind = evaluation.get("indoor") or {}
     if not bool(ind.get("enabled")):
@@ -431,10 +577,13 @@ def _indoor_sentence(evaluation: Dict[str, Any], sv: bool) -> str:
         frozen = _num(ind.get("draft_guard_frozen_s1"))
         rem = ind.get("draft_guard_remaining_min")
         if frozen is not None and rem is not None:
+            draft_tg = _num(ind.get("target_s1"))
+            tg_sv = f" (mål {_fmt_num(draft_tg, 1, True)} °C)" if draft_tg is not None else ""
+            tg_en = f" (target {_fmt_num(draft_tg, 1, False)} °C)" if draft_tg is not None else ""
             parts.append(
-                f"Snabbt temperaturfall inne, troligen vädring. NibePilot räknar med {_fmt_num(frozen, 1, sv)} °C i {int(rem)} min till."
+                f"Snabbt temperaturfall inne, troligen vädring. NibePilot räknar med {_fmt_num(frozen, 1, sv)} °C{tg_sv} i {int(rem)} min till."
                 if sv
-                else f"Quick drop indoors, probably airing. NibePilot keeps using {_fmt_num(frozen, 1, sv)} °C for {int(rem)} more min."
+                else f"Quick drop indoors, probably airing. NibePilot keeps using {_fmt_num(frozen, 1, sv)} °C{tg_en} for {int(rem)} more min."
             )
     else:
         t_in = _num(ind.get("effective_indoor_temp_s1"))
@@ -442,11 +591,7 @@ def _indoor_sentence(evaluation: Dict[str, Any], sv: bool) -> str:
             t_in = _num(ind.get("indoor_temp_s1"))
         t_tg = _num(ind.get("target_s1"))
         if t_in is not None and t_tg is not None:
-            parts.append(
-                f"Inne {_fmt_num(t_in, 1, sv)} °C, mål {_fmt_num(t_tg, 1, sv)} °C."
-                if sv
-                else f"Indoor {_fmt_num(t_in, 1, sv)} °C, target {_fmt_num(t_tg, 1, sv)} °C."
-            )
+            parts.append(_indoor_vs_target(ind, t_in, t_tg, sv))
         elif t_in is None:
             parts.append(
                 "Innegivaren svarar inte, så innetemperaturen räknas inte med just nu."
@@ -493,9 +638,9 @@ def _curve_sentence(
             code = str(block.get("code") or "")
             if cur is not None and code not in ("cap_base", "cap_stuck", "myuplink_window"):
                 keep = (
-                    f"{noun_sv} ligger kvar på {_fmt_curve(cur, sv, step)}."
+                    f"{noun_sv} ligger kvar på {_fmt_curve(cur, sv, step)}{_off_base(cur, base, step, sv)}."
                     if sv
-                    else f"{noun_en} stays at {_fmt_curve(cur, sv, step)}."
+                    else f"{noun_en} stays at {_fmt_curve(cur, sv, step)}{_off_base(cur, base, step, sv)}."
                 )
                 return f"{bs} {keep}", 0
             return bs, 0
@@ -573,14 +718,7 @@ def _curve_sentence(
                 ),
                 c_dir,
             )
-        return (
-            (
-                f"{noun_sv} ändrades från {_fmt_curve(cur, sv, step)} till {_fmt_curve(new, sv, step)}."
-                if sv
-                else f"{noun_en} was changed from {_fmt_curve(cur, sv, step)} to {_fmt_curve(new, sv, step)}."
-            ),
-            c_dir,
-        )
+        return _changed_curve_sentence(noun_sv if sv else noun_en, cur, new, base, step, sv), c_dir
 
     if new is not None and cur is not None and abs(new - cur) >= 0.05:
         if abs(new - cur) > 1.05:
@@ -594,9 +732,9 @@ def _curve_sentence(
             )
         return (
             (
-                f"{noun_sv} står på {_fmt_curve(cur, sv, step)} och ändras till {_fmt_curve(new, sv, step)} så snart det går."
+                f"{noun_sv} står på {_fmt_curve(cur, sv, step)} och {'höjs' if new > cur else 'sänks'} till {_fmt_curve(new, sv, step)} så snart det går{_still_off_base(cur, new, base, step, sv)}."
                 if sv
-                else f"{noun_en} is at {_fmt_curve(cur, sv, step)} and will change to {_fmt_curve(new, sv, step)} as soon as possible."
+                else f"{noun_en} is at {_fmt_curve(cur, sv, step)} and will be {'raised' if new > cur else 'lowered'} to {_fmt_curve(new, sv, step)} as soon as possible{_still_off_base(cur, new, base, step, sv)}."
             ),
             0,
         )
@@ -605,65 +743,42 @@ def _curve_sentence(
     if shown is None:
         return "", 0
 
+    if comb.get("watchdog_active"):
+        # The watchdog replaced the governor's value with base, so neither the
+        # governor's plan nor the calculated value describes the curve now.
+        gov_st, raw, limited = None, None, ""
+
     if gov_st in ("frozen", "hunting") and gov_left is not None:
         dur = _fmt_duration(gov_left, sv)
+        at_base = base is not None and abs(shown - base) < 0.05
         return (
             (
-                f"{noun_sv} har ändrats fram och tillbaka för ofta. Den hålls på {_fmt_curve(shown, sv, step)} i {dur} till."
+                f"{noun_sv} har ändrats fram och tillbaka för ofta. Den hålls på {'ditt grundläge ' if at_base else ''}{_fmt_curve(shown, sv, step)} i {dur} till."
                 if sv
-                else f"{noun_en} has gone back and forth too often. It is held at {_fmt_curve(shown, sv, step)} for {dur} more."
+                else f"{noun_en} has gone back and forth too often. It is held at {'your base setting ' if at_base else ''}{_fmt_curve(shown, sv, step)} for {dur} more."
             ),
             0,
         )
 
     if gov_st == "hold" and gov_left is not None and gov_wait is not None:
         mins = max(1, int(round(gov_left)))
+        up = gov_wait > shown
+        rel = _off_base(shown, base, step, sv) if _still_off_base(shown, gov_wait, base, step, sv) else ""
         return (
             (
-                f"{noun_sv} är {_fmt_curve(shown, sv, step)}. Den ändras till {_fmt_curve(gov_wait, sv, step)} tidigast om {mins} min, så att pumpen får arbeta lugnt."
+                f"{noun_sv} är {_fmt_curve(shown, sv, step)}{rel}. Den {'höjs' if up else 'sänks'} till {_fmt_curve(gov_wait, sv, step)} tidigast om {mins} min, så att pumpen får arbeta lugnt."
                 if sv
-                else f"{noun_en} is {_fmt_curve(shown, sv, step)}. It changes to {_fmt_curve(gov_wait, sv, step)} in {mins} min at the earliest, so the pump can work steadily."
+                else f"{noun_en} is {_fmt_curve(shown, sv, step)}{rel}. It will be {'raised' if up else 'lowered'} to {_fmt_curve(gov_wait, sv, step)} in {mins} min at the earliest, so the pump can work steadily."
             ),
             0,
         )
 
-    if limited in ("min", "max"):
-        word_sv = "lägsta" if limited == "min" else "högsta"
-        word_en = "lowest" if limited == "min" else "highest"
-        return (
-            (
-                f"{noun_sv} är {_fmt_curve(shown, sv, step)}, det {word_sv} du tillåter."
-                if sv
-                else f"{noun_en} is {_fmt_curve(shown, sv, step)}, the {word_en} you allow."
-            ),
-            0,
-        )
-
-    if raw is not None and abs(raw - shown) >= 0.1:
-        return (
-            (
-                f"{noun_sv} ligger kvar på {_fmt_curve(shown, sv, step)}. Uträkningen ger {_fmt_num(raw, 1, sv, signed=True)}, men skillnaden är för liten för att ändra."
-                if sv
-                else f"{noun_en} stays at {_fmt_curve(shown, sv, step)}. The calculation gives {_fmt_num(raw, 1, sv, signed=True)}, but the difference is too small to change."
-            ),
-            0,
-        )
-
-    if base is not None and raw is not None and abs(raw - base) < 0.05:
-        return (
-            (
-                f"{noun_sv} ligger på ditt grundläge {_fmt_curve(shown, sv, step)}."
-                if sv
-                else f"{noun_en} is at your base setting {_fmt_curve(shown, sv, step)}."
-            ),
-            0,
-        )
-
+    # "limited" describes the calculated value. Only name the limit when the
+    # curve has actually reached it.
+    at_limit = limited in ("min", "max") and (raw is None or abs(raw - shown) < 0.1)
     return (
-        (
-            f"{noun_sv} ligger kvar på {_fmt_curve(shown, sv, step)}."
-            if sv
-            else f"{noun_en} stays at {_fmt_curve(shown, sv, step)}."
+        _steady_curve_sentence(
+            noun_sv if sv else noun_en, evaluation, shown, raw, base, step, limited if at_limit else "", sv
         ),
         0,
     )
@@ -681,15 +796,15 @@ def _price_sentence(evaluation: Dict[str, Any], curve_dir: int, sv: bool) -> str
         )
     if pr.get("indoor_floor_blocked"):
         return (
-            "Elen är dyr, men huset är redan svalt, så kurvan sänks inte."
+            "Elen är dyr, men huset är redan svalt, så priset får inte sänka kurvan."
             if sv
-            else "Electricity is expensive, but the house is already cool, so the curve is not lowered."
+            else "Electricity is expensive, but the house is already cool, so the price may not lower the curve."
         )
     if pr.get("indoor_ceiling_blocked"):
         return (
-            "Elen är billig, men huset är redan varmt, så kurvan höjs inte."
+            "Elen är billig, men huset är redan varmt, så priset får inte höja kurvan."
             if sv
-            else "Electricity is cheap, but the house is already warm, so the curve is not raised."
+            else "Electricity is cheap, but the house is already warm, so the price may not raise the curve."
         )
     if str(pr.get("level") or "").lower() == "flat":
         return (
@@ -811,6 +926,14 @@ def _weather_sentence(evaluation: Dict[str, Any], curve_dir: int, sv: bool) -> s
     return ""
 
 
+def _curve_is_blocked(op_mode: str, evaluation: Dict[str, Any], ctx: Dict[str, Any]) -> bool:
+    """True when NibePilot cannot move the S1 curve, so price or weather reasons would mislead."""
+    blocked = (evaluation.get("combined") or {}).get("curve_blocked_zones") or []
+    if 1 in {int(z) for z in blocked}:
+        return True
+    return op_mode == "active" and bool(ctx.get("can_write", True)) and bool(ctx.get("block"))
+
+
 def _extra_why(
     telemetry: Dict[str, Any],
     evaluation: Dict[str, Any],
@@ -890,9 +1013,9 @@ def _extra_why(
     if away.get("preheat_active") and away.get("hours_until_return") is not None:
         h_ret = max(1, int(round(_num(away.get("hours_until_return")) or 1)))
         return (
-            f"Värmer upp inför hemkomst om {h_ret} timmar."
+            f"Värmer upp inför hemkomst om {h_ret} {'timme' if h_ret == 1 else 'timmar'}."
             if sv
-            else f"Heating up for your return in {h_ret} hours."
+            else f"Heating up for your return in {h_ret} {'hour' if h_ret == 1 else 'hours'}."
         )
     if away.get("active"):
         ret_txt = _fmt_return_time(_num(away.get("return_ts")), tz_name, sv)
@@ -1027,6 +1150,9 @@ def _hotwater_line(
     hw_lvl = str(args.get("hw_level") or hw.get("price_level_used") or "NORMAL")
     learning_on = bool(args.get("learning_enabled", vv_ai.get("learning_enabled", True)))
     ready_ts = _num(args.get("warmup_ready_ts", vv_ai.get("warmup_ready_ts")))
+    # The mode only allows or limits charging; the pump decides when it runs.
+    cpr_known, cpr_run = _compressor_status(telemetry)
+    charging = cpr_known and cpr_run and _priority_kind(telemetry) == "hw"
 
     if r_key == "off":
         body = "Pumpen sköter varmvattnet själv. NibePilots varmvattenstyrning är av." if sv else "The pump handles hot water itself. NibePilot's hot water control is off."
@@ -1073,9 +1199,9 @@ def _hotwater_line(
     elif r_key == "ai_charge":
         t_c = _num(args.get("target_temp_c", hw.get("target_temp_c")))
         body = (
-            f"Laddas till {_fmt_num(t_c, 0, sv)} °C inför era vanliga duschtider."
+            f"{'Laddas' if charging else 'Ska laddas'} till {_fmt_num(t_c, 0, sv)} °C inför era vanliga duschtider."
             if (sv and t_c is not None)
-            else (f"Charging to {_fmt_num(t_c, 0, False)} °C before your usual shower times." if t_c is not None else ("Laddas inför era vanliga duschtider." if sv else "Charging before your usual shower times."))
+            else (f"{'Charging' if charging else 'Will be charged'} to {_fmt_num(t_c, 0, False)} °C before your usual shower times." if t_c is not None else (f"{'Laddas' if charging else 'Ska laddas'} inför era vanliga duschtider." if sv else f"{'Charging' if charging else 'Will be charged'} before your usual shower times."))
         )
     elif r_key in ("ai_reached", "ai_closed"):
         body = (
@@ -1094,9 +1220,9 @@ def _hotwater_line(
         fl = _num(args.get("min_temp_c")) or 42.0
         tg = _num(args.get("target_temp_c")) or (fl + 4.0)
         body = (
-            f"Det var under {_fmt_num(fl, 0, sv)} °C, så det laddas till {_fmt_num(tg, 0, sv)} °C nu oavsett plan."
+            f"Det var under {_fmt_num(fl, 0, sv)} °C, så det {'laddas' if charging else 'ska laddas'} till {_fmt_num(tg, 0, sv)} °C oavsett plan."
             if sv
-            else f"It was below {_fmt_num(fl, 0, False)} °C, so it is charging to {_fmt_num(tg, 0, False)} °C now regardless of plan."
+            else f"It was below {_fmt_num(fl, 0, False)} °C, so it {'is charging' if charging else 'will be charged'} to {_fmt_num(tg, 0, False)} °C regardless of plan."
         )
     elif r_key == "price":
         body = (
@@ -1119,22 +1245,26 @@ def _hotwater_line(
         )
     elif r_key == "floor":
         rel = _num(args.get("release_c")) or 43.0
+        # The floor also applies when a normal price is set to a saving mode.
+        dear = str(args.get("hw_level") or "").upper() in ("EXPENSIVE", "VERY_EXPENSIVE")
+        lead_sv = "Elen är dyr, men vattnet" if dear else "Vattnet"
+        lead_en = "Electricity is expensive, but the water" if dear else "The water"
         body = (
-            f"Elen är dyr, men vattnet är för svalt för att spara. Läget är Normal tills det är {_fmt_num(rel, 0, sv)} °C."
+            f"{lead_sv} är för svalt för att spara. Läget är Normal tills det är {_fmt_num(rel, 0, sv)} °C."
             if sv
-            else f"Electricity is expensive, but the water is too cool to save. The mode is Normal until it reaches {_fmt_num(rel, 0, False)} °C."
+            else f"{lead_en} is too cool to save. The mode is Normal until it reaches {_fmt_num(rel, 0, False)} °C."
         )
     elif r_key == "lux_shower":
         body = (
-            "Mycket varmvatten har använts, så extra varmvatten laddas nu."
+            f"Mycket varmvatten har använts, så extra varmvatten {'laddas nu' if charging else 'ska laddas'}."
             if sv
-            else "A lot of hot water was used, so extra hot water is being charged now."
+            else f"A lot of hot water was used, so extra hot water {'is being charged now' if charging else 'will be charged'}."
         )
     elif r_key == "lux_low":
         body = (
-            "Vattnet är för kallt, så extra varmvatten laddas nu."
+            f"Vattnet är för kallt, så extra varmvatten {'laddas nu' if charging else 'ska laddas'}."
             if sv
-            else "The water is too cold, so extra hot water is being charged now."
+            else f"The water is too cold, so extra hot water {'is being charged now' if charging else 'will be charged'}."
         )
     elif r_key == "solar":
         m_lbl = _hw_mode_label(mode, sv)
@@ -1163,6 +1293,12 @@ def _hotwater_line(
         )
     else:
         body = "Pumpen sköter varmvattnet just nu." if sv else "The pump handles hot water right now."
+    if charging and (mode in ("blocked", "off") or r_key in ("ai_reached", "ai_closed", "ai_rest")):
+        body += (
+            " Pumpen laddar ändå just nu. Det bestämmer den själv."
+            if sv
+            else " The pump is charging right now anyway. It decides that itself."
+        )
     return _clean_text(f"{lead} {body}")
 
 
@@ -1224,6 +1360,26 @@ def _details_line(telemetry: Dict[str, Any], evaluation: Dict[str, Any], sv: boo
     return " · ".join(bits)
 
 
+def _calculated_detail(op_mode: str, telemetry: Dict[str, Any], evaluation: Dict[str, Any], ctx: Dict[str, Any], sv: bool) -> str:
+    """Explain why the calculated value and the curve differ while the curve is left alone."""
+    comb = evaluation.get("combined") or {}
+    cur = _num(telemetry.get("current_offset_s1"))
+    new = _num(comb.get("offset_s1"))
+    raw = _num(comb.get("raw_s1"))
+    status = (comb.get("governor_status") or {}).get("s1")
+    if op_mode != "active" or ctx.get("block") or not ctx.get("can_write", True) or status not in ("steady", "deadband"):
+        return ""
+    if comb.get("watchdog_active"):
+        return ""
+    if cur is None or new is None or raw is None or abs(new - cur) >= 0.05 or abs(raw - cur) < 0.1:
+        return ""
+    step = _num(comb.get("effective_offset_step_s1")) or 1.0
+    raw_txt, cur_txt = _fmt_num(raw, 1, sv, signed=True), _fmt_curve(cur, sv, step)
+    if sv:
+        return f"uträknat {raw_txt} (för nära {cur_txt} för en ny ändring)"
+    return f"calculated {raw_txt} (too close to {cur_txt} for a new change)"
+
+
 def build_status(
     op_mode: str,
     telemetry: Dict[str, Any],
@@ -1254,10 +1410,12 @@ def build_status(
             else:
                 ind_s = _indoor_sentence(ev, sv)
                 cur_s, curve_dir = _curve_sentence(mode, tel, ev, c, sv)
-                extra_s = _extra_why(tel, ev, curve_dir, tz_name, sv)
+                extra_s = "" if _curve_is_blocked(mode, ev, c) else _extra_why(tel, ev, curve_dir, tz_name, sv)
                 why = _clean_text(" ".join(x for x in (ind_s, cur_s, extra_s) if x))
                 hw_line = _hotwater_line(mode, tel, ev, c, now_ts, sv)
-                details = _details_line(tel, ev, sv)
+                details = " · ".join(
+                    x for x in (_details_line(tel, ev, sv), _calculated_detail(mode, tel, ev, c, sv)) if x
+                )
             out[lang_k] = {
                 "headline": _clean_text(hl),
                 "mode_note": _clean_text(m_note),

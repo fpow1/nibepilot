@@ -599,8 +599,8 @@ class TestHonestReadOnlyHotWaterText(unittest.TestCase):
             },
         }
         sv_f, en_f = explain_cycle("active", tel, ev_f, [{"target": "number.47011"}])
-        self.assertIn("Varmvatten 14,7 \u00b0C. Det var under 42 \u00b0C, s\u00e5 det laddas till 46 \u00b0C nu oavsett plan.", sv_f)
-        self.assertIn("Hot water 14.7 \u00b0C. It was below 42 \u00b0C, so it is charging to 46 \u00b0C now regardless of plan.", en_f)
+        self.assertIn("Varmvatten 14,7 \u00b0C. Det var under 42 \u00b0C, s\u00e5 det ska laddas till 46 \u00b0C oavsett plan.", sv_f)
+        self.assertIn("Hot water 14.7 \u00b0C. It was below 42 \u00b0C, so it will be charged to 46 \u00b0C regardless of plan.", en_f)
 
     def test_frontend_hw_readonly_and_i18n_keys(self) -> None:
         i18n = (ROOT / "nibepilot/frontend/i18n.js").read_text(encoding="utf-8")

@@ -30,11 +30,11 @@ TEL = {"current_offset_s1": 0.0, "outdoor_temp": -2.0, "supply_temp_s1": 34.1, "
 class TestExplain(unittest.TestCase):
     def test_active_change_says_from_to_and_why(self):
         sv, en = explain_cycle("active", TEL, _ev(), [{"target": "number.x", "value": "-1.0"}])
-        self.assertIn("Ändrade kurvan från 0 till \u22121.", sv)
+        self.assertIn("Sänkte kurvan från 0 till \u22121.", sv)
         self.assertIn("prisjustering \u22121,0", sv)
         self.assertIn("Varmvatten 50,2 °C.", sv)
         self.assertIn("Ute \u22122,0 °C", sv)
-        self.assertIn("Changed the curve from 0 to \u22121.", en)
+        self.assertIn("Lowered the curve from 0 to \u22121.", en)
         self.assertIn("price adjustment \u22121.0", en)
 
     def test_simulation_without_change(self):
@@ -45,7 +45,7 @@ class TestExplain(unittest.TestCase):
 
     def test_simulation_with_change(self):
         sv, _ = explain_cycle("simulation", TEL, _ev())
-        self.assertIn("Skulle ändra kurvan från 0 till \u22121.", sv)
+        self.assertIn("Skulle sänka kurvan från 0 till \u22121.", sv)
 
     def test_unmeasured_dm_not_shown(self):
         tel = dict(TEL, degree_minutes_is_measured=False)

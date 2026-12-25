@@ -638,8 +638,8 @@ class TestStepCapWindV1937(unittest.TestCase):
         self.assertEqual(actions, [{"target": eid, "value": "3.0", "key": "curve_offset_s1"}])
         self.assertEqual(ev["combined"]["offset_s1"], 3.0)
         sv, en = explain_cycle("active", {"current_offset_s1": 2.0}, ev, actions)
-        self.assertIn("Ändrade kurvan från +2 till +3.", sv)
-        self.assertIn("Changed the curve from +2 to +3.", en)
+        self.assertIn("Höjde kurvan från +2 till +3.", sv)
+        self.assertIn("Raised the curve from +2 to +3.", en)
 
     def test_daily_caps_persist_across_restart_and_failsafe_uses_base_offset(self) -> None:
         with tempfile.TemporaryDirectory() as d:
