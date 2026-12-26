@@ -500,10 +500,13 @@ class NibePilotEngineTests(unittest.TestCase):
                 "fan": {},
             })
             self.assertTrue(any(c.get("entity_id") == "number.period_hw" and c.get("value") == 0.0 for c in calls))
-            self.assertFalse(any(c.get("entity_id") == "select.hw_mode" for c in calls))
+            # v1.9.63 (#107): Economy is written together with period 0.
+            self.assertTrue(any(c.get("entity_id") == "select.hw_mode" and c.get("option") == "Ekonomi" for c in calls))
 
             calls.clear()
             live["entities"]["hotwater_period"] = ""
+            ha._last_states_cache["select.hw_mode"]["state"] = "Lyx"
+            ha._pending_verify.clear()
             await ha.apply_controls(live, {
                 "combined": {},
                 "hotwater": {"enabled": True, "strategy": "price_levels", "block_hw": True, "demand_mode": "blocked", "trigger_temp_lux": False},

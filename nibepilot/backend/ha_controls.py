@@ -433,10 +433,13 @@ class ControlsMixin:
 
                 await _try_write(lux_eid, "startHW=4" if want_lux else "off", _write_lux, record_action=want_lux, entity_key="hotwater_temp_lux")
             demand_mode = str(hw.get("demand_mode", "normal"))
-            if demand_mode == "blocked" and not can_write_stop_period:
+            # v1.9.63 (#107): Minimise always sets Economy too, with or without
+            # period 0. The pump still charges below the start temperature of its
+            # active mode, so a leftover Normal/Luxury meant a full charge.
+            if demand_mode == "blocked":
                 demand_mode = "economy"
             hw_mode_eid = ent.get("hotwater_demand_mode", "")
-            if demand_mode != "blocked" and SafetyValidator.entity_target_allowed(
+            if SafetyValidator.entity_target_allowed(
                 "hotwater_demand_mode", hw_mode_eid, config=config, entity_obj=self._last_states_cache.get(hw_mode_eid)
             ):
                 await _try_write(
