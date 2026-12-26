@@ -577,7 +577,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_lvl_normal: "VV-läge vid NORMALT elpris",
     lbl_hw_lvl_exp: "VV-läge vid DYRT elpris",
     lbl_hw_lvl_vexp: "VV-läge vid MYCKET DYRT elpris",
-    desc_hw_minimise: "Minimera (period 0): Sätter VV-periodtiden till 0 så att pumpen lägger så lite tid som möjligt på varmvatten. Pumpen laddar ändå om tanken går under sin starttemperatur, så det är inget garanterat stopp. Vill du undvika laddning under dyra timmar: sänk starttemperaturen i pumpen.",
+    desc_hw_minimise: "Minimera (period 0): Sätter VV-periodtiden till 0 och varmvattenläget på Ekonomi, så att pumpen lägger så lite tid som möjligt på varmvatten. Pumpen laddar ändå om tanken går under starttemperaturen för Ekonomi, så det är inget garanterat stopp. Vill du undvika laddning under dyra timmar: sänk starttemperaturen för Ekonomi i pumpen.",
     btn_reset_vvai: "Nollställ inlärd VV-AI-profil",
     vvai_reset_toast: "VV-AI-profilen är nollställd!",
 
@@ -1386,7 +1386,7 @@ window.NIBEPILOT_I18N = {
     lbl_hw_lvl_normal: "HW mode when NORMAL",
     lbl_hw_lvl_exp: "HW mode when EXPENSIVE",
     lbl_hw_lvl_vexp: "HW mode when VERY EXPENSIVE",
-    desc_hw_minimise: "Minimise (period 0): Sets the hot-water period time to 0 so the pump spends as little time as possible on hot water. The pump still charges if the tank drops below its start temperature, so it is not a guaranteed stop. To avoid charging during expensive hours, lower the start temperature in the pump.",
+    desc_hw_minimise: "Minimise (period 0): Sets the hot-water period time to 0 and the hot-water mode to Economy, so the pump spends as little time as possible on hot water. The pump still charges if the tank drops below the Economy start temperature, so it is not a guaranteed stop. To avoid charging during expensive hours, lower the Economy start temperature in the pump.",
     btn_reset_vvai: "Reset Learned VV-AI Profile",
     vvai_reset_toast: "VV-AI profile has been reset!",
 

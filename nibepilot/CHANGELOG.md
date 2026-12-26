@@ -1,5 +1,12 @@
 # Changelog – NibePilot
 
+## 1.9.63 (2026-12-26) — Minimera sätter också varmvattnet på Ekonomi
+
+- **Minimera lämnar inte kvar Normal eller Lyx (#107, `ha_controls.py`):** När NibePilot kunde skriva period 0 hoppades varmvattenläget över. Hade komfortgolvet nyss höjt läget till Normal låg det kvar, och pumpen laddade en full tank så fort den gick under Normals starttemperatur, även i bortaläge och under dyra timmar. Nu skrivs **Ekonomi** tillsammans med period 0 varje gång Minimera gäller: bortaläge, elpris, VV-AI:s vila och Effektvakten. Står läget redan på Ekonomi skrivs inget.
+- **Tillbaka som vanligt:** När Minimera släpper, eller komfortgolvet behöver varmvatten, skrivs det läge som då gäller.
+- **Fortfarande inget garanterat stopp:** Pumpen laddar ändå om tanken går under starttemperaturen för Ekonomi. Hjälptexterna (sv/en) är uppdaterade.
+- **Oförändrat:** Värmekurvan, perioden, komfortgolvet och alla gränser för skrivning är orörda.
+
 ## 1.9.62 (2026-12-25) — Graferna visar var du är just nu
 
 - **Nu-linje i alla tidsgrafer (`frontend/js/charts.js`):** *Drifthistorik*, innetemperaturen och långtidshistoriken får en streckad linje med *"Nu"* och klockslag, samma som redan finns i graferna för elpris, väder och varmvatten. I långtidshistoriken står den i dagens stapel, som alltså inte är färdig än. Förklaras i bildtexten (sv/en).
