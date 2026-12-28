@@ -887,10 +887,18 @@
               minute: "2-digit",
             })
           : "";
+        const learnedN = Number(awayEval.preheat_learned_count || 0);
+        const srcTxt = awayEval.preheat_estimate_source === "learned"
+          ? isEn
+            ? ` · learned from ${learnedN} pre-heat${learnedN === 1 ? "" : "s"}`
+            : ` · lärt från ${learnedN} förvärmning${learnedN === 1 ? "" : "ar"}`
+          : isEn
+            ? " · rule of thumb until a pre-heat has been measured"
+            : " · tumregel tills en förvärmning har mätts";
         awayStatusPill = `<div class="away-preheat-pill">⏱ ${escapeHtml(
           isEn
-            ? `Estimated pre-heat start: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h before return${startStr ? ` (${startStr})` : ""}`
-            : `Beräknad förvärmningsstart: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h före hemkomst${startStr ? ` (${startStr})` : ""}`
+            ? `Estimated pre-heat start: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h before return${startStr ? ` (${startStr})` : ""}${srcTxt}`
+            : `Beräknad förvärmningsstart: ~${NP.fmt(awayEval.required_preheat_hours, 1)} h före hemkomst${startStr ? ` (${startStr})` : ""}${srcTxt}`
         )}</div>`;
       }
       const awayOn = NP.isAwayModeActive();

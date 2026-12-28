@@ -46,6 +46,9 @@ class TestDelEVvAiTwoWeeks(unittest.TestCase):
             eng.store["observed_even"][10] = True
             eng.store["profile_odd"][20] = 6.0
             eng.store["observed_odd"][20] = True
+            # The store is seeded with today's wall-clock date; clear it so the
+            # fixed test date does not trigger a daily decay (failed from 28 Dec).
+            eng.store.setdefault("meta", {})["seen_today_key"] = None
 
             # Normal week (2026-12-23 = W52 even; prev week = W51 odd -> is_prev_week True)
             ts_w52 = datetime(2026, 12, 23, 15, 0, tzinfo=ZoneInfo(TZ)).timestamp()
