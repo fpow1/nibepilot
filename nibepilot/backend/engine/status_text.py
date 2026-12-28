@@ -1275,6 +1275,12 @@ def _hotwater_line(
         )
     elif r_key == "away_eco":
         body = "Bortaläge: varmvattnet hålls på Ekonomi." if sv else "Away mode: hot water is kept on Economy."
+    elif r_key == "away_preheat":
+        body = (
+            "Förvärmning inför hemkomst: varmvattnet står på Normal så att tanken laddas."
+            if sv
+            else "Pre-heating for return: hot water is set to Normal so the tank is charged."
+        )
     elif r_key == "away_stop":
         body = "Bortaläge: varmvattnet står på Minimera (period 0)." if sv else "Away mode: hot water is set to Minimise (period 0)."
     elif r_key == "peak":

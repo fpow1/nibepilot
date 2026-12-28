@@ -1,5 +1,14 @@
 # Changelog – NibePilot
 
+## 1.9.64 (2026-12-28) — Förvärmningen inför hemkomst håller i sig och laddar varmvattnet
+
+- **Förvärmningen slår inte av och på (#112, `engine/controller.py`):** Behovet räknades om varje cykel från innetemperaturen just nu. När huset blev lite varmare krympte behovet, förvärmningen stängdes, och sedan startade den igen. Varje växling räknades som att bortaläget slogs av, så hålltiden hoppades över och *"Bortaläget stängdes av"* loggades flera gånger. Nu låses förvärmningen när den har startat och ligger kvar till hemkomsten. Låset släpps om bortaläget stängs av, förvärmningen stängs av eller hemkomsttiden ändras, och det överlever en omstart (`preheat_state.json`).
+- **Tydligare logg:** *"Bortaläget stängdes av"* skrivs bara när bortaläget faktiskt stängs av. När förvärmningen startar skrivs i stället *"Förvärmning inför hemkomst kl 15:00 startade (beräknat behov 6,6 h, tumregel)"* en gång.
+- **Varmvattnet laddas inför hemkomsten (`engine/ctl_hotwater.py`):** Under de sista 3 timmarna står varmvattnet på minst **Normal**, även om ditt elpris annars ger Ekonomi eller Minimera. Ger priset Lyx blir det Lyx. Effektvakten kan fortfarande minimera.
+- **Bättre uppskattning av hur lång tid det tar:** Frånluftspumpar räknar med 1,6 gånger längre tid per grad. Efter varje förvärmning i *Skarp drift* (minst 2 h och minst 0,2 °C uppvärmning) sparas uppnådd takt i °C per timme för utetemperaturen (≤ −2, −2 till 5, över 5 °C). Nästa förvärmning använder medianen av de 5 senaste. Bortaläget visar om uppskattningen är en tumregel eller lärd.
+- **Oförändrat:** Bortalägets sänkning, innetaket och golvet, stegtaket 1 K och alla gränser för skrivning. Inga nya skrivningar till pumpen.
+- **Test:** ett test för varmvattnets två-veckorsgraf berodde på dagens datum och föll från 28 dec. Det är fixat.
+
 ## 1.9.63 (2026-12-26) — Minimera sätter också varmvattnet på Ekonomi
 
 - **Minimera lämnar inte kvar Normal eller Lyx (#107, `ha_controls.py`):** När NibePilot kunde skriva period 0 hoppades varmvattenläget över. Hade komfortgolvet nyss höjt läget till Normal låg det kvar, och pumpen laddade en full tank så fort den gick under Normals starttemperatur, även i bortaläge och under dyra timmar. Nu skrivs **Ekonomi** tillsammans med period 0 varje gång Minimera gäller: bortaläge, elpris, VV-AI:s vila och Effektvakten. Står läget redan på Ekonomi skrivs inget.

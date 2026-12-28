@@ -367,6 +367,16 @@ class HotwaterMixin:
                     reason_key = "away_eco"
                     reason_args = {}
 
+        # v1.9.64 (#112): pre-heat for return charges the tank: at least Normal,
+        # whatever the price level says (Luxury from the price stays Luxury).
+        if bool(away_state.get("preheat_hw", False)) and demand_mode in ("blocked", "economy"):
+            demand_mode = "normal"
+            block_hw = False
+            reason_sv = "VV förvärmning inför hemkomst: Normal"
+            reason_en = "HW pre-heat for return: Normal"
+            reason_key = "away_preheat"
+            reason_args = {}
+
         # Peak Shaving HW pause (unless tank is in emergency low-temp)
         peak_pause = False
         if (

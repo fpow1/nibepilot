@@ -638,13 +638,33 @@ class NibePilotApp:
             telemetry["_outdoor_avg_24h"] = self._outdoor_avg_24h()
             evaluation = self._safe_evaluate(cfg, telemetry, weather_fc, price_slots)
             evaluation.setdefault("hotwater", {})["controllable"] = can_control_hotwater(cfg)
-            cur_away_active = bool((evaluation.get("away") or {}).get("effective_away_heating", False))
-            if self._prev_away_active is True and not cur_away_active:
+            # v1.9.64 (#112): log only a real away off (not pre-heat starting,
+            # not the automatic end at return, which has its own line).
+            away_ev = evaluation.get("away") or {}
+            cur_away_active = bool(away_ev.get("active", False))
+            if self._prev_away_active is True and not cur_away_active and not away_ev.get("auto_ended"):
                 self.history_store.log_decision(
                     cfg.get("operation_mode", "simulation"),
                     "control",
                     "Bortaläget stängdes av: kurvjusteringen går tillbaka mot normalt mål utan hålltid.",
                     "Away mode was turned off: the curve offset returns toward the normal target without hold time.",
+                    always_log=True,
+                )
+            if away_ev.get("preheat_started_now"):
+                ret_txt = ""
+                try:
+                    ret_txt = local_dt(float(away_ev.get("return_ts")), (cfg.get("location") or {}).get("time_zone")).strftime("%H:%M")
+                except (TypeError, ValueError):
+                    ret_txt = ""
+                req_h = float(away_ev.get("required_preheat_hours") or 0.0)
+                learned = away_ev.get("preheat_estimate_source") == "learned"
+                src_sv = f"lärt från {away_ev.get('preheat_learned_count')} förvärmningar" if learned else "tumregel"
+                src_en = f"learned from {away_ev.get('preheat_learned_count')} pre-heats" if learned else "rule of thumb"
+                self.history_store.log_decision(
+                    cfg.get("operation_mode", "simulation"),
+                    "control",
+                    f"Förvärmning inför hemkomst kl {ret_txt} startade (beräknat behov {req_h:.1f} h, {src_sv}).",
+                    f"Pre-heating for return at {ret_txt} started (estimated need {req_h:.1f} h, {src_en}).",
                     always_log=True,
                 )
             self._prev_away_active = cur_away_active

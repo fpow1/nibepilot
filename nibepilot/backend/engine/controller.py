@@ -11,6 +11,7 @@ Combines:
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from datetime import datetime, timezone
@@ -111,6 +112,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 self._owned_temp_data_dir = tempfile.mkdtemp(prefix="nibepilot_engine_")
                 data_dir = self._owned_temp_data_dir
         self.vv_ai = VvAiEngine(data_dir=data_dir, seed_demo=seed_demo)
+        # v1.9.64 (#112): pre-heat latch + learned pre-heat rate, persisted.
+        self._preheat_path: Optional[str] = os.path.join(data_dir, "preheat_state.json") if data_dir else None
+        self._preheat_latch: Optional[Dict[str, Any]] = None
+        self._preheat_rates: Dict[str, List[float]] = {}
+        self._load_preheat_state()
         # v1.9.39: one decision point for automatic curve offset changes.
         self.governor = OffsetGovernor(data_dir=data_dir)
         self._damping_active = False
@@ -257,32 +263,13 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         preheat_enabled = bool(qm.get("away_preheat_enabled", True))
         return_ts = parse_local_return_ts(return_at, tz_name) if return_at else None
 
-        emitter = str(config.get("pump_profile", {}).get("emitter_type", "radiators")).lower()
-        mass = str(config.get("house_profile", {}).get("thermal_mass", "normal")).lower()
-        if emitter == "floor":
-            hours_per_deg = 4.5 + (1.5 if mass == "heavy" else (-0.5 if mass == "light" else 0.0))
-        elif emitter in ("combo", "both"):
-            hours_per_deg = 3.0 + (1.0 if mass == "heavy" else (-0.5 if mass == "light" else 0.0))
-        else:
-            hours_per_deg = 2.0 + (0.75 if mass == "heavy" else (-0.4 if mass == "light" else 0.0))
-
         indoor_cfg = config.get("indoor", {})
+        indoor_now: Optional[float] = None
         if indoor_cfg.get("enabled") and tel.get("indoor_temp_s1") is not None:
-            deficit_c = max(0.5, float(indoor_cfg.get("target_s1", 21.0)) - float(tel["indoor_temp_s1"]))
-        else:
-            deficit_c = max(1.0, float(qm.get("away_curve_drop_k", 2.0)) * 0.8)
-
+            indoor_now = float(tel["indoor_temp_s1"])
         outdoor = tel.get("outdoor_temp")
-        if outdoor is not None and float(outdoor) <= -10.0:
-            cold_mult = 1.45
-        elif outdoor is not None and float(outdoor) <= -2.0:
-            cold_mult = 1.25
-        elif outdoor is not None and float(outdoor) <= 5.0:
-            cold_mult = 1.10
-        else:
-            cold_mult = 1.0
-
-        req_heat_h = round(_clamp(deficit_c * hours_per_deg * cold_mult + 1.0, 2.0, 36.0), 1)
+        est = self._preheat_estimate(config, indoor_now, outdoor)
+        req_heat_h = est["hours"]
         req_hw_h = 3.0
         hours_left: Optional[float] = None
         phase = "off"
@@ -291,8 +278,16 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         preheat_heating = False
         preheat_hw = False
         auto_ended = False
+        preheat_started_now = False
         reason_sv = ""
         reason_en = ""
+
+        latch = self._preheat_latch
+        # v1.9.64 (#112): a latch belongs to one return time; away off or a new
+        # return time drops it.
+        if latch is not None and (not raw_away or not preheat_enabled or return_ts is None or abs(float(latch.get("return_ts", 0.0)) - return_ts) > 1.0):
+            latch = None
+            self._set_preheat_latch(None)
 
         if raw_away:
             if return_ts is None:
@@ -304,8 +299,26 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
                 if hours_left <= 0.0:
                     phase = "returned"
                     auto_ended = True
+                    self._finish_preheat(config, latch, indoor_now, return_ts, now_ts)
+                    latch = None
                 else:
-                    preheat_heating = preheat_enabled and (hours_left <= req_heat_h)
+                    if latch is not None and latch.get("heat_start_ts") is not None:
+                        # Started pre-heat stays on until return; the estimate is frozen.
+                        preheat_heating = True
+                        req_heat_h = float(latch.get("req_heat_h", req_heat_h))
+                    else:
+                        preheat_heating = preheat_enabled and (hours_left <= req_heat_h)
+                        if preheat_heating:
+                            preheat_started_now = True
+                            latch = {
+                                "return_ts": return_ts,
+                                "heat_start_ts": now_ts,
+                                "req_heat_h": req_heat_h,
+                                "start_indoor": indoor_now,
+                                "start_outdoor": float(outdoor) if outdoor is not None else None,
+                                "estimate_source": est["source"],
+                            }
+                            self._set_preheat_latch(latch)
                     preheat_hw = preheat_enabled and (hours_left <= req_hw_h)
                     effective_away_heating = not preheat_heating
                     effective_away_hw = not preheat_hw
@@ -325,6 +338,10 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "preheat_heating": preheat_heating,
             "preheat_hw": preheat_hw,
             "required_preheat_hours": req_heat_h,
+            "preheat_started_now": preheat_started_now,
+            "preheat_estimate_source": (latch or {}).get("estimate_source", est["source"]) if preheat_heating else est["source"],
+            "preheat_learned_count": est["learned_count"],
+            "preheat_rate_c_per_h": est["rate"],
             "preheat_start_ts": round(return_ts - req_heat_h * 3600.0, 1) if return_ts is not None else None,
             "effective_away_heating": effective_away_heating,
             "effective_away_hw": effective_away_hw,
@@ -332,6 +349,120 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             "reason_sv": reason_sv,
             "reason_en": reason_en,
         }
+
+    # v1.9.64 (#112): pre-heat estimate, latch and learned rate.
+    @staticmethod
+    def _preheat_band(outdoor: Any) -> str:
+        if outdoor is None:
+            return "mild"
+        o = float(outdoor)
+        if o <= -2.0:
+            return "cold"
+        if o <= 5.0:
+            return "cool"
+        return "mild"
+
+    def _preheat_estimate(self, config: Dict[str, Any], indoor_now: Optional[float], outdoor: Any) -> Dict[str, Any]:
+        qm = config.get("quick_modes", {})
+        indoor_cfg = config.get("indoor", {})
+        if indoor_now is not None:
+            deficit_c = max(0.5, float(indoor_cfg.get("target_s1", 21.0)) - indoor_now)
+        else:
+            deficit_c = max(1.0, float(qm.get("away_curve_drop_k", 2.0)) * 0.8)
+        rates = [r for r in self._preheat_rates.get(self._preheat_band(outdoor), []) if r > 0]
+        if rates:
+            srt = sorted(rates)
+            mid = len(srt) // 2
+            rate = srt[mid] if len(srt) % 2 else (srt[mid - 1] + srt[mid]) / 2.0
+            hours = round(_clamp(deficit_c / rate + 1.0, 2.0, 36.0), 1)
+            return {"hours": hours, "source": "learned", "learned_count": len(rates), "rate": round(rate, 3)}
+
+        emitter = str(config.get("pump_profile", {}).get("emitter_type", "radiators")).lower()
+        mass = str(config.get("house_profile", {}).get("thermal_mass", "normal")).lower()
+        if emitter == "floor":
+            hours_per_deg = 4.5 + (1.5 if mass == "heavy" else (-0.5 if mass == "light" else 0.0))
+        elif emitter in ("combo", "both"):
+            hours_per_deg = 3.0 + (1.0 if mass == "heavy" else (-0.5 if mass == "light" else 0.0))
+        else:
+            hours_per_deg = 2.0 + (0.75 if mass == "heavy" else (-0.4 if mass == "light" else 0.0))
+        # An exhaust-air pump has much less spare output for a lift (#112).
+        if str(config.get("pump_profile", {}).get("pump_type", "")).lower() == "exhaust":
+            hours_per_deg *= 1.6
+
+        if outdoor is not None and float(outdoor) <= -10.0:
+            cold_mult = 1.45
+        elif outdoor is not None and float(outdoor) <= -2.0:
+            cold_mult = 1.25
+        elif outdoor is not None and float(outdoor) <= 5.0:
+            cold_mult = 1.10
+        else:
+            cold_mult = 1.0
+        hours = round(_clamp(deficit_c * hours_per_deg * cold_mult + 1.0, 2.0, 36.0), 1)
+        return {"hours": hours, "source": "rule", "learned_count": 0, "rate": None}
+
+    def _finish_preheat(
+        self,
+        config: Dict[str, Any],
+        latch: Optional[Dict[str, Any]],
+        indoor_now: Optional[float],
+        return_ts: float,
+        now_ts: float,
+    ) -> None:
+        if latch is None:
+            return
+        self._set_preheat_latch(None)
+        if str(config.get("operation_mode", "simulation")) != "active":
+            return
+        start_ts = latch.get("heat_start_ts")
+        start_in = latch.get("start_indoor")
+        if start_ts is None or start_in is None or indoor_now is None:
+            return
+        if now_ts - return_ts > 1800.0:
+            return  # came back long after return (restart); indoor no longer tells the pre-heat outcome
+        dur_h = (return_ts - float(start_ts)) / 3600.0
+        rise = indoor_now - float(start_in)
+        if dur_h < 2.0 or rise < 0.2:
+            return
+        band = self._preheat_band(latch.get("start_outdoor"))
+        lst = list(self._preheat_rates.get(band, []))
+        lst.append(round(rise / dur_h, 4))
+        self._preheat_rates[band] = lst[-5:]
+        self._save_preheat_state()
+
+    def _set_preheat_latch(self, latch: Optional[Dict[str, Any]]) -> None:
+        if latch == self._preheat_latch:
+            return
+        self._preheat_latch = latch
+        self._save_preheat_state()
+
+    def _load_preheat_state(self) -> None:
+        if not self._preheat_path or not os.path.exists(self._preheat_path):
+            return
+        try:
+            with open(self._preheat_path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+            latch = raw.get("latch")
+            self._preheat_latch = latch if isinstance(latch, dict) and "return_ts" in latch else None
+            rates = raw.get("rates") or {}
+            self._preheat_rates = {
+                str(k): [float(x) for x in v if isinstance(x, (int, float)) and 0 < float(x) < 5][-5:]
+                for k, v in rates.items()
+                if isinstance(v, list)
+            }
+        except (OSError, ValueError, TypeError, AttributeError):
+            self._preheat_latch = None
+            self._preheat_rates = {}
+
+    def _save_preheat_state(self) -> None:
+        if not self._preheat_path:
+            return
+        try:
+            tmp = self._preheat_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"latch": self._preheat_latch, "rates": self._preheat_rates}, fh)
+            os.replace(tmp, self._preheat_path)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------------
     # 1. Indoor temperature & Degree Minutes brake/reset
