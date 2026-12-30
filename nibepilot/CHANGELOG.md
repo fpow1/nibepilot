@@ -1,5 +1,11 @@
 # Changelog – NibePilot
 
+## 1.9.65 (2026-12-31) — En omstart av Home Assistant flyttar inte kurvan
+
+- **Kort givarbortfall behåller innevärdet (#115, `engine/controller.py`):** När Home Assistant startades om saknades innegivaren en kort stund. Då räknades innetermen som 0, kurvmålet hoppade (t.ex. −2 → 0), hålltiden låste felet och rättningen efteråt räknades som en vändning, så pendlingsvakten kunde frysa kurvan i 6 h. Nu behålls senaste utjämnade innevärdet i upp till 10 minuter när givaren saknas. Det syns i förklaringen: *"Innegivaren saknas sedan 2 min: håller senaste värdet 21,6 °C (högst 10 min)"*.
+- **Längre bortfall som förut:** Saknas givaren mer än 10 minuter släpps innetermen, precis som tidigare.
+- **Oförändrat:** Hålltid, pendlingsvakt, stegtak och alla gränser för skrivning. Inga nya skrivningar till pumpen.
+
 ## 1.9.64 (2026-12-28) — Förvärmningen inför hemkomst håller i sig och laddar varmvattnet
 
 - **Förvärmningen slår inte av och på (#112, `engine/controller.py`):** Behovet räknades om varje cykel från innetemperaturen just nu. När huset blev lite varmare krympte behovet, förvärmningen stängdes, och sedan startade den igen. Varje växling räknades som att bortaläget slogs av, så hålltiden hoppades över och *"Bortaläget stängdes av"* loggades flera gånger. Nu låses förvärmningen när den har startat och ligger kvar till hemkomsten. Låset släpps om bortaläget stängs av, förvärmningen stängs av eller hemkomsttiden ändras, och det överlever en omstart (`preheat_state.json`).
