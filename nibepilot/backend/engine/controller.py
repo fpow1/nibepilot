@@ -41,6 +41,8 @@ _DRAFT_SPIKE_JUMP_C = 1.5
 _DRAFT_RECOVERY_MARGIN_C = 0.2
 _DRAFT_EMERGENCY_BELOW_TARGET_C = 3.0
 _DRAFT_EMERGENCY_ABS_FLOOR_C = 10.0
+# v1.9.65 (#115): how long a missing indoor sensor keeps its last average.
+INDOOR_GAP_HOLD_SEC = 600.0
 # v1.9.46 (#85) / v1.9.59 (Del M): hysteresis and outdoor margins for the heater guard.
 HEATER_GUARD_HYSTERESIS_DM = 50.0
 HEATER_GUARD_STOP_MARGIN_C = 1.0
@@ -472,8 +474,18 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
         so drafts and small swings do not move the indoor term back and forth."""
         if window_sec is None:
             window_sec = float(getattr(self, "_indoor_window_sec", 900.0))
+        gaps = self.__dict__.setdefault("_indoor_gap_held", {})
         if raw_val is None:
+            # v1.9.64+ (#115): a short sensor gap (HA restart) keeps the last
+            # average instead of dropping the indoor term to 0 for a cycle.
+            hist = self._indoor_history.get(sys_idx) or []
+            if hist and 0.0 <= now_ts - hist[-1][0] <= INDOOR_GAP_HOLD_SEC:
+                recent = [v for (t, v) in hist if hist[-1][0] - t <= window_sec]
+                gaps[sys_idx] = round((now_ts - hist[-1][0]) / 60.0, 1)
+                return round(sum(recent) / len(recent), 2)
+            gaps.pop(sys_idx, None)
             return None
+        gaps.pop(sys_idx, None)
         hist = self._indoor_history.setdefault(sys_idx, [])
         # A backwards clock jump starts over. The same timestamp is one sample, not a reset:
         # price guard reads the average again in the same cycle.
@@ -658,6 +670,11 @@ class ControlEngine(HotwaterMixin, DiagnosticsScheduleMixin, PriceSolarMixin):
             )
             in_val = draft_eff if draft_info is not None else smooth_val
             effective_in[idx] = in_val
+            gap_min = (getattr(self, "_indoor_gap_held", {}) or {}).get(idx) if raw_in is None else None
+            if gap_min is not None and in_val is not None:
+                sys_tag = "" if systems == 1 and idx == 1 else f" S{idx}"
+                notes_sv.append(f"Innegivaren{sys_tag} saknas sedan {gap_min:.0f} min: håller senaste värdet {float(in_val):.1f}°C (högst 10 min)")
+                notes_en.append(f"Indoor sensor{sys_tag} missing for {gap_min:.0f} min: holding last value {float(in_val):.1f}°C (max 10 min)")
             draft_infos[idx] = draft_info
             if draft_info is not None:
                 sys_tag = "" if systems == 1 and idx == 1 else f" S{idx}"
