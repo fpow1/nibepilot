@@ -58,7 +58,7 @@ sensor:
 
 Har du redan myUplink kan den ligga kvar för appen i mobilen. Välj ändå **Modbus TCP** i NibePilot, så tas värden och styrning från de lokala entiteterna.
 
-**Register.** S-serien använder egna Modbus-register: `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan beta skriver NibePilot inget till S-serien. Välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten, så kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). `hotwater_period` gäller bara F-serien med NibeGW (S-serien faller säkert tillbaka till **Ekonomi** vid prisblockering).
+**Register.** S-serien använder egna Modbus-register: `30002` BT1, `30006` BT2, `30008` BT3, `30009`/`30010` BT7/BT6, `30011`/`30012` BT10/BT11, `31029` prio, `31976` larm, `40012` gradminuter, `40027` kurva S1, `40031` offset S1, `40057` VV-behov, `40698` mer varmvatten (källa: yozik04/nibe, samma filer som Home Assistant använder). Utan beta skriver NibePilot inget till S-serien. Välj din S-modell och **Modbus TCP (S-serie)** i NibePilot innan du kör auto-upptäckten, så kolliderar inte F- och S-register med samma nummer (se [modellmatris.md](modellmatris.md)). `hotwater_period` gäller bara F-serien med NibeGW. S-serien via Modbus TCP-betan styr bara kurvjustering S1 (`40031`) och styr inte varmvattnet (*Styrs av pumpen*).
 
 ## myUplink
 

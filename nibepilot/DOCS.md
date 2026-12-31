@@ -47,7 +47,7 @@ NibePilot kopplar varje funktion till ett **registernummer** som finns i en namn
 | F1145, F1345, F1355 | NibeGW | `f1145_f1245_f1345_f1355` | MODBUS 40 | Nej, samma registerfil som F1245 |
 | F1155, F1255 | NibeGW | `f1155_f1255` | MODBUS 40 | Nej, bara dokumentation |
 | F370, F470 | NibeGW | `f370_f372_f470` | MODBUS 40 | Delvis: en F370-användare (läsning, BT16) |
-| F730, F750 | NibeGW | `f730_f750` | MODBUS 40 | Nej, bara dokumentation |
+| F730, F750 | NibeGW | `f730_f750` | MODBUS 40 | **F750:** Ja, bekräftat av användare i Skarp drift (läsning, kurvstyrning, VV Minimera, bortaläge). F730: bara dokumentation |
 | F2040/F2050/F2120 + VVM, SMO 20/40 | NibeGW | `vvm225_vvm310_vvm320_vvm325_vvm500`, `smo40` | MODBUS 40 | Nej via NibeGW. En F2120-användare kör via myUplink (läsning) |
 | S1155, S1255 | Modbus TCP | `s1155_s1255` | M12676 + registerlista | Nej, bara dokumentation |
 | S1156, S1256 | Modbus TCP / myUplink | `s1156_s1256` | M12676 + registerlista | Delvis: entitetslista från en S1256-användare |
@@ -95,7 +95,7 @@ Låt pumpen stå i driftläge **Auto** (meny 4.2 på F-serien). Då stoppar pump
 | `Heat Offset S1` | `number.heat_offset_s1_47011` | **Kurvjustering S1, huvudstyrningen** | **Skriver** |
 | `Hot water comfort mode` | `select.hot_water_comfort_mode_47041` | Varmvattenläge Ekonomi/Normal/Lyx | **Skriver** |
 | `Temporary Lux` | `select.temporary_lux_48132` | Knappen *Starta extra varmvatten* | **Skriver** |
-| `Period HW` | `number.period_hw_47134` | Minimera (period 0) vid högt elpris (inget garanterat stopp) | **Skriver** |
+| `Period HW` | `number.period_hw_47134` | Minimera (period 0 + Ekonomi) vid högt elpris (inget garanterat stopp) | **Skriver** |
 | `Allow Heating` | `switch.allow_heating_47371` | Tillåt värme (valfri, stängs aldrig av) | Läser |
 | `Stop Temperature Heating` | `number.stop_temperature_heating_47375` | Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
 | `Stop Temperature Additive` | `number.stop_temperature_additive_47376` | Visas. Ändras bara när du själv bekräftar | Läser (manuellt) |
@@ -133,8 +133,8 @@ Beroende på pump: inverter `Compressor Frequency, Actual` (`43136`), frånluft/
 
 The automation never changes curve slope, stop temperatures, min/max supply or degree minutes. Out-of-range values are rejected, every change is at most 1 K and is verified against the pump afterwards. You can change curve slope, stop temperatures and min/max supply yourself under *Heating curve & mode* (F-series via NibeGW, Active control), with a confirmation and a log entry. Degree minutes are never written. If the buttons are grey with "No entity mapped yet", enable the entity in Home Assistant (e.g. `Min Supply System 1`/`Max Supply System 1`), press Auto-fill under *System & entities* and Save.
 
-**Get started:** connect the pump in Home Assistant with [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) or [myUplink](https://www.home-assistant.io/integrations/myuplink/), enable the entities in the table above (the *Skriver* rows are the only ones NibePilot writes: curve offset S1, hot water mode, temporary lux, HW period and allow heating), start the add-on, open it from the sidebar and follow the wizard. Stay in **Simulation** and read the decision log before switching on **Active control**.
+**Get started:** connect the pump in Home Assistant with [Nibe Heat Pump](https://www.home-assistant.io/integrations/nibe_heatpump/) or [myUplink](https://www.home-assistant.io/integrations/myuplink/), enable the entities in the table above (the *Skriver* rows are the only ones NibePilot writes: curve offset S1, hot water mode, temporary lux and HW period; *Allow Heating* is read-only), start the add-on, open it from the sidebar and follow the wizard. Stay in **Simulation** and read the decision log before switching on **Active control**.
 
-**Safety:** simulation by default; pump settings are backed up the first time you go active and restored on pause or simulation; an active or unresponsive alarm stops all control; no made-up prices or weather in active control; run only one controlling system at a time (switch off NibePi's regulation first); a badge shows who controls and changes made outside NibePilot pause it for 45 minutes (or until the value is back) and send a Home Assistant notification; every write is verified, with daily caps; a house watchdog never lowers the curve on a cold house; *Download diagnostics* gives a file for bug reports without token or exact position.
+**Safety:** simulation by default; pump settings are backed up the first time you go active and restored on pause or simulation; an active or unresponsive alarm stops all control; no made-up prices or weather in active control; run only one controlling system at a time (switch off NibePi's regulation first); a badge shows who controls and changes made outside NibePilot pause it for 45 minutes (or until the value is back) and send a Home Assistant notification; every write is verified, with emergency daily caps (48 writes / 40 K for F and S beta; myUplink beta also has a rolling 6 h cap of 8 writes / 8 K and 24 writes / 20 K per day); *Minimise (period 0 + Economy)* is not a guaranteed hot-water stop below Economy's start temperature; a house watchdog never lowers the curve on a cold house; *Download diagnostics* gives a file for bug reports without token or exact position.
 
 **Bugs:** [GitHub Issues](https://github.com/fpow1/nibepilot/issues/new?template=bug_report.yml) with pump model, connection, version and the log from *Diagnostics & log*.
